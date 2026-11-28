@@ -183,6 +183,8 @@ export function verifyTodayLineage(source) {
     ['20261127200000', '20261127200100'],
     // First outbound WhatsApp echo for a unique, existing artist-scoped client.
     ['20261127200100', '20261128081500'],
+    // PR #1371: batched read-only Today pulse; exactly one approved migration.
+    ['20261128081500', '20261128194714'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
