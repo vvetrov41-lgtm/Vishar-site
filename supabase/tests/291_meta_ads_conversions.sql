@@ -412,5 +412,151 @@ select is(
   'non-retryable Meta failure dead-letters immediately'
 );
 
+
+-- Each qualified status can be the first transition out of reviewing.
+create function pg_temp.meta_make_case(p_consent boolean)
+returns uuid language plpgsql as $test$
+declare
+  v_key uuid := gen_random_uuid();
+  v_id uuid;
+begin
+  select (public.create_enquiry_intake(
+    v_key,
+    jsonb_build_object('full_name', 'Meta Status Test',
+                       'email', 'meta-case-' || v_key::text || '@example.test',
+                       'preferred_contact', 'Email'),
+    pg_temp.meta_enquiry_meta(), pg_temp.meta_files()
+  ) ->> 'enquiry_id')::uuid into v_id;
+
+  perform public.mark_enquiry_file_uploaded(f.id)
+  from public.enquiry_files f where f.enquiry_id = v_id;
+  perform public.finalize_enquiry_intake(v_id);
+  if p_consent then
+    perform public.service_record_meta_attribution(
+      v_id, v_key::text, true, null, null,
+      'https://booking.vishartattoo.com/'
+    );
+  end if;
+  return v_id;
+end;
+$test$;
+
+create temporary table meta_status_cases (
+  target_status text primary key, enquiry_id uuid not null
+);
+insert into meta_status_cases(target_status, enquiry_id)
+select s, pg_temp.meta_make_case(true)
+from (values ('accepted'), ('quote_sent'), ('deposit_requested'),
+             ('deposit_paid'), ('converted')) as v(s);
+
+do $test$
+declare v record;
+begin
+  for v in select * from meta_status_cases loop
+    execute format('update public.enquiries set status = %L where id = %L::uuid',
+                   v.target_status, v.enquiry_id);
+  end loop;
+end;
+$test$;
+
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_status_cases c on c.enquiry_id = o.enquiry_id
+   where o.kind = 'meta_conversion' and o.payload ->> 'event_name' = 'QualifiedLead'),
+  5, 'every first qualified CRM status queues one QualifiedLead'
+);
+select ok(
+  (select bool_and(o.payload ->> 'event_id' = 'qualified:' || c.enquiry_id::text)
+   from public.integration_outbox o
+   join meta_status_cases c on c.enquiry_id = o.enquiry_id
+   where o.payload ->> 'event_name' = 'QualifiedLead'),
+  'qualified status events retain deterministic enquiry IDs'
+);
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_status_cases c on c.enquiry_id = o.enquiry_id
+   where o.kind = 'meta_conversion' and o.payload ->> 'event_name' = 'Lead'),
+  5, 'status transitions do not duplicate Lead'
+);
+
+-- A directly paid project qualifies and books a reviewing enquiry at the same
+-- factual project transition, without changing its CRM status.
+create temporary table meta_direct_paid as
+select pg_temp.meta_make_case(true) as enquiry_id;
+insert into public.projects (
+  client_id, enquiry_id, artist_id, status, title, deposit_amount, deposit_status
+)
+select e.client_id, e.id, e.artist_id, 'draft',
+       'Direct paid Meta test', 250, 'paid'
+from public.enquiries e
+join meta_direct_paid d on d.enquiry_id = e.id;
+select is(
+  (select status::text from public.enquiries e
+   join meta_direct_paid d on d.enquiry_id = e.id),
+  'reviewing', 'direct booking does not rewrite the CRM review status'
+);
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_direct_paid d on d.enquiry_id = o.enquiry_id
+   where o.payload ->> 'event_name' = 'QualifiedLead'),
+  1, 'direct paid booking queues QualifiedLead'
+);
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_direct_paid d on d.enquiry_id = o.enquiry_id
+   where o.payload ->> 'event_name' = 'BookedClient'),
+  1, 'direct paid booking queues BookedClient'
+);
+select ok(
+  (select bool_and((o.payload ->> 'event_time')::bigint =
+                       extract(epoch from p.updated_at)::bigint)
+   from public.integration_outbox o
+   join public.projects p on p.enquiry_id = o.enquiry_id
+   join meta_direct_paid d on d.enquiry_id = o.enquiry_id
+   where o.payload ->> 'event_name' in ('QualifiedLead', 'BookedClient')),
+  'both direct paid events use the project transition time'
+);
+update public.projects p set deposit_status = 'paid'
+from meta_direct_paid d where p.enquiry_id = d.enquiry_id;
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_direct_paid d on d.enquiry_id = o.enquiry_id
+   where o.payload ->> 'event_name' in ('QualifiedLead', 'BookedClient')),
+  2, 'repeated paid state cannot duplicate either conversion'
+);
+
+-- Neither route may override a client's lack of measurement consent.
+create temporary table meta_no_consent as
+select pg_temp.meta_make_case(false) as enquiry_id;
+update public.enquiries e set status = 'quote_sent'
+from meta_no_consent n where e.id = n.enquiry_id;
+insert into public.projects (
+  client_id, enquiry_id, artist_id, status, title, deposit_amount, deposit_status
+)
+select e.client_id, e.id, e.artist_id, 'draft',
+       'No-consent Meta test', 250, 'paid'
+from public.enquiries e join meta_no_consent n on n.enquiry_id = e.id;
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_no_consent n on n.enquiry_id = o.enquiry_id
+   where o.kind = 'meta_conversion'),
+  0, 'qualified status and paid project cannot bypass consent'
+);
+
+-- An artist without an enabled Meta integration stays isolated on paid booking.
+insert into public.projects (
+  client_id, enquiry_id, artist_id, status, title, deposit_amount, deposit_status
+)
+select e.client_id, e.id, e.artist_id, 'draft',
+       'Other artist Meta test', 250, 'paid'
+from public.enquiries e
+where e.id = (select (r ->> 'enquiry_id')::uuid from meta_kristina);
+select is(
+  (select count(*)::int from public.integration_outbox o
+   where o.enquiry_id = (select (r ->> 'enquiry_id')::uuid from meta_kristina)
+     and o.kind = 'meta_conversion'),
+  0, 'paid booking cannot route another artist through Vladimir Meta'
+);
+
 select * from finish();
 rollback;
