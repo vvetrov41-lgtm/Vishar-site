@@ -479,6 +479,18 @@ select is(
   5, 'status transitions do not duplicate Lead'
 );
 
+-- Moving between already qualified milestones must keep the original event.
+update public.enquiries e set status = 'converted'
+from meta_status_cases c
+where c.target_status = 'quote_sent' and e.id = c.enquiry_id;
+select is(
+  (select count(*)::int from public.integration_outbox o
+   join meta_status_cases c on c.enquiry_id = o.enquiry_id
+   where c.target_status = 'quote_sent'
+     and o.payload ->> 'event_name' = 'QualifiedLead'),
+  1, 'later qualified status cannot duplicate the first QualifiedLead'
+);
+
 -- A directly paid project qualifies and books a reviewing enquiry at the same
 -- factual project transition, without changing its CRM status.
 create temporary table meta_direct_paid as
