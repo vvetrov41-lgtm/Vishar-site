@@ -249,3 +249,36 @@ assert.throws(()=>__testing.definition({
   arrival_guide_url:artists[1][1],
   preparation_guide_url:artists[1][2],
 }));
+
+
+ // Clean client cards retain exactly the provider button contract and parameter arity.
+ for (const [kind,name,oldKind,oldName] of [
+   ['booking_consultation_clean','booking_card_consultation_v4','booking_consultation_directions','booking_card_consultation_v3'],
+   ['reminder_consultation_clean','vishar_lifecycle_consultation_v7','reminder_consultation_directions','vishar_lifecycle_consultation_v6'],
+   ['reminder_consultation_video_clean','vishar_lifecycle_consultation_video_v2','reminder_consultation_video','vishar_lifecycle_consultation_video_v1'],
+   ['booking_tattoo_cash_clean','booking_card_tattoo_cash_v4','booking_tattoo_cash','booking_card_tattoo_cash_v3'],
+ ]) {
+   const target={...clean24Target,kind,template_name:name};
+   const candidate=__testing.definition(target);
+   const legacy=__testing.definition({...target,kind:oldKind,template_name:oldName});
+   const body=candidate.components[0].text;
+   assert.equal(candidate.name,name);
+   assert.ok(!/already confirmed|everything is confirmed|confirm again|use the button below|use need another time|use get directions/i.test(body));
+   assert.ok(/already confirmed|everything is confirmed/i.test(legacy.components[0].text));
+   assert.deepEqual(candidate.components.slice(1),legacy.components.slice(1));
+   assert.deepEqual(candidate.components[0].example,legacy.components[0].example);
+   assert.deepEqual([...body.matchAll(/\{\{\d+\}\}/g)].map(x=>x[0]),[...legacy.components[0].text.matchAll(/\{\{\d+\}\}/g)].map(x=>x[0]));
+   assert.ok(__testing.matches({...candidate,status:'PENDING',id:'1234567890123'},candidate));
+   assert.equal(__testing.matches(legacy,candidate),false);
+   assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+   if (kind==='booking_consultation_clean') assert.ok(body.includes('York House'));
+   if (kind==='reminder_consultation_video_clean') {
+     assert.ok(body.includes("I'll video call you on WhatsApp"));
+     assert.ok(!body.includes('York House'));
+   }
+   if (kind==='booking_tattoo_cash_clean') {
+     assert.ok(body.includes('cash payment is preferred'));
+     assert.ok(body.includes('Deposit received: {{4}}'));
+   }
+ }
+ console.log('Four clean client templates preserve native buttons and placeholders.');
