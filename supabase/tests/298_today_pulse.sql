@@ -223,5 +223,86 @@ select is((
   ) i where i ->> 'kind' = 'integration_failure'
 ), '/integrations', 'the actionable delivery warning opens the integrations diagnostic screen');
 
+-- Batched Today must match the original scalar reply calculation, including
+-- complete item data/order, for every finance/integration combination.
+-- Build the reference only in this test transaction from the unchanged
+-- remainder of the current pulse and the original scalar helper.
+do $reference$
+declare
+  d text := pg_get_functiondef('crm_private.pulse_items(uuid,boolean,boolean,timestamptz)'::regprocedure);
+  start_at integer := strpos(d, '  conv_scope as materialized (');
+  end_at integer := strpos(d, '  -- Email grouped the way the Inbox groups it:');
+begin
+  if start_at = 0 or end_at <= start_at then
+    raise exception 'Cannot construct scalar Today reference';
+  end if;
+  d := overlay(d placing $scalar$  conv as (
+    select c.*, crm_private.conversation_awaiting_reply_since(c.id) as awaiting_since
+    from public.communication_conversations c
+    where c.artist_id = p_artist_id and c.state = 'open'
+  ),
+$scalar$ from start_at for end_at-start_at);
+  d := replace(d, 'FUNCTION crm_private.pulse_items(', 'FUNCTION pg_temp.today_pulse_scalar_reference(');
+  if strpos(d, 'FUNCTION pg_temp.today_pulse_scalar_reference(') = 0 then
+    raise exception 'Cannot rename scalar Today reference';
+  end if;
+  execute replace(d, 'SECURITY DEFINER', 'SECURITY INVOKER');
+end;
+$reference$;
+
+select is(crm_private.pulse_items(a.id,f.val,i.val,now()),
+          pg_temp.today_pulse_scalar_reference(a.id,f.val,i.val,now()),
+          'batch matches full scalar pulse for artist and capability combination')
+from public.artists a
+cross join (values (false),(true)) f(val)
+cross join (values (false),(true)) i(val)
+where a.is_active;
+
+-- A studio reply followed by an explicit closing message is not a new
+-- obligation. The newer actionable question must re-open the obligation.
+insert into public.communication_messages (
+  id, conversation_id, artist_id, channel, direction, origin, status, body,
+  provider_timestamp, created_at
+) values
+  ('d4410000-0000-4000-8000-000000000004', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app', 'sent',
+   'Synthetic answer', now()-interval '1 hour', now()-interval '1 hour'),
+  ('d4410000-0000-4000-8000-000000000005', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+   'Thanks!', now()-interval '30 minutes', now()-interval '30 minutes');
+
+select ok(not exists (
+  select 1 from jsonb_array_elements(crm_private.pulse_items(
+    'a1111111-1111-4111-8111-111111111111',true,true,now())) e
+  where e->>'key'='reply-d4400000-0000-4000-8000-000000000001'
+), 'explicit closing message does not reopen a reply obligation');
+
+select is(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          pg_temp.today_pulse_scalar_reference('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          'batch matches the scalar pulse after explicit closing');
+
+insert into public.communication_messages (
+  id, conversation_id, artist_id, channel, direction, origin, status, body,
+  provider_timestamp, created_at
+) values
+  ('d4410000-0000-4000-8000-000000000006', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+   'Can we change the date?', now()-interval '15 minutes', now()-interval '15 minutes');
+
+select ok(exists (
+  select 1 from jsonb_array_elements(crm_private.pulse_items(
+    'a1111111-1111-4111-8111-111111111111',true,true,now())) e
+  where e->>'key'='reply-d4400000-0000-4000-8000-000000000001'
+), 'new actionable inbound reopens the obligation');
+
+select is(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          pg_temp.today_pulse_scalar_reference('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          'batch matches the scalar pulse after a new question');
+
+select ok(not has_function_privilege('anon','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute')
+      and not has_function_privilege('authenticated','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute')
+      and not has_function_privilege('service_role','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute'),
+  'the existing internal pulse remains private to its owner');
+
 select * from finish(true);
 rollback;
