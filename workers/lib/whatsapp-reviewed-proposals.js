@@ -22,6 +22,10 @@ const KINDS = Object.freeze({
   reminder_consultation_button: 'vishar_lifecycle_consultation_v5',
   reminder_consultation_directions: 'vishar_lifecycle_consultation_v6',
   reminder_consultation_video: 'vishar_lifecycle_consultation_video_v1',
+  booking_consultation_clean: 'booking_card_consultation_v4',
+  reminder_consultation_clean: 'vishar_lifecycle_consultation_v7',
+  reminder_consultation_video_clean: 'vishar_lifecycle_consultation_video_v2',
+  booking_tattoo_cash_clean: 'booking_card_tattoo_cash_v4',
 });
 const ARTIST_DOMAINS = Object.freeze({
   'a1111111-1111-4111-8111-111111111111': 'vishartattoo.com',
@@ -35,6 +39,15 @@ const VLADIMIR_ID = 'a1111111-1111-4111-8111-111111111111';
 const NEW_CONSULTATION_KINDS = new Set([
   'booking_consultation_directions','reminder_consultation_directions',
 ]);
+
+// New identities inherit existing placeholders, examples and native buttons.
+// The provider-approved legacy definitions remain immutable for rollback.
+const CLEAN_VARIANTS = Object.freeze({
+  booking_consultation_clean: 'booking_consultation_directions',
+  reminder_consultation_clean: 'reminder_consultation_directions',
+  reminder_consultation_video_clean: 'reminder_consultation_video',
+  booking_tattoo_cash_clean: 'booking_tattoo_cash',
+});
 
 function definition(target) {
   const domain = ARTIST_DOMAINS[target?.artist_id];
@@ -60,6 +73,30 @@ function definition(target) {
   if (NEW_CONSULTATION_KINDS.has(target.kind)
       && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Consultation-map template is not approved for this artist');
+  }
+  if (Object.hasOwn(CLEAN_VARIANTS, target.kind)) {
+    if (target.artist_id !== VLADIMIR_ID) {
+      throw new Error('Clean client template is only configured for Vladimir');
+    }
+    const legacyKind = CLEAN_VARIANTS[target.kind];
+    const legacy = definition({...target, kind:legacyKind, template_name:KINDS[legacyKind]});
+    const body = legacy.components[0];
+    const remove = new Set([
+      'Your appointment is already confirmed. No need to confirm again.',
+      'Use Get directions below for the correct studio on Google Maps.',
+      'Use Get directions for the York House studio on Google Maps.',
+      'If you need to change the time, use Need another time.',
+      'If you need another time, use the button below.',
+    ]);
+    const text = body.text.replaceAll('\\n','\n').split('\n')
+      .filter(line => !remove.has(line))
+      .map(line => line === 'Your booking is already confirmed. See you then!' ||
+        line === 'Everything is confirmed. See you then!' ? 'See you then!' : line)
+      .join('\n').replace(/\n{3,}/g,'\n\n');
+    if (/already confirmed|everything is confirmed|confirm again/i.test(text)) {
+      throw new Error('Internal confirmation wording in client template');
+    }
+    return {...legacy,name,components:[{...body,text},...legacy.components.slice(1)]};
   }
   let text, example, buttons=[];
   if (target.kind === 'booking_tattoo' || target.kind === 'booking_tattoo_cash') {
