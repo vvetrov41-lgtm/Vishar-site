@@ -185,6 +185,8 @@ export function verifyTodayLineage(source) {
     ['20261127200100', '20261128081500'],
     // PR #1371: batched read-only Today pulse; exactly one approved migration.
     ['20261128081500', '20261128194714'],
+    // Clean WhatsApp proposals only, after the already queued Today migration.
+    ['20261128194714', '20261129103500'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
