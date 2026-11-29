@@ -6,3 +6,17 @@ test('exact host and separate feature gate; no capture or wake when disabled',as
 test('missing rate limiter fails closed before secret backed capture',async()=>{let called=false;const r=await dispatchLeadMagnet(req(),{...env,PUBLIC_WRITE_RATE_LIMIT:null},{},{createDb:()=>{called=true;throw Error('must not access')}});assert.equal(r.status,429);assert.equal(called,false)});
 
 test('production pilot rejects unrelated recipient without persistence or wake',async()=>{let captured=0,woken=0;const r=await dispatchLeadMagnet(req(url,{...p,email:'reader@example.invalid'}),{...env,BOOKING_FALLBACK_GMAIL_SERVICE:{drainLeadMagnetOutbox:async()=>{woken++}}},{waitUntil:()=>{throw Error('unexpected wake')}},{createDb:()=>({capture:async()=>{captured++;throw Error('unexpected capture')}})});assert.equal(r.status,403);assert.equal(captured,0);assert.equal(woken,0)});
+
+test('owner opt-in requires explicit pilot and unsubscribe gates; non-owner is always denied',async()=>{
+ let captured=[];
+ const deps={createDb:()=>({capture:async args=>{captured.push(args);return {ok:true,delivery_queued:true,download_url:'https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf'}}})};
+ const optin={...p,marketing_opt_in:true};
+ for(const settings of [env,{...env,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true'},{...env,LEAD_MAGNET_UNSUBSCRIBE_ENABLED:'true'},{...env,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'false',LEAD_MAGNET_UNSUBSCRIBE_ENABLED:'true'}]){
+  assert.equal((await dispatchLeadMagnet(req(url,optin),settings,{},deps)).status,403);
+ }
+ const enabled={...env,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true',LEAD_MAGNET_UNSUBSCRIBE_ENABLED:'true'};
+ for(const marketing_opt_in of [false,true])assert.equal((await dispatchLeadMagnet(req(url,{...p,email:'reader@example.invalid',marketing_opt_in}),enabled,{},deps)).status,403);
+ assert.equal(captured.length,0);
+ assert.equal((await dispatchLeadMagnet(req(url,optin),enabled,{},deps)).status,200);
+ assert.equal(captured.length,1);assert.equal(captured[0].p_marketing_opt_in,true);
+});

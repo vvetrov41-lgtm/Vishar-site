@@ -42,7 +42,8 @@ export const PENDING_CHANGES = Object.freeze(new Map([
   ['REPLY_DRAFTS_ENABLED', null],
   // Dormant lead-magnet routes: accept absence only on the pre-release snapshot.
   ['LEAD_MAGNET_INTAKE_ENABLED', 'false'],
-  ['LEAD_MAGNET_UNSUBSCRIBE_ENABLED', null],
+  ['LEAD_MAGNET_UNSUBSCRIBE_ENABLED', 'false'],
+  ['LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED', null],
 ]));
 
 function bindingsFrom(snapshot) {
