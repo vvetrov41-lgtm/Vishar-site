@@ -28,3 +28,12 @@ test('missing key, invalid recipient and injected subject never call provider',a
 test('provider rejection, timeout, and malformed receipt fail closed without retries',async()=>{
  for(const response of [()=>new Response(null,{status:302,headers:{Location:'https://other.invalid/'}}),()=>Response.json({error:'bad'},{status:429}),()=>Response.json({id:'invalid'}),()=>{throw Error('timeout')}]){let calls=0;await assert.rejects(sendGuideViaResend(key,message,async()=>{calls++;return response()}));assert.equal(calls,1);}
 });
+
+test('HTML email keeps plaintext fallback, pinned routing and job idempotency',async()=>{
+ const html='<p>Approved content</p>';
+ await sendGuideViaResend(key,{...message,html},async(url,init)=>{
+  assert.equal(url,'https://api.resend.com/emails');assert.equal(init.headers['Idempotency-Key'],'cover-up-guide/'+id);
+  const body=JSON.parse(init.body);assert.equal(body.html,html);assert.equal(body.text,message.body);assert.deepEqual(body.to,[message.toEmail]);return Response.json({id});
+ });
+ for(const bad of [null,{},'', 'x'.repeat(32001)])await assert.rejects(sendGuideViaResend(key,{...message,html:bad},()=>assert.fail('unexpected send')));
+});

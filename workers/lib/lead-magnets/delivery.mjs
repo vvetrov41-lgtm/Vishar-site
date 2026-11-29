@@ -16,7 +16,13 @@ export function buildLeadMagnetMessage(job,sequence){
  const values={first_name:job.first_name,download_url:job.download_url,unsubscribe_url:job.step===0?'':OPT_OUT+'?t='+job.unsubscribe_token};
  if(job.step===0 && /\{\{unsubscribe_url\}\}/.test(tpl.body))throw Error('service_template_invalid');
  if(job.step>0&&!tpl.body.includes('{{unsubscribe_url}}'))throw Error('unsubscribe_missing');
- return {toEmail:job.email,subject:render(tpl.subject,values),body:render(tpl.body,values),emailMessageId:job.job_id};
+ const message={toEmail:job.email,subject:render(tpl.subject,values),body:render(tpl.body,values),emailMessageId:job.job_id};
+ if(job.step>0){
+  if(typeof tpl.html!=='string'||tpl.html.length>32000||!tpl.html.includes('href="{{unsubscribe_url}}"'))throw Error('html_template_invalid');
+  const escapeHtml=value=>value.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  message.html=render(tpl.html,Object.fromEntries(Object.entries(values).map(([k,v])=>[k,escapeHtml(v)])));
+ }
+ return message;
 }
 export async function drainLeadMagnetJobs(env,{db,resolveSender,send,sequence,workerId='lead_magnet_worker',limit=5}={}){
  if(env?.LEAD_MAGNET_DELIVERY_ENABLED!=='true')return {skipped:true,processed:0,results:[]};
