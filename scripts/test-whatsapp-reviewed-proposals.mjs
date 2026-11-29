@@ -249,3 +249,34 @@ assert.throws(()=>__testing.definition({
   arrival_guide_url:artists[1][1],
   preparation_guide_url:artists[1][2],
 }));
+
+
+ // Client-facing copy replacement. Old provider identities must remain unchanged.
+ for (const [kind,template_name,oldKind,oldName] of [
+   ['booking_tattoo_cash_clean','booking_card_tattoo_cash_v4','booking_tattoo_cash','booking_card_tattoo_cash_v3'],
+   ['booking_consultation_clean','booking_card_consultation_v4','booking_consultation_directions','booking_card_consultation_v3'],
+   ['reminder_consultation_clean','vishar_lifecycle_consultation_v7','reminder_consultation_directions','vishar_lifecycle_consultation_v6'],
+   ['reminder_consultation_video_clean','vishar_lifecycle_consultation_video_v2','reminder_consultation_video','vishar_lifecycle_consultation_video_v1'],
+ ]) {
+   const target={artist_id:artists[0][0],arrival_guide_url:artists[0][1],
+     preparation_guide_url:artists[0][2],kind,template_name,template_language:'en_GB'};
+   const clean=__testing.definition(target);
+   const old=__testing.definition({...target,kind:oldKind,template_name:oldName});
+   const body=clean.components[0];
+   assert.ok(!/already confirmed|confirm again|everything is confirmed|no need to reply/i.test(body.text));
+   assert.ok(/confirmed/i.test(old.components[0].text));
+   assert.deepEqual(body.text.match(/\{\{\d+\}\}/g),old.components[0].text.match(/\{\{\d+\}\}/g));
+   assert.deepEqual(body.example,old.components[0].example);
+   assert.deepEqual(clean.components.slice(1),old.components.slice(1));
+   assert.ok(__testing.matches({...clean,status:'PENDING',id:'1234567890123'},clean));
+   assert.equal(__testing.matches(old,clean),false);
+   assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],
+     arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+   if (kind==='booking_tattoo_cash_clean') assert.ok(body.text.includes('cash payment is preferred'));
+   if (kind==='booking_consultation_clean') assert.ok(body.text.includes('York House'));
+   if (kind==='reminder_consultation_video_clean') {
+     assert.ok(body.text.includes("I'll video call you on WhatsApp"));
+     assert.ok(!body.text.includes('Studio:'));
+   }
+ }
+ console.log('Clean WhatsApp replacement identities preserve placeholder arity, buttons and old provider contracts.');

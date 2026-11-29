@@ -187,6 +187,8 @@ export function verifyTodayLineage(source) {
     ['20261128081500', '20261128194714'],
     // PR #1373: Meta qualification only after Today is already live.
     ['20261128194714', '20261128230000'],
+    // Stage clean WhatsApp proposals after the deployed qualified-lead migration.
+    ['20261128230000', '20261129103500'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
