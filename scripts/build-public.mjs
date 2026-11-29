@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { renderPricingCopy } from './lib/pricing-copy.mjs';
-import { GUIDE_PDF_PATH, readGuidePdf } from './lib/lead-magnet-asset.mjs';
+import { GUIDE_PDF_PATH, readGuidePdf, REWORK_ASSET_PATHS, readReworkAsset } from './lib/lead-magnet-asset.mjs';
 import { prepareGalleryAssets, applyPreparedGalleryMarkup } from './prepare-gallery-assets.mjs';
 import { buildStaticHtml } from './build-static-html.mjs';
 
@@ -162,10 +162,14 @@ export async function collectPublicFiles(root = rootDir, allow = {}) {
     if (await exists(path.join(root, dir))) files.push(...await listAssetDir(root, dir));
     else problems.push(`allowlisted asset directory is missing: ${dir}`);
   }
-  // Only this checksum-pinned PDF is published; source-assets stays private.
+  // Only checksum-pinned campaign assets are published; source-assets stays private.
   if (!allow.rootFiles && !allow.pages && !allow.assetDirs) {
     try { await readGuidePdf(root, root !== rootDir); files.push(GUIDE_PDF_PATH); }
     catch (error) { problems.push('Guide PDF asset invalid: '+error.message); }
+    for(const file of REWORK_ASSET_PATHS){
+      try{await readReworkAsset(root,file,root!==rootDir);files.push(file);}
+      catch(error){problems.push('Rework asset invalid: '+file+': '+error.message);}
+    }
   }
   for (const file of files) {
     if (FORBIDDEN_OUTPUT.some((pattern) => pattern.test(file))) problems.push(`forbidden path in public output: ${file}`);
@@ -180,6 +184,7 @@ async function copyFiles(files, outDir, root = rootDir) {
     const target = path.join(outDir, file);
     await fs.mkdir(path.dirname(target), { recursive: true });
     if (file===GUIDE_PDF_PATH) await fs.writeFile(target,await readGuidePdf(root));
+    else if (REWORK_ASSET_PATHS.includes(file)) await fs.writeFile(target,await readReworkAsset(root,file));
     else await fs.copyFile(path.join(root, file), target);
     bytes += (await fs.stat(target)).size;
   }
