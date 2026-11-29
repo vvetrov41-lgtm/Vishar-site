@@ -1,0 +1,9 @@
+# Cover-up educational sequence: closed owner-only acceptance (#1372)
+
+Scope: existing lead-magnet pipeline only. No public marketing release, no ads, no schema migration or new provider route. Approved templates in #1374; exact public assets in #1375. 
+
+- Production intake continues to deny every non-allowlisted recipient before persistence. Marketing requires explicit checkbox consent, the owner-nurture pilot flag and the live unsubscribe route flag.
+- Production delivery continues to deny every non-allowlisted recipient and uses two live database authorizations, fixed artist/sender, unique per-job idempotency, uncertainty quarantine. Marketing requires explicit pilot flag; database still verifies consent, suppression and matched enquiry before claim and before delivery.
+- Existing D0 must remain byte-for-byte unchanged, no broad database flag change until all four live asset hashes, worker tags/bindings and unsubscribe route have been verified. Database preflight: zero non-owner enrolments/marketing jobs and no marketing opt-in outside the two existing approved owner addresses. If not, do not enable nurture.
+- Collect new explicit pilot opt-ins; never modify historical request consent, manufacture enquiries, or clear suppression. Accelerate only the resulting owner-only pending steps, one step at a time, after verifying previous step; test no duplicate jobs. Do not expose tokens in logs. Verify provider delivery and owner inbox. Exercise unsubscribe with the actual confirmation POST and verify future pending jobs cancel; use staging/transactional tests for conversion with synthetic enquiries, never fake production bookings. Disable nurture after acceptance and keep public recipient gate in place.
+- Rollout only through existing guarded canonical release workflows, exact SHA CI. Rollback: disable database nurture; retain owner-only gate and unsubscribe, cancel remaining pilot jobs if needed. No direct schema change.

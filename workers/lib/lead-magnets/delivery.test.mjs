@@ -27,3 +27,16 @@ test('approved educational HTML renders with escaped name, real opt-out and no D
  }
  assert.match(buildLeadMagnetMessage({...job,step:7,unsubscribe_token:unsub},seq).html,/tattoo-rework-guide-v3\.pdf/);
 });
+
+test('production owner marketing requires explicit pilot flag and both live DB authorizations',async()=>{
+ const owner={...job,email:'vvetrov41@gmail.com',step:3,unsubscribe_token:unsub};
+ const base={...enabled,VISHAR_ENVIRONMENT:'production'};
+ for(const [candidate,settings,expected] of [[owner,base,'cancelled'],[owner,{...base,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true'},'sent'],[{...owner,email:'reader@example.invalid'},{...base,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true'},'cancelled']]){
+  const {calls,x}=setup();x.db.authorize=async()=>candidate;
+  assert.equal((await drainLeadMagnetJobs(settings,x)).results[0].outcome,expected);
+  assert.equal(calls.filter(c=>Array.isArray(c)&&c[0]==='send').length,expected==='sent'?1:0);
+ }
+ const {calls,x}=setup();let n=0;x.db.authorize=async()=>++n===1?owner:null;
+ assert.equal((await drainLeadMagnetJobs({...base,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true'},x)).results[0].outcome,'cancelled');
+ assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'));
+});

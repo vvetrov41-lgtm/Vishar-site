@@ -55,7 +55,9 @@ invocation_logs = false
 [vars]
 # Owner-only pilot; production recipient gate enforced in code.
 LEAD_MAGNET_INTAKE_ENABLED = "true"
-LEAD_MAGNET_UNSUBSCRIBE_ENABLED = "false"
+# Closed owner-only nurture pilot. The database nurture switch stays off until the exact assets and both Worker releases are verified.
+LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED = "true"
+LEAD_MAGNET_UNSUBSCRIBE_ENABLED = "true"
 ALLOWED_ORIGINS = "https://vishartattoo.com,https://booking.vishartattoo.com,https://www.kristinavishar.com"
 BOOKING_SOURCE_KEY = "vladimir-website"
 BOOKING_FORM_VERSION = "booking-v1"
