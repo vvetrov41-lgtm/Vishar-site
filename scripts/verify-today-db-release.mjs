@@ -189,6 +189,8 @@ export function verifyTodayLineage(source) {
     ['20261128194714', '20261128230000'],
     // Stage clean WhatsApp proposals after the deployed qualified-lead migration.
     ['20261128230000', '20261129103500'],
+    // Promote only the reviewed clean template activation after its staging migration.
+    ['20261129103500', '20261129230000'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
