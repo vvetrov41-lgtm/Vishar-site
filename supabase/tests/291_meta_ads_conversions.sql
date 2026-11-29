@@ -431,6 +431,9 @@ begin
   perform public.mark_enquiry_file_uploaded(f.id)
   from public.enquiry_files f where f.enquiry_id = v_id;
   perform public.finalize_enquiry_intake(v_id);
+  -- Intake starts at new. Model an enquiry actually under review before
+  -- exercising status bypasses or a direct paid project.
+  update public.enquiries set status = 'reviewing' where id = v_id;
   if p_consent then
     perform public.service_record_meta_attribution(
       v_id, v_key::text, true, null, null,
