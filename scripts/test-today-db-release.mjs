@@ -1,6 +1,3 @@
-Warning: truncated output (original token count: 10391)
-Total output lines: 827
-
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { verifyTodayLineage, deferredTodayMigration } from './verify-today-db-release.mjs';
@@ -394,7 +391,44 @@ const gmailAiCapture = ' Local | Remote | Time\n 20261112220000 | 20261112220000
 assert.equal(verifyTodayLineage(gmailAiCapture), '20261113010000');
 for (const invalid of [
   gmailAiCapture + '\n 20261113011000 | | t',
-  gmailAiCapture.replace('20261113010000 | |', '20261113011000 …391 tokens truncated… | 20261113100000 | t',
+  gmailAiCapture.replace('20261113010000 | |', '20261113011000 | |'),
+  gmailAiCapture.replace('20261112220000 | 20261112220000', '20261112220000 | '),
+  gmailAiCapture + '\n | 20261113010900 | t',
+]) assert.throws(() => verifyTodayLineage(invalid));
+
+
+// Audit 2026-11-13: exactly one bounded Meta status-race correction may
+// follow the latest verified production head. Never include historical SQL.
+const metaPreackLineage=[
+  ' Local | Remote | Time (UTC)',
+  ' 20261113010000 | 20261113010000 | t',
+  ' 20261113100000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(metaPreackLineage), '20261113100000');
+assert.throws(() => verifyTodayLineage(metaPreackLineage.replace(
+  '20261113100000 | |', '20261113100001 | |')));
+assert.throws(() => verifyTodayLineage(metaPreackLineage+'\n 20261113100100 | | t'));
+
+// PR #1264 stages only the client-facing 24h v5 candidate; v4 stays live.
+// A missing production predecessor, extra migration, or unrecognized name fails.
+const clean24hV5=[
+  ' Local | Remote | Time (UTC)',
+  ' 20261113110000 | 20261113110000 | t',
+  ' 20261113120000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(clean24hV5),'20261113120000');
+for (const invalid of [
+  clean24hV5+'\n 20261113130000 | | t',
+  clean24hV5.replace('20261113120000 | |', '20261113120001 | |'),
+  clean24hV5.replace('20261113110000 | 20261113110000', '20261113110000 | '),
+  clean24hV5+'\n | 20261113130000 | t',
+]) assert.throws(()=>verifyTodayLineage(invalid));
+
+
+// PR #1259 must be applied by itself before the future v5 staging migration.
+const oauthOnly = [
+  ' Local | Remote | Time (UTC)',
+  ' 20261113100000 | 20261113100000 | t',
   ' 20261113110000 | | t',
 ].join('\n');
 assert.equal(verifyTodayLineage(oauthOnly), '20261113110000');
