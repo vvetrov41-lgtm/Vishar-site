@@ -1,0 +1,28 @@
+name: Cover-up live asset integrity
+on:
+  push:
+    branches:
+      - 'agent/verify-coverup-live-assets-1372'
+permissions: {}
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify approved public asset bytes (GET only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$(mktemp -d)"
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 1 -o 'tattoo-rework-guide-v3.pdf' 'https://vishartattoo.com/assets/lead-magnets/tattoo-rework-guide-v3.pdf'
+          test "$(wc -c < 'tattoo-rework-guide-v3.pdf')" -eq 3917860
+          printf '%s  %s\n' 'd3302e7e2ddda7f3540c4ee9b3cf8fffa66d8325b11596c774759c9f337903e3' 'tattoo-rework-guide-v3.pdf' | sha256sum --check
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 1 -o 'cover-up-email-dark-ink.jpg' 'https://vishartattoo.com/assets/lead-magnets/cover-up-email-dark-ink.jpg'
+          test "$(wc -c < 'cover-up-email-dark-ink.jpg')" -eq 194237
+          printf '%s  %s\n' '866ea5bd0f621fc82080a75a1d2eb51e1b0aaf47f49113526a9c2f00801b2a22' 'cover-up-email-dark-ink.jpg' | sha256sum --check
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 1 -o 'cover-up-email-warrior-after.jpg' 'https://vishartattoo.com/assets/lead-magnets/cover-up-email-warrior-after.jpg'
+          test "$(wc -c < 'cover-up-email-warrior-after.jpg')" -eq 115515
+          printf '%s  %s\n' '4865b1912c81e5223076ccbcb23cfb7f7a2318d13504a366881a8ac341d84ff5' 'cover-up-email-warrior-after.jpg' | sha256sum --check
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --retry 1 -o 'cover-up-email-warrior-before.jpg' 'https://vishartattoo.com/assets/lead-magnets/cover-up-email-warrior-before.jpg'
+          test "$(wc -c < 'cover-up-email-warrior-before.jpg')" -eq 137892
+          printf '%s  %s\n' '2a4631f5b89317307235f3e618d33bafc4916d82bb6b3e651dd01812c3c2ad33' 'cover-up-email-warrior-before.jpg' | sha256sum --check
