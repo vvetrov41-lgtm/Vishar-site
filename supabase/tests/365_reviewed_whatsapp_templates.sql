@@ -19,14 +19,14 @@ SELECT is(
   WHERE artist_id IN (
     'a1111111-1111-4111-8111-111111111111',
     'a2222222-2222-4222-8222-222222222222'
-  ) AND kind NOT IN ('booking_tattoo_cash','reminder_24h_clean','reminder_72h_cash')),18,
+  ) AND kind NOT IN ('booking_tattoo_cash','reminder_24h_clean','reminder_72h_cash','booking_tattoo_cash_clean','booking_consultation_clean','reminder_consultation_clean','reminder_consultation_video_clean')),18,
  'Twelve original proposals, four reviewed buttons, and two York House proposals'
 );
 
 SELECT is(
  (SELECT count(*)::integer FROM crm_private.whatsapp_template_proposals
   WHERE approval_status='UNKNOWN' AND provider_template_id IS NULL
-    AND kind NOT IN ('booking_tattoo_cash','reminder_24h_clean','reminder_72h_cash')),18,
+    AND kind NOT IN ('booking_tattoo_cash','reminder_24h_clean','reminder_72h_cash','booking_tattoo_cash_clean','booking_consultation_clean','reminder_consultation_clean','reminder_consultation_video_clean')),18,
  'All original eighteen proposals begin without invented Meta approval'
 );
 
@@ -95,5 +95,28 @@ SELECT ok(
  'Meta proposal maintenance RPCs are unavailable to browser roles'
 );
 
+SELECT is(
+ (SELECT count(*)::integer FROM crm_private.whatsapp_template_proposals
+  WHERE artist_id='a1111111-1111-4111-8111-111111111111'
+    AND (kind,template_name) IN (
+      ('booking_tattoo_cash_clean','booking_card_tattoo_cash_v4'),
+      ('booking_consultation_clean','booking_card_consultation_v4'),
+      ('reminder_consultation_clean','vishar_lifecycle_consultation_v7'),
+      ('reminder_consultation_video_clean','vishar_lifecycle_consultation_video_v2'))
+    AND template_language='en_GB' AND approval_status='UNKNOWN'
+    AND provider_template_id IS NULL AND verified_at IS NULL),4,
+ 'Four clean client-facing copy proposals start without Meta approval'
+);
+SELECT is(
+ (SELECT count(*)::integer FROM crm_private.booking_card_artist_settings
+   WHERE whatsapp_tattoo_template_name='booking_card_tattoo_cash_v4'
+      OR whatsapp_consultation_template_name='booking_card_consultation_v4'),0,
+ 'Clean booking proposals are not active'
+);
+SELECT is(
+ (SELECT count(*)::integer FROM crm_private.lifecycle_whatsapp_template_registry
+   WHERE template_name IN ('vishar_lifecycle_consultation_v7','vishar_lifecycle_consultation_video_v2')),0,
+ 'Clean consultation reminder proposals are not active'
+);
 SELECT * FROM finish(true);
 ROLLBACK;
