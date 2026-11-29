@@ -39,6 +39,20 @@ for (const invalid of [
   audioTransition + '\n | 20261106020000 | t',
 ]) assert.throws(() => verifyTodayLineage(invalid));
 
+// Meta qualification is a single release after the preceding Today migration.
+const metaQualification = ' Local | Remote | Time\n 20261128194714 | 20261128194714 | t\n 20261128230000 | | t';
+assert.equal(verifyTodayLineage(metaQualification), '20261128230000');
+assert.equal(deferredTodayMigration(metaQualification), null);
+for (const invalid of [
+  metaQualification.replaceAll('20261128194714', '20261128081500'),
+  metaQualification.replace('20261128230000 | |', '20261128230001 | |'),
+  metaQualification + '\n 20261128230001 | | t',
+  metaQualification + '\n | 20261128220000 | t',
+]) {
+  assert.throws(() => verifyTodayLineage(invalid));
+  assert.throws(() => deferredTodayMigration(invalid));
+}
+
 // The consultation address fix is the sole permitted next DB migration.
 const consultationAddress = ' Local | Remote | Time\n 20261109190000 | 20261109190000 | t\n 20261109220000 | | t';
 assert.equal(verifyTodayLineage(consultationAddress), '20261109220000');
