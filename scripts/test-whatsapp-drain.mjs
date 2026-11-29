@@ -574,7 +574,9 @@ await test('reviewed booking v2 and cash v3 are body-only with immutable Meta UR
   for (const [templateName, bodyParameters] of [
     ['booking_card_tattoo_v2', ['Alex', 'Monday 16 November', '12:00', '£250', 'Remaining balance on the day', '£730']],
     ['booking_card_tattoo_cash_v3', ['Alex', 'Monday 16 November', '12:00', '£250', 'Remaining balance on the day', '£730']],
+    ['booking_card_tattoo_cash_v4', ['Alex', 'Monday 16 November', '12:00', '£250', 'Remaining balance on the day', '£730']],
     ['booking_card_consultation_v2', ['Alex', 'Monday 16 November', '12:00']],
+    ['booking_card_consultation_v4', ['Alex', 'Monday 16 November', '12:00']],
     ['booking_card_video_consultation_v2', ['Alex', 'Monday 16 November', '12:00']],
   ]) {
     const { fetchImpl, graphCalls } = makeFetch();
@@ -651,6 +653,10 @@ await test('new URL + reschedule templates keep button index one', async () => {
     ['vishar_lifecycle_consultation_v5','consultation_reminder',
       ['Alex','Monday 16 November 12:00','Label Tattoo Private, London',token],'1'],
     ['vishar_lifecycle_consultation_video_v1','consultation_reminder',
+      ['Alex','Monday 16 November 12:00','Video consultation',token],'0'],
+    ['vishar_lifecycle_consultation_v7','consultation_reminder',
+      ['Alex','Monday 16 November 12:00','York House',token],'1'],
+    ['vishar_lifecycle_consultation_video_v2','consultation_reminder',
       ['Alex','Monday 16 November 12:00','Video consultation',token],'0'],
   ]) {
     const {fetchImpl,graphCalls}=makeFetch();
