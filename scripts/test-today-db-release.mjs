@@ -811,3 +811,25 @@ for (const invalid of [
   firstWhatsAppEchoTransition.replace('20261127200100 | 20261127200100', '20261127200100 | '),
   firstWhatsAppEchoTransition + '\n | 20261128090000 | t',
 ]) assert.throws(() => verifyTodayLineage(invalid));
+
+// The batch read-only optimization must be the sole pending migration after
+// the verified first outbound WhatsApp echo. Do not admit an earlier, later
+// or additional migration, and do not defer unrelated SQL.
+const batchTodayTransition = [
+  ' Local | Remote | Time',
+  ' 20261127200100 | 20261127200100 | t',
+  ' 20261128081500 | 20261128081500 | t',
+  ' 20261128194714 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(batchTodayTransition), '20261128194714');
+assert.equal(deferredTodayMigration(batchTodayTransition), null);
+for (const invalid of [
+  batchTodayTransition.replace('20261128194714 | |', '20261128194715 | |'),
+  batchTodayTransition + '\n 20261128194715 | | t',
+  batchTodayTransition.replace('20261128081500 | 20261128081500', '20261128081500 | '),
+  batchTodayTransition + '\n | 20261128100000 | t',
+  batchTodayTransition.replace('20261128194714 | |', '20261128194714 | 20261128194714 |'),
+]) {
+  assert.throws(() => verifyTodayLineage(invalid));
+  assert.throws(() => deferredTodayMigration(invalid));
+}
