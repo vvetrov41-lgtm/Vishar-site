@@ -838,3 +838,15 @@ for (const invalid of [
  assert.equal(deferredTodayMigration(cleanCopyTransition), null);
  assert.throws(()=>verifyTodayLineage(cleanCopyTransition.replace('20261128230000 | 20261128230000','20261128230000 | ')));
  assert.throws(()=>verifyTodayLineage(cleanCopyTransition+'\n 20261129103600 | | t'));
+
+// Clean activation cannot skip the candidate staging migration.
+const cleanActivationTransition = [
+  ' Local | Remote | Time',
+  ' 20261128230000 | 20261128230000 | t',
+  ' 20261129103500 | 20261129103500 | t',
+  ' 20261129230000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(cleanActivationTransition),'20261129230000');
+assert.equal(deferredTodayMigration(cleanActivationTransition),null);
+assert.throws(()=>verifyTodayLineage(cleanActivationTransition.replace('20261129103500 | 20261129103500','20261129103500 | ')));
+assert.throws(()=>verifyTodayLineage(cleanActivationTransition+'\n 20261129230001 | | t'));
