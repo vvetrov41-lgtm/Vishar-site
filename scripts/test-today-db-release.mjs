@@ -811,3 +811,16 @@ for (const invalid of [
   firstWhatsAppEchoTransition.replace('20261127200100 | 20261127200100', '20261127200100 | '),
   firstWhatsAppEchoTransition + '\n | 20261128090000 | t',
 ]) assert.throws(() => verifyTodayLineage(invalid));
+
+
+ // Clean proposals can follow the pending Today release, never skip it.
+ const cleanCopyTransition = [
+   ' Local | Remote | Time',
+   ' 20261128081500 | 20261128081500 | t',
+   ' 20261128194714 | 20261128194714 | t',
+   ' 20261129103500 | | t',
+ ].join('\n');
+ assert.equal(verifyTodayLineage(cleanCopyTransition), '20261129103500');
+ assert.equal(deferredTodayMigration(cleanCopyTransition), null);
+ assert.throws(()=>verifyTodayLineage(cleanCopyTransition.replace('20261128194714 | 20261128194714','20261128194714 | ')));
+ assert.throws(()=>verifyTodayLineage(cleanCopyTransition+'\n 20261129103600 | | t'));
