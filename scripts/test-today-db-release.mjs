@@ -827,11 +827,11 @@ for (const invalid of [
 ]) assert.throws(() => verifyTodayLineage(invalid));
 
 
- // Clean proposals can follow the pending Today release, never skip it.
+ // Clean proposals must follow the deployed qualified-lead migration.
  const cleanCopyTransition = [
    ' Local | Remote | Time',
    ' 20261128194714 | 20261128194714 | t',
-   ' 20261128194714 | 20261128194714 | t',
+   ' 20261128230000 | 20261128230000 | t',
    ' 20261129103500 | | t',
  ].join('\n');
  assert.equal(verifyTodayLineage(cleanCopyTransition), '20261129103500');
