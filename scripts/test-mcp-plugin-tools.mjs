@@ -202,6 +202,31 @@ assert.equal(searchWeb?.definition.annotations.openWorldHint, true);
   const client = byOperation.get('getClient').definition.description;
   assert.match(client, /Contact and profile fields only/);
   assert.match(client, /it is not a required step for consultation prep, a client brief or a summary/);
+  // One authoritative enquiry read, and no unnecessary follow-up after a write.
+  const enquiryFull = byOperation.get('getEnquiryFull').definition.description;
+  assert.match(enquiryFull, /do not call crm_get_enquiry, crm_get_client or crm_list_enquiry_files merely to repeat them/);
+  assert.match(enquiryFull, /Read additional current messages or missing facts only when needed/);
+  assert.match(byOperation.get('getEnquiry').definition.description, /only its safe detail is needed/);
+  assert.match(byOperation.get('getEnquiryAiResult').definition.description, /AI output is not authoritative/);
+  assert.match(client, /After crm_get_enquiry_full, do not re-read contact fields that it already returned/);
+  assert.match(byOperation.get('checkBookingConflicts').definition.description, /never treat it as a reservation/);
+  const booking = byOperation.get('scheduleAppointment').definition.description;
+  assert.match(booking, /Check conflicts first/);
+  assert.match(booking, /do not repeat an unchanged successful preflight/);
+  assert.match(booking, /prefer crm_schedule_appointment_with_price/);
+  for (const operationId of ['scheduleAppointmentWithPrice', 'scheduleProjectSession']) {
+    const tool = byOperation.get(operationId);
+    assert.equal(tool.definition.annotations.readOnlyHint, false);
+    assert.match(tool.definition.description, /user-authorized/);
+    assert.match(tool.definition.description, /artist schedule lock/);
+    assert.match(tool.definition.description, /when availability is uncertain/);
+    assert.match(tool.definition.description, /A booking result does not prove delivery of a confirmation/);
+  }
+  assert.match(byOperation.get('scheduleAppointmentWithPrice').definition.description, /never use a replay to edit an existing price/);
+  assert.match(byOperation.get('scheduleAppointmentWithPrice').definition.description, /do not silently pick another/);
+  assert.match(byOperation.get('scheduleProjectSession').definition.description, /same request_id only for an identical retry/);
+  assert.match(byOperation.get('getSessionBookingCardStatus').definition.description, /do not claim sent until recorded/);
+  assert.match(byOperation.get('getSessionBookingCardStatus').definition.description, /Do not poll automatically or send a duplicate manual confirmation/);
   assert.throws(() => buildPluginTools({ guidance: { notARealOperation: 'x' } }), /unknown operations: notARealOperation/);
 
   // The shared Unified/legacy GPT schemas never carry the Plugin-only text.

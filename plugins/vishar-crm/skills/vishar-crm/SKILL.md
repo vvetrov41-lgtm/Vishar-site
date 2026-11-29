@@ -63,6 +63,13 @@ Follow-up prioritisation and pipeline triage use the Attention and triage rules 
 
 A Sales recommendation is read-only analysis. Sending a message, creating or changing an appointment, changing enquiry/project status, requesting a deposit, recording a payment or creating a CRM follow-up remains a separate Vishar CRM write and must follow the normal safeguards below.
 
+## Enquiry and booking efficiency
+
+- For a full review of one identified enquiry, call `crm_get_enquiry_full` directly. Reuse its returned enquiry/client IDs, original answers, contact fields and reference analyses. Do not call the narrow enquiry, client, file-list or separate AI result tools just to repeat those facts. Use the narrow enquiry read when safe detail alone is sufficient; read current messages or missing evidence when needed.
+- If the user is choosing a date, availability is uncertain, or a conflict check is requested, read the relevant slot first. For `crm_schedule_appointment`, check the exact slot once; do not repeat an unchanged successful preflight. A preflight never reserves a slot.
+- For an exact user-authorized tattoo booking with a known client, slot, project/enquiry linkage and agreed price, prefer `crm_schedule_appointment_with_price` over creating an appointment and setting the price separately. For an exact project session use `crm_schedule_project_session`. The proposed/confirmed write checks the slot under the artist schedule lock. If refused, report the actual conflict; do not silently choose another slot. Do not use a replay to edit the price. Reconcile ambiguous writes before retry.
+- Reuse authoritative returned IDs and booking status instead of re-reading them. A confirmed booking does not prove confirmation delivery. Read `crm_get_session_booking_card_status` when actual delivery evidence is needed. Do not poll automatically or send a duplicate manual confirmation because a booking succeeded; retain exact-message approval.
+
 ## Consequential actions
 
 - Respect each tool's annotations and the confirmation/review behavior provided by ChatGPT.
