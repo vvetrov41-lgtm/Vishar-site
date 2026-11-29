@@ -12,12 +12,13 @@ export function resolveGuideSender(env,artistId){
 }
 export async function sendGuideViaResend(key,message,fetchImpl=fetch){
   if(!validKey(key)||!UUID.test(message?.emailMessageId||'')||typeof message?.toEmail!=='string'||message.toEmail.length>254||!EMAIL.test(message.toEmail)||typeof message.subject!=='string'||!message.subject||message.subject.length>200||/[\r\n]/.test(message.subject)||typeof message.body!=='string'||!message.body||message.body.length>16000)throw Error('lead_magnet_message_invalid');
+  if(message.html!==undefined&&(typeof message.html!=='string'||!message.html||message.html.length>32000))throw Error('lead_magnet_html_invalid');
   // Do not retry a provider call here. The durable outbox quarantines uncertain
   // responses; provider idempotency is a second line of duplicate protection.
   const r=await fetchImpl('https://api.resend.com/emails',{
     method:'POST',redirect:'manual',
     headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','Idempotency-Key':'cover-up-guide/'+message.emailMessageId},
-    body:JSON.stringify({from:FROM,to:[message.toEmail],subject:message.subject,text:message.body,reply_to:MAILBOX}),
+    body:JSON.stringify({from:FROM,to:[message.toEmail],subject:message.subject,text:message.body,...(message.html===undefined?{}:{html:message.html}),reply_to:MAILBOX}),
     signal:AbortSignal.timeout(12000),
   });
   if(!r.ok)throw Error('lead_magnet_provider_rejected');

@@ -16,3 +16,14 @@ test('acknowledgement failure never attempts another send',async()=>{const {call
 test('invalid download URL and absent opt-out token fail closed',()=>{assert.throws(()=>buildLeadMagnetMessage({...job,download_url:'https://other.invalid/guide.pdf'},seq));assert.throws(()=>buildLeadMagnetMessage({...job,step:3},seq))});
 
 test('production pilot never sends to unrelated recipient or a marketing step',async()=>{for(const j of [job,{...job,step:3,unsubscribe_token:unsub}]){const {calls,x}=setup();x.db.authorize=async()=>j;const r=await drainLeadMagnetJobs({...enabled,VISHAR_ENVIRONMENT:'production'},x);assert.equal(r.results[0].outcome,'cancelled');assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'));}});
+
+test('approved educational HTML renders with escaped name, real opt-out and no D0 HTML',()=>{
+ assert.equal(buildLeadMagnetMessage(job,seq).html,undefined);
+ for(const step of [3,7,14]){
+  const msg=buildLeadMagnetMessage({...job,step,unsubscribe_token:unsub,first_name:'<img src=x>&"\''},seq);
+  assert.match(msg.html,/&lt;img src=x&gt;&amp;&quot;&#39;/);assert.doesNotMatch(msg.html,/<img src=x>/);assert.match(msg.body,/<img src=x>/);
+  assert.ok(msg.html.includes('href="https://api.vishartattoo.com/api/lead-magnets/unsubscribe?t='+unsub+'"'));
+  assert.doesNotMatch(msg.html,/\{\{[a-z_]+\}\}/);assert.match(msg.html,/<table role="presentation"/);
+ }
+ assert.match(buildLeadMagnetMessage({...job,step:7,unsubscribe_token:unsub},seq).html,/tattoo-rework-guide-v3\.pdf/);
+});
