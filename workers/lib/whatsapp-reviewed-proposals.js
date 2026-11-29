@@ -22,6 +22,10 @@ const KINDS = Object.freeze({
   reminder_consultation_button: 'vishar_lifecycle_consultation_v5',
   reminder_consultation_directions: 'vishar_lifecycle_consultation_v6',
   reminder_consultation_video: 'vishar_lifecycle_consultation_video_v1',
+  booking_tattoo_cash_clean: 'booking_card_tattoo_cash_v4',
+  booking_consultation_clean: 'booking_card_consultation_v4',
+  reminder_consultation_clean: 'vishar_lifecycle_consultation_v7',
+  reminder_consultation_video_clean: 'vishar_lifecycle_consultation_video_v2',
 });
 const ARTIST_DOMAINS = Object.freeze({
   'a1111111-1111-4111-8111-111111111111': 'vishartattoo.com',
@@ -34,6 +38,7 @@ const YORK_HOUSE_MAP = 'https://maps.app.goo.gl/zfTRAJ4MXEHcHf3S6?g_st=ic';
 const VLADIMIR_ID = 'a1111111-1111-4111-8111-111111111111';
 const NEW_CONSULTATION_KINDS = new Set([
   'booking_consultation_directions','reminder_consultation_directions',
+  'booking_consultation_clean','reminder_consultation_clean',
 ]);
 
 function definition(target) {
@@ -54,7 +59,7 @@ function definition(target) {
   if (target.kind === 'reminder_24h_clean' && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Reviewed clean 24h reminder is only configured for Vladimir');
   }
-  if (target.kind === 'booking_tattoo_cash' && target.artist_id !== VLADIMIR_ID) {
+  if (['booking_tattoo_cash','booking_tattoo_cash_clean','reminder_consultation_video_clean'].includes(target.kind) && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Cash-preference tattoo card is only configured for Vladimir');
   }
   if (NEW_CONSULTATION_KINDS.has(target.kind)
@@ -62,7 +67,7 @@ function definition(target) {
     throw new Error('Consultation-map template is not approved for this artist');
   }
   let text, example, buttons=[];
-  if (target.kind === 'booking_tattoo' || target.kind === 'booking_tattoo_cash') {
+  if (['booking_tattoo','booking_tattoo_cash','booking_tattoo_cash_clean'].includes(target.kind)) {
     text=[
       'Hi {{1}},',
       '',
@@ -70,11 +75,11 @@ function definition(target) {
       '',
       'Deposit received: {{4}}',
       '{{5}}: {{6}}',
-      ...(target.kind === 'booking_tattoo_cash'
+      ...(['booking_tattoo_cash','booking_tattoo_cash_clean'].includes(target.kind)
         ? ['', "A little note: cash payment is preferred, if that's convenient for you. Thank you!"]
         : []),
       '',
-      'Everything is confirmed. See you then!',
+      target.kind === 'booking_tattoo_cash_clean' ? 'See you then!' : 'Everything is confirmed. See you then!',
       'If you have any questions, just message me here.',
     ].join('\n');
     example=['Alex','Monday, 16 November 2026','12:00','£250','Remaining balance on the day','£730'];
@@ -94,6 +99,15 @@ function definition(target) {
     ].join('\n');
     example=['Alex','Monday, 16 November 2026','12:00'];
     buttons=[{type:'URL',text:'Get directions',url}];
+  } else if (target.kind === 'booking_consultation_clean') {
+    text=[
+      'Hi {{1}},', '',
+      'Your in-person consultation is booked for {{2}} at {{3}}.', '',
+      'Studio: Label Tattoo Kensington, Unit B, York House, Avonmore Place, London W14 8RL.', '',
+      'See you then!',
+    ].join('\n');
+    example=['Alex','Monday, 16 November 2026','12:00'];
+    buttons=[{type:'URL',text:'Get directions',url:YORK_HOUSE_MAP}];
   } else if (target.kind === 'booking_consultation_directions') {
     text=[
       'Hi {{1}},',
@@ -246,6 +260,17 @@ function definition(target) {
       {type:'URL',text:'Get directions',url},
       {type:'QUICK_REPLY',text:'Need another time'},
     ];
+  } else if (target.kind === 'reminder_consultation_clean') {
+    text=[
+      'Hi {{1}},', '',
+      'Just a reminder about our in-person consultation tomorrow, {{2}}.', '',
+      'Studio: {{3}}', '',
+      'See you tomorrow!',
+    ].join('\n');
+    example=['Alex','Wednesday, 11 November 2026 at 12:00',
+      'Label Tattoo Kensington, Unit B, York House, Avonmore Place, London W14 8RL'];
+    buttons=[{type:'URL',text:'Get directions',url:YORK_HOUSE_MAP},
+      {type:'QUICK_REPLY',text:'Need another time'}];
   } else if (target.kind === 'reminder_consultation_directions') {
     text=[
       'Hi {{1}},',
@@ -266,6 +291,15 @@ function definition(target) {
       {type:'URL',text:'Get directions',url:YORK_HOUSE_MAP},
       {type:'QUICK_REPLY',text:'Need another time'},
     ];
+  } else if (target.kind === 'reminder_consultation_video_clean') {
+    text=[
+      'Hi {{1}},', '',
+      'Just a reminder about your WhatsApp video consultation tomorrow, {{2}}.', '',
+      '{{3}}', '',
+      "I'll video call you on WhatsApp at the scheduled time.",
+    ].join('\n');
+    example=['Alex','Tuesday, 10 November 2026 at 12:00','Video consultation: no studio visit'];
+    buttons=[{type:'QUICK_REPLY',text:'Need another time'}];
   } else if (target.kind === 'reminder_consultation_video') {
     text=[
       'Hi {{1}},',
