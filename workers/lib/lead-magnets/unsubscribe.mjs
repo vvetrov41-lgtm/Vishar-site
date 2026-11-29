@@ -1,7 +1,9 @@
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PATH='/api/lead-magnets/unsubscribe';
 const ORIGIN='https://api.vishartattoo.com';
-const headers={'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow, noarchive','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
+// Native POST forms must preserve the same-origin Origin header; no-referrer can serialize it as null.
+// strict-origin keeps the opaque query token out of Referer while retaining strict POST origin validation.
+const headers={'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Referrer-Policy':'strict-origin','X-Robots-Tag':'noindex, nofollow, noarchive','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"};
 function page(status,title,body){return new Response(`<!doctype html><html lang="en-GB"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>body{font:1rem/1.6 system-ui,sans-serif;max-width:34rem;margin:10vh auto;padding:1.5rem}button{font:inherit;padding:.7rem 1rem}h1{line-height:1.2}</style><main><h1>${title}</h1>${body}</main></html>`,{status,headers})}
 const unavailable=()=>page(503,'Please try again','<p>We could not confirm your request. Please try again, or email info@vishartattoo.com.</p>');
 export async function handleLeadMagnetUnsubscribe(req,env,{db,rateLimit}={}){
