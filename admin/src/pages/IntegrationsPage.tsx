@@ -7,6 +7,7 @@
 // Notifications page so users do not see two contradictory connection states.
 
 import { useMemo } from 'react';
+import { MetaDiagnosticCard } from '../components/MetaDiagnosticCard';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useLanguage } from '../lib/i18n';
@@ -91,6 +92,9 @@ export function IntegrationsPage() {
         (status) => status.owner_kind !== 'artist' || visibleArtistIds.has(status.owner_id),
       ),
       hasVisibleArtist: visibleArtistIds.size > 0,
+      diagnosticArtistId: profile?.is_active && profile.role === 'owner'
+        ? artists.find(artist => artist.slug === 'vladimir' && visibleArtistIds.has(artist.id))?.id ?? null
+        : null,
       failedJobs: failedJobs?.filter((job) => visibleArtistIds.has(job.artist_id)) ?? null,
       pluginAuth,
     };
@@ -118,6 +122,9 @@ export function IntegrationsPage() {
   return (
     <div className="stack">
       <DeliveryIssuesSection jobs={state.data?.failedJobs ?? null} />
+      {import.meta.env.VITE_META_BOOKING_DIAGNOSTICS_ENABLED === 'true' && state.data?.diagnosticArtistId && profile?.role === 'owner' && profile.is_active ? (
+        <MetaDiagnosticCard key={profile.id + ':' + state.data.diagnosticArtistId} artistId={state.data.diagnosticArtistId} />
+      ) : null}
       {state.data?.pluginAuth && state.data.pluginAuth.connection_state !== 'not_configured' ? (
         <Section title={language === 'ru' ? 'Плагин ChatGPT' : 'ChatGPT Plugin'}>
           <div className="card" data-testid="chatgpt-plugin-auth-card" data-chatgpt-oauth-state={state.data.pluginAuth.connection_state}>
