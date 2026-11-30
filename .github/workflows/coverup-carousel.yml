@@ -1,5 +1,7 @@
 name: Build cover-up carousel (private artifact)
 on:
+  pull_request:
+    types: [opened, synchronize]
   push:
     branches: [creative/coverup-carousel-20261130]
     paths: ['.github/workflows/coverup-carousel.yml']
