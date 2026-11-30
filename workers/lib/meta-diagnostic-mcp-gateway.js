@@ -79,6 +79,12 @@ export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetc
     // This is an explicit, short-lived, server-managed test context. Never
     // infer an active Meta session from a model argument or a normal Pixel.
     // A future verified provider/session integration must provision it.
+    // Bind the attested test context to this exact isolated dataset. A
+    // context obtained for any live Pixel is unusable here.
+    const isolatedDataset=env.META_DIAGNOSTIC_ISOLATED_DATASET_ID;
+    if(isolatedDataset!=='2246231750105085'
+      ||env.META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID!==isolatedDataset)
+      return reply(503,{outcome:'unavailable'});
     const code=env.META_DIAGNOSTIC_VERIFIED_TEST_CODE;
     const expires=Date.parse(env.META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT??'');
     const current=now();
@@ -88,7 +94,11 @@ export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetc
     const result=await startChatGptMetaDiagnostic(env,{
       authorizeTestContext:async()=>({ownerAuthorized:true,testSessionAuthorized:true,artistId,testEventCode:code,
         consentGranted:args.scenario==='consent_granted'}),
-      issueRun:({artistId,testEventCode})=>actor.issue(artistId,testEventCode),
+      issueRun:async({artistId,testEventCode})=>{
+        const run=await actor.issue(artistId,testEventCode);
+        if(run?.datasetId!==isolatedDataset)throw Error('diagnostic_dataset_mismatch');
+        return run;
+      },
       backend,
     });
     return reply(200,result);
