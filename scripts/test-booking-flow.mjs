@@ -1490,6 +1490,73 @@ await test('diagnostics refuse wrong artist/source, event id, real contact, or m
   assert.equal(calls.telegram, 0);
 });
 
+const { handleDiagnosticIntake } = await import(pathToFileURL(path.join(rootDir, 'workers/routes/meta-booking-diagnostics.js')).href);
+const diagToken = 'a'.repeat(64);
+const diagRun = {
+  ...diagnosticGrant,
+  artistId: '11111111-1111-4111-8111-111111111111',
+  bookingSourceId: '22222222-2222-4222-8222-222222222222',
+  datasetId: '2163876287819749', graphApiVersion: 'v26.0', testEventCode: 'TEST12345',
+};
+const diagEnv = { META_BOOKING_DIAGNOSTICS_ENABLED: 'true' };
+function diagnosticRequest(fields = {}, options = {}) {
+  return new Request(ENDPOINT + 'diagnostic-booking', {
+    method: 'POST', headers: { Origin: ORIGIN },
+    body: v2Form({ fields: { ...diagnosticFields, [DIAGNOSTIC_FIELD]: diagToken, ...fields }, ...options }),
+  });
+}
+function diagnosticAdapters() {
+  const calls = { claims: [], writes: [] };
+  return {
+    calls,
+    async claimRun(value) { calls.claims.push(value); return diagRun; },
+    async persistEvidence(value) {
+      calls.writes.push(value);
+      return { eventId: value.eventId, consentGranted: value.consentGranted, intakeState: 'complete' };
+    },
+  };
+}
+
+await test('diagnostic route refuses disabled, malformed and unauthorized requests before persistence', async () => {
+  const adapters = diagnosticAdapters();
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), {}, adapters)).status, 404);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest({[DIAGNOSTIC_FIELD]:''}), diagEnv, adapters)).status, 403);
+  assert.equal(adapters.calls.claims.length, 0);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), diagEnv, { ...adapters, claimRun: async () => null })).status, 403);
+  assert.equal(adapters.calls.writes.length, 0);
+});
+
+await test('diagnostic intake returns success only after redacted evidence is persisted', async () => {
+  const backend = stubBackend();
+  const adapters = diagnosticAdapters();
+  const response = await handleDiagnosticIntake(diagnosticRequest({ idea: 'private text' }), diagEnv, adapters);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, diagnosticOnly: true, eventId: diagRun.eventId,
+    intakeState: 'complete', consentGranted: true, browserLeadAllowed: false });
+  assert.equal(adapters.calls.claims.length, 1);
+  assert.equal(adapters.calls.writes.length, 1);
+  assert.deepEqual(Object.keys(adapters.calls.writes[0]).sort(), ['consentGranted','eventId','files','formSchema']);
+  assert.doesNotMatch(JSON.stringify(adapters.calls.writes), /private text|example.invalid|TEST12345|aaaaaaaaaaaaaaaa/);
+  assert.equal(backend.rpc.length, 0);
+  assert.equal(backend.uploads.length, 0);
+  assert.equal(backend.telegram, 0);
+});
+
+await test('diagnostic intake never reports success on invalid form, ambiguous persistence or a replayed claim', async () => {
+  const adapters = diagnosticAdapters();
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest({}, {design:0}), diagEnv, adapters)).status, 400);
+  assert.equal(adapters.calls.writes.length, 0);
+  const failed = await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,persistEvidence:async()=>null});
+  assert.equal(failed.status, 503);
+  const replay = await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,claimRun:async()=>{throw Error('replay')}});
+  assert.equal(replay.status, 403);
+  assert.equal(adapters.calls.writes.length, 0);
+  const denied = await handleDiagnosticIntake(diagnosticRequest({metaAdsMeasurementConsent:'denied'}), diagEnv, adapters);
+  assert.equal(denied.status, 200);
+  assert.equal((await denied.json()).browserLeadAllowed, false);
+  assert.equal(adapters.calls.writes[0].consentGranted, false);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {
