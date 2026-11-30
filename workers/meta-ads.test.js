@@ -168,7 +168,7 @@ import { buildMetaDiagnosticPayload } from './lib/meta-diagnostic-payload.js';
 const diagnosticRoute = {
   artistId: '11111111-1111-4111-8111-111111111111',
   bookingSourceId: '22222222-2222-4222-8222-222222222222',
-  datasetId: '2163876287819749',
+  datasetId: '9999999999999999',
   graphApiVersion: 'v26.0',
   sourceUrl: 'https://vishartattoo.com/booking/',
 };
@@ -229,11 +229,14 @@ import { sendMetaBookingDiagnostic } from './lib/meta-ads.js';
 const diagnosticTransportRoute = { ...diagnosticRoute, integrationKey: 'meta_ads_vladimir' };
 const diagnosticEnv = {
   VISHAR_ENVIRONMENT: 'production', META_BOOKING_DIAGNOSTICS_ENABLED: 'true',
-  META_ADS_VLADIMIR_ACCESS_TOKEN: 'synthetic-test-token-not-real',
+  META_DIAGNOSTIC_PROVIDER_SEND_ENABLED: 'true',
+  META_DIAGNOSTIC_ISOLATED_DATASET_ID: '9999999999999999',
+  META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN: 'synthetic-test-token-not-real',
+  META_ADS_VLADIMIR_ACCESS_TOKEN: 'test-normal-token-must-not-be-used',
   META_ADS_VLADIMIR_TEST_EVENT_CODE: 'TEST99999',
 };
 
-test('diagnostic transport reuses production provider endpoint but always sends per-run test code', async () => {
+test('diagnostic transport uses isolated dataset and credential with per-run test code', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => {
     calls.push({url, payload:JSON.parse(init.body), redirect:init.redirect});
@@ -247,7 +250,7 @@ test('diagnostic transport reuses production provider endpoint but always sends 
   }
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], calls[1]);
-  assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/2163876287819749/events');
+  assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/9999999999999999/events');
   assert.equal(calls[0].redirect, 'manual');
   assert.equal(calls[0].payload.test_event_code, diagnosticRun.testEventCode);
   assert.equal(calls[0].payload.data[0].event_id, diagnosticRun.eventId);
@@ -268,6 +271,13 @@ test('diagnostic transport never calls Meta without valid test authorization and
     await assert.rejects(sendMetaBookingDiagnostic(diagnosticEnv, {...baseline,...patch}));
   }
   await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_BOOKING_DIAGNOSTICS_ENABLED:'false'},baseline));
+  for (const liveDataset of ['2163876287819749','1729215778134902']) {
+    await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_DIAGNOSTIC_ISOLATED_DATASET_ID:liveDataset},{
+      ...baseline,run:{...diagnosticRun,datasetId:liveDataset},route:{...diagnosticTransportRoute,datasetId:liveDataset},
+    }));
+  }
+  await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'false'},baseline));
+  await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:''},baseline));
   assert.equal(calls,0);
 });
 
