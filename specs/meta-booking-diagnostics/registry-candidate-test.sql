@@ -1,0 +1,147 @@
+-- Run only against the disposable local CI database after canonical tests.
+-- The candidate schema is installed separately; this transaction rolls back fixtures.
+begin;
+set local search_path=pg_catalog,public,crm_private,extensions;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+create function pg_temp.require_true(p_ok boolean,p_label text) returns void language plpgsql as $test$
+begin
+  if p_ok is distinct from true then raise exception 'Diagnostic test failed: %',p_label; end if;
+end;
+$test$;
+grant execute on function pg_temp.require_true(boolean,text) to authenticated,service_role;
+
+insert into auth.users(id,email) values
+ ('11111111-1111-4111-8111-111111111111','owner@example.test'),
+ ('22222222-2222-4222-8222-222222222222','manager@example.test');
+insert into public.profiles(id,email,display_name,role,is_active) values
+ ('11111111-1111-4111-8111-111111111111','owner@example.test','Diagnostic owner','owner',true),
+ ('22222222-2222-4222-8222-222222222222','manager@example.test','Diagnostic manager','booking_manager',true);
+insert into public.artist_memberships(profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active)
+select '22222222-2222-4222-8222-222222222222',id,'manager',false,false,true,true,true
+from public.artists where slug='vladimir';
+
+-- Use only the local seeded artist and synthetic provider mapping.
+update public.artist_integrations set is_enabled=true,
+ configuration=configuration || '{"dataset_id":"2163876287819749","graph_api_version":"v26.0"}'::jsonb
+where integration_key='meta_ads_vladimir';
+select pg_temp.require_true((select count(*)=1 from public.artist_integrations where integration_key='meta_ads_vladimir'),
+ 'local provider fixture exists');
+
+create temp table diagnostic_fixture(key text primary key,value jsonb);
+grant select,insert,update on diagnostic_fixture to authenticated,service_role;
+insert into diagnostic_fixture values ('artist',to_jsonb((select id from public.artists where slug='vladimir')));
+create temp table business_counts as select
+ (select count(*) from public.enquiries) as enquiries,
+ (select count(*) from public.clients) as clients,
+ (select count(*) from public.integration_outbox) as outbox;
+
+select pg_temp.require_true(not has_function_privilege('anon','public.issue_meta_booking_diagnostic(uuid,text)','execute'),'anonymous cannot issue');
+select pg_temp.require_true(not has_function_privilege('authenticated','public.service_claim_meta_booking_diagnostic(text,uuid,text)','execute'),'operator cannot claim service token');
+select pg_temp.require_true(not has_table_privilege('service_role','crm_private.meta_booking_diagnostic_runs','select'),'private runs inaccessible');
+select pg_temp.require_true(not has_table_privilege('authenticated','crm_private.meta_booking_diagnostic_delivery','select'),'private delivery inaccessible');
+select pg_temp.require_true((select bool_and(relrowsecurity and relforcerowsecurity) from pg_class where oid in
+ ('crm_private.meta_booking_diagnostic_settings'::regclass,'crm_private.meta_booking_diagnostic_runs'::regclass,
+ 'crm_private.meta_booking_diagnostic_evidence'::regclass,'crm_private.meta_booking_diagnostic_delivery'::regclass)),'all four private tables force RLS');
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"11111111-1111-4111-8111-111111111111","aal":"aal2"}',true);
+do $test$
+begin
+  begin
+    perform public.issue_meta_booking_diagnostic((select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345');
+    raise exception 'disabled issuance succeeded';
+  exception when insufficient_privilege then null; end;
+end;
+$test$;
+reset role;
+insert into crm_private.meta_booking_diagnostic_settings(artist_id,enabled)
+select id,true from public.artists where slug='vladimir';
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"22222222-2222-4222-8222-222222222222","aal":"aal2"}',true);
+do $test$
+begin
+  begin
+    perform public.issue_meta_booking_diagnostic((select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345');
+    raise exception 'nonowner issuance succeeded';
+  exception when insufficient_privilege then null; end;
+end;
+$test$;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"11111111-1111-4111-8111-111111111111","aal":"aal2"}',true);
+insert into diagnostic_fixture values ('run',public.issue_meta_booking_diagnostic(
+ (select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345'));
+select pg_temp.require_true((select (value->>'token')~'^[0-9a-f]{64}$' from diagnostic_fixture where key='run'),'random token returned once');
+select pg_temp.require_true((select not (public.get_meta_booking_diagnostic((value->>'eventId')::uuid) ?| array['token','testEventCode','tokenHash']) from diagnostic_fixture where key='run'),'status redacted');
+reset role;
+
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+do $test$
+declare r jsonb := (select value from diagnostic_fixture where key='run');
+begin
+  begin
+    perform public.service_claim_meta_booking_diagnostic(repeat('0',64),(r->>'eventId')::uuid,'https://vishartattoo.com');
+    raise exception 'forged token accepted';
+  exception when insufficient_privilege then null; end;
+  perform pg_temp.require_true((public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://vishartattoo.com')->>'eventId')=r->>'eventId','valid one-use claim');
+  begin
+    perform public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://vishartattoo.com');
+    raise exception 'replayed token accepted';
+  exception when insufficient_privilege then null; end;
+  perform pg_temp.require_true((public.service_persist_meta_booking_diagnostic((r->>'eventId')::uuid,'enquiry-v2',true,1)->>'intakeState')='complete','durable diagnostic evidence');
+  perform public.service_persist_meta_booking_diagnostic((r->>'eventId')::uuid,'enquiry-v2',true,1);
+  begin
+    perform public.service_persist_meta_booking_diagnostic((r->>'eventId')::uuid,'enquiry-v2',false,1);
+    raise exception 'changed evidence accepted';
+  exception when invalid_parameter_value then null; end;
+end;
+$test$;
+insert into diagnostic_fixture values ('lease',public.service_claim_meta_booking_diagnostic_delivery(
+ (select (value->>'eventId')::uuid from diagnostic_fixture where key='run')));
+select pg_temp.require_true((select value->'run'->>'testEventCode'='TEST12345' and value->>'attempt'='1' from diagnostic_fixture where key='lease'),'lease binds test code');
+select pg_temp.require_true(public.service_claim_meta_booking_diagnostic_delivery((select (value->>'eventId')::uuid from diagnostic_fixture where key='run')) is null,'concurrent lease blocked');
+select pg_temp.require_true(not public.service_ack_meta_booking_diagnostic_delivery(
+ (select (value->>'eventId')::uuid from diagnostic_fixture where key='run'),'77777777-7777-4777-8777-777777777777',true,false,null),'wrong acknowledgement refused');
+select pg_temp.require_true(public.service_ack_meta_booking_diagnostic_delivery(
+ (select (value->>'eventId')::uuid from diagnostic_fixture where key='run'),
+ (select (value->>'leaseId')::uuid from diagnostic_fixture where key='lease'),false,true,'meta_provider_unavailable'),'retryable failure acknowledged');
+reset role;
+select pg_temp.require_true((select state='pending' and attempts=1 from crm_private.meta_booking_diagnostic_delivery),'retry stored separately');
+update crm_private.meta_booking_diagnostic_delivery set next_attempt_at=clock_timestamp()-interval '1 second';
+
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+insert into diagnostic_fixture values ('retry',public.service_claim_meta_booking_diagnostic_delivery(
+ (select (value->>'eventId')::uuid from diagnostic_fixture where key='run')));
+select pg_temp.require_true((select value->>'attempt'='2' and value->'run'->>'eventId'=(select value->>'eventId' from diagnostic_fixture where key='run') from diagnostic_fixture where key='retry'),'retry preserves event id');
+select pg_temp.require_true(public.service_ack_meta_booking_diagnostic_delivery(
+ (select (value->>'eventId')::uuid from diagnostic_fixture where key='run'),
+ (select (value->>'leaseId')::uuid from diagnostic_fixture where key='retry'),true,false,null),'provider receipt recorded');
+reset role;
+
+set local role authenticated;
+select set_config('request.jwt.claims','{"role":"authenticated","sub":"11111111-1111-4111-8111-111111111111","aal":"aal2"}',true);
+select pg_temp.require_true((select public.get_meta_booking_diagnostic((value->>'eventId')::uuid)->>'deliveryState'='succeeded'
+ and public.get_meta_booking_diagnostic((value->>'eventId')::uuid)->>'deduplicationVerified'='false'
+ from diagnostic_fixture where key='run'),'receipt is not deduplication');
+select pg_temp.require_true(public.cancel_meta_booking_diagnostic((select (value->>'eventId')::uuid from diagnostic_fixture where key='run')),'owner can cancel');
+insert into diagnostic_fixture values ('denied',public.issue_meta_booking_diagnostic(
+ (select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345'));
+reset role;
+
+set local role service_role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+do $test$
+declare r jsonb := (select value from diagnostic_fixture where key='denied');
+begin
+  perform public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://vishartattoo.com');
+  perform public.service_persist_meta_booking_diagnostic((r->>'eventId')::uuid,'enquiry-v2',false,1);
+  perform pg_temp.require_true(public.service_claim_meta_booking_diagnostic_delivery((r->>'eventId')::uuid) is null,'denied consent never queues Lead');
+end;
+$test$;
+reset role;
+select pg_temp.require_true((select count(*)=1 from crm_private.meta_booking_diagnostic_delivery),'only one diagnostic delivery');
+select pg_temp.require_true((select enquiries=(select count(*) from public.enquiries)
+ and clients=(select count(*) from public.clients)
+ and outbox=(select count(*) from public.integration_outbox) from business_counts),'normal business records and outbox unchanged');
+rollback;
