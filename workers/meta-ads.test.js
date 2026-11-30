@@ -283,3 +283,53 @@ test('diagnostic provider acknowledgement distinguishes rejection and retryable 
     fetchImpl:async()=>Response.json({events_received:0}),
   }), error=>error.code==='meta_response_invalid');
 });
+
+import { processMetaBookingDiagnostic } from './lib/meta-diagnostic-delivery.js';
+const diagnosticLease = {
+  run: diagnosticRun, route: diagnosticTransportRoute, attempt: 1,
+  leaseId: '66666666-6666-4666-8666-666666666666', leaseUntil: diagnosticNow + 30,
+};
+test('diagnostic delivery only acknowledges actual provider receipt', async () => {
+  const acknowledgements = [];
+  const result = await processMetaBookingDiagnostic(diagnosticEnv, diagnosticRun.eventId, {
+    claimDelivery: async () => diagnosticLease,
+    acknowledgeDelivery: async value => { acknowledgements.push(value); return true; },
+    now: () => diagnosticNow,
+    fetchImpl: async () => Response.json({events_received:1}),
+  });
+  assert.deepEqual(result, {outcome:'succeeded'});
+  assert.deepEqual(acknowledgements, [{eventId:diagnosticRun.eventId, leaseId:diagnosticLease.leaseId,
+    succeeded:true,retryable:false,errorCode:null}]);
+});
+
+test('diagnostic delivery preserves retryable failures and unrecorded acknowledgements', async () => {
+  const acknowledgements = [];
+  const adapters = {
+    claimDelivery: async () => diagnosticLease,
+    acknowledgeDelivery: async value => { acknowledgements.push(value); return true; },
+    now: () => diagnosticNow,
+    fetchImpl: async () => new Response('{}',{status:503}),
+  };
+  assert.deepEqual(await processMetaBookingDiagnostic(diagnosticEnv, diagnosticRun.eventId, adapters),
+    {outcome:'failed',errorCode:'meta_provider_unavailable',retryable:true});
+  assert.equal(acknowledgements[0].retryable,true);
+  assert.deepEqual(await processMetaBookingDiagnostic(diagnosticEnv, diagnosticRun.eventId,{
+    ...adapters,fetchImpl:async()=>Response.json({events_received:1}),acknowledgeDelivery:async()=>false,
+  }),{outcome:'unrecorded'});
+});
+
+test('diagnostic delivery never sends for absent, expired, mismatched or exhausted leases', async () => {
+  let sends=0, acks=0;
+  const adapters={
+    now:()=>diagnosticNow,
+    fetchImpl:async()=>{sends+=1;return Response.json({events_received:1});},
+    acknowledgeDelivery:async()=>{acks+=1;return true;},
+  };
+  for(const job of [null,{...diagnosticLease,leaseUntil:diagnosticNow},
+    {...diagnosticLease,attempt:4},{...diagnosticLease,run:{...diagnosticRun,eventId:'different'}}]){
+    const result=await processMetaBookingDiagnostic(diagnosticEnv,diagnosticRun.eventId,{...adapters,claimDelivery:async()=>job});
+    assert.notEqual(result.outcome,'succeeded');
+  }
+  assert.equal(sends,0);
+  assert.equal(acks,0);
+});
