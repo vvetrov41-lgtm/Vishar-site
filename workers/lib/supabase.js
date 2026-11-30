@@ -76,6 +76,14 @@ export const META_ADS_RPCS = new Set([
   'record_meta_conversion_outbox_result',
 ]);
 
+/** Diagnostic-only operations. No owner RPCs or general CRM mutations. */
+export const META_DIAGNOSTIC_RPCS = new Set([
+  'service_claim_meta_booking_diagnostic',
+  'service_persist_meta_booking_diagnostic',
+  'service_claim_meta_booking_diagnostic_delivery',
+  'service_ack_meta_booking_diagnostic_delivery',
+]);
+
 /** Phase F-G Telegram operations. Kept separate so the legacy intake surface stays pinned. */
 export const TELEGRAM_SELF_SERVICE_RPCS = new Set([
   'service_complete_telegram_link',
@@ -263,6 +271,7 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
     if (
       !ALLOWED_RPCS.has(name)
       && !META_ADS_RPCS.has(name)
+      && !META_DIAGNOSTIC_RPCS.has(name)
       && !META_FUNNEL_RPCS.has(name)
       && !TOUCH_ATTRIBUTION_RPCS.has(name)
       && !TELEGRAM_SELF_SERVICE_RPCS.has(name)
