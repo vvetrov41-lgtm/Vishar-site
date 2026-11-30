@@ -21,11 +21,29 @@ select '22222222-2222-4222-8222-222222222222',id,'manager',false,false,true,true
 from public.artists where slug='vladimir';
 
 -- Use only the local seeded artist and synthetic provider mapping.
+-- Canonical CI resets with --no-seed, so explicitly supply the production-
+-- shaped booking source in this rollback-only fixture, not in the migration.
+insert into public.booking_sources(artist_id,source_key,allowed_origin,form_version,is_active,display_label,source_kind)
+select id,'vladimir-website','https://vishartattoo.com','booking-v1',true,'Diagnostic fixture','external'
+from public.artists where slug='vladimir'
+on conflict(source_key) do update set allowed_origin=excluded.allowed_origin,
+ form_version=excluded.form_version,is_active=true,source_kind='external';
+select pg_temp.require_true((select count(*)=1 from public.booking_sources b
+ join public.artists a on a.id=b.artist_id where a.slug='vladimir' and a.is_active
+ and b.source_key='vladimir-website' and b.allowed_origin='https://vishartattoo.com'
+ and b.is_active and b.form_version='booking-v1'),'exact active booking source fixture');
+
 update public.artist_integrations set is_enabled=true,
  configuration=configuration || '{"dataset_id":"2163876287819749","graph_api_version":"v26.0"}'::jsonb
 where integration_key='meta_ads_vladimir';
 select pg_temp.require_true((select count(*)=1 from public.artist_integrations where integration_key='meta_ads_vladimir'),
  'local provider fixture exists');
+select pg_temp.require_true((select count(*)=1 from public.artist_integrations i
+ join public.artists a on a.id=i.artist_id where a.slug='vladimir' and a.is_active
+ and i.integration_type='meta_ads' and i.provider='meta' and i.is_enabled
+ and i.integration_key='meta_ads_vladimir' and i.configuration->>'dataset_id'='2163876287819749'
+ and i.configuration->>'graph_api_version'='v26.0'),'exact enabled provider mapping fixture');
+
 
 create temp table diagnostic_fixture(key text primary key,value jsonb);
 grant select,insert,update on diagnostic_fixture to authenticated,service_role;
