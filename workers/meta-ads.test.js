@@ -248,7 +248,7 @@ test('diagnostic transport reuses production provider endpoint but always sends 
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], calls[1]);
   assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/2163876287819749/events');
-  assert.equal(calls[0].redirect, 'error');
+  assert.equal(calls[0].redirect, 'manual');
   assert.equal(calls[0].payload.test_event_code, diagnosticRun.testEventCode);
   assert.equal(calls[0].payload.data[0].event_id, diagnosticRun.eventId);
   assert.equal(JSON.stringify(calls[0]).includes('TEST99999'), false);
@@ -272,7 +272,7 @@ test('diagnostic transport never calls Meta without valid test authorization and
 });
 
 test('diagnostic provider acknowledgement distinguishes rejection and retryable failure', async () => {
-  for (const [status, code, retryable] of [[429,'meta_rate_limited',true],[503,'meta_provider_unavailable',true],[403,'meta_auth_rejected',false]]) {
+  for (const [status, code, retryable] of [[302,'meta_request_rejected',false],[429,'meta_rate_limited',true],[503,'meta_provider_unavailable',true],[403,'meta_auth_rejected',false]]) {
     await assert.rejects(sendMetaBookingDiagnostic(diagnosticEnv, {
       run:diagnosticRun,route:diagnosticTransportRoute,nowSeconds:diagnosticNow,
       fetchImpl:async()=>new Response('{}',{status}),
@@ -337,7 +337,7 @@ test('diagnostic delivery never sends for absent, expired, mismatched or exhaust
 import { createMetaDiagnosticBackend } from './lib/meta-diagnostic-backend.js';
 test('diagnostic backend uses exact narrow RPCs and does not expose owner or normal intake operations', async () => {
   const calls = [];
-  const backendEnv = {...diagnosticEnv, SUPABASE_URL:'https://project.supabase.co', SUPABASE_SERVICE_ROLE_KEY:'synthetic-backend-key'};
+  const backendEnv = {...diagnosticEnv, SUPABASE_URL:'https://project.supabase.co', SUPABASE_SERVICE_ROLE_KEY:'test-backend-key'};
   const backend = createMetaDiagnosticBackend(backendEnv, async (url, init) => {
     calls.push({name:new URL(url).pathname.split('/').pop(),args:JSON.parse(init.body)});
     return Response.json(true);
