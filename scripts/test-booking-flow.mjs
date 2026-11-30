@@ -1535,7 +1535,8 @@ await test('diagnostic intake returns success only after redacted evidence is pe
     intakeState: 'complete', consentGranted: true, browserLeadAllowed: false });
   assert.equal(adapters.calls.claims.length, 1);
   assert.equal(adapters.calls.writes.length, 1);
-  assert.deepEqual(Object.keys(adapters.calls.writes[0]).sort(), ['consentGranted','eventId','files','formSchema']);
+  assert.deepEqual(Object.keys(adapters.calls.writes[0]).sort(), ['consentGranted','eventId','formSchema','referenceCount']);
+  assert.equal(adapters.calls.writes[0].referenceCount, 1);
   assert.doesNotMatch(JSON.stringify(adapters.calls.writes), /private text|example.invalid|TEST12345|aaaaaaaaaaaaaaaa/);
   assert.equal(backend.rpc.length, 0);
   assert.equal(backend.uploads.length, 0);
