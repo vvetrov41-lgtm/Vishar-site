@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { buildPluginTools, parseGeneratedYaml, PLUGIN_TOOL_GUIDANCE } from './build-mcp-plugin-tools.mjs';
 import { handlePluginMcpRequest, READ_TIMING_TOOL, __testing as pluginServerTesting } from '../workers/lib/mcp-plugin-server.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
+import { META_BOOKING_DIAGNOSTIC_TOOLS } from '../workers/lib/mcp-booking-diagnostics.js';
 
 const PUBLISHABLE = 'sb_publishable_synthetic_value_1234567890';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -322,7 +323,8 @@ assert.equal(searchWeb?.definition.annotations.openWorldHint, true);
     assert.equal(frontmatter(text).name, name, `${name}: frontmatter name matches its folder`);
     for (const tool of new Set(text.match(/crm_[a-z_]+/g) || [])) {
       if (tool === 'crm_facts') continue; // AI state field, not a tool
-      assert(tools.some((entry) => entry.name === tool), `${name} names a real tool: ${tool}`);
+      const nativeDiagnostic = name === 'vishar-crm' && META_BOOKING_DIAGNOSTIC_TOOLS.some(entry => entry.name === tool);
+      assert(tools.some((entry) => entry.name === tool) || nativeDiagnostic, `${name} names a real tool: ${tool}`);
     }
     assert(!existsSync(new URL(`${name}/agents`, skillsRoot)), `${name}: no extra MCP dependency file`);
   }
