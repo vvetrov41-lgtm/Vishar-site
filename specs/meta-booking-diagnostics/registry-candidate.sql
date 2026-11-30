@@ -1,6 +1,6 @@
 -- Review candidate only. NOT an applied migration. Generate ordered migration,
 -- function manifest and privilege tests on exact private trunk before release.
--- No public RPC, no grants to API roles, no seed enabling the feature.
+-- Explicit narrow RPC grants only; no seed enabling the feature.
 begin;
 
 create table crm_private.meta_booking_diagnostic_settings (
@@ -360,5 +360,115 @@ end;
 $body$;
 revoke all on function crm_private.ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)
   from public, anon, authenticated, service_role;
+
+
+-- Explicit API surface. The wrappers delegate to private functions which
+-- check live owner/MFA/artist or service-role authorization. No private
+-- table or helper grants, and no anonymous execution.
+create function public.issue_meta_booking_diagnostic(p_artist_id uuid,p_test_event_code text)
+returns jsonb language sql security definer
+set search_path = pg_catalog, crm_private
+as $body$
+  select crm_private.issue_meta_booking_diagnostic(p_artist_id,p_test_event_code);
+$body$;
+revoke all on function public.issue_meta_booking_diagnostic(uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.issue_meta_booking_diagnostic(uuid,text) to authenticated;
+
+create function public.service_claim_meta_booking_diagnostic(p_token text,p_event_id uuid,p_origin text)
+returns jsonb language sql security definer
+set search_path = pg_catalog, crm_private
+as $body$
+  select crm_private.claim_meta_booking_diagnostic(p_token,p_event_id,p_origin);
+$body$;
+revoke all on function public.service_claim_meta_booking_diagnostic(text,uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.service_claim_meta_booking_diagnostic(text,uuid,text) to service_role;
+
+create function public.service_persist_meta_booking_diagnostic(p_event_id uuid,p_form_schema text,p_consent_granted boolean,p_reference_count integer)
+returns jsonb language sql security definer
+set search_path = pg_catalog, crm_private
+as $body$
+  select crm_private.persist_meta_booking_diagnostic_evidence(p_event_id,p_form_schema,p_consent_granted,p_reference_count);
+$body$;
+revoke all on function public.service_persist_meta_booking_diagnostic(uuid,text,boolean,integer) from public, anon, authenticated, service_role;
+grant execute on function public.service_persist_meta_booking_diagnostic(uuid,text,boolean,integer) to service_role;
+
+create function public.service_claim_meta_booking_diagnostic_delivery(p_event_id uuid)
+returns jsonb language sql security definer
+set search_path = pg_catalog, crm_private
+as $body$
+  select crm_private.claim_meta_booking_diagnostic_delivery(p_event_id);
+$body$;
+revoke all on function public.service_claim_meta_booking_diagnostic_delivery(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.service_claim_meta_booking_diagnostic_delivery(uuid) to service_role;
+
+create function public.service_ack_meta_booking_diagnostic_delivery(p_event_id uuid,p_lease_id uuid,p_succeeded boolean,p_retryable boolean,p_error_code text)
+returns boolean language sql security definer
+set search_path = pg_catalog, crm_private
+as $body$
+  select crm_private.ack_meta_booking_diagnostic_delivery(p_event_id,p_lease_id,p_succeeded,p_retryable,p_error_code);
+$body$;
+revoke all on function public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text) from public, anon, authenticated, service_role;
+grant execute on function public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text) to service_role;
+
+-- Owner status is deliberately redacted. Only the issuer can retrieve
+-- their run, and only while they still have the artist capability.
+create function public.get_meta_booking_diagnostic(p_event_id uuid)
+returns jsonb language plpgsql security definer
+set search_path = pg_catalog, crm_private, public
+as $body$
+declare v_result jsonb; v_artist uuid;
+begin
+  if auth.uid() is null or not public.is_owner() then
+    raise exception 'diagnostic unavailable' using errcode='42501';
+  end if;
+  select r.artist_id into v_artist from crm_private.meta_booking_diagnostic_runs r
+    where r.event_id=p_event_id and r.issuer_id=auth.uid();
+  if not found then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
+  perform crm_private.require_artist_access(v_artist,'manage_integrations');
+  select jsonb_build_object('eventId',r.event_id,'datasetId',r.dataset_id,
+    'issuedAt',r.issued_at,'expiresAt',r.expires_at,'cancelled',r.cancelled_at is not null,
+    'expired',r.expires_at<=statement_timestamp(),'claimed',r.claimed_at is not null,
+    'intakeState',case when e.event_id is not null then 'complete' else 'not_recorded' end,
+    'consentGranted',e.consent_granted,'referenceCount',e.reference_count,
+    'deliveryState',case when d.event_id is null then 'not_queued'
+      when d.state in ('pending','leased') and r.expires_at<=statement_timestamp() then 'expired'
+      else d.state end,
+    'attempts',coalesce(d.attempts,0),'nextAttemptAt',d.next_attempt_at,
+    'providerAcknowledgedAt',d.acknowledged_at,'errorCode',d.error_code,
+    'browserLeadVerified',false,'deduplicationVerified',false)
+  into v_result from crm_private.meta_booking_diagnostic_runs r
+  left join crm_private.meta_booking_diagnostic_evidence e on e.event_id=r.event_id
+  left join crm_private.meta_booking_diagnostic_delivery d on d.event_id=r.event_id
+  where r.event_id=p_event_id and r.issuer_id=auth.uid();
+  return v_result;
+end;
+$body$;
+revoke all on function public.get_meta_booking_diagnostic(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.get_meta_booking_diagnostic(uuid) to authenticated;
+
+create function public.cancel_meta_booking_diagnostic(p_event_id uuid)
+returns boolean language plpgsql security definer
+set search_path = pg_catalog, crm_private, public
+as $body$
+declare v_artist uuid;
+begin
+  if auth.uid() is null or not public.is_owner() then
+    raise exception 'diagnostic unavailable' using errcode='42501';
+  end if;
+  select r.artist_id into v_artist from crm_private.meta_booking_diagnostic_runs r
+    where r.event_id=p_event_id and r.issuer_id=auth.uid() for update;
+  if not found then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
+  perform crm_private.require_artist_access(v_artist,'manage_integrations');
+  update crm_private.meta_booking_diagnostic_runs set cancelled_at=coalesce(cancelled_at,clock_timestamp())
+    where event_id=p_event_id;
+  -- Stop future attempts; an already-leased request might be in flight.
+  -- Preserve that lease so its actual acknowledgement can still be recorded.
+  update crm_private.meta_booking_diagnostic_delivery set state='expired',error_code='expired'
+    where event_id=p_event_id and state='pending';
+  return true;
+end;
+$body$;
+revoke all on function public.cancel_meta_booking_diagnostic(uuid) from public, anon, authenticated, service_role;
+grant execute on function public.cancel_meta_booking_diagnostic(uuid) to authenticated;
 
 commit;
