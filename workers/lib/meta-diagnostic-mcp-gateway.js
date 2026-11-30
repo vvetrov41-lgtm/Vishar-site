@@ -16,7 +16,12 @@ function action(request){
     return ACTIONS.has(name)?name:null;
   }catch{return null;}
 }
-export function isMetaDiagnosticMcpPath(request){return action(request)!==null;}
+export function isMetaDiagnosticMcpPath(request){
+  // Reserve the namespace even on public hosts or malformed query strings.
+  // The handler performs the stricter internal-host and operation checks.
+  try{return new URL(request.url).pathname.startsWith(PREFIX);}
+  catch{return false;}
+}
 
 function actorGateway(request,env,fetchImpl){
   const auth=request.headers.get('authorization')||'';
