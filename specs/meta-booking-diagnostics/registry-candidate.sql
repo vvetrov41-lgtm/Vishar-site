@@ -306,6 +306,7 @@ begin
       lease_until=least(v_run.expires_at,v_now+interval '30 seconds')
     where event_id=p_event_id returning * into v_job;
   return jsonb_build_object('leaseId',v_job.lease_id,'attempt',v_job.attempts,
+    'leaseUntil',floor(extract(epoch from v_job.lease_until))::bigint,
     'run',jsonb_build_object('eventId',v_run.event_id,'artistId',v_run.artist_id,
       'bookingSourceId',v_run.booking_source_id,'datasetId',v_run.dataset_id,
       'graphApiVersion',v_run.graph_api_version,'sourceUrl','https://vishartattoo.com/booking/',
