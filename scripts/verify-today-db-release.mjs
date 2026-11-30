@@ -192,6 +192,8 @@ export function verifyTodayLineage(source) {
     // Promote only the reviewed clean template activation after its staging migration.
     ['20261129103500', '20261129230000'],
     ['20261129230000', '20261130100000'],
+    // Sole read-only Today fact-conflict optimization after manual wake.
+    ['20261130100000', '20261130201429'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
