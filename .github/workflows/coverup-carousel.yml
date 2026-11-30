@@ -1,0 +1,53 @@
+name: Build cover-up carousel (private artifact)
+on:
+  push:
+    branches: [creative/coverup-carousel-20261130]
+    paths: ['.github/workflows/coverup-carousel.yml']
+permissions:
+  contents: read
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python -m pip install Pillow
+      - run: |
+          python - <<'PY'
+          from PIL import Image, ImageOps, ImageDraw, ImageFont
+          from pathlib import Path
+          out=Path('carousel-output');out.mkdir(exist_ok=True)
+          root=Path('assets/cover-ups')
+          bg=(21,21,21); light=(246,245,240); muted=(180,176,168); cream=(230,224,210)
+          fontroot=Path('/usr/share/fonts/truetype/dejavu')
+          def font(sz,bold=False):return ImageFont.truetype(str(fontroot/('DejaVuSans-Bold.ttf' if bold else 'DejaVuSans.ttf')),sz)
+          def centered(d,t,y,sz,c,b=False):
+           f=font(sz,b)
+           while d.textlength(t,font=f)>1010:sz-=1;f=font(sz,b)
+           d.text((540,y),t,font=f,fill=c,anchor='mt')
+          pairs=[14,17,6,11,9,2,5,16,1]
+          for i,n in enumerate(pairs,2):
+           im=Image.new('RGB',(1080,1350),bg);d=ImageDraw.Draw(im)
+           centered(d,'VLADIMIR VISHAR   /   LONDON',36,22,muted)
+           centered(d,'REGRET YOUR OLD TATTOO?',89,58,light,True)
+           for side,x in [('before',36),('after',548)]:
+            src=Image.open(root/f'{side}-{n:02}.webp').convert('RGB')
+            im.paste(ImageOps.fit(src,(496,700),method=Image.Resampling.LANCZOS),(x,180))
+           d.text((284,895),'BEFORE',font=font(27,True),fill=light,anchor='mt')
+           d.text((796,895),'AFTER',font=font(27,True),fill=light,anchor='mt')
+           centered(d,'Cover it. Rework it.',962,45,light,True)
+           centered(d,'Or lighten it first.',1020,43,muted)
+           d.rounded_rectangle((62,1120,1018,1237),radius=5,fill=cream)
+           centered(d,'FREE TATTOO COVER-UP GUIDE',1155,40,bg,True)
+           centered(d,'Discover your options before booking.',1267,26,muted)
+           im.save(out/f'{i:02}-cover-up-{n:02}.jpg',quality=95,subsampling=0)
+          thumb=Image.new('RGB',(3*270,3*338),bg)
+          for j,p in enumerate(sorted(out.glob('*.jpg'))):
+           im=Image.open(p);thumb.paste(im.resize((270,338),Image.Resampling.LANCZOS),((j%3)*270,(j//3)*338))
+          thumb.save(out/'preview.jpg',quality=92)
+          
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cover-up-carousel
+          path: carousel-output/
+          retention-days: 7
