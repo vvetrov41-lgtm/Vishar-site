@@ -1,0 +1,11 @@
+# Tasks
+- [x] T01 Verify initial live browser and direct test API receipt; note limits.
+- [x] T02 Identify existing production intake/outbox entry points and analytics-exclusion field; confirm standard finalization enqueues notification.
+- [ ] T03 Trace private exact-head Worker/SQL triggers, historical probes, public form and deployment lineage.
+- [ ] T04 Implement private owner-only run registry and atomic credential consumption; grant/negative tests.
+- [ ] T05 Implement isolated shared intake/finalization and synthetic attachment lifecycle; prove no ordinary business side effects.
+- [ ] T06 Implement test-only CAPI outbox and browser Lead dispatch; test code, consent, event ID, retry and fail-closed checks.
+- [ ] T07 Implement owner UI with run lifecycle and redacted evidence.
+- [ ] T08 Run exact-head CI, pgTAP, browser and isolated staging tests.
+- [ ] T09 Obtain separate release approval; verify deployed versions, then perform live Meta Test Events end-to-end test and record dedup evidence.
+- [ ] T10 Reconcile issue #1387 separate confirmed tattoo booking metric (not part of diagnostic feature).
