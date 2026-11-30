@@ -1558,6 +1558,47 @@ await test('diagnostic intake never reports success on invalid form, ambiguous p
   assert.equal(adapters.calls.writes[0].consentGranted, false);
 });
 
+const { META_DIAGNOSTIC_PATH, handleMetaDiagnosticRequest } = await import(pathToFileURL(path.join(rootDir, 'workers/routes/meta-booking-diagnostics.js')).href);
+const diagnosticEntry = (await import(pathToFileURL(path.join(rootDir,'workers/tattooai-entry.js')).href)).default;
+function diagRouteRequest({origin=ORIGIN,method='POST',query='',fields={}}={}) {
+  return new Request('https://api.vishartattoo.com'+META_DIAGNOSTIC_PATH+query,{
+    method,headers:{Origin:origin,'CF-Connecting-IP':'192.0.2.1',...(method==='OPTIONS'?{'Access-Control-Request-Method':'POST'}:{})},
+    ...(method==='POST'?{body:v2Form({fields:{...diagnosticFields,[DIAGNOSTIC_FIELD]:diagToken,...fields}})}:{})
+  });
+}
+await test('diagnostic entry is dormant by default, exact-origin only, and fail-closed without its limiter', async () => {
+  assert.equal((await diagnosticEntry.fetch(diagRouteRequest(),{},{})).status,404);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest({origin:'https://example.invalid'}),diagEnv)).status,403);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest({query:'?test=1'}),diagEnv)).status,404);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest(),diagEnv)).status,503);
+  const preflight=await handleMetaDiagnosticRequest(diagRouteRequest({method:'OPTIONS'}),diagEnv);
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),ORIGIN);
+  const limited=await handleMetaDiagnosticRequest(diagRouteRequest(),{...diagEnv,META_DIAGNOSTIC_RATE_LIMIT:{limit:async()=>({success:false})}});
+  assert.equal(limited.status,429);
+});
+
+await test('diagnostic HTTP endpoint persists through fixed backend RPCs without emitting browser or server Lead', async () => {
+  const calls=[];
+  const response=await handleMetaDiagnosticRequest(diagRouteRequest(),{
+    ...diagEnv,SUPABASE_URL:'https://project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-backend-key',
+    META_DIAGNOSTIC_RATE_LIMIT:{limit:async()=>({success:true})},
+  },{fetchImpl:async(url,init)=>{
+    const name=new URL(url).pathname.split('/').pop();
+    calls.push(name);
+    if(name==='service_claim_meta_booking_diagnostic')return Response.json(diagRun);
+    if(name==='service_persist_meta_booking_diagnostic')return Response.json({eventId:diagRun.eventId,intakeState:'complete',consentGranted:true});
+    throw Error('Unexpected network call');
+  }});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'),ORIGIN);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const result=await response.json();
+  assert.equal(result.browserLeadAllowed,false);
+  assert.deepEqual(calls,['service_claim_meta_booking_diagnostic','service_persist_meta_booking_diagnostic']);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa/);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {
