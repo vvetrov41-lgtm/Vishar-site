@@ -223,3 +223,63 @@ test('diagnostics fail closed for invalid consent, state, test code, artist, dat
     );
   }
 });
+
+import { sendMetaBookingDiagnostic } from './lib/meta-ads.js';
+
+const diagnosticTransportRoute = { ...diagnosticRoute, integrationKey: 'meta_ads_vladimir' };
+const diagnosticEnv = {
+  VISHAR_ENVIRONMENT: 'production', META_BOOKING_DIAGNOSTICS_ENABLED: 'true',
+  META_ADS_VLADIMIR_ACCESS_TOKEN: 'synthetic-test-token-not-real',
+  META_ADS_VLADIMIR_TEST_EVENT_CODE: 'TEST99999',
+};
+
+test('diagnostic transport reuses production provider endpoint but always sends per-run test code', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({url, payload:JSON.parse(init.body), redirect:init.redirect});
+    assert.equal(init.headers.Authorization, 'Bearer synthetic-test-token-not-real');
+    return Response.json({events_received:1});
+  };
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    assert.deepEqual(await sendMetaBookingDiagnostic(diagnosticEnv, {
+      run:diagnosticRun, route:diagnosticTransportRoute, nowSeconds:diagnosticNow, fetchImpl,
+    }), {delivered:true});
+  }
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], calls[1]);
+  assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/2163876287819749/events');
+  assert.equal(calls[0].redirect, 'error');
+  assert.equal(calls[0].payload.test_event_code, diagnosticRun.testEventCode);
+  assert.equal(calls[0].payload.data[0].event_id, diagnosticRun.eventId);
+  assert.equal(JSON.stringify(calls[0]).includes('TEST99999'), false);
+});
+
+test('diagnostic transport never calls Meta without valid test authorization and consent', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls += 1; return Response.json({events_received:1}); };
+  const baseline = {run:diagnosticRun, route:diagnosticTransportRoute, nowSeconds:diagnosticNow, fetchImpl};
+  for (const patch of [
+    {run:{...diagnosticRun,testEventCode:''}},
+    {run:{...diagnosticRun,consentGranted:false}},
+    {run:{...diagnosticRun,expiresAt:diagnosticNow}},
+    {route:{...diagnosticTransportRoute,integrationKey:'meta_ads_kristina'}},
+    {route:{...diagnosticTransportRoute,datasetId:'1729215778134902'}},
+  ]) {
+    await assert.rejects(sendMetaBookingDiagnostic(diagnosticEnv, {...baseline,...patch}));
+  }
+  await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_BOOKING_DIAGNOSTICS_ENABLED:'false'},baseline));
+  assert.equal(calls,0);
+});
+
+test('diagnostic provider acknowledgement distinguishes rejection and retryable failure', async () => {
+  for (const [status, code, retryable] of [[429,'meta_rate_limited',true],[503,'meta_provider_unavailable',true],[403,'meta_auth_rejected',false]]) {
+    await assert.rejects(sendMetaBookingDiagnostic(diagnosticEnv, {
+      run:diagnosticRun,route:diagnosticTransportRoute,nowSeconds:diagnosticNow,
+      fetchImpl:async()=>new Response('{}',{status}),
+    }), error=>error.code===code && error.retryable===retryable);
+  }
+  await assert.rejects(sendMetaBookingDiagnostic(diagnosticEnv, {
+    run:diagnosticRun,route:diagnosticTransportRoute,nowSeconds:diagnosticNow,
+    fetchImpl:async()=>Response.json({events_received:0}),
+  }), error=>error.code==='meta_response_invalid');
+});
