@@ -333,3 +333,28 @@ test('diagnostic delivery never sends for absent, expired, mismatched or exhaust
   assert.equal(sends,0);
   assert.equal(acks,0);
 });
+
+import { createMetaDiagnosticBackend } from './lib/meta-diagnostic-backend.js';
+test('diagnostic backend uses exact narrow RPCs and does not expose owner or normal intake operations', async () => {
+  const calls = [];
+  const backendEnv = {...diagnosticEnv, SUPABASE_URL:'https://project.supabase.co', SUPABASE_SERVICE_ROLE_KEY:'synthetic-backend-key'};
+  const backend = createMetaDiagnosticBackend(backendEnv, async (url, init) => {
+    calls.push({name:new URL(url).pathname.split('/').pop(),args:JSON.parse(init.body)});
+    return Response.json(true);
+  });
+  assert.equal(Object.isFrozen(backend), true);
+  assert.deepEqual(Object.keys(backend).sort(), ['acknowledgeDelivery','claimDelivery','claimRun','persistEvidence']);
+  const eventId = diagnosticRun.eventId;
+  const leaseId = diagnosticLease.leaseId;
+  await backend.claimRun({token:'a'.repeat(64),eventId,origin:'https://vishartattoo.com'});
+  await backend.persistEvidence({eventId,formSchema:'enquiry-v2',consentGranted:true,referenceCount:1, email:'must-not-pass'});
+  await backend.claimDelivery(eventId);
+  assert.equal(await backend.acknowledgeDelivery({eventId,leaseId,succeeded:true,retryable:false,errorCode:null}),true);
+  assert.deepEqual(calls,[
+    {name:'service_claim_meta_booking_diagnostic',args:{p_token:'a'.repeat(64),p_event_id:eventId,p_origin:'https://vishartattoo.com'}},
+    {name:'service_persist_meta_booking_diagnostic',args:{p_event_id:eventId,p_form_schema:'enquiry-v2',p_consent_granted:true,p_reference_count:1}},
+    {name:'service_claim_meta_booking_diagnostic_delivery',args:{p_event_id:eventId}},
+    {name:'service_ack_meta_booking_diagnostic_delivery',args:{p_event_id:eventId,p_lease_id:leaseId,p_succeeded:true,p_retryable:false,p_error_code:null}},
+  ]);
+  assert.throws(()=>createMetaDiagnosticBackend({...backendEnv,META_BOOKING_DIAGNOSTICS_ENABLED:'false'}));
+});
