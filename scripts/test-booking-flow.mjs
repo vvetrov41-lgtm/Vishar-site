@@ -1675,6 +1675,51 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
   assert.equal(expired.status,503);
   const mismatch=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2163876287819749'},dependencies);
   assert.equal(mismatch.status,503);
+  // No provider call or consumed delivery lease before the dedicated key is provisioned.
+  calls.length=0;
+  const unprovisioned=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true'},dependencies);
+  assert.equal((await unprovisioned.json()).outcome,'intake_recorded');
+  assert(!calls.includes('service_claim_meta_booking_diagnostic_delivery'));
+
+  const datasetId='2246231750105085';
+  const seconds=Math.floor(clock/1000);
+  const leaseId='66666666-6666-4666-8666-666666666666';
+  const deliveryCalls=[];
+  const delivered=await handleMetaDiagnosticMcpRequest(request(),{
+    ...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true',
+    META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:'test-isolated-token',
+  },{now:()=>clock,fetchImpl:async(url,init)=>{
+    const parsed=new URL(url);
+    const name=parsed.pathname.split('/').pop();
+    if(parsed.hostname==='graph.facebook.com'){
+      assert.equal(parsed.pathname,'/v26.0/'+datasetId+'/events');
+      assert.equal(new Headers(init.headers).get('authorization'),'Bearer test-isolated-token');
+      const body=JSON.parse(init.body);
+      assert.equal(body.test_event_code,'TEST12345');
+      assert.equal(body.data[0].event_id,diagRun.eventId);
+      deliveryCalls.push('provider');
+      return Response.json({events_received:1});
+    }
+    if(name==='service_claim_meta_booking_diagnostic_delivery'){
+      deliveryCalls.push('claim');
+      return Response.json({leaseId,attempt:1,leaseUntil:seconds+30,
+        run:{...diagRun,datasetId,eventName:'Lead',intakeState:'complete',consentGranted:true,
+          issuedAt:seconds-10,eventTime:seconds,expiresAt:seconds+600,testEventCode:'TEST12345'},
+        route:{artistId:diagRun.artistId,bookingSourceId:diagRun.bookingSourceId,datasetId,
+          graphApiVersion:'v26.0',sourceUrl:'https://vishartattoo.com/booking/',integrationKey:'meta_ads_vladimir'}});
+    }
+    if(name==='service_ack_meta_booking_diagnostic_delivery'){
+      const body=JSON.parse(init.body);
+      assert.equal(body.p_event_id,diagRun.eventId);
+      assert.equal(body.p_lease_id,leaseId);
+      assert.equal(body.p_succeeded,true);
+      deliveryCalls.push('ack');
+      return Response.json(true);
+    }
+    return dependencies.fetchImpl(url,init);
+  }});
+  assert.equal((await delivered.json()).outcome,'intake_recorded');
+  assert.deepEqual(deliveryCalls,['claim','provider','ack']);
 });
 
 // ---------------------------------------------------------------------------
