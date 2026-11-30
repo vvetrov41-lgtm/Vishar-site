@@ -2,6 +2,7 @@
 // RPCs, backend credentials only for the narrowly scoped diagnostic intake.
 import { startChatGptMetaDiagnostic } from './meta-diagnostic-orchestrator.js';
 import { createMetaDiagnosticBackend } from './meta-diagnostic-backend.js';
+import { processMetaBookingDiagnostic } from './meta-diagnostic-delivery.js';
 const PREFIX='/internal/meta-booking-diagnostic/';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CODE=/^TEST[0-9]{1,20}$/;
@@ -101,6 +102,21 @@ export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetc
       },
       backend,
     });
+    // One bounded first attempt, after durable synthetic intake. Do not
+    // consume a lease while provider dispatch is disabled or unprovisioned.
+    // A read-only status call never performs a provider write.
+    if(result.outcome==='intake_recorded' && result.consentGranted===true
+      && env.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED==='true'
+      && typeof env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN==='string'
+      && env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN.trim()
+      && expires>now()+10000){
+      try{
+        await processMetaBookingDiagnostic(env,result.eventId,{
+          ...backend,fetchImpl,now:()=>Math.floor(now()/1000),
+        });
+      }catch{/* Do not claim a receipt on unconfirmed delivery. */}
+    }
+    // The readback, not the first attempt's return, is the evidence source.
     return reply(200,result);
   }
   try{
