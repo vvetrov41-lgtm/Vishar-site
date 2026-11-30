@@ -1599,6 +1599,31 @@ await test('diagnostic HTTP endpoint persists through fixed backend RPCs without
   assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa/);
 });
 
+const { startChatGptMetaDiagnostic }=await import(pathToFileURL(path.join(rootDir,'workers/lib/meta-diagnostic-orchestrator.js')).href);
+await test('ChatGPT diagnostic orchestrator never returns credentials or claims browser verification',async()=>{
+  const adapters=diagnosticAdapters();
+  const result=await startChatGptMetaDiagnostic({...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true'},{
+    authorizeTestContext:async()=>({ownerAuthorized:true,testSessionAuthorized:true,artistId:diagRun.artistId,
+      testEventCode:'TEST12345',consentGranted:true}),
+    issueRun:async()=>({eventId:diagRun.eventId,token:diagToken}),
+    backend:adapters,
+  });
+  assert.deepEqual(result,{outcome:'intake_recorded',eventId:diagRun.eventId,consentGranted:true,
+    syntheticFixture:true,realBrowserFormVerified:false,providerReceiptVerified:false,
+    browserLeadVerified:false,deduplicationVerified:false});
+  assert.equal(adapters.calls.writes.length,1);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa|example.invalid/);
+});
+await test('ChatGPT diagnostic start fails closed without explicit authorized test context',async()=>{
+  let issues=0;
+  const options={authorizeTestContext:async()=>({ownerAuthorized:true,testSessionAuthorized:false,
+    artistId:diagRun.artistId,testEventCode:'TEST12345',consentGranted:true}),
+    issueRun:async()=>{issues+=1;return {eventId:diagRun.eventId,token:diagToken};},backend:diagnosticAdapters()};
+  assert.deepEqual(await startChatGptMetaDiagnostic(diagEnv,options),{outcome:'unavailable'});
+  assert.deepEqual(await startChatGptMetaDiagnostic({...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true'},options),{outcome:'unavailable'});
+  assert.equal(issues,0);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {
