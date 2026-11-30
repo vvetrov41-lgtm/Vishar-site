@@ -267,7 +267,7 @@ async function sendMetaPayload(accessToken, datasetId, payload, fetchImpl) {
         `${META_GRAPH_ORIGIN}/${SUPPORTED_GRAPH_API_VERSION}/${datasetId}/events`,
         {
           method: 'POST',
-          redirect: 'error',
+          redirect: 'manual',
           headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
