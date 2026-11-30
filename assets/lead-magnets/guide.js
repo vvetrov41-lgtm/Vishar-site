@@ -34,6 +34,7 @@
         if (!window._fbq) window._fbq = n;
         n.push = n; n.loaded = true; n.version = '2.0'; n.queue = [];
       }
+      window.fbq('set', 'autoConfig', false, '2163876287819749');
       window.fbq('init', '2163876287819749');
       window.fbq('trackSingleCustom', '2163876287819749', 'GuideRequested', {}, {eventID:eventId});
       const script = document.createElement('script');
