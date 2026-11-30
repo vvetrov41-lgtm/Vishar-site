@@ -850,3 +850,14 @@ assert.equal(verifyTodayLineage(cleanActivationTransition),'20261129230000');
 assert.equal(deferredTodayMigration(cleanActivationTransition),null);
 assert.throws(()=>verifyTodayLineage(cleanActivationTransition.replace('20261129103500 | 20261129103500','20261129103500 | ')));
 assert.throws(()=>verifyTodayLineage(cleanActivationTransition+'\n 20261129230001 | | t'));
+
+const manualWakeTransition = [
+  ' Local | Remote | Time',
+  ' 20261129103500 | 20261129103500 | t',
+  ' 20261129230000 | 20261129230000 | t',
+  ' 20261130100000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(manualWakeTransition),'20261130100000');
+assert.equal(deferredTodayMigration(manualWakeTransition),null);
+assert.throws(()=>verifyTodayLineage(manualWakeTransition.replace('20261129230000 | 20261129230000','20261129230000 | ')));
+assert.throws(()=>verifyTodayLineage(manualWakeTransition+'\n 20261130100100 | | t'));
