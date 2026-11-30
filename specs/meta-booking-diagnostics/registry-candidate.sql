@@ -5,7 +5,10 @@ begin;
 
 create table crm_private.meta_booking_diagnostic_settings (
   artist_id uuid primary key references public.artists(id) on delete cascade,
-  enabled boolean not null default false
+  enabled boolean not null default false,
+  isolated_dataset_id text check (isolated_dataset_id ~ '^[1-9][0-9]{5,24}$'
+    and isolated_dataset_id not in ('2163876287819749','1729215778134902')),
+  check (not enabled or isolated_dataset_id is not null)
 );
 alter table crm_private.meta_booking_diagnostic_settings enable row level security;
 alter table crm_private.meta_booking_diagnostic_settings force row level security;
@@ -18,7 +21,9 @@ create table crm_private.meta_booking_diagnostic_runs (
   artist_id uuid not null references public.artists(id) on delete cascade,
   booking_source_id uuid not null references public.booking_sources(id) on delete cascade,
   integration_id uuid not null references public.artist_integrations(id) on delete cascade,
-  dataset_id text not null check (dataset_id ~ '^[1-9][0-9]{5,24}$'),
+  dataset_id text not null check (dataset_id ~ '^[1-9][0-9]{5,24}$'
+    and dataset_id not in ('2163876287819749','1729215778134902')),
+  live_dataset_id text not null check (live_dataset_id ~ '^[1-9][0-9]{5,24}$' and live_dataset_id <> dataset_id),
   graph_api_version text not null check (graph_api_version = 'v26.0'),
   test_event_code text not null check (test_event_code ~ '^TEST[0-9]{1,20}$'),
   issued_at timestamptz not null,
@@ -45,8 +50,9 @@ declare
   v_token text;
   v_run crm_private.meta_booking_diagnostic_runs%rowtype;
   v_route record;
+  v_test_dataset text;
 begin
-  if v_issuer is null or not public.is_owner() then
+  if v_issuer is null or public.is_owner() is not true then
     raise exception 'diagnostic unavailable' using errcode = '42501';
   end if;
   perform crm_private.require_artist_access(p_artist_id, 'manage_integrations');
@@ -54,9 +60,10 @@ begin
     raise exception 'invalid diagnostic code' using errcode = '22023';
   end if;
   -- Serialize issuance per artist. An unclaimed, unexpired run blocks another.
-  perform 1 from crm_private.meta_booking_diagnostic_settings
+  select isolated_dataset_id into v_test_dataset from crm_private.meta_booking_diagnostic_settings
     where artist_id = p_artist_id and enabled for update;
   if not found then raise exception 'diagnostic unavailable' using errcode = '42501'; end if;
+  v_now := clock_timestamp();
   if exists (select 1 from crm_private.meta_booking_diagnostic_runs
     where artist_id = p_artist_id and cancelled_at is null and expires_at > v_now) then
     raise exception 'diagnostic already active' using errcode = '55000';
@@ -74,13 +81,17 @@ begin
     and b.form_version = 'booking-v1'
     and i.integration_type = 'meta_ads' and i.provider = 'meta'
     and i.integration_key = 'meta_ads_vladimir';
+  if v_test_dataset is null or v_test_dataset = v_route.dataset_id
+    or exists (select 1 from public.artist_integrations
+      where integration_type='meta_ads' and configuration->>'dataset_id'=v_test_dataset)
+  then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
   v_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into crm_private.meta_booking_diagnostic_runs(
     token_hash, issuer_id, artist_id, booking_source_id, integration_id,
-    dataset_id, graph_api_version, test_event_code, issued_at, expires_at
+    dataset_id, live_dataset_id, graph_api_version, test_event_code, issued_at, expires_at
   ) values (
     extensions.digest(v_token, 'sha256'), v_issuer, p_artist_id,
-    v_route.source_id, v_route.integration_id, v_route.dataset_id,
+    v_route.source_id, v_route.integration_id, v_test_dataset, v_route.dataset_id,
     v_route.graph_api_version, p_test_event_code, v_now, v_now + interval '15 minutes'
   ) returning * into v_run;
   return jsonb_build_object('eventId', v_run.event_id, 'token', v_token,
@@ -103,7 +114,7 @@ declare
   v_now timestamptz := clock_timestamp();
   v_run crm_private.meta_booking_diagnostic_runs%rowtype;
 begin
-  if not crm_private.is_service_backend() then
+  if crm_private.is_service_backend() is not true then
     raise exception 'diagnostic unavailable' using errcode = '42501';
   end if;
   if p_token is null or p_token !~ '^[0-9a-f]{64}$'
@@ -116,7 +127,8 @@ begin
     and r.claimed_at is null and r.cancelled_at is null
     and r.expires_at > v_now and r.issued_at <= v_now
     and exists (select 1 from crm_private.meta_booking_diagnostic_settings s
-      where s.artist_id = r.artist_id and s.enabled)
+      where s.artist_id = r.artist_id and s.enabled and s.isolated_dataset_id=r.dataset_id)
+    and not exists (select 1 from public.artist_integrations where integration_type='meta_ads' and configuration->>'dataset_id'=r.dataset_id)
     and exists (select 1 from crm_private.profile_access p
       join crm_private.artist_access aa on aa.profile_id = p.profile_id
       join crm_private.artist_state ast on ast.artist_id = aa.artist_id
@@ -133,7 +145,7 @@ begin
         and b.source_key = 'vladimir-website' and b.form_version = 'booking-v1'
         and i.id = r.integration_id and i.integration_type = 'meta_ads'
         and i.provider = 'meta' and i.integration_key = 'meta_ads_vladimir'
-        and i.configuration->>'dataset_id' = r.dataset_id
+        and i.configuration->>'dataset_id' = r.live_dataset_id
         and i.configuration->>'graph_api_version' = r.graph_api_version)
   returning r.* into v_run;
   if not found then raise exception 'diagnostic unavailable' using errcode = '42501'; end if;
@@ -175,7 +187,7 @@ declare
   v_run crm_private.meta_booking_diagnostic_runs%rowtype;
   v_evidence crm_private.meta_booking_diagnostic_evidence%rowtype;
 begin
-  if not crm_private.is_service_backend() then
+  if crm_private.is_service_backend() is not true then
     raise exception 'diagnostic unavailable' using errcode = '42501';
   end if;
   if p_event_id is null or p_form_schema is distinct from 'enquiry-v2'
@@ -236,7 +248,7 @@ set search_path = pg_catalog, crm_private, public
 as $body$
   select exists (
     select 1 from crm_private.meta_booking_diagnostic_runs r
-    join crm_private.meta_booking_diagnostic_settings s on s.artist_id=r.artist_id and s.enabled
+    join crm_private.meta_booking_diagnostic_settings s on s.artist_id=r.artist_id and s.enabled and s.isolated_dataset_id=r.dataset_id
     join crm_private.profile_access p on p.profile_id=r.issuer_id and p.is_active and p.role='owner'
     join crm_private.artist_access aa on aa.profile_id=p.profile_id and aa.artist_id=r.artist_id and aa.is_active
     join crm_private.artist_state ast on ast.artist_id=r.artist_id and ast.is_active
@@ -249,7 +261,8 @@ as $body$
         aa.can_manage_finance, aa.can_manage_sessions, aa.can_manage_integrations, 'manage_integrations')
       and b.source_key='vladimir-website' and b.allowed_origin='https://vishartattoo.com' and b.form_version='booking-v1'
       and i.integration_type='meta_ads' and i.provider='meta' and i.integration_key='meta_ads_vladimir'
-      and i.configuration->>'dataset_id'=r.dataset_id and i.configuration->>'graph_api_version'=r.graph_api_version
+      and i.configuration->>'dataset_id'=r.live_dataset_id and i.configuration->>'graph_api_version'=r.graph_api_version
+       and not exists (select 1 from public.artist_integrations where integration_type='meta_ads' and configuration->>'dataset_id'=r.dataset_id)
   );
 $body$;
 revoke all on function crm_private.meta_booking_diagnostic_route_valid(uuid) from public, anon, authenticated, service_role;
@@ -284,7 +297,7 @@ declare
   v_evidence crm_private.meta_booking_diagnostic_evidence%rowtype;
   v_job crm_private.meta_booking_diagnostic_delivery%rowtype;
 begin
-  if not crm_private.is_service_backend() then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
+  if crm_private.is_service_backend() is not true then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
   select * into v_run from crm_private.meta_booking_diagnostic_runs where event_id=p_event_id for update;
   if not found then return null; end if;
   select * into v_job from crm_private.meta_booking_diagnostic_delivery where event_id=p_event_id for update;
@@ -333,7 +346,7 @@ declare
   v_error text;
   v_next timestamptz;
 begin
-  if not crm_private.is_service_backend() then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
+  if crm_private.is_service_backend() is not true then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
   if p_event_id is null or p_lease_id is null or p_succeeded is null or p_retryable is null then
     raise exception 'invalid acknowledgement' using errcode='22023'; end if;
   select * into v_run from crm_private.meta_booking_diagnostic_runs where event_id=p_event_id for update;
@@ -418,7 +431,7 @@ set search_path = pg_catalog, crm_private, public
 as $body$
 declare v_result jsonb; v_artist uuid;
 begin
-  if auth.uid() is null or not public.is_owner() then
+  if auth.uid() is null or public.is_owner() is not true then
     raise exception 'diagnostic unavailable' using errcode='42501';
   end if;
   select r.artist_id into v_artist from crm_private.meta_booking_diagnostic_runs r
@@ -452,7 +465,7 @@ set search_path = pg_catalog, crm_private, public
 as $body$
 declare v_artist uuid;
 begin
-  if auth.uid() is null or not public.is_owner() then
+  if auth.uid() is null or public.is_owner() is not true then
     raise exception 'diagnostic unavailable' using errcode='42501';
   end if;
   select r.artist_id into v_artist from crm_private.meta_booking_diagnostic_runs r
