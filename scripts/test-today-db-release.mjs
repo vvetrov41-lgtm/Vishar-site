@@ -861,3 +861,22 @@ assert.equal(verifyTodayLineage(manualWakeTransition),'20261130100000');
 assert.equal(deferredTodayMigration(manualWakeTransition),null);
 assert.throws(()=>verifyTodayLineage(manualWakeTransition.replace('20261129230000 | 20261129230000','20261129230000 | ')));
 assert.throws(()=>verifyTodayLineage(manualWakeTransition+'\n 20261130100100 | | t'));
+
+const factBatchTransition = [
+  ' Local | Remote | Time',
+  ' 20261129230000 | 20261129230000 | t',
+  ' 20261130100000 | 20261130100000 | t',
+  ' 20261130201429 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(factBatchTransition), '20261130201429');
+assert.equal(deferredTodayMigration(factBatchTransition), null);
+for (const bad of [
+  factBatchTransition.replace('20261130100000 | 20261130100000','20261130100000 | '),
+  factBatchTransition.replace('20261130201429 | |','20261130201430 | |'),
+  factBatchTransition+'\n 20261130201430 | | t',
+  factBatchTransition+'\n | 20261130150000 | t',
+  factBatchTransition.replace('20261130201429 | |','20261130201429 | 20261130201429 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(bad));
+  assert.throws(()=>deferredTodayMigration(bad));
+}
