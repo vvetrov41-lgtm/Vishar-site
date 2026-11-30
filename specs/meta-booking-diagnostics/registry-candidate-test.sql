@@ -72,8 +72,18 @@ begin
 end;
 $test$;
 reset role;
-insert into crm_private.meta_booking_diagnostic_settings(artist_id,enabled)
-select id,true from public.artists where slug='vladimir';
+-- Neither known live Pixel may be selected as the isolated dataset.
+do $test$
+begin
+  begin
+    insert into crm_private.meta_booking_diagnostic_settings(artist_id,enabled,isolated_dataset_id)
+      select id,true,'2163876287819749' from public.artists where slug='vladimir';
+    raise exception 'live dataset was accepted';
+  exception when check_violation then null; end;
+end;
+$test$;
+insert into crm_private.meta_booking_diagnostic_settings(artist_id,enabled,isolated_dataset_id)
+select id,true,'9999999999999999' from public.artists where slug='vladimir';
 
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"22222222-2222-4222-8222-222222222222","aal":"aal2"}',true);
@@ -89,6 +99,7 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"11111111-
 insert into diagnostic_fixture values ('run',public.issue_meta_booking_diagnostic(
  (select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345'));
 select pg_temp.require_true((select (value->>'token')~'^[0-9a-f]{64}$' from diagnostic_fixture where key='run'),'random token returned once');
+select pg_temp.require_true((select value->>'datasetId'='9999999999999999' from diagnostic_fixture where key='run'),'test dataset is separate from live route');
 select pg_temp.require_true((select not (public.get_meta_booking_diagnostic((value->>'eventId')::uuid) ?| array['token','testEventCode','tokenHash']) from diagnostic_fixture where key='run'),'status redacted');
 reset role;
 
