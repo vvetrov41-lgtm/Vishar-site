@@ -1624,6 +1624,54 @@ await test('ChatGPT diagnostic start fails closed without explicit authorized te
   assert.equal(issues,0);
 });
 
+const { handleMetaDiagnosticMcpRequest }=await import(pathToFileURL(path.join(rootDir,'workers/lib/meta-diagnostic-mcp-gateway.js')).href);
+await test('native diagnostic gateway uses signed actor context, exact RPCs and backend-only intake',async()=>{
+  const actorClient='test-plugin-client';
+  const token=[btoa(JSON.stringify({alg:'RS256'})),btoa(JSON.stringify({client_id:actorClient})),'test-signature'].join('.');
+  const context={active_artist_id:diagRun.artistId,requires_selection:false,artists:[{id:diagRun.artistId,slug:'vladimir'}]};
+  const clock=Date.parse('2026-11-30T22:00:00Z');
+  const gatewayEnv={...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true',
+    SUPABASE_URL:'https://project.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test_value_1234567890',
+    SUPABASE_SERVICE_ROLE_KEY:'test-backend-key',MCP_PLUGIN_OAUTH_CLIENT_ID:actorClient,
+    META_DIAGNOSTIC_VERIFIED_TEST_CODE:'TEST12345',
+    META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock+600000).toISOString()};
+  function request(host='tattooai.internal',args={scenario:'consent_granted'},suffix='start'){
+    return new Request('https://'+host+'/internal/meta-booking-diagnostic/'+suffix,{method:'POST',
+      headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(args)});
+  }
+  const calls=[];
+  const dependencies={now:()=>clock,fetchImpl:async(url,init)=>{
+    const name=new URL(url).pathname.split('/').pop();
+    calls.push(name);
+    const actorCall=!name.startsWith('service_');
+    const headers=new Headers(init.headers);
+    assert.equal(headers.get('authorization'),actorCall?'Bearer '+token:'Bearer test-backend-key');
+    switch(name){
+      case 'gpt_artist_context':return Response.json(context);
+      case 'is_owner':return Response.json(true);
+      case 'issue_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,token:diagToken});
+      case 'service_claim_meta_booking_diagnostic':return Response.json(diagRun);
+      case 'service_persist_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,intakeState:'complete',consentGranted:true});
+      default:throw Error('Unexpected RPC');
+    }
+  }};
+  assert.equal((await diagnosticEntry.fetch(request('api.vishartattoo.com'),gatewayEnv,{})).status,404);
+  assert.equal((await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'false'},dependencies)).status,404);
+  assert.equal((await handleMetaDiagnosticMcpRequest(request('tattooai.internal',{scenario:'consent_granted',artist_id:diagRun.artistId}),gatewayEnv,dependencies)).status,400);
+  assert.equal(calls.length,0);
+  const response=await handleMetaDiagnosticMcpRequest(request(),gatewayEnv,dependencies);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.outcome,'intake_recorded');
+  assert.equal(result.browserLeadVerified,false);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa|test-signature/);
+  assert.deepEqual(calls,['gpt_artist_context','is_owner','issue_meta_booking_diagnostic','service_claim_meta_booking_diagnostic','service_persist_meta_booking_diagnostic']);
+  const denied=await handleMetaDiagnosticMcpRequest(request(),gatewayEnv,{now:()=>clock,fetchImpl:async(url)=>Response.json(new URL(url).pathname.endsWith('is_owner')?false:context)});
+  assert.equal(denied.status,403);
+  const expired=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock-1).toISOString()},dependencies);
+  assert.equal(expired.status,503);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {
