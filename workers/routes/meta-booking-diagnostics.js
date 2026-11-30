@@ -1,9 +1,10 @@
-// Isolated diagnostic intake orchestration. Not wired to a public route yet.
+// Isolated diagnostic intake orchestration and default-off route.
 // The injected backend adapters must be trusted, service-authorized RPCs.
 // Ordinary intake, uploads, fallback email, preflight AI and business outbox
 // are deliberately absent from this module.
 import { DIAGNOSTIC_FIELD, validateDiagnosticBooking } from '../lib/diagnostic-booking-validation.js';
 import { parseBoundedMultipartFormData, RequestError } from '../lib/http.js';
+import { createMetaDiagnosticBackend } from '../lib/meta-diagnostic-backend.js';
 
 const ORIGIN = 'https://vishartattoo.com';
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -66,4 +67,46 @@ export async function handleDiagnosticIntake(request, env, { claimRun, persistEv
     intakeState: 'complete', consentGranted: evidence.consentGranted,
     browserLeadAllowed: false,
   });
+}
+
+// Explicit, exact route, never a flag on the normal booking endpoint.
+// A request with query parameters is rejected; the credential is body-only.
+export const META_DIAGNOSTIC_PATH = '/internal-test/booking-diagnostic';
+export function isMetaDiagnosticPath(request) {
+  try { return new URL(request.url).pathname === META_DIAGNOSTIC_PATH; }
+  catch { return false; }
+}
+
+function withDiagnosticCors(response) {
+  const headers = new Headers(response.headers);
+  headers.set('Access-Control-Allow-Origin', ORIGIN);
+  headers.set('Vary', 'Origin');
+  return new Response(response.body, { status: response.status, headers });
+}
+
+export async function handleMetaDiagnosticRequest(request, env, { fetchImpl = fetch } = {}) {
+  // No release variable is set in this PR. Additionally, provider dispatch
+  // is not scheduled here; staging must establish test-event isolation first.
+  if (env?.META_BOOKING_DIAGNOSTICS_ENABLED !== 'true') return reply(404, {ok:false,code:'not_found'});
+  const url = new URL(request.url);
+  if (url.pathname !== META_DIAGNOSTIC_PATH || url.search || url.hash) return reply(404,{ok:false,code:'not_found'});
+  if (request.headers.get('Origin') !== ORIGIN) return reply(403,{ok:false,code:'origin_denied'});
+  if (request.method === 'OPTIONS') {
+    if (request.headers.get('Access-Control-Request-Method') !== 'POST') return reply(405,{ok:false,code:'method_not_allowed'});
+    return new Response(null,{status:204,headers:{...HEADERS,'Access-Control-Allow-Origin':ORIGIN,
+      'Access-Control-Allow-Methods':'POST','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'}});
+  }
+  if (request.method !== 'POST') return withDiagnosticCors(reply(405,{ok:false,code:'method_not_allowed'}));
+  // Unlike ordinary traffic, diagnostics fail closed when the dedicated
+  // limiter is missing. Do not exempt any Worker egress or synthetic origin.
+  const limiter = env?.META_DIAGNOSTIC_RATE_LIMIT;
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (!ip || typeof limiter?.limit !== 'function') return withDiagnosticCors(reply(503,{ok:false,code:'diagnostic_unavailable'}));
+  try {
+    if ((await limiter.limit({key:'meta-diagnostic:'+ip}))?.success !== true) return withDiagnosticCors(reply(429,{ok:false,code:'rate_limited'}));
+  } catch { return withDiagnosticCors(reply(503,{ok:false,code:'diagnostic_unavailable'})); }
+  let backend;
+  try { backend = createMetaDiagnosticBackend(env,fetchImpl); }
+  catch { return withDiagnosticCors(reply(503,{ok:false,code:'diagnostic_unavailable'})); }
+  return withDiagnosticCors(await handleDiagnosticIntake(request,env,backend));
 }
