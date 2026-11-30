@@ -18,6 +18,7 @@ import {
   jsonResponse,
 } from '../lib/http.js';
 import { parseEnquiryFields, parseEnquiryFiles } from '../lib/validation.js';
+import { rejectDiagnosticOnOrdinaryIntake, applyBookingProjectRequirements } from '../lib/diagnostic-booking-validation.js';
 import { createSupabaseClient, SupabaseError, toRequestError } from '../lib/supabase.js';
 import { createStorageClient } from '../lib/storage.js';
 import { scheduleEnquiryAi } from '../lib/enquiry-ai.js';
@@ -181,6 +182,7 @@ async function handleEnquiryIntakeInternal(
       throw new RequestError('malformed_multipart', 'That submission could not be read. Please try again.');
     }
 
+    rejectDiagnosticOnOrdinaryIntake(form);
     const { honeypot, idempotencyKey, enquiry, project } = parseEnquiryFields(form);
     // Vladimir's pricing engine is not an artist-wide price list. Only the
     // registry-resolved, trusted Vladimir website can supply this estimate.
@@ -199,10 +201,7 @@ async function handleEnquiryIntakeInternal(
     // The redesigned Vladimir website requires a design reference for every
     // structured project, even a small cover-up or rework. Keep the original
     // requirements on the other artist's existing form and hosted forms.
-    if (!hostedMode && project && bookingConfig.sourceKey === 'vladimir-website' && origin === 'https://vishartattoo.com') {
-      project.requiresDesignReference = true;
-      project.details.imageRequirements.designReference = true;
-    }
+    applyBookingProjectRequirements(project, { hostedMode, sourceKey: bookingConfig.sourceKey, origin });
 
     // Semantic preflight: same source resolution and deterministic validation
     // as a real submit, then a clarity check on four free-text fields. Nothing
