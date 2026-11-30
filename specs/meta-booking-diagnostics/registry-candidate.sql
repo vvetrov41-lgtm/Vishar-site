@@ -150,4 +150,64 @@ end;
 $$;
 revoke all on function crm_private.claim_meta_booking_diagnostic(text,uuid,text) from public, anon, authenticated, service_role;
 
+
+-- Persist diagnostic evidence separately from enquiries, clients, files and
+-- the ordinary integration outbox. File bytes, names, checksums and free
+-- text are not retained here; only the validated attachment count.
+create table crm_private.meta_booking_diagnostic_evidence (
+  event_id uuid primary key references crm_private.meta_booking_diagnostic_runs(event_id) on delete cascade,
+  recorded_at timestamptz not null,
+  form_schema text not null check (form_schema = 'enquiry-v2'),
+  consent_granted boolean not null,
+  reference_count integer not null check (reference_count between 1 and 6)
+);
+alter table crm_private.meta_booking_diagnostic_evidence enable row level security;
+alter table crm_private.meta_booking_diagnostic_evidence force row level security;
+revoke all on crm_private.meta_booking_diagnostic_evidence from public, anon, authenticated, service_role;
+
+create function crm_private.persist_meta_booking_diagnostic_evidence(
+  p_event_id uuid, p_form_schema text, p_consent_granted boolean, p_reference_count integer
+) returns jsonb language plpgsql security definer
+set search_path = pg_catalog, crm_private, public
+as $
+declare
+  v_now timestamptz := clock_timestamp();
+  v_run crm_private.meta_booking_diagnostic_runs%rowtype;
+  v_evidence crm_private.meta_booking_diagnostic_evidence%rowtype;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'diagnostic unavailable' using errcode = '42501';
+  end if;
+  if p_event_id is null or p_form_schema is distinct from 'enquiry-v2'
+      or p_consent_granted is null or p_reference_count is null
+      or p_reference_count not between 1 and 6 then
+    raise exception 'invalid diagnostic evidence' using errcode = '22023';
+  end if;
+  select r.* into v_run
+  from crm_private.meta_booking_diagnostic_runs r
+  join crm_private.meta_booking_diagnostic_settings s on s.artist_id = r.artist_id
+  where r.event_id = p_event_id and r.claimed_at is not null
+    and r.cancelled_at is null and r.expires_at > v_now and s.enabled
+  for update of r;
+  if not found then raise exception 'diagnostic unavailable' using errcode = '42501'; end if;
+  -- Retry with the same evidence is harmless; altered evidence is refused.
+  insert into crm_private.meta_booking_diagnostic_evidence(
+    event_id, recorded_at, form_schema, consent_granted, reference_count
+  ) values (p_event_id, v_now, p_form_schema, p_consent_granted, p_reference_count)
+  on conflict (event_id) do nothing;
+  select * into strict v_evidence from crm_private.meta_booking_diagnostic_evidence where event_id = p_event_id;
+  if v_evidence.form_schema is distinct from p_form_schema
+    or v_evidence.consent_granted is distinct from p_consent_granted
+    or v_evidence.reference_count is distinct from p_reference_count then
+    raise exception 'diagnostic evidence mismatch' using errcode = '22023';
+  end if;
+  -- No provider delivery yet. A separate reviewed diagnostic-only lease and
+  -- acknowledgement path must re-check authorization/routing/expiry and consent.
+  return jsonb_build_object('eventId', p_event_id, 'intakeState', 'complete',
+    'consentGranted', v_evidence.consent_granted);
+end;
+$;
+revoke all on function crm_private.persist_meta_booking_diagnostic_evidence(uuid,text,boolean,integer)
+  from public, anon, authenticated, service_role;
+
 commit;
