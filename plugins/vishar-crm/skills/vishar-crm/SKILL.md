@@ -80,6 +80,10 @@ A Sales recommendation is read-only analysis. Sending a message, creating or cha
 - For Cloudflare, inspect first. A deployment, route, DNS, cache or Worker change needs an explicit target and effect from the user, not an inference from a diagnostic request.
 - Never ask for passwords, OAuth client secrets, API tokens, webhook secrets or one-time codes in chat. Authentication and provider consent belong in their designated service flow.
 
+## Booking-to-Meta diagnostics
+
+When the native diagnostic tools are available and the owner asks to diagnose booking-to-Meta delivery, use them instead of instructing the owner to operate the CRM card. Resolve the authorized Artist context first. Start with `crm_start_meta_booking_diagnostic` for the requested synthetic consent scenario, reuse the returned event ID with `crm_get_meta_booking_diagnostic`, and cancel only the specified run when requested or when the authorized test must be stopped. Never request credentials or a test code in chat. The server supplies the verified test context. A synthetic intake, provider acknowledgement, browser receipt and deduplication are distinct evidence; report missing evidence explicitly. Do not claim browser or deduplication verification from the synthetic fixture. Do not create ordinary enquiries or alter campaigns to compensate for a refused or unavailable diagnostic. Mandatory human provider authorization remains in the provider flow.
+
 ## CRM data safety
 
 - Do not create fake production clients, enquiries, payments or appointments for testing.
