@@ -162,3 +162,64 @@ test('booking-host relay accepts only the owned booking landing page', () => {
     null,
   );
 });
+
+import { buildMetaDiagnosticPayload } from './lib/meta-diagnostic-payload.js';
+
+const diagnosticRoute = {
+  artistId: '11111111-1111-4111-8111-111111111111',
+  bookingSourceId: '22222222-2222-4222-8222-222222222222',
+  datasetId: '2163876287819749',
+  graphApiVersion: 'v26.0',
+  sourceUrl: 'https://vishartattoo.com/booking/',
+};
+const diagnosticRun = {
+  ...diagnosticRoute,
+  eventId: '33333333-3333-4333-8333-333333333333',
+  eventName: 'Lead',
+  intakeState: 'complete',
+  diagnosticOnly: true,
+  consentGranted: true,
+  issuedAt: 1796076000,
+  eventTime: 1796076010,
+  expiresAt: 1796076900,
+  testEventCode: 'TEST12345',
+};
+const diagnosticNow = 1796076020;
+
+test('diagnostic payload always has test code, shared Lead id and synthetic-only match data', async () => {
+  const result = await buildMetaDiagnosticPayload({
+    ...diagnosticRun, email: 'private@example.com', phone: '07123456789',
+    fbp: 'fb.1.123.456', fbc: 'fb.1.123.abc', idea: 'private',
+  }, diagnosticRoute, diagnosticNow);
+  assert.equal(result.datasetId, diagnosticRoute.datasetId);
+  assert.equal(result.body.test_event_code, 'TEST12345');
+  assert.equal(result.body.data.length, 1);
+  assert.equal(result.body.data[0].event_id, diagnosticRun.eventId);
+  assert.equal(result.body.data[0].event_name, 'Lead');
+  assert.deepEqual(Object.keys(result.body.data[0].user_data), ['em']);
+  assert.deepEqual(result.body.data[0].user_data.em, [await __testing.sha256Hex('meta-booking-diagnostic@example.invalid')]);
+  assert.equal(JSON.stringify(result).includes('private'), false);
+  assert.deepEqual(result, await buildMetaDiagnosticPayload(diagnosticRun, diagnosticRoute, diagnosticNow));
+});
+
+test('diagnostics fail closed for invalid consent, state, test code, artist, dataset and expiry', async () => {
+  const invalid = [
+    { consentGranted: false }, { intakeState: 'files_pending' },
+    { diagnosticOnly: false }, { testEventCode: '' }, { testEventCode: 'not-a-test' },
+    { datasetId: '1729215778134902' },
+    { artistId: '44444444-4444-4444-8444-444444444444' },
+    { bookingSourceId: '55555555-5555-4555-8555-555555555555' },
+    { graphApiVersion: 'v25.0' }, { eventName: 'BookedClient' },
+    { eventId: 'bad' }, { eventTime: diagnosticNow + 1 },
+    { expiresAt: diagnosticNow }, { expiresAt: diagnosticRun.issuedAt + 901 },
+    { sourceUrl: 'https://vishartattoo.com/booking/?token=private' },
+    { sourceUrl: 'https://example.invalid/booking/' },
+  ];
+  for (const patch of invalid) {
+    await assert.rejects(
+      buildMetaDiagnosticPayload({ ...diagnosticRun, ...patch }, diagnosticRoute, diagnosticNow),
+      /meta_diagnostic_run_invalid/,
+      JSON.stringify(patch),
+    );
+  }
+});
