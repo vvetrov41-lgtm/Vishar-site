@@ -4,6 +4,7 @@
 // This module never receives tattoo content, files, notes or message bodies.
 
 import { createSupabaseClient } from './supabase.js';
+import { buildMetaDiagnosticPayload } from './meta-diagnostic-payload.js';
 
 const META_KIND = 'meta_conversion';
 const SUPPORTED_GRAPH_API_VERSION = 'v26.0';
@@ -251,15 +252,22 @@ async function sendMetaEvent(env, job, fetchImpl = fetch) {
   const testEventCode = readTestEventCode(env, job.integration_key);
   if (testEventCode) payload.test_event_code = testEventCode;
 
+  return sendMetaPayload(accessToken, job.dataset_id, payload, fetchImpl);
+}
+
+// Shared provider transport; diagnostic callers cannot bypass the required
+// test-code validation or construct arbitrary payloads through this helper.
+async function sendMetaPayload(accessToken, datasetId, payload, fetchImpl) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     let response;
     try {
       response = await fetchImpl(
-        `${META_GRAPH_ORIGIN}/${SUPPORTED_GRAPH_API_VERSION}/${job.dataset_id}/events`,
+        `${META_GRAPH_ORIGIN}/${SUPPORTED_GRAPH_API_VERSION}/${datasetId}/events`,
         {
           method: 'POST',
+          redirect: 'error',
           headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
@@ -287,6 +295,23 @@ async function sendMetaEvent(env, job, fetchImpl = fetch) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+// Backend-only diagnostic transport. No regular outbox fallback, no
+// environment-wide test-code override and no browser-provided routing.
+export async function sendMetaBookingDiagnostic(env, {
+  run, route, nowSeconds, fetchImpl = fetch,
+} = {}) {
+  if (env?.META_BOOKING_DIAGNOSTICS_ENABLED !== 'true'
+    || route?.integrationKey !== 'meta_ads_vladimir'
+    || route?.sourceUrl !== 'https://vishartattoo.com/booking/') {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  let diagnostic;
+  try { diagnostic = await buildMetaDiagnosticPayload(run, route, nowSeconds); }
+  catch { throw new MetaAdsError('meta_diagnostic_run_invalid'); }
+  const accessToken = readAccessToken(env, route.integrationKey);
+  return sendMetaPayload(accessToken, diagnostic.datasetId, diagnostic.body, fetchImpl);
 }
 
 function safeError(error) {
