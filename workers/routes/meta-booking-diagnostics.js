@@ -46,13 +46,14 @@ export async function handleDiagnosticIntake(request, env, { claimRun, persistEv
     return reply(error instanceof RequestError ? error.status : 400, { ok: false, code: 'diagnostic_validation_failed' });
   }
   // Only redacted evidence reaches the database adapter. The database must
-  // atomically persist it against the claimed, unexpired run, and queue only a
-  // diagnostic Lead when consent is granted. No test event is dispatched here.
+  // atomically persist it against the claimed, unexpired run. A separate
+  // diagnostic delivery lease may later select consented runs; no test event
+  // is dispatched here.
   let stored;
   try {
     stored = await persistEvidence({
       eventId: run.eventId, formSchema: evidence.formSchema,
-      consentGranted: evidence.consentGranted, files: evidence.files,
+      consentGranted: evidence.consentGranted, referenceCount: evidence.files.length,
     });
   } catch { return reply(503, { ok: false, code: 'diagnostic_persistence_failed' }); }
   if (stored?.eventId !== run.eventId || stored?.intakeState !== 'complete'
