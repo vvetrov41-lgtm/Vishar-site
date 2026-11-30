@@ -169,7 +169,7 @@ create function crm_private.persist_meta_booking_diagnostic_evidence(
   p_event_id uuid, p_form_schema text, p_consent_granted boolean, p_reference_count integer
 ) returns jsonb language plpgsql security definer
 set search_path = pg_catalog, crm_private, public
-as $
+as $$
 declare
   v_now timestamptz := clock_timestamp();
   v_run crm_private.meta_booking_diagnostic_runs%rowtype;
@@ -206,7 +206,7 @@ begin
   return jsonb_build_object('eventId', p_event_id, 'intakeState', 'complete',
     'consentGranted', v_evidence.consent_granted);
 end;
-$;
+$$;
 revoke all on function crm_private.persist_meta_booking_diagnostic_evidence(uuid,text,boolean,integer)
   from public, anon, authenticated, service_role;
 
