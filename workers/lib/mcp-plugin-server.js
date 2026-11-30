@@ -1,4 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
+import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
   McpPluginActionError,
   callPluginMcpTool,
@@ -389,9 +390,8 @@ async function dispatch(request, env, body, metrics = null) {
     }
     return rpcResult(body.id, {
       resultType: 'complete',
-      tools: env?.MCP_READ_TIMING_DIAGNOSTICS === 'true'
-        ? [...pluginMcpToolDefinitions(), READ_TIMING_TOOL]
-        : pluginMcpToolDefinitions(),
+      tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
+        ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
       _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -410,6 +410,16 @@ async function dispatch(request, env, body, metrics = null) {
         const code = ['permission_denied', 'authentication_required', 'rate_limited', 'invalid_argument', 'unexpected_argument', 'diagnostic_unavailable'].includes(safe.error)
           ? safe.error : 'diagnostic_failed';
         return rpcResult(body.id, toolResult({ error: code, message: 'The read latency probe could not complete.' }, true));
+      }
+    }
+    const diagnostic = metaBookingDiagnosticTool(body.params.name, env);
+    if (diagnostic) {
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(diagnostic.inputSchema,args);
+        return rpcResult(body.id,toolResult(await callMetaBookingDiagnosticTool(diagnostic,args,request,env)));
+      } catch(error) {
+        return rpcResult(body.id,toolResult(safeToolError(error),true));
       }
     }
     const entry = pluginMcpToolByName(body.params.name);
