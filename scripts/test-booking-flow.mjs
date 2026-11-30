@@ -1634,6 +1634,8 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
   const gatewayEnv={...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true',
     SUPABASE_URL:'https://project.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test_value_1234567890',
     SUPABASE_SERVICE_ROLE_KEY:'test-backend-key',MCP_PLUGIN_OAUTH_CLIENT_ID:actorClient,
+    META_DIAGNOSTIC_ISOLATED_DATASET_ID:'2246231750105085',
+    META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2246231750105085',
     META_DIAGNOSTIC_VERIFIED_TEST_CODE:'TEST12345',
     META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock+600000).toISOString()};
   function request(host='tattooai.internal',args={scenario:'consent_granted'},suffix='start'){
@@ -1650,7 +1652,7 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
     switch(name){
       case 'gpt_artist_context':return Response.json(context);
       case 'is_owner':return Response.json(true);
-      case 'issue_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,token:diagToken});
+      case 'issue_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,token:diagToken,datasetId:'2246231750105085'});
       case 'service_claim_meta_booking_diagnostic':return Response.json(diagRun);
       case 'service_persist_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,intakeState:'complete',consentGranted:true});
       default:throw Error('Unexpected RPC');
@@ -1671,6 +1673,8 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
   assert.equal(denied.status,403);
   const expired=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock-1).toISOString()},dependencies);
   assert.equal(expired.status,503);
+  const mismatch=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2163876287819749'},dependencies);
+  assert.equal(mismatch.status,503);
 });
 
 // ---------------------------------------------------------------------------
