@@ -1431,6 +1431,65 @@ await test('v2: the preflight path accepts a structured payload without files', 
   assert.equal(calls.rpc.some((call) => call.name === 'create_trusted_enquiry_intake'), false);
 });
 
+// Diagnostic submissions can never silently become normal bookings.
+const { validateDiagnosticBooking, DIAGNOSTIC_EMAIL, DIAGNOSTIC_FIELD } =
+  await import(pathToFileURL(path.join(rootDir, 'workers/lib/diagnostic-booking-validation.js')).href);
+const diagnosticGrant = {
+  diagnosticOnly: true, sourceKey: 'vladimir-website', origin: ORIGIN,
+  eventId: '22222222-3333-4444-8555-666666666666',
+};
+const diagnosticFields = { email: DIAGNOSTIC_EMAIL, name: 'Diagnostic fixture', metaAdsMeasurementConsent: 'granted' };
+
+await test('diagnostic marker is rejected by normal intake even when blank or malformed', async () => {
+  for (const value of ['', 'invalid-token']) {
+    const calls = stubBackend();
+    let fallback = 0;
+    const form = v2Form({ fields: { ...diagnosticFields, [DIAGNOSTIC_FIELD]: value } });
+    const { response, payload } = await send(form, {
+      env: { ...env, BOOKING_FALLBACK_ENABLED: 'true',
+        BOOKING_FALLBACK_GMAIL_SERVICE: { async deliverFailedBooking() { fallback += 1; } } },
+    });
+    assert.equal(response.status, 400, JSON.stringify(payload));
+    assert.equal(payload.code, 'diagnostic_route_required');
+    assert.equal(calls.rpc.length, 0);
+    assert.equal(calls.uploads.length, 0);
+    assert.equal(calls.telegram, 0);
+    assert.equal(fallback, 0);
+  }
+});
+
+await test('diagnostic validation shares v2 checks and emits redacted evidence without writes', async () => {
+  const calls = stubBackend();
+  const form = v2Form({ fields: { ...diagnosticFields, idea: 'Private idea should not survive', metaAdsFbp: 'private-cookie' } });
+  const result = await validateDiagnosticBooking(form, diagnosticGrant);
+  assert.equal(result.eventId, diagnosticGrant.eventId);
+  assert.equal(result.formSchema, 'enquiry-v2');
+  assert.equal(result.consentGranted, true);
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].mimeType, 'image/jpeg');
+  assert.match(result.files[0].checksum, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(result.files[0]).sort(), ['byteSize', 'checksum', 'mimeType', 'role']);
+  assert.doesNotMatch(JSON.stringify(result), /Private idea|private-cookie|Diagnostic fixture|example.invalid|design-0/);
+  assert.equal(calls.rpc.length, 0);
+  assert.equal(calls.uploads.length, 0);
+  assert.equal(calls.telegram, 0);
+});
+
+await test('diagnostics refuse wrong artist/source, event id, real contact, or missing reference', async () => {
+  const calls = stubBackend();
+  for (const grant of [null, {...diagnosticGrant, diagnosticOnly:false}, {...diagnosticGrant, sourceKey:'kristina-website'}, {...diagnosticGrant, eventId:'11111111-2222-4333-8444-555555555555'}]) {
+    await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: diagnosticFields }), grant));
+  }
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, email:'real@example.com'} }), diagnosticGrant));
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, phone:'+447700900123'} }), diagnosticGrant));
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: diagnosticFields, design: 0 }), diagnosticGrant));
+  const denied = await validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, metaAdsMeasurementConsent:'denied'} }), diagnosticGrant);
+  assert.equal(denied.consentGranted, false);
+  assert.equal(calls.rpc.length, 0);
+  assert.equal(calls.uploads.length, 0);
+  assert.equal(calls.telegram, 0);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {
