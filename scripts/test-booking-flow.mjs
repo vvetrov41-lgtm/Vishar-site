@@ -1627,7 +1627,8 @@ await test('ChatGPT diagnostic start fails closed without explicit authorized te
 const { handleMetaDiagnosticMcpRequest }=await import(pathToFileURL(path.join(rootDir,'workers/lib/meta-diagnostic-mcp-gateway.js')).href);
 await test('native diagnostic gateway uses signed actor context, exact RPCs and backend-only intake',async()=>{
   const actorClient='test-plugin-client';
-  const token=[btoa(JSON.stringify({alg:'RS256'})),btoa(JSON.stringify({client_id:actorClient})),'test-signature'].join('.');
+  const base64url=value=>btoa(JSON.stringify(value)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+  const token=[base64url({alg:'RS256'}),base64url({client_id:actorClient}),'test-signature'].join('.');
   const context={active_artist_id:diagRun.artistId,requires_selection:false,artists:[{id:diagRun.artistId,slug:'vladimir'}]};
   const clock=Date.parse('2026-11-30T22:00:00Z');
   const gatewayEnv={...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true',
