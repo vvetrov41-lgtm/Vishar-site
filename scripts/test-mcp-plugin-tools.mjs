@@ -787,4 +787,40 @@ for (const claims of [
   assert(!JSON.stringify(summaryTiming).includes('synthetic'));
 }
 
+// Native booking diagnostics remain absent until explicitly enabled with a
+// separate binding. No generic RPC, artist selector, test token or secrets.
+{
+  const names=['crm_start_meta_booking_diagnostic','crm_get_meta_booking_diagnostic','crm_cancel_meta_booking_diagnostic'];
+  let calls=0;
+  const diagnosticService={async fetch(request){
+    calls+=1;
+    assert.equal(new URL(request.url).origin,'https://tattooai.internal');
+    assert.equal(new URL(request.url).pathname,'/internal/meta-booking-diagnostic/start');
+    assert.deepEqual(await request.json(),{scenario:'consent_granted'});
+    return Response.json({outcome:'intake_recorded',eventId:USER,consentGranted:true,
+      token:'must-not-leak',testEventCode:'TEST12345',browserLeadVerified:true});
+  }};
+  const service={async fetch(){throw Error('unexpected ordinary action service call');}};
+  const flags={MCP_META_BOOKING_DIAGNOSTICS_ENABLED:'true',META_DIAGNOSTIC_SERVICE:diagnosticService};
+  for(const flag of [{},{MCP_META_BOOKING_DIAGNOSTICS_ENABLED:'true'}]){
+    const result=await (await handlePluginMcpRequest(rpcRequest('tools/list'),env(service,flag),authFetch())).json();
+    assert(!result.result.tools.some(t=>names.includes(t.name)));
+  }
+  const result=await (await handlePluginMcpRequest(rpcRequest('tools/list'),env(service,flags),authFetch())).json();
+  assert.equal(result.result.tools.filter(t=>names.includes(t.name)).length,3);
+  const params={name:names[0],arguments:{scenario:'consent_granted'}};
+  await assertAuthChallenge(await handlePluginMcpRequest(rpcRequest('tools/call',params,null),env(service,flags),authFetch()));
+  const invalid=await (await handlePluginMcpRequest(rpcRequest('tools/call',{...params,arguments:{...params.arguments,artist_id:USER}}),env(service,flags),authFetch())).json();
+  assert.equal(invalid.result.isError,true);
+  assert.equal(calls,0);
+  const valid=await (await handlePluginMcpRequest(rpcRequest('tools/call',params),env(service,flags),authFetch())).json();
+  assert.equal(valid.result.isError,false);
+  assert.deepEqual(JSON.parse(valid.result.content[0].text),{outcome:'intake_recorded',eventId:USER,
+    consentGranted:true,syntheticFixture:true,realBrowserFormVerified:false,providerReceiptVerified:false,
+    browserLeadVerified:false,deduplicationVerified:false});
+  assert(!JSON.stringify(valid).includes('must-not-leak'));
+  assert(!JSON.stringify(valid).includes('TEST12345'));
+  assert.equal(calls,1);
+}
+
 console.log(`Plugin MCP tests passed: ${tools.length} generated tools across 13 domains, bootstrap fail-closed malformed probes, pre-auth tool discovery, runtime OAuth linking challenges, strict issuer/audience/client actor validation, explicit schemas/annotations, bounded Action-service adapter, initial exclusions preserved.`);
