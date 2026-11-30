@@ -310,8 +310,20 @@ export async function sendMetaBookingDiagnostic(env, {
   let diagnostic;
   try { diagnostic = await buildMetaDiagnosticPayload(run, route, nowSeconds); }
   catch { throw new MetaAdsError('meta_diagnostic_run_invalid'); }
-  const accessToken = readAccessToken(env, route.integrationKey);
-  return sendMetaPayload(accessToken, diagnostic.datasetId, diagnostic.body, fetchImpl);
+  // Test Events is a receipt/debugging facility, not a guaranteed reporting
+  // sandbox. Never use the normal advertiser token or either known live
+  // Pixel. The isolated target must be explicitly configured and independently
+  // verified to be detached from campaign optimization before activation.
+  const testDataset = env?.META_DIAGNOSTIC_ISOLATED_DATASET_ID;
+  const accessToken = env?.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN;
+  if (env?.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED !== 'true'
+    || typeof testDataset !== 'string' || !/^[1-9][0-9]{5,24}$/.test(testDataset)
+    || ['2163876287819749', '1729215778134902'].includes(testDataset)
+    || diagnostic.datasetId !== testDataset
+    || typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  return sendMetaPayload(accessToken.trim(), diagnostic.datasetId, diagnostic.body, fetchImpl);
 }
 
 function safeError(error) {
