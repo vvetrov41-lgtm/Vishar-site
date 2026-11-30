@@ -1,0 +1,15 @@
+# Owner-only Meta booking diagnostics (issue #1387)
+
+## Outcome
+An authorized artist owner can initiate a short-lived diagnostic run from CRM and complete the current real booking UI with synthetic data. The run displays verified durable intake, browser and server Lead IDs, delivery acknowledgement and operator-confirmed Meta Test Events deduplication separately. No real enquiry, client communication, revenue, booking, paid attribution or campaign changes may result.
+
+## Requirements
+- R1: Server authorizes owner and artist, issues a cryptographically random one-use run credential bound to artist, booking source, dataset, expiry and a Meta Test Events code. Store only a digest; never accept an arbitrary public test flag, artist, dataset, token or routing override. No credentials in URL/referrer/logs. Feature off by default.
+- R2: Use the real form validation, attachment path and intake/finalization logic via an explicitly isolated diagnostic boundary. Persist diagnostic evidence only; if using real intake records, exclusion must be assigned before any trigger and all side effects must be proven suppressed. No real contacts, projects, appointments, deposits, notifications, auto-replies, AI jobs, GA4/OpenAI conversion or regular Meta conversion. Use synthetic fixtures and a reserved non-deliverable contact. No real user data forwarded.
+- R3: Require explicit advertising consent for Lead. Failed validation/intake or denied consent produces no Lead. Test code is server-resolved, per-run only, passed at the top level of Meta CAPI payload. Missing/expired/replayed authorization fails closed; never fall back to ordinary submission or ordinary conversion. Browser Lead is allowed only in an active Meta Test Events browser session, only for the intended test dataset, after durable success, with the exact same event ID as server. Verify test-only handling before live use; do not assume browser Test Events prevents every downstream metric.
+- R4: Preserve outbox reliability and dedupe; retries preserve test code and event ID, expired runs never downgrade to production. No downstream QualifiedLead/BookedClient. No duplicate business records.
+- R5: Diagnostic UI distinguishes local validation, durable intake, browser dispatch, provider ack, provider-visible receipt and actual dedup status. Do not label ack or matching IDs as proof of dedup. Record only redacted run evidence, with bounded retention and auditable cancellation.
+- R6: Ordinary five-step form, artist isolation, existing consent and reporting semantics unchanged. No advertising budget or campaign mutation.
+
+## Acceptance
+Owner succeeds; anonymous, other artist, non-owner and forged/expired/replayed credentials fail; denial, failed intake and retry do not create conversions; test code and event ID match; no normal business side effect before or after finalization; successful consented synthetic run shows browser/server receipts and operator-confirmed dedup in Meta Test Events. Existing production events remain untouched. Tests run against exact candidate and isolated staging before separate owner-approved production rollout.
