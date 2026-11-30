@@ -25,6 +25,22 @@
     }
     return tags;
   }
+  // Separate from first-party attribution and email consent. Only after confirmed delivery.
+  function measureGuide(eventId) {
+    try {
+      if (!form.elements.namedItem('meta_measurement')?.checked) return;
+      if (!window.fbq) {
+        const n = window.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+        if (!window._fbq) window._fbq = n;
+        n.push = n; n.loaded = true; n.version = '2.0'; n.queue = [];
+      }
+      window.fbq('init', '2163876287819749');
+      window.fbq('trackSingleCustom', '2163876287819749', 'GuideRequested', {}, {eventID:eventId});
+      const script = document.createElement('script');
+      script.async = true; script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+      document.head.appendChild(script);
+    } catch { /* optional measurement must not affect delivery */ }
+  }
   form.addEventListener('submit', async e => {
     e.preventDefault(); if (pending || !success.hidden) return;
     if (!form.reportValidity()) return;
@@ -41,6 +57,7 @@
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.ok !== true || data.download_url !== expectedDownload) throw new Error('delivery_not_confirmed');
       showSuccess(data.download_url, 'Your request is confirmed. You can open the PDF now. A copy of the link has been queued for email delivery.');
+      measureGuide(requestId);
       // Dedicated first-party success event; never use the tattoo-enquiry Lead event.
       if(source.consent_version)window.dispatchEvent(new CustomEvent('GuideRequested',{detail:{eventId:requestId,magnet:'cover-up-guide'}}));
     } catch { setStatus('We couldn’t confirm your request. Please try again. No booking has been created.', true); }
