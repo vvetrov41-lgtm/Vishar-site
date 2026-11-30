@@ -8,7 +8,8 @@ const RPCS = new Set([
   'schedule_appointment','schedule_appointment_with_price','reschedule_appointment',
   'set_appointment_status','set_appointment_price','schedule_session','set_session_status',
   'update_project_deposit','confirm_project_deposit_manually','record_manual_payment',
-  'record_invoice_payment','record_session_receipt','record_consultation_booked_outcome'
+  'record_invoice_payment','record_session_receipt','record_consultation_booked_outcome',
+  'queue_whatsapp_message','queue_communication_message'
 ]);
 export function createBookingWakeFetch(projectOrigin: string, pageOrigin: string, fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)): typeof fetch {
   if (projectOrigin !== DB || pageOrigin !== CRM) return fetchImpl;

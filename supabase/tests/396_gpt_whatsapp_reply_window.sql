@@ -156,6 +156,12 @@ select is(
 select is(pg_temp.outbound_count('447700939601'), 1, 'inside the window exactly one outbound message exists');
 select is(pg_temp.outbox_count('447700939601'), 1, 'inside the window exactly one outbox row exists for the drain');
 select is(
+ (select count(*)::int from public.get_booking_outbox_wake_hints() where lane='whatsapp'),
+ 1, 'authorized manual WhatsApp reply yields an immediate wake hint');
+select ok(
+ (select bool_and(due_ms=floor(extract(epoch from now())*1000)::bigint) from public.get_booking_outbox_wake_hints() where lane='whatsapp'),
+ 'manual WhatsApp wake is due immediately');
+select is(
   (public.gpt_send_communication_reply(
      pg_temp.window_conversation('447700939601'),
      'Yes, Saturday at 11 is still fine.',
@@ -206,6 +212,22 @@ select is(
   'queued',
   'an Instagram reply is not blocked by the WhatsApp window'
 );
+
+select is(
+ (select count(*)::int from public.get_booking_outbox_wake_hints() where lane='instagram'),
+ 1, 'authorized manual Instagram reply yields a wake hint');
+
+reset role;
+update crm_private.gpt_action_clients set can_manage_communications=false
+where integration_key='vishar-unified-gpt';
+set local role authenticated;
+select is(
+ (select count(*)::int from public.get_booking_outbox_wake_hints() where lane in ('whatsapp','instagram')),
+ 0, 'OAuth client without communications capability cannot obtain manual wake hints');
+select pg_temp.window_claims('{"sub":"f3961111-1111-4111-8111-111111111111","role":"authenticated"}');
+select is(
+ (select count(*)::int from public.get_booking_outbox_wake_hints() where lane in ('whatsapp','instagram')),
+ 2, 'browser operator with artist management permission can wake own manual replies');
 
 reset role;
 select * from finish();

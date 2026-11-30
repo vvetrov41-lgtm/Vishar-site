@@ -359,6 +359,18 @@ select throws_ok(
 -- 3. Operator mutations run through the existing CRM contracts
 -- ---------------------------------------------------------------------------
 
+select is(public.gpt_artist_context('a2222222-2222-4222-8222-222222222222')->>'active_artist_id',
+  'a2222222-2222-4222-8222-222222222222', 'operator selects other artist for wake isolation test');
+select is(public.gpt_send_communication_reply(pg_temp.conversation_for('5560000000002'),
+  'Synthetic isolation reply.', 'f6511111-1111-4111-8111-111111111112')->>'status',
+  'queued', 'other artist has an authorized pending manual reply');
+select is((select count(*)::int from public.get_booking_outbox_wake_hints() where lane='instagram'),
+  1, 'selected artist sees own manual wake hint');
+select is(public.gpt_artist_context('a1111111-1111-4111-8111-111111111111')->>'active_artist_id',
+  'a1111111-1111-4111-8111-111111111111', 'operator returns to original artist');
+select is((select count(*)::int from public.get_booking_outbox_wake_hints() where lane='instagram'),
+  0, 'other artist pending manual reply does not yield a wake hint');
+
 select lives_ok(
   format(
     $$select public.gpt_mark_communication_conversation_read(%L::uuid)$$,

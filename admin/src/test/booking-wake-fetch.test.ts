@@ -11,11 +11,19 @@ describe('booking wake fetch',()=>{
   expect(calls.mock.calls[1][0]).toBe('https://outbox-wake.vishartattoo.com/internal/outbox/wake');
   await f(db+'/rest/v1/rpc/list_appointments',{method:'POST',headers:{authorization:'Bearer test'}});
   expect(calls).toHaveBeenCalledTimes(3);
+  for(const rpc of ['queue_whatsapp_message','queue_communication_message']){
+   const before=calls.mock.calls.length;
+   await f(db+'/rest/v1/rpc/'+rpc,{method:'POST',headers:{authorization:'Bearer test'}});
+   expect(calls).toHaveBeenCalledTimes(before+2);
+   expect(calls.mock.calls[before+1][0]).toBe('https://outbox-wake.vishartattoo.com/internal/outbox/wake');
+  }
  });
  it('does not wake on failed writes or non-production origins',async()=>{
   const calls=vi.fn(async(_input: RequestInfo | URL, _init?: RequestInit)=>new Response('{}',{status:400}));
   await createBookingWakeFetch(db,crm,calls)(db+'/rest/v1/rpc/schedule_appointment',{method:'POST',headers:{authorization:'Bearer test'}});
   expect(calls).toHaveBeenCalledTimes(1);
+  await createBookingWakeFetch(db,crm,calls)(db+'/rest/v1/rpc/queue_whatsapp_message',{method:'POST',headers:{authorization:'Bearer test'}});
+  expect(calls).toHaveBeenCalledTimes(2);
   const staging=vi.fn(async(_input: RequestInfo | URL, _init?: RequestInit)=>new Response('{}',{status:200}));
   await createBookingWakeFetch(db,'https://preview.example.test',staging)(db+'/rest/v1/rpc/schedule_appointment',{method:'POST',headers:{authorization:'Bearer test'}});
   expect(staging).toHaveBeenCalledTimes(1);
