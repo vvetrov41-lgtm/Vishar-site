@@ -87,7 +87,7 @@ export function MetaDiagnosticCard({ artistId }: { artistId: string }) {
         <label htmlFor="meta-diagnostic-code">{ru ? 'Код из Meta Test Events' : 'Meta Test Events code'}</label>
         <input id="meta-diagnostic-code" type="text" autoComplete="off" spellCheck={false} maxLength={24}
           value={code} onChange={event => setCode(event.target.value.trim())} disabled={busy || active}
-          placeholder="TEST12345" />
+          placeholder={ru ? "Например, TEST12345" : "For example, TEST12345"} />
         <div className="actions">
           <button type="button" disabled={busy || active || !CODE.test(code)} onClick={() => void issue()}>
             {ru ? 'Создать тестовый запуск' : 'Create diagnostic run'}
@@ -97,8 +97,8 @@ export function MetaDiagnosticCard({ artistId }: { artistId: string }) {
           ? 'Диагностика недоступна или операция не подтверждена. Не повторяйте запуск вслепую.'
           : 'Diagnostics unavailable or operation not confirmed. Do not blindly repeat issuance.'}</p> : null}
         {run ? <>
-          <p className="muted">Pixel: {run.datasetId}</p>
-          <p className="muted" style={{overflowWrap:'anywhere'}}>Event ID: {run.eventId}</p>
+          <p className="muted">{ru ? 'Пиксель: ' : 'Pixel: '}{run.datasetId}</p>
+          <p className="muted" style={{overflowWrap:'anywhere'}}>{ru ? 'ID события: ' : 'Event ID: '}{run.eventId}</p>
           <p>{ru ? 'Действует до: ' : 'Expires: '}{new Date(run.expiresAt).toLocaleString(ru ? 'ru-RU' : 'en-GB')}</p>
           {expired ? <p role="status">{ru ? 'Срок запуска истёк' : 'Run expired'}</p> : null}
           <p className="muted">{ru
