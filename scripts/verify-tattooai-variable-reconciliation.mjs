@@ -26,6 +26,9 @@ export function trackedVars(toml) {
     || values.has('AI_MODEL_DEEPSEEK_TEXT')) {
     throw new Error('TattooAI tracked variable contract changed');
   }
+  for(const name of DORMANT_DIAGNOSTIC_FLAGS){
+    if(values.get(name)!=='false')throw new Error('Diagnostic flag must remain disabled: '+name);
+  }
   return values;
 }
 
@@ -33,7 +36,15 @@ export function trackedVars(toml) {
 // live value may still be the previous one listed here; after the deploy the
 // strict check (without the flag) requires the tracked value. Each entry names
 // the exact previous value, so any other drift still aborts the release.
+const DORMANT_DIAGNOSTIC_FLAGS=Object.freeze([
+  'META_BOOKING_DIAGNOSTICS_ENABLED',
+  'META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED',
+  'META_DIAGNOSTIC_PROVIDER_SEND_ENABLED',
+]);
 export const PENDING_CHANGES = Object.freeze(new Map([
+  // First dormant release only: absence is permitted before deployment.
+  // Neither a true live flag nor a true tracked flag may pass this release.
+  ...DORMANT_DIAGNOSTIC_FLAGS.map(name=>[name,null]),
   // 2026-11-17 AI eval (run 44054777839), approved by the owner 2026-11-18.
   ['AI_ROUTE_CRM_CLIENT_STATE', 'workers_ai,qwen'],
   ['AI_ROUTE_VISION_REFERENCE_EXTRACTION', 'qwen,workers_ai'],
@@ -136,7 +147,18 @@ function selfTest() {
   assert.throws(() => verifySnapshot(wrongNew, vars, { pendingChanges: PENDING_CHANGES }), /drift/);
   const otherName = structuredClone(drift);
   assert.throws(() => verifySnapshot(otherName, vars, { pendingChanges: PENDING_CHANGES }), /drift/);
-  console.log('TattooAI variable reconciliation self-test: 11 safety checks passed.');
+  const source=fs.readFileSync(new URL('../wrangler.toml', import.meta.url),'utf8');
+  for(const name of DORMANT_DIAGNOSTIC_FLAGS){
+    assert.throws(()=>trackedVars(source.replace(name+' = "false"',name+' = "true"')),/Diagnostic flag must remain disabled/);
+    const active=structuredClone(base);
+    active.result.bindings.find(item=>item.name===name).text='true';
+    assert.throws(()=>verifySnapshot(active,vars,{pendingChanges:PENDING_CHANGES}),/drift/);
+    const absent=structuredClone(base);
+    absent.result.bindings=absent.result.bindings.filter(item=>item.name!==name);
+    assert.throws(()=>verifySnapshot(absent,vars),/missing/);
+    assert.doesNotThrow(()=>verifySnapshot(absent,vars,{pendingChanges:PENDING_CHANGES}));
+  }
+  console.log('TattooAI variable reconciliation self-test: dormant diagnostic flags and existing safety checks passed.');
 }
 
 const argv = process.argv.slice(2);
