@@ -3,6 +3,7 @@
 import { startChatGptMetaDiagnostic } from './meta-diagnostic-orchestrator.js';
 import { createMetaDiagnosticBackend } from './meta-diagnostic-backend.js';
 import { processMetaBookingDiagnostic } from './meta-diagnostic-delivery.js';
+import { validDiagnosticProviderContext as validProviderContext } from './meta-diagnostic-provider-context.js';
 const PREFIX='/internal/meta-booking-diagnostic/';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CODE=/^TEST[0-9]{1,20}$/;
@@ -60,16 +61,6 @@ const SAFE_ERRORS=new Set(['meta_rate_limited','meta_provider_unavailable','meta
   'meta_request_rejected','meta_response_invalid','meta_timeout','meta_network_error',
   'meta_access_token_missing','meta_diagnostic_run_invalid','meta_diagnostic_unavailable',
   'meta_connector_error','expired']);
-function validProviderContext(env,current){
-  const expiry=Date.parse(env.META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT??'');
-  return env.META_DIAGNOSTIC_ISOLATED_DATASET_ID==='2246231750105085'
-    && env.META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID===env.META_DIAGNOSTIC_ISOLATED_DATASET_ID
-    && CODE.test(env.META_DIAGNOSTIC_VERIFIED_TEST_CODE??'')
-    && Number.isFinite(expiry)&&expiry>current+10000&&expiry<=current+900000
-    && env.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED==='true'
-    && typeof env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN==='string'
-    && !!env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN.trim();
-}
 function safeTimestamp(value){
   return typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
 }
