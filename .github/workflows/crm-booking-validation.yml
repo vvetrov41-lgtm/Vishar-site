@@ -347,6 +347,57 @@ jobs:
           psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f specs/meta-booking-diagnostics/registry-candidate.sql
           psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f specs/meta-booking-diagnostics/registry-candidate-test.sql
 
+      # Generate a review-only migration candidate and manifest delta from
+      # the tested localhost database. No credentials for a remote database,
+      # no remote push, no automatic repository commit.
+      - name: Prepare canonical diagnostic migration and manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          supabase --version
+          supabase migration new --help
+          latest="$(find supabase/migrations -maxdepth 1 -name '*.sql' -printf '%f\n' | sort | tail -n 1)"
+          supabase migration new meta_booking_diagnostics
+          migration="$(find supabase/migrations -maxdepth 1 -name '*_meta_booking_diagnostics.sql' -print)"
+          test -f "$migration"
+          generated="$(basename "$migration")"
+          [[ "$generated" > "$latest" ]]
+          cp specs/meta-booking-diagnostics/registry-candidate.sql "$migration"
+          cmp "$migration" specs/meta-booking-diagnostics/registry-candidate.sql
+          echo "Generated migration: $generated"
+          sha256sum "$migration"
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/meta-diagnostic-manifest.tsv"
+          # The pre-candidate canonical check has already passed. Verify no
+          # existing function body, owner or ACL was changed by the candidate.
+          node --input-type=module - "$RUNNER_TEMP/meta-diagnostic-manifest.tsv" <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const before=new Map(readFileSync('supabase/function-manifest.tsv','utf8').trim().split('\n').map(line=>line.split('\t')));
+          const after=new Map(readFileSync(process.argv[2],'utf8').trim().split('\n').map(line=>line.split('\t')));
+          for(const [name,hash] of before) assert.equal(after.get(name),hash,'Existing definition differs: '+name);
+          const added=[...after].filter(([name])=>!before.has(name));
+          assert(added.length>0);
+          for(const [name,hash] of added){
+            assert(/^(public|crm_private)\..*meta_booking_diagnostic/.test(name),'Unexpected function: '+name);
+            assert(/^[0-9a-f]{64}$/.test(hash));
+            console.log('DIAGNOSTIC_MANIFEST_ENTRY '+name+'\t'+hash);
+          }
+          console.log('New diagnostic functions: '+added.length+'; existing definitions unchanged: '+before.size);
+          NODE
+          supabase db lint --local --schema public,crm_private --level error --fail-on error
+          mkdir -p "$RUNNER_TEMP/meta-diagnostic-review"
+          cp "$migration" "$RUNNER_TEMP/meta-diagnostic-review/"
+          cp "$RUNNER_TEMP/meta-diagnostic-manifest.tsv" "$RUNNER_TEMP/meta-diagnostic-review/function-manifest.tsv"
+
+      - name: Upload migration review material
+        uses: actions/upload-artifact@v4
+        with:
+          name: isolated-meta-diagnostic-migration-review
+          path: ${{ runner.temp }}/meta-diagnostic-review/
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
