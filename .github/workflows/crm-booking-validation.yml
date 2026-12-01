@@ -209,6 +209,35 @@ jobs:
         working-directory: .
         run: node scripts/check-private-crm-artifact.mjs admin/dist
 
+  offline-meta-browser:
+    name: Offline Meta booking browser compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout CRM candidate
+        uses: actions/checkout@v4
+        with:
+          path: crm-source
+          persist-credentials: false
+      - name: Checkout exact public booking form snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: c0e1bd6a1f3e380a93cd98961a4ff0b5734d35a6
+          path: public-source
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crm-source/admin/package-lock.json
+      - name: Install locked browser dependency
+        working-directory: crm-source/admin
+        run: npm ci
+      - name: Exercise real five-step form against isolated local handler
+        working-directory: crm-source
+        run: node scripts/test-meta-diagnostic-browser.mjs ../public-source
+
   supabase:
     name: Supabase migrations and pgTAP
     runs-on: ubuntu-latest
