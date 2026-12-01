@@ -83,6 +83,14 @@ function sameHex(a, b) {
 // Only the fields of the contract leave the Worker, rebuilt one by one.
 const ID = /^[0-9]{10,25}$/;
 const METRICS = ['enquiries', 'consultations', 'confirmed_projects', 'deposits_count', 'deposits_minor'];
+const BOOKED_METRIC = 'booked_tattoo_enquiries';
+// Transitional compatibility: older database revisions omit the new field.
+// Once present, the producer must return it consistently, including null.
+function validBookedMetric(row) {
+  const v = row[BOOKED_METRIC];
+  return v === null || (Number.isSafeInteger(v) && (v === 0 || v >= 3)
+    && Number.isSafeInteger(row.enquiries) && row.enquiries >= 3 && v <= row.enquiries);
+}
 // Only exact complete calendar months may carry additional campaign totals.
 // The daily-ad values still use suppression and are never expanded or inferred.
 function fullCalendarMonth(since, until) {
@@ -95,6 +103,7 @@ export function projectFunnel(payload, account, since, until) {
   if (!payload || payload.version !== 1 || payload.account_id !== account
       || !Array.isArray(payload.rows) || payload.rows.length > 5000) return null;
   const rows = [];
+  const hasBookedMetric = payload.rows.some(r => r && Object.hasOwn(r, BOOKED_METRIC));
   for (const r of payload.rows) {
     if (!r || !DAY.test(r.date) || typeof r.ad_id !== 'string' || !ID.test(r.ad_id)) return null;
     const row = { date: r.date, ad_id: r.ad_id };
@@ -103,6 +112,11 @@ export function projectFunnel(payload, account, since, until) {
       const v = r[m];
       if (v !== null && !(Number.isSafeInteger(v) && v >= 0)) return null;
       row[m] = v;
+    }
+    if (hasBookedMetric) {
+      if (!Object.hasOwn(r, BOOKED_METRIC)) return null;
+      row[BOOKED_METRIC] = r[BOOKED_METRIC];
+      if (!validBookedMetric(row)) return null;
     }
     rows.push(row);
   }
@@ -123,6 +137,11 @@ export function projectFunnel(payload, account, since, until) {
         row[m] = v;
       }
       if (row.deposits_count === null && row.deposits_minor !== null) return null;
+      if (Object.hasOwn(r, BOOKED_METRIC) !== hasBookedMetric) return null;
+      if (hasBookedMetric) {
+        row[BOOKED_METRIC] = r[BOOKED_METRIC];
+        if (!validBookedMetric(row)) return null;
+      }
       // Defence in depth: even a signed backend must not disclose a monthly
       // secondary metric if an ad/day cell of the same campaign was hidden.
       // Their joint subset relationships could reconstruct hidden enquiries.
@@ -130,6 +149,10 @@ export function projectFunnel(payload, account, since, until) {
       if (daily.length === 0) return null;
       for (const metric of ['consultations', 'confirmed_projects', 'deposits_count', 'deposits_minor']) {
         if (row[metric] !== null && daily.some((d) => d[metric] === null)) return null;
+      }
+      if (hasBookedMetric && row[BOOKED_METRIC] !== null) {
+        if (daily.some(d => d[BOOKED_METRIC] === null || d.enquiries === null)
+          || row[BOOKED_METRIC] !== daily.reduce((sum,d) => sum+d[BOOKED_METRIC],0)) return null;
       }
       totals.push(row);
     }

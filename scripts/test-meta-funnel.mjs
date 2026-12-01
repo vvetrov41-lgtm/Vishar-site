@@ -202,5 +202,37 @@ await test('Kristina separate funnel secret authorizes only her ad account and p
   })).status, 200);
 });
 
+await test('booked tattoo enquiries preserve zero, suppression and backwards compatibility', async () => {
+  const row = DB_PAYLOAD.rows[0];
+  for (const value of [0, 3, 4, null]) {
+    const data = {...DB_PAYLOAD, rows:[{...row, booked_tattoo_enquiries:value}]};
+    const result = projectFunnel(data, ACCOUNT);
+    assert.equal(result.rows[0].booked_tattoo_enquiries,value);
+    assert.equal(result.rows[0].confirmed_projects,0);
+  }
+  assert.equal(Object.hasOwn(projectFunnel(DB_PAYLOAD,ACCOUNT).rows[0],'booked_tattoo_enquiries'),false);
+  for (const patch of [
+    {booked_tattoo_enquiries:1},{booked_tattoo_enquiries:2},
+    {booked_tattoo_enquiries:5},{booked_tattoo_enquiries:-1},
+    {booked_tattoo_enquiries:'3'},{booked_tattoo_enquiries:0,enquiries:null},
+    {booked_tattoo_enquiries:3,enquiries:null},
+    {booked_tattoo_enquiries:0,enquiries:2},
+  ]) assert.equal(projectFunnel({...DB_PAYLOAD,rows:[{...row,...patch}]},ACCOUNT),null);
+  assert.equal(projectFunnel({...DB_PAYLOAD,rows:[{...row,booked_tattoo_enquiries:3},row]},ACCOUNT),null);
+});
+
+await test('booked tattoo monthly totals cannot reconstruct suppressed cells', async () => {
+  const a = {...DB_PAYLOAD.rows[0],consultations:0,booked_tattoo_enquiries:3};
+  const b = {...a,date:'2026-10-26',booked_tattoo_enquiries:null};
+  const total = {campaign_id:a.campaign_id,enquiries:8,consultations:0,confirmed_projects:0,
+    deposits_count:0,deposits_minor:0,booked_tattoo_enquiries:4};
+  const project = (rows,t) => projectFunnel({...DB_PAYLOAD,rows,campaign_totals:[t]},ACCOUNT,'2026-10-01','2026-10-31');
+  assert.equal(project([a,b],total),null);
+  assert.equal(project([a,b],{...total,booked_tattoo_enquiries:null}).campaign_totals[0].booked_tattoo_enquiries,null);
+  assert.equal(project([a,{...b,booked_tattoo_enquiries:0}],{...total,booked_tattoo_enquiries:3}).campaign_totals[0].booked_tattoo_enquiries,3);
+  assert.equal(project([a,{...b,booked_tattoo_enquiries:0}],total),null);
+  assert.equal(project([a,b],{...total,booked_tattoo_enquiries:1}),null);
+});
+
 console.log(`meta funnel: ${passes} passed, ${failures} failed`);
 if (failures) process.exit(1);
