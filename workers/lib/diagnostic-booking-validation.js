@@ -4,6 +4,7 @@
 // handler may invoke it after obtaining a server-authorized run record.
 import { RequestError } from './http.js';
 import { parseEnquiryFields, parseEnquiryFiles } from './validation.js';
+import { readMetaAdsMeasurementContext } from './meta-ads.js';
 
 export const DIAGNOSTIC_FIELD = 'diagnosticRunToken';
 export const DIAGNOSTIC_EMAIL = 'meta-booking-diagnostic@example.invalid';
@@ -44,12 +45,18 @@ export async function validateDiagnosticBooking(form, authorizedRun) {
     hostedMode: false, sourceKey: authorizedRun.sourceKey, origin: authorizedRun.origin,
   });
   const files = await parseEnquiryFiles(form, { project: parsed.project });
+  // Use the same measurement eligibility parser as ordinary intake. Reject
+  // ambiguous duplicate fields, and require the exact diagnostic page.
+  const measurement = form.getAll('metaAdsMeasurementConsent').length === 1
+    && form.getAll('metaAdsSourceUrl').length === 1
+    ? readMetaAdsMeasurementContext(form, authorizedRun.origin) : null;
+  const consentGranted = measurement?.sourceUrl === 'https://vishartattoo.com/booking/';
   // Return only bounded evidence. No descriptions, contacts, filenames,
   // reference bytes, click IDs or advertising cookies survive this boundary.
   return {
     eventId: parsed.idempotencyKey,
     formSchema: parsed.enquiry.formSchema,
-    consentGranted: form.get('metaAdsMeasurementConsent') === 'granted',
+    consentGranted,
     files: files.map(file => ({
       mimeType: file.mime_type,
       byteSize: file.byte_size,
