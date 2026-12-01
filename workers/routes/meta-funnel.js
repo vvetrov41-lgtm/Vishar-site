@@ -89,7 +89,7 @@ const BOOKED_METRIC = 'booked_tattoo_enquiries';
 function validBookedMetric(row) {
   const v = row[BOOKED_METRIC];
   return v === null || (Number.isSafeInteger(v) && (v === 0 || v >= 3)
-    && Number.isSafeInteger(row.enquiries) && v <= row.enquiries);
+    && Number.isSafeInteger(row.enquiries) && row.enquiries >= 3 && v <= row.enquiries);
 }
 // Only exact complete calendar months may carry additional campaign totals.
 // The daily-ad values still use suppression and are never expanded or inferred.
