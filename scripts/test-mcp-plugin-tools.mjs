@@ -792,7 +792,7 @@ for (const claims of [
 // Native booking diagnostics remain absent until explicitly enabled with a
 // separate binding. No generic RPC, artist selector, test token or secrets.
 {
-  const names=['crm_start_meta_booking_diagnostic','crm_get_meta_booking_diagnostic','crm_cancel_meta_booking_diagnostic'];
+  const names=['crm_start_meta_booking_diagnostic','crm_get_meta_booking_diagnostic','crm_retry_meta_booking_diagnostic','crm_cancel_meta_booking_diagnostic'];
   let calls=0;
   const diagnosticService={async fetch(request){
     calls+=1;
@@ -809,7 +809,7 @@ for (const claims of [
     assert(!result.result.tools.some(t=>names.includes(t.name)));
   }
   const result=await (await handlePluginMcpRequest(rpcRequest('tools/list'),env(service,flags),authFetch())).json();
-  assert.equal(result.result.tools.filter(t=>names.includes(t.name)).length,3);
+  assert.equal(result.result.tools.filter(t=>names.includes(t.name)).length,4);
   const params={name:names[0],arguments:{scenario:'consent_granted'}};
   await assertAuthChallenge(await handlePluginMcpRequest(rpcRequest('tools/call',params,null),env(service,flags),authFetch()));
   const invalid=await (await handlePluginMcpRequest(rpcRequest('tools/call',{...params,arguments:{...params.arguments,artist_id:USER}}),env(service,flags),authFetch())).json();
