@@ -69,6 +69,11 @@ OUTGOING_AI_REVIEW_ENABLED = "true"
 # the owner 2026-11-20. Drafts only: nothing is sent. "false" is the kill switch.
 REPLY_DRAFTS_ENABLED = "true"
 VISHAR_ENVIRONMENT = "production"
+# Explicit owner-only diagnostics release gates. Test context and dedicated
+# OAuth client binding must be provisioned by reviewed server configuration.
+META_BOOKING_DIAGNOSTICS_ENABLED = "false"
+META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED = "false"
+META_DIAGNOSTIC_PROVIDER_SEND_ENABLED = "false"
 # Emergency email backup kill switch. Disable independently of CRM and Gmail.
 BOOKING_FALLBACK_ENABLED = "true"
 # Intake extraction is off (2026-10-04): it duplicated the booking form, was

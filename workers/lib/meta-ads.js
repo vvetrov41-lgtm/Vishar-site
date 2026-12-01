@@ -4,6 +4,8 @@
 // This module never receives tattoo content, files, notes or message bodies.
 
 import { createSupabaseClient } from './supabase.js';
+import { buildMetaDiagnosticPayload } from './meta-diagnostic-payload.js';
+import { validDiagnosticProviderContext } from './meta-diagnostic-provider-context.js';
 
 const META_KIND = 'meta_conversion';
 const SUPPORTED_GRAPH_API_VERSION = 'v26.0';
@@ -251,15 +253,22 @@ async function sendMetaEvent(env, job, fetchImpl = fetch) {
   const testEventCode = readTestEventCode(env, job.integration_key);
   if (testEventCode) payload.test_event_code = testEventCode;
 
+  return sendMetaPayload(accessToken, job.dataset_id, payload, fetchImpl);
+}
+
+// Shared provider transport; diagnostic callers cannot bypass the required
+// test-code validation or construct arbitrary payloads through this helper.
+async function sendMetaPayload(accessToken, datasetId, payload, fetchImpl) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
     let response;
     try {
       response = await fetchImpl(
-        `${META_GRAPH_ORIGIN}/${SUPPORTED_GRAPH_API_VERSION}/${job.dataset_id}/events`,
+        `${META_GRAPH_ORIGIN}/${SUPPORTED_GRAPH_API_VERSION}/${datasetId}/events`,
         {
           method: 'POST',
+          redirect: 'manual',
           headers: {
             Authorization: `Bearer ${accessToken}`,
             'Content-Type': 'application/json',
@@ -287,6 +296,38 @@ async function sendMetaEvent(env, job, fetchImpl = fetch) {
   } finally {
     clearTimeout(timeout);
   }
+}
+
+// Backend-only diagnostic transport. No regular outbox fallback, no
+// environment-wide test-code override and no browser-provided routing.
+export async function sendMetaBookingDiagnostic(env, {
+  run, route, nowSeconds, fetchImpl = fetch,
+} = {}) {
+  if (!validDiagnosticProviderContext(env, nowSeconds * 1000, run)
+    || route?.integrationKey !== 'meta_ads_vladimir'
+    || route?.sourceUrl !== 'https://vishartattoo.com/booking/') {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  let diagnostic;
+  try { diagnostic = await buildMetaDiagnosticPayload(run, route, nowSeconds); }
+  catch { throw new MetaAdsError('meta_diagnostic_run_invalid'); }
+  // Test Events is a receipt/debugging facility, not a guaranteed reporting
+  // sandbox. Never use the normal advertiser token or either known live
+  // Pixel. The isolated target must be explicitly configured and independently
+  // verified to be detached from campaign optimization before activation.
+  const testDataset = env?.META_DIAGNOSTIC_ISOLATED_DATASET_ID;
+  const accessToken = env?.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN;
+  if (env?.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED !== 'true'
+    || typeof testDataset !== 'string' || !/^[1-9][0-9]{5,24}$/.test(testDataset)
+    || ['2163876287819749', '1729215778134902'].includes(testDataset)
+    || diagnostic.datasetId !== testDataset
+    || typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  if (!validDiagnosticProviderContext(env, nowSeconds * 1000, run)) {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  return sendMetaPayload(accessToken.trim(), diagnostic.datasetId, diagnostic.body, fetchImpl);
 }
 
 function safeError(error) {

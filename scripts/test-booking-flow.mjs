@@ -1431,6 +1431,377 @@ await test('v2: the preflight path accepts a structured payload without files', 
   assert.equal(calls.rpc.some((call) => call.name === 'create_trusted_enquiry_intake'), false);
 });
 
+// Diagnostic submissions can never silently become normal bookings.
+const { validateDiagnosticBooking, DIAGNOSTIC_EMAIL, DIAGNOSTIC_FIELD } =
+  await import(pathToFileURL(path.join(rootDir, 'workers/lib/diagnostic-booking-validation.js')).href);
+const diagnosticGrant = {
+  diagnosticOnly: true, sourceKey: 'vladimir-website', origin: ORIGIN,
+  eventId: '22222222-3333-4444-8555-666666666666',
+};
+const diagnosticFields = { email: DIAGNOSTIC_EMAIL, name: 'Diagnostic fixture', metaAdsMeasurementConsent: 'granted', metaAdsSourceUrl: ORIGIN+'/booking/' };
+
+await test('diagnostic marker is rejected by normal intake even when blank or malformed', async () => {
+  for (const value of ['', 'invalid-token']) {
+    const calls = stubBackend();
+    let fallback = 0;
+    const form = v2Form({ fields: { ...diagnosticFields, [DIAGNOSTIC_FIELD]: value } });
+    const { response, payload } = await send(form, {
+      env: { ...env, BOOKING_FALLBACK_ENABLED: 'true',
+        BOOKING_FALLBACK_GMAIL_SERVICE: { async deliverFailedBooking() { fallback += 1; } } },
+    });
+    assert.equal(response.status, 400, JSON.stringify(payload));
+    assert.equal(payload.code, 'diagnostic_route_required');
+    assert.equal(calls.rpc.length, 0);
+    assert.equal(calls.uploads.length, 0);
+    assert.equal(calls.telegram, 0);
+    assert.equal(fallback, 0);
+  }
+});
+
+await test('diagnostic validation shares v2 checks and emits redacted evidence without writes', async () => {
+  const calls = stubBackend();
+  const form = v2Form({ fields: { ...diagnosticFields, idea: 'Private idea should not survive', metaAdsFbp: 'private-cookie' } });
+  const result = await validateDiagnosticBooking(form, diagnosticGrant);
+  assert.equal(result.eventId, diagnosticGrant.eventId);
+  assert.equal(result.formSchema, 'enquiry-v2');
+  assert.equal(result.consentGranted, true);
+  assert.equal(result.files.length, 1);
+  assert.equal(result.files[0].mimeType, 'image/jpeg');
+  assert.match(result.files[0].checksum, /^[a-f0-9]{64}$/);
+  assert.deepEqual(Object.keys(result.files[0]).sort(), ['byteSize', 'checksum', 'mimeType', 'role']);
+  assert.doesNotMatch(JSON.stringify(result), /Private idea|private-cookie|Diagnostic fixture|example.invalid|design-0/);
+  assert.equal(calls.rpc.length, 0);
+  assert.equal(calls.uploads.length, 0);
+  assert.equal(calls.telegram, 0);
+});
+
+await test('diagnostics refuse wrong artist/source, event id, real contact, or missing reference', async () => {
+  const calls = stubBackend();
+  for (const grant of [null, {...diagnosticGrant, diagnosticOnly:false}, {...diagnosticGrant, sourceKey:'kristina-website'}, {...diagnosticGrant, eventId:'11111111-2222-4333-8444-555555555555'}]) {
+    await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: diagnosticFields }), grant));
+  }
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, email:'real@example.com'} }), diagnosticGrant));
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, phone:'+447700900123'} }), diagnosticGrant));
+  await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: diagnosticFields, design: 0 }), diagnosticGrant));
+  const denied = await validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, metaAdsMeasurementConsent:'denied'} }), diagnosticGrant);
+  assert.equal(denied.consentGranted, false);
+  for (const source of ['', 'https://example.invalid/booking/', ORIGIN+'/other/']) {
+    const invalid = await validateDiagnosticBooking(v2Form({fields:{...diagnosticFields,metaAdsSourceUrl:source}}),diagnosticGrant);
+    assert.equal(invalid.consentGranted,false);
+  }
+  const duplicated=v2Form({fields:diagnosticFields});
+  duplicated.append('metaAdsMeasurementConsent','denied');
+  assert.equal((await validateDiagnosticBooking(duplicated,diagnosticGrant)).consentGranted,false);
+  assert.equal(calls.rpc.length, 0);
+  assert.equal(calls.uploads.length, 0);
+  assert.equal(calls.telegram, 0);
+});
+
+const { handleDiagnosticIntake } = await import(pathToFileURL(path.join(rootDir, 'workers/routes/meta-booking-diagnostics.js')).href);
+const diagToken = 'a'.repeat(64);
+const diagRun = {
+  ...diagnosticGrant,
+  artistId: '11111111-1111-4111-8111-111111111111',
+  bookingSourceId: '22222222-2222-4222-8222-222222222222',
+  datasetId: '2246231750105085', graphApiVersion: 'v26.0', testEventCode: 'TEST12345',
+};
+const diagEnv = { META_BOOKING_DIAGNOSTICS_ENABLED: 'true', META_DIAGNOSTIC_ISOLATED_DATASET_ID: '2246231750105085' };
+function diagnosticRequest(fields = {}, options = {}) {
+  return new Request(ENDPOINT + 'diagnostic-booking', {
+    method: 'POST', headers: { Origin: ORIGIN },
+    body: v2Form({ fields: { ...diagnosticFields, [DIAGNOSTIC_FIELD]: diagToken, ...fields }, ...options }),
+  });
+}
+function diagnosticAdapters() {
+  const calls = { claims: [], writes: [] };
+  return {
+    calls,
+    async claimRun(value) { calls.claims.push(value); return diagRun; },
+    async persistEvidence(value) {
+      calls.writes.push(value);
+      return { eventId: value.eventId, consentGranted: value.consentGranted, intakeState: 'complete' };
+    },
+  };
+}
+
+await test('diagnostic route refuses disabled, malformed and unauthorized requests before persistence', async () => {
+  const adapters = diagnosticAdapters();
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), {}, adapters)).status, 404);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest({[DIAGNOSTIC_FIELD]:''}), diagEnv, adapters)).status, 403);
+  assert.equal(adapters.calls.claims.length, 0);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), diagEnv, { ...adapters, claimRun: async () => null })).status, 403);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,claimRun:async()=>({...diagRun,datasetId:'2163876287819749'})})).status,403);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), {...diagEnv,META_DIAGNOSTIC_ISOLATED_DATASET_ID:undefined}, adapters)).status,403);
+  assert.equal(adapters.calls.writes.length, 0);
+});
+
+await test('diagnostic intake returns success only after redacted evidence is persisted', async () => {
+  const backend = stubBackend();
+  const adapters = diagnosticAdapters();
+  const response = await handleDiagnosticIntake(diagnosticRequest({ idea: 'private text' }), diagEnv, adapters);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true, diagnosticOnly: true, eventId: diagRun.eventId,
+    intakeState: 'complete', consentGranted: true, browserLeadAllowed: false });
+  assert.equal(adapters.calls.claims.length, 1);
+  assert.equal(adapters.calls.writes.length, 1);
+  assert.deepEqual(Object.keys(adapters.calls.writes[0]).sort(), ['consentGranted','eventId','formSchema','referenceCount']);
+  assert.equal(adapters.calls.writes[0].referenceCount, 1);
+  assert.doesNotMatch(JSON.stringify(adapters.calls.writes), /private text|example.invalid|TEST12345|aaaaaaaaaaaaaaaa/);
+  assert.equal(backend.rpc.length, 0);
+  assert.equal(backend.uploads.length, 0);
+  assert.equal(backend.telegram, 0);
+});
+
+await test('diagnostic intake never reports success on invalid form, ambiguous persistence or a replayed claim', async () => {
+  const adapters = diagnosticAdapters();
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest({}, {design:0}), diagEnv, adapters)).status, 400);
+  assert.equal(adapters.calls.writes.length, 0);
+  const failed = await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,persistEvidence:async()=>null});
+  assert.equal(failed.status, 503);
+  const replay = await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,claimRun:async()=>{throw Error('replay')}});
+  assert.equal(replay.status, 403);
+  assert.equal(adapters.calls.writes.length, 0);
+  const denied = await handleDiagnosticIntake(diagnosticRequest({metaAdsMeasurementConsent:'denied'}), diagEnv, adapters);
+  assert.equal(denied.status, 200);
+  assert.equal((await denied.json()).browserLeadAllowed, false);
+  assert.equal(adapters.calls.writes[0].consentGranted, false);
+});
+
+const { META_DIAGNOSTIC_PATH, handleMetaDiagnosticRequest } = await import(pathToFileURL(path.join(rootDir, 'workers/routes/meta-booking-diagnostics.js')).href);
+const diagnosticEntry = (await import(pathToFileURL(path.join(rootDir,'workers/tattooai-entry.js')).href)).default;
+function diagRouteRequest({origin=ORIGIN,method='POST',query='',fields={}}={}) {
+  return new Request('https://api.vishartattoo.com'+META_DIAGNOSTIC_PATH+query,{
+    method,headers:{Origin:origin,'CF-Connecting-IP':'192.0.2.1',...(method==='OPTIONS'?{'Access-Control-Request-Method':'POST'}:{})},
+    ...(method==='POST'?{body:v2Form({fields:{...diagnosticFields,[DIAGNOSTIC_FIELD]:diagToken,...fields}})}:{})
+  });
+}
+await test('diagnostic entry is dormant by default, exact-origin only, and fail-closed without its limiter', async () => {
+  assert.equal((await diagnosticEntry.fetch(diagRouteRequest(),{},{})).status,404);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest({origin:'https://example.invalid'}),diagEnv)).status,403);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest({query:'?test=1'}),diagEnv)).status,404);
+  assert.equal((await handleMetaDiagnosticRequest(diagRouteRequest(),diagEnv)).status,503);
+  const preflight=await handleMetaDiagnosticRequest(diagRouteRequest({method:'OPTIONS'}),diagEnv);
+  assert.equal(preflight.status,204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'),ORIGIN);
+  const limited=await handleMetaDiagnosticRequest(diagRouteRequest(),{...diagEnv,META_DIAGNOSTIC_RATE_LIMIT:{limit:async()=>({success:false})}});
+  assert.equal(limited.status,429);
+});
+
+await test('diagnostic HTTP endpoint persists through fixed backend RPCs without emitting browser or server Lead', async () => {
+  const calls=[];
+  const response=await handleMetaDiagnosticRequest(diagRouteRequest(),{
+    ...diagEnv,SUPABASE_URL:'https://project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-backend-key',
+    META_DIAGNOSTIC_RATE_LIMIT:{limit:async()=>({success:true})},
+  },{fetchImpl:async(url,init)=>{
+    const name=new URL(url).pathname.split('/').pop();
+    calls.push(name);
+    if(name==='service_claim_meta_booking_diagnostic')return Response.json(diagRun);
+    if(name==='service_persist_meta_booking_diagnostic')return Response.json({eventId:diagRun.eventId,intakeState:'complete',consentGranted:true});
+    throw Error('Unexpected network call');
+  }});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'),ORIGIN);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  const result=await response.json();
+  assert.equal(result.browserLeadAllowed,false);
+  assert.deepEqual(calls,['service_claim_meta_booking_diagnostic','service_persist_meta_booking_diagnostic']);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa/);
+});
+
+const { startChatGptMetaDiagnostic }=await import(pathToFileURL(path.join(rootDir,'workers/lib/meta-diagnostic-orchestrator.js')).href);
+await test('ChatGPT diagnostic orchestrator never returns credentials or claims browser verification',async()=>{
+  const adapters=diagnosticAdapters();
+  const result=await startChatGptMetaDiagnostic({...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true'},{
+    authorizeTestContext:async()=>({ownerAuthorized:true,testSessionAuthorized:true,artistId:diagRun.artistId,
+      testEventCode:'TEST12345',consentGranted:true}),
+    issueRun:async()=>({eventId:diagRun.eventId,token:diagToken}),
+    backend:adapters,
+  });
+  assert.deepEqual(result,{outcome:'intake_recorded',eventId:diagRun.eventId,consentGranted:true,
+    syntheticFixture:true,realBrowserFormVerified:false,providerReceiptVerified:false,
+    browserLeadVerified:false,deduplicationVerified:false});
+  assert.equal(adapters.calls.writes.length,1);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa|example.invalid/);
+});
+await test('ChatGPT diagnostic start fails closed without explicit authorized test context',async()=>{
+  let issues=0;
+  const options={authorizeTestContext:async()=>({ownerAuthorized:true,testSessionAuthorized:false,
+    artistId:diagRun.artistId,testEventCode:'TEST12345',consentGranted:true}),
+    issueRun:async()=>{issues+=1;return {eventId:diagRun.eventId,token:diagToken};},backend:diagnosticAdapters()};
+  assert.deepEqual(await startChatGptMetaDiagnostic(diagEnv,options),{outcome:'unavailable'});
+  assert.deepEqual(await startChatGptMetaDiagnostic({...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true'},options),{outcome:'unavailable'});
+  assert.equal(issues,0);
+});
+
+const { handleMetaDiagnosticMcpRequest }=await import(pathToFileURL(path.join(rootDir,'workers/lib/meta-diagnostic-mcp-gateway.js')).href);
+await test('native diagnostic gateway uses signed actor context, exact RPCs and backend-only intake',async()=>{
+  const actorClient='test-plugin-client';
+  const base64url=value=>btoa(JSON.stringify(value)).replace(/=/g,'').replace(/\+/g,'-').replace(/\//g,'_');
+  const token=[base64url({alg:'RS256'}),base64url({client_id:actorClient}),'test-signature'].join('.');
+  const context={active_artist_id:diagRun.artistId,requires_selection:false,artists:[{id:diagRun.artistId,slug:'vladimir'}]};
+  const clock=Date.parse('2026-11-30T22:00:00Z');
+  const gatewayEnv={...diagEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'true',
+    SUPABASE_URL:'https://project.supabase.co',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test_value_1234567890',
+    SUPABASE_SERVICE_ROLE_KEY:'test-backend-key',MCP_PLUGIN_OAUTH_CLIENT_ID:actorClient,
+    META_DIAGNOSTIC_ISOLATED_DATASET_ID:'2246231750105085',
+    META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2246231750105085',
+    META_DIAGNOSTIC_VERIFIED_TEST_CODE:'TEST12345',
+    META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock+600000).toISOString()};
+  function request(host='tattooai.internal',args={scenario:'consent_granted'},suffix='start'){
+    return new Request('https://'+host+'/internal/meta-booking-diagnostic/'+suffix,{method:'POST',
+      headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(args)});
+  }
+  const calls=[];
+  const dependencies={now:()=>clock,fetchImpl:async(url,init)=>{
+    const name=new URL(url).pathname.split('/').pop();
+    calls.push(name);
+    const actorCall=!name.startsWith('service_');
+    const headers=new Headers(init.headers);
+    assert.equal(headers.get('authorization'),actorCall?'Bearer '+token:'Bearer test-backend-key');
+    switch(name){
+      case 'gpt_artist_context':return Response.json(context);
+      case 'is_owner':return Response.json(true);
+      case 'issue_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,token:diagToken,datasetId:'2246231750105085'});
+      case 'service_claim_meta_booking_diagnostic':return Response.json(diagRun);
+      case 'service_persist_meta_booking_diagnostic':return Response.json({eventId:diagRun.eventId,intakeState:'complete',consentGranted:true});
+      default:throw Error('Unexpected RPC');
+    }
+  }};
+  assert.equal((await diagnosticEntry.fetch(request('api.vishartattoo.com'),gatewayEnv,{})).status,404);
+  assert.equal((await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED:'false'},dependencies)).status,404);
+  assert.equal((await handleMetaDiagnosticMcpRequest(request('tattooai.internal',{scenario:'consent_granted',artist_id:diagRun.artistId}),gatewayEnv,dependencies)).status,400);
+  assert.equal(calls.length,0);
+  const response=await handleMetaDiagnosticMcpRequest(request(),gatewayEnv,dependencies);
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.equal(result.outcome,'intake_recorded');
+  assert.equal(result.browserLeadVerified,false);
+  assert.doesNotMatch(JSON.stringify(result),/TEST12345|aaaaaaaaaaaaaaaa|test-signature/);
+  assert.deepEqual(calls,['gpt_artist_context','is_owner','issue_meta_booking_diagnostic','service_claim_meta_booking_diagnostic','service_persist_meta_booking_diagnostic']);
+  const denied=await handleMetaDiagnosticMcpRequest(request(),gatewayEnv,{now:()=>clock,fetchImpl:async(url)=>Response.json(new URL(url).pathname.endsWith('is_owner')?false:context)});
+  assert.equal(denied.status,403);
+  const expired=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(clock-1).toISOString()},dependencies);
+  assert.equal(expired.status,503);
+  const mismatch=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2163876287819749'},dependencies);
+  assert.equal(mismatch.status,503);
+  // No provider call or consumed delivery lease before the dedicated key is provisioned.
+  calls.length=0;
+  const unprovisioned=await handleMetaDiagnosticMcpRequest(request(),{...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true'},dependencies);
+  assert.equal((await unprovisioned.json()).outcome,'intake_recorded');
+  assert(!calls.includes('service_claim_meta_booking_diagnostic_delivery'));
+
+  const datasetId='2246231750105085';
+  const seconds=Math.floor(clock/1000);
+  const leaseId='66666666-6666-4666-8666-666666666666';
+  const deliveryCalls=[];
+  const delivered=await handleMetaDiagnosticMcpRequest(request(),{
+    ...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true',
+    META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:'test-isolated-token',
+  },{now:()=>clock,fetchImpl:async(url,init)=>{
+    const parsed=new URL(url);
+    const name=parsed.pathname.split('/').pop();
+    if(parsed.hostname==='graph.facebook.com'){
+      assert.equal(parsed.pathname,'/v26.0/'+datasetId+'/events');
+      assert.equal(new Headers(init.headers).get('authorization'),'Bearer test-isolated-token');
+      const body=JSON.parse(init.body);
+      assert.equal(body.test_event_code,'TEST12345');
+      assert.equal(body.data[0].event_id,diagRun.eventId);
+      deliveryCalls.push('provider');
+      return Response.json({events_received:1});
+    }
+    if(name==='service_claim_meta_booking_diagnostic_delivery'){
+      deliveryCalls.push('claim');
+      return Response.json({leaseId,attempt:1,leaseUntil:seconds+30,
+        run:{...diagRun,datasetId,eventName:'Lead',intakeState:'complete',consentGranted:true,
+          sourceUrl:'https://vishartattoo.com/booking/',
+          issuedAt:seconds-10,eventTime:seconds,expiresAt:seconds+600,testEventCode:'TEST12345'},
+        route:{artistId:diagRun.artistId,bookingSourceId:diagRun.bookingSourceId,datasetId,
+          graphApiVersion:'v26.0',sourceUrl:'https://vishartattoo.com/booking/',integrationKey:'meta_ads_vladimir'}});
+    }
+    if(name==='service_ack_meta_booking_diagnostic_delivery'){
+      const body=JSON.parse(init.body);
+      assert.equal(body.p_event_id,diagRun.eventId);
+      assert.equal(body.p_lease_id,leaseId);
+      assert.equal(body.p_succeeded,true);
+      deliveryCalls.push('ack');
+      return Response.json(true);
+    }
+    return dependencies.fetchImpl(url,init);
+  }});
+  assert.equal((await delivered.json()).outcome,'intake_recorded');
+  assert.deepEqual(deliveryCalls,['claim','provider','ack']);
+  // A retry may only advance a previously issued run, without reissuing,
+  // re-recording intake, or consuming a lease during status reads.
+  let current=clock;
+  let snapshot={eventId:diagRun.eventId,datasetId,intakeState:'complete',
+    consentGranted:true,referenceCount:1,deliveryState:'pending',attempts:1,
+    cancelled:false,expired:false,nextAttemptAt:new Date(clock+10000).toISOString(),
+    errorCode:'meta_provider_unavailable',providerAcknowledgedAt:null};
+  const retryCalls=[];
+  const retryEnv={...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true',
+    META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:'test-isolated-token'};
+  const retryDeps={now:()=>current,fetchImpl:async(url,init)=>{
+    const parsed=new URL(url);
+    const name=parsed.pathname.split('/').pop();
+    if(parsed.hostname==='graph.facebook.com'){
+      assert.equal(parsed.pathname,'/v26.0/'+datasetId+'/events');
+      const body=JSON.parse(init.body);
+      assert.equal(body.data[0].event_id,diagRun.eventId);
+      assert.equal(body.data[0].event_time,seconds);
+      assert.equal(body.test_event_code,'TEST12345');
+      retryCalls.push('provider');
+      return Response.json({events_received:1});
+    }
+    if(name==='get_meta_booking_diagnostic')return Response.json(snapshot);
+    if(name==='service_claim_meta_booking_diagnostic_delivery'){
+      retryCalls.push('claim');
+      return Response.json({leaseId,attempt:2,leaseUntil:Math.floor(current/1000)+30,
+        run:{...diagRun,datasetId,eventName:'Lead',intakeState:'complete',consentGranted:true,
+          sourceUrl:'https://vishartattoo.com/booking/',issuedAt:seconds-10,
+          eventTime:seconds,expiresAt:seconds+600,testEventCode:'TEST12345'},
+        route:{artistId:diagRun.artistId,bookingSourceId:diagRun.bookingSourceId,datasetId,
+          graphApiVersion:'v26.0',sourceUrl:'https://vishartattoo.com/booking/',integrationKey:'meta_ads_vladimir'}});
+    }
+    if(name==='service_ack_meta_booking_diagnostic_delivery'){
+      const body=JSON.parse(init.body);
+      assert.equal(body.p_event_id,diagRun.eventId);
+      assert.equal(body.p_succeeded,true);
+      snapshot={...snapshot,deliveryState:'succeeded',attempts:2,errorCode:null,
+        providerAcknowledgedAt:new Date(current).toISOString()};
+      retryCalls.push('ack');return Response.json(true);
+    }
+    if(!['gpt_artist_context','is_owner'].includes(name))throw Error('Unexpected diagnostic retry RPC');
+    return dependencies.fetchImpl(url,init);
+  }};
+  const readOrRetry=async(name,config=retryEnv)=> {
+    const response=await handleMetaDiagnosticMcpRequest(request('tattooai.internal',{event_id:diagRun.eventId},name),config,retryDeps);
+    assert.equal(response.status,200);return response.json();
+  };
+  assert.equal((await readOrRetry('status')).retryBlocker,'not_due');
+  assert.equal((await readOrRetry('retry')).retryEligible,false);
+  assert.deepEqual(retryCalls,[]);
+  current+=11000;
+  const ready=await readOrRetry('status');
+  assert.equal(ready.retryEligible,true);
+  assert.equal(ready.referenceCount,1);
+  assert.equal(ready.errorCode,'meta_provider_unavailable');
+  assert.equal((await readOrRetry('retry',{...retryEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'false'})).retryBlocker,'provider_not_ready');
+  assert.deepEqual(retryCalls,[]);
+  const finished=await readOrRetry('retry');
+  assert.equal(finished.deliveryState,'succeeded');
+  assert.equal(finished.attempts,2);
+  assert.equal(finished.retryEligible,false);
+  assert.equal(finished.providerAcknowledgedAt,new Date(current).toISOString());
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
+  await readOrRetry('retry');
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
+  snapshot={...snapshot,deliveryState:'pending',attempts:3};
+  assert.equal((await readOrRetry('retry')).retryBlocker,'not_pending');
+  snapshot={...snapshot,attempts:1,cancelled:true};
+  assert.equal((await readOrRetry('retry')).retryEligible,false);
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
+});
+
 // ---------------------------------------------------------------------------
 
 if (failures > 0) {

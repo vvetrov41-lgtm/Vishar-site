@@ -1,5 +1,6 @@
 // Data access for the CRM.
 import { captureEvent } from './product-analytics';
+import { createMetaDiagnosticApi } from './meta-diagnostic-api';
 //
 // Every function here is a narrow read or a named RPC. There is no query
 // builder exposed to pages and no way to ask for an arbitrary table, so a page
@@ -194,6 +195,7 @@ export function createApi(client: CrmClient, options: ApiOptions = {}) {
   }
 
   return {
+    ...createMetaDiagnosticApi(client),
     teamInviteConfigured: Boolean(teamInviteUrl),
 
     // ---- profile ----------------------------------------------------------

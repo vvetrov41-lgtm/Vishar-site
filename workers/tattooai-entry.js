@@ -22,6 +22,8 @@ import {
 import { handleHostedBookingRequest, isHostedBookingPath } from './routes/hosted-booking.js';
 import { handlePublicBookingRequest, isPublicBookingPath } from './routes/public-booking.js';
 import { handleMetaFunnelRequest, isMetaFunnelPath } from './routes/meta-funnel.js';
+import { handleMetaDiagnosticRequest, isMetaDiagnosticPath } from './routes/meta-booking-diagnostics.js';
+import { handleMetaDiagnosticMcpRequest, isMetaDiagnosticMcpPath } from './lib/meta-diagnostic-mcp-gateway.js';
 import {
   handleAppointmentClientActionRequest,
   isAppointmentClientActionPath,
@@ -240,6 +242,9 @@ async function handleInternalCrmAgentDrain(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    // Diagnostic requests never fall through to ordinary intake or AI routes.
+    if (isMetaDiagnosticMcpPath(request)) return handleMetaDiagnosticMcpRequest(request, env);
+    if (isMetaDiagnosticPath(request)) return handleMetaDiagnosticRequest(request, env);
     if (isLeadMagnetRoute(request)) return dispatchLeadMagnet(request, env, ctx);
     if (isInternalAiDrainRequest(request)) {
       return handleInternalAiDrain(request, env);
