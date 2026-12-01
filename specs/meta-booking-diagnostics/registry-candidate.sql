@@ -59,13 +59,17 @@ begin
   if p_test_event_code is null or p_test_event_code !~ '^TEST[0-9]{1,20}$' then
     raise exception 'invalid diagnostic code' using errcode = '22023';
   end if;
-  -- Serialize issuance per artist. An unclaimed, unexpired run blocks another.
+  -- Serialize issuance per artist. Unfinished runs block another; terminal
+  -- results remain inspectable without preventing the next consent scenario.
   select isolated_dataset_id into v_test_dataset from crm_private.meta_booking_diagnostic_settings
     where artist_id = p_artist_id and enabled for update;
   if not found then raise exception 'diagnostic unavailable' using errcode = '42501'; end if;
   v_now := clock_timestamp();
-  if exists (select 1 from crm_private.meta_booking_diagnostic_runs
-    where artist_id = p_artist_id and cancelled_at is null and expires_at > v_now) then
+  if exists (select 1 from crm_private.meta_booking_diagnostic_runs r
+    where r.artist_id = p_artist_id and r.cancelled_at is null and r.expires_at > v_now
+      and (not exists (select 1 from crm_private.meta_booking_diagnostic_evidence e where e.event_id=r.event_id)
+        or exists (select 1 from crm_private.meta_booking_diagnostic_delivery d
+          where d.event_id=r.event_id and d.state in ('pending','leased')))) then
     raise exception 'diagnostic already active' using errcode = '55000';
   end if;
   select b.id as source_id, i.id as integration_id,
@@ -486,5 +490,51 @@ end;
 $body$;
 revoke all on function public.cancel_meta_booking_diagnostic(uuid) from public, anon, authenticated, service_role;
 grant execute on function public.cancel_meta_booking_diagnostic(uuid) to authenticated;
+
+-- Maintenance is local database housekeeping only. No HTTP, provider sends,
+-- public RPC, ordinary outbox or business table access. Invocation is reserved
+-- for a separately reviewed database-owner maintenance job. No job is seeded
+-- or enabled by this candidate. Preserve a still-valid in-flight lease.
+create function crm_private.maintain_meta_booking_diagnostics()
+returns jsonb language plpgsql security invoker
+set search_path = pg_catalog, crm_private
+as $body$
+declare
+  v_now timestamptz := clock_timestamp();
+  v_expired integer;
+  v_purged integer;
+begin
+  with eligible as materialized (
+    select r.event_id from crm_private.meta_booking_diagnostic_runs r
+    join crm_private.meta_booking_diagnostic_delivery d on d.event_id=r.event_id
+    where (r.expires_at<=v_now or r.cancelled_at is not null)
+      and d.state in ('pending','leased')
+      and (d.lease_until is null or d.lease_until<=v_now)
+    order by r.expires_at,r.event_id limit 100
+    for update of r skip locked
+  )
+  update crm_private.meta_booking_diagnostic_delivery d
+    set state='expired',lease_id=null,lease_until=null,error_code='expired'
+    from eligible e where d.event_id=e.event_id
+    and d.state in ('pending','leased')
+    and (d.lease_until is null or d.lease_until<=v_now);
+  get diagnostics v_expired=row_count;
+
+  with eligible as materialized (
+    select r.event_id from crm_private.meta_booking_diagnostic_runs r
+    where r.expires_at<=v_now-interval '30 days'
+      and not exists (select 1 from crm_private.meta_booking_diagnostic_delivery d
+        where d.event_id=r.event_id and d.state='leased' and d.lease_until>v_now)
+    order by r.expires_at,r.event_id limit 100
+    for update of r skip locked
+  )
+  delete from crm_private.meta_booking_diagnostic_runs r
+    using eligible e where r.event_id=e.event_id;
+  get diagnostics v_purged=row_count;
+  return jsonb_build_object('expiredDeliveries',v_expired,'purgedRuns',v_purged);
+end;
+$body$;
+revoke all on function crm_private.maintain_meta_booking_diagnostics()
+  from public,anon,authenticated,service_role;
 
 commit;
