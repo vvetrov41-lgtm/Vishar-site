@@ -1,0 +1,28 @@
+name: RC1400 dependency audit evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/rc1400-dependency-evidence.yml'
+permissions:
+  contents: read
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Collect public npm advisory and compatible patch metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          for dir in . admin; do
+            echo "Audit: $dir"
+            (cd "$dir"; npm audit --package-lock-only --json > "$RUNNER_TEMP/audit.json" || test "$?" = 1)
+            node --input-type=module -e 'import fs from "node:fs"; const a=JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP+"/audit.json","utf8")); if(!a.vulnerabilities)throw Error("No audit result"); for(const n of ["ws","miniflare","wrangler"])if(a.vulnerabilities[n])console.log(JSON.stringify(a.vulnerabilities[n]));'
+          done
+          npm view ws@latest version dist.integrity dist.tarball engines --json
+          npm view wrangler@latest version dependencies.miniflare engines --json
+          npm view miniflare@latest version dependencies.ws engines --json
