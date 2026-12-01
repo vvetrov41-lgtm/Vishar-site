@@ -336,15 +336,15 @@ jobs:
       - name: Lint PostgreSQL functions
         run: supabase db lint --local --schema public,crm_private --level error --fail-on error
 
-      # Candidate only: deliberately run after canonical migration, manifest,
-      # pgTAP and lint checks. This is a disposable localhost database;
-      # production and canonical migration lineage are never touched.
-      - name: Exercise isolated Meta diagnostic SQL candidate
+      # The diagnostic registry is now a canonical dormant migration.
+      # Exercise the same rollback-only fixtures against the migrated database;
+      # never install the registry candidate a second time.
+      - name: Exercise isolated Meta diagnostic SQL on canonical database
         shell: bash
         run: |
           set -euo pipefail
+          cmp supabase/migrations/20261201010533_meta_booking_diagnostics.sql specs/meta-booking-diagnostics/registry-candidate.sql
           export PGPASSWORD=postgres
-          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f specs/meta-booking-diagnostics/registry-candidate.sql
           psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f specs/meta-booking-diagnostics/registry-candidate-test.sql
 
       - name: Stop local Supabase stack
