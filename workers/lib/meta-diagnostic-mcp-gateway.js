@@ -6,7 +6,7 @@ import { processMetaBookingDiagnostic } from './meta-diagnostic-delivery.js';
 const PREFIX='/internal/meta-booking-diagnostic/';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CODE=/^TEST[0-9]{1,20}$/;
-const ACTIONS=new Set(['start','status','cancel']);
+const ACTIONS=new Set(['start','status','retry','cancel']);
 const HEADERS={'cache-control':'no-store','x-content-type-options':'nosniff'};
 function reply(status,body){return Response.json(body,{status,headers:HEADERS});}
 function action(request){
@@ -56,6 +56,54 @@ function actorGateway(request,env,fetchImpl){
     cancel:eventId=>rpc('cancel_meta_booking_diagnostic',{p_event_id:eventId}),
   };
 }
+const SAFE_ERRORS=new Set(['meta_rate_limited','meta_provider_unavailable','meta_auth_rejected',
+  'meta_request_rejected','meta_response_invalid','meta_timeout','meta_network_error',
+  'meta_access_token_missing','meta_diagnostic_run_invalid','meta_diagnostic_unavailable',
+  'meta_connector_error','expired']);
+function validProviderContext(env,current){
+  const expiry=Date.parse(env.META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT??'');
+  return env.META_DIAGNOSTIC_ISOLATED_DATASET_ID==='2246231750105085'
+    && env.META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID===env.META_DIAGNOSTIC_ISOLATED_DATASET_ID
+    && CODE.test(env.META_DIAGNOSTIC_VERIFIED_TEST_CODE??'')
+    && Number.isFinite(expiry)&&expiry>current+10000&&expiry<=current+900000
+    && env.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED==='true'
+    && typeof env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN==='string'
+    && !!env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN.trim();
+}
+function safeTimestamp(value){
+  return typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
+}
+function statusReport(status,env,current){
+  const next=safeTimestamp(status.nextAttemptAt);
+  const lease=safeTimestamp(status.leaseExpiresAt);
+  const retryAt=status.deliveryState==='leased'?lease:next;
+  const pending=['pending','leased'].includes(status.deliveryState)
+    && status.consentGranted===true && status.intakeState==='complete'
+    && !status.cancelled && !status.expired && status.attempts<3;
+  const providerReady=validProviderContext(env,current)
+    && status.datasetId===env.META_DIAGNOSTIC_ISOLATED_DATASET_ID;
+  const canRetry=pending&&providerReady&&retryAt!==null&&Date.parse(retryAt)<=current;
+  return {eventId:status.eventId,intakeState:status.intakeState,deliveryState:status.deliveryState,
+    attempts:status.attempts,cancelled:status.cancelled,expired:status.expired,
+    consentGranted:status.consentGranted,
+    referenceCount:Number.isInteger(status.referenceCount)&&status.referenceCount>=1&&status.referenceCount<=6?status.referenceCount:null,
+    nextAttemptAt:pending?retryAt:null,
+    providerAcknowledgedAt:status.deliveryState==='succeeded'?safeTimestamp(status.providerAcknowledgedAt):null,
+    errorCode:SAFE_ERRORS.has(status.errorCode)?status.errorCode:null,
+    retryEligible:canRetry,
+    retryBlocker:!pending?'not_pending':!providerReady?'provider_not_ready':!retryAt?'retry_time_unconfirmed':!canRetry?'not_due':null,
+    browserLeadVerified:false,deduplicationVerified:false};
+}
+async function attemptDelivery(env,eventId,backend,fetchImpl,now){
+  if(!validProviderContext(env,now()))return;
+  await processMetaBookingDiagnostic(env,eventId,{
+    ...backend,fetchImpl,now:()=>Math.floor(now()/1000),
+    authorizeJob:job=>validProviderContext(env,now())
+      && job.run?.datasetId===env.META_DIAGNOSTIC_ISOLATED_DATASET_ID
+      && job.run?.testEventCode===env.META_DIAGNOSTIC_VERIFIED_TEST_CODE,
+  });
+}
+
 export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetch,now=()=>Date.now()}={}){
   const name=action(request);
   if(!name||request.method!=='POST'||env?.META_BOOKING_DIAGNOSTICS_ENABLED!=='true'
@@ -105,16 +153,9 @@ export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetc
     // One bounded first attempt, after durable synthetic intake. Do not
     // consume a lease while provider dispatch is disabled or unprovisioned.
     // A read-only status call never performs a provider write.
-    if(result.outcome==='intake_recorded' && result.consentGranted===true
-      && env.META_DIAGNOSTIC_PROVIDER_SEND_ENABLED==='true'
-      && typeof env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN==='string'
-      && env.META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN.trim()
-      && expires>now()+10000){
-      try{
-        await processMetaBookingDiagnostic(env,result.eventId,{
-          ...backend,fetchImpl,now:()=>Math.floor(now()/1000),
-        });
-      }catch{/* Do not claim a receipt on unconfirmed delivery. */}
+    if(result.outcome==='intake_recorded' && result.consentGranted===true){
+      try{await attemptDelivery(env,result.eventId,backend,fetchImpl,now);}
+      catch{/* Do not claim a receipt on unconfirmed delivery. */}
     }
     // The readback, not the first attempt's return, is the evidence source.
     return reply(200,result);
@@ -127,10 +168,15 @@ export async function handleMetaDiagnosticMcpRequest(request,env,{fetchImpl=fetc
       if(await actor.cancel(eventId)!==true)return reply(409,{outcome:'unavailable'});
       return reply(200,{eventId,cancelled:true});
     }
-    // Explicitly project only safe status fields. No credentials, contact,
-    // provider raw error or configuration is sent back to MCP.
-    return reply(200,{eventId,intakeState:status.intakeState,deliveryState:status.deliveryState,
-      attempts:status.attempts,cancelled:status.cancelled,expired:status.expired,consentGranted:status.consentGranted,
-      browserLeadVerified:false,deduplicationVerified:false});
+    const report=statusReport(status,env,now());
+    if(name==='retry'&&report.retryEligible){
+      const backend=createMetaDiagnosticBackend(env,fetchImpl);
+      await attemptDelivery(env,eventId,backend,fetchImpl,now);
+      const updated=await actor.status(eventId);
+      if(updated?.eventId!==eventId)return reply(403,{outcome:'unavailable'});
+      return reply(200,statusReport(updated,env,now()));
+    }
+    // Status never sends; retry is an explicitly separate mutation.
+    return reply(200,report);
   }catch{return reply(403,{outcome:'unavailable'});}
 }
