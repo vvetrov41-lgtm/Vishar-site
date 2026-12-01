@@ -112,6 +112,10 @@ begin
     perform public.service_claim_meta_booking_diagnostic(repeat('0',64),(r->>'eventId')::uuid,'https://vishartattoo.com');
     raise exception 'forged token accepted';
   exception when insufficient_privilege then null; end;
+  begin
+    perform public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://wrong.example.test');
+    raise exception 'mismatched origin accepted';
+  exception when insufficient_privilege then null; end;
   perform pg_temp.require_true((public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://vishartattoo.com')->>'eventId')=r->>'eventId','valid one-use claim');
   begin
     perform public.service_claim_meta_booking_diagnostic(r->>'token',(r->>'eventId')::uuid,'https://vishartattoo.com');
@@ -128,6 +132,7 @@ $test$;
 insert into diagnostic_fixture values ('lease',public.service_claim_meta_booking_diagnostic_delivery(
  (select (value->>'eventId')::uuid from diagnostic_fixture where key='run')));
 select pg_temp.require_true((select value->'run'->>'testEventCode'='TEST12345' and value->>'attempt'='1' from diagnostic_fixture where key='lease'),'lease binds test code');
+select pg_temp.require_true((select value->'run'->>'sourceUrl'='https://vishartattoo.com/booking/' and value->'route'->>'sourceUrl'=value->'run'->>'sourceUrl' from diagnostic_fixture where key='lease'),'delivery binds issued source origin');
 select pg_temp.require_true(public.service_claim_meta_booking_diagnostic_delivery((select (value->>'eventId')::uuid from diagnostic_fixture where key='run')) is null,'concurrent lease blocked');
 select pg_temp.require_true(not public.service_ack_meta_booking_diagnostic_delivery(
  (select (value->>'eventId')::uuid from diagnostic_fixture where key='run'),'77777777-7777-4777-8777-777777777777',true,false,null),'wrong acknowledgement refused');
@@ -182,10 +187,10 @@ select pg_temp.require_true(not has_function_privilege('service_role',
 
 with fixture as (
  insert into crm_private.meta_booking_diagnostic_runs(
- token_hash,issuer_id,artist_id,booking_source_id,integration_id,dataset_id,
+ token_hash,issuer_id,artist_id,booking_source_id,source_origin,integration_id,dataset_id,
  live_dataset_id,graph_api_version,test_event_code,issued_at,expires_at)
  select extensions.digest('retention-ci-fixture','sha256'),issuer_id,artist_id,
- booking_source_id,integration_id,dataset_id,live_dataset_id,graph_api_version,
+ booking_source_id,source_origin,integration_id,dataset_id,live_dataset_id,graph_api_version,
  test_event_code,clock_timestamp()-interval '32 days',
  clock_timestamp()-interval '32 days'+interval '10 minutes'
  from crm_private.meta_booking_diagnostic_runs
@@ -196,10 +201,10 @@ insert into diagnostic_fixture select 'old_fixture',to_jsonb(event_id) from fixt
 
 with fixture as (
  insert into crm_private.meta_booking_diagnostic_runs(
- token_hash,issuer_id,artist_id,booking_source_id,integration_id,dataset_id,
+ token_hash,issuer_id,artist_id,booking_source_id,source_origin,integration_id,dataset_id,
  live_dataset_id,graph_api_version,test_event_code,issued_at,expires_at,claimed_at)
  select extensions.digest('expiry-ci-fixture','sha256'),issuer_id,artist_id,
- booking_source_id,integration_id,dataset_id,live_dataset_id,graph_api_version,
+ booking_source_id,source_origin,integration_id,dataset_id,live_dataset_id,graph_api_version,
  test_event_code,clock_timestamp()-interval '1 day',
  clock_timestamp()-interval '1 day'+interval '10 minutes',
  clock_timestamp()-interval '1 day'+interval '1 minute'
