@@ -11,7 +11,7 @@ website or publish new pages.
 - Brand: Vladimir Vishar / Vishar Tattoo.
 - Website: https://vishartattoo.com/
 - Business model: personal artist portfolio and qualified-enquiry website.
-- The website is now positioned for future London appointments. Do not present
+- The artist is based in London and accepts tattoo enquiries by appointment. Do not present
   a permanent London studio address until one is explicitly verified; the exact
   studio is confirmed with each appointment.
 - Primary conversion: a relevant project enquiry followed by consultation.
@@ -55,8 +55,14 @@ and existing business facts must support every claimed specialty.
 - Vladimir Vishar tattoo artist
 
 This is a starting monitoring and research cluster, not a mandate to create one
-page per query. Expand it only from Search Console, verified SERP evidence, or
+page per query. The separate fixed blind benchmark inventory is documented in
+`docs/geo/independent-benchmark.md`; it does not authorize paid provider runs. Expand it only from Search Console, verified SERP evidence, or
 explicit user approval.
+
+## Core site evidence
+
+Include the booking page, large-scale realism, portrait tattoos, healed tattoos,
+and tattoo price calculator alongside the original core landing pages.
 
 ## Measurement boundaries
 
