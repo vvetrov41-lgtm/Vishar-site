@@ -153,9 +153,9 @@ select set_config('request.jwt.claims','{"role":"authenticated","sub":"11111111-
 select pg_temp.require_true((select public.get_meta_booking_diagnostic((value->>'eventId')::uuid)->>'deliveryState'='succeeded'
  and public.get_meta_booking_diagnostic((value->>'eventId')::uuid)->>'deduplicationVerified'='false'
  from diagnostic_fixture where key='run'),'receipt is not deduplication');
-select pg_temp.require_true(public.cancel_meta_booking_diagnostic((select (value->>'eventId')::uuid from diagnostic_fixture where key='run')),'owner can cancel');
 insert into diagnostic_fixture values ('denied',public.issue_meta_booking_diagnostic(
  (select (value#>>'{}')::uuid from diagnostic_fixture where key='artist'),'TEST12345'));
+select pg_temp.require_true(public.cancel_meta_booking_diagnostic((select (value->>'eventId')::uuid from diagnostic_fixture where key='run')),'completed run did not block the next scenario; remains inspectable');
 reset role;
 
 set local role service_role;
@@ -170,6 +170,60 @@ end;
 $test$;
 reset role;
 select pg_temp.require_true((select count(*)=1 from crm_private.meta_booking_diagnostic_delivery),'only one diagnostic delivery');
+-- Maintenance verification: this file runs only in the disposable CI database.
+-- Create two extra synthetic registry fixtures rather than changing any
+-- existing business record. The surrounding test transaction rolls back.
+select pg_temp.require_true(not has_function_privilege('authenticated',
+ 'crm_private.maintain_meta_booking_diagnostics()','execute'),'maintenance is not an operator tool');
+select pg_temp.require_true(not has_function_privilege('anon',
+ 'crm_private.maintain_meta_booking_diagnostics()','execute'),'anonymous cannot maintain');
+select pg_temp.require_true(not has_function_privilege('service_role',
+ 'crm_private.maintain_meta_booking_diagnostics()','execute'),'backend role cannot maintain');
+
+with fixture as (
+ insert into crm_private.meta_booking_diagnostic_runs(
+ token_hash,issuer_id,artist_id,booking_source_id,integration_id,dataset_id,
+ live_dataset_id,graph_api_version,test_event_code,issued_at,expires_at)
+ select extensions.digest('retention-ci-fixture','sha256'),issuer_id,artist_id,
+ booking_source_id,integration_id,dataset_id,live_dataset_id,graph_api_version,
+ test_event_code,clock_timestamp()-interval '32 days',
+ clock_timestamp()-interval '32 days'+interval '10 minutes'
+ from crm_private.meta_booking_diagnostic_runs
+ where event_id=(select (value->>'eventId')::uuid from diagnostic_fixture where key='run')
+ returning event_id
+)
+insert into diagnostic_fixture select 'old_fixture',to_jsonb(event_id) from fixture;
+
+with fixture as (
+ insert into crm_private.meta_booking_diagnostic_runs(
+ token_hash,issuer_id,artist_id,booking_source_id,integration_id,dataset_id,
+ live_dataset_id,graph_api_version,test_event_code,issued_at,expires_at,claimed_at)
+ select extensions.digest('expiry-ci-fixture','sha256'),issuer_id,artist_id,
+ booking_source_id,integration_id,dataset_id,live_dataset_id,graph_api_version,
+ test_event_code,clock_timestamp()-interval '1 day',
+ clock_timestamp()-interval '1 day'+interval '10 minutes',
+ clock_timestamp()-interval '1 day'+interval '1 minute'
+ from crm_private.meta_booking_diagnostic_runs
+ where event_id=(select (value->>'eventId')::uuid from diagnostic_fixture where key='run')
+ returning event_id
+)
+insert into diagnostic_fixture select 'expired_fixture',to_jsonb(event_id) from fixture;
+insert into crm_private.meta_booking_diagnostic_evidence(event_id,recorded_at,form_schema,consent_granted,reference_count)
+select (value#>>'{}')::uuid,clock_timestamp()-interval '1 day'+interval '2 minutes','enquiry-v2',true,1
+from diagnostic_fixture where key='expired_fixture';
+insert into crm_private.meta_booking_diagnostic_delivery(event_id,state,attempts,next_attempt_at)
+select (value#>>'{}')::uuid,'pending',1,clock_timestamp()-interval '1 day'
+from diagnostic_fixture where key='expired_fixture';
+insert into diagnostic_fixture values ('maintenance_result',crm_private.maintain_meta_booking_diagnostics());
+select pg_temp.require_true((select value->>'expiredDeliveries'='1' and value->>'purgedRuns'='1'
+ from diagnostic_fixture where key='maintenance_result'),'bounded maintenance affected only due fixture records');
+select pg_temp.require_true(not exists(select 1 from crm_private.meta_booking_diagnostic_runs
+ where event_id=(select (value#>>'{}')::uuid from diagnostic_fixture where key='old_fixture')),'expired retention fixture absent');
+select pg_temp.require_true((select state='expired' from crm_private.meta_booking_diagnostic_delivery
+ where event_id=(select (value#>>'{}')::uuid from diagnostic_fixture where key='expired_fixture')),'recent expired fixture becomes terminal');
+select pg_temp.require_true((select count(*)=3 from crm_private.meta_booking_diagnostic_runs),'recent diagnostic evidence retained');
+select pg_temp.require_true(crm_private.maintain_meta_booking_diagnostics()=jsonb_build_object('expiredDeliveries',0,'purgedRuns',0),'repeat maintenance has no additional effect');
+
 select pg_temp.require_true((select enquiries=(select count(*) from public.enquiries)
  and clients=(select count(*) from public.clients)
  and outbox=(select count(*) from public.integration_outbox) from business_counts),'normal business records and outbox unchanged');
