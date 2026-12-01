@@ -44,6 +44,13 @@ try{
         // Only this local test adapter injects the fixture credential.
         assert(!form.has(DIAGNOSTIC_FIELD));
         form.set(DIAGNOSTIC_FIELD,token);
+        // The loopback browser fixture must prove it supplied its own exact
+        // booking URL; translate only this known local origin to the canonical
+        // first-party source as the test adapter already does for Origin.
+        if(form.has('metaAdsSourceUrl')){
+          assert.equal(form.get('metaAdsSourceUrl'),base+'/booking/');
+          form.set('metaAdsSourceUrl',sourceUrl);
+        }
         const now=Math.floor(Date.now()/1000);
         const grant={diagnosticOnly:true,eventId,sourceKey:'vladimir-website',origin:ORIGIN,artistId,bookingSourceId,datasetId,graphApiVersion:'v26.0',testEventCode:'TEST12345',sourceUrl,issuedAt:now-10,expiresAt:now+600};
         const response=await handleDiagnosticIntake(new Request(ORIGIN+'/internal-test/booking-diagnostic',{method:'POST',headers:{Origin:ORIGIN},body:form}),{META_BOOKING_DIAGNOSTICS_ENABLED:'true'},{
