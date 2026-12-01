@@ -28,5 +28,8 @@
     "typescript": "^5.5.4",
     "vite": "^6.4.3",
     "vitest": "4.1.12"
+  },
+  "overrides": {
+    "ws": "8.23.1"
   }
 }
