@@ -351,6 +351,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cmp supabase/migrations/20261201085500_meta_booked_tattoo_enquiries.sql specs/meta-booked-tattoo/registry-candidate.sql
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/meta-booked-tattoo/registry-candidate-test.sql
 
