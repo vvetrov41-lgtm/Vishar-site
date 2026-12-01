@@ -1503,9 +1503,9 @@ const diagRun = {
   ...diagnosticGrant,
   artistId: '11111111-1111-4111-8111-111111111111',
   bookingSourceId: '22222222-2222-4222-8222-222222222222',
-  datasetId: '2163876287819749', graphApiVersion: 'v26.0', testEventCode: 'TEST12345',
+  datasetId: '2246231750105085', graphApiVersion: 'v26.0', testEventCode: 'TEST12345',
 };
-const diagEnv = { META_BOOKING_DIAGNOSTICS_ENABLED: 'true' };
+const diagEnv = { META_BOOKING_DIAGNOSTICS_ENABLED: 'true', META_DIAGNOSTIC_ISOLATED_DATASET_ID: '2246231750105085' };
 function diagnosticRequest(fields = {}, options = {}) {
   return new Request(ENDPOINT + 'diagnostic-booking', {
     method: 'POST', headers: { Origin: ORIGIN },
@@ -1530,6 +1530,8 @@ await test('diagnostic route refuses disabled, malformed and unauthorized reques
   assert.equal((await handleDiagnosticIntake(diagnosticRequest({[DIAGNOSTIC_FIELD]:''}), diagEnv, adapters)).status, 403);
   assert.equal(adapters.calls.claims.length, 0);
   assert.equal((await handleDiagnosticIntake(diagnosticRequest(), diagEnv, { ...adapters, claimRun: async () => null })).status, 403);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), diagEnv, {...adapters,claimRun:async()=>({...diagRun,datasetId:'2163876287819749'})})).status,403);
+  assert.equal((await handleDiagnosticIntake(diagnosticRequest(), {...diagEnv,META_DIAGNOSTIC_ISOLATED_DATASET_ID:undefined}, adapters)).status,403);
   assert.equal(adapters.calls.writes.length, 0);
 });
 
