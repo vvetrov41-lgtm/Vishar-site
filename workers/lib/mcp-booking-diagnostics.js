@@ -5,6 +5,7 @@ const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}
 const operations=Object.freeze({
   crm_start_meta_booking_diagnostic:'start',
   crm_get_meta_booking_diagnostic:'status',
+  crm_retry_meta_booking_diagnostic:'retry',
   crm_cancel_meta_booking_diagnostic:'cancel',
 });
 const idSchema={type:'string',format:'uuid'};
@@ -19,6 +20,8 @@ export const META_BOOKING_DIAGNOSTIC_TOOLS=Object.freeze([
     {scenario:{type:'string',enum:['consent_granted','consent_denied']}},['scenario'],false),
   tool('crm_get_meta_booking_diagnostic','Read redacted evidence for a previously returned diagnostic run. Provider receipt is not proof of browser Lead or deduplication.',
     {event_id:idSchema},['event_id'],true),
+  tool('crm_retry_meta_booking_diagnostic','Resume an existing authorized synthetic diagnostic only when its retry is due. Reuses the same event ID, at most three attempts. Check status and retryEligible first. Never creates a real enquiry or sends to a live Pixel.',
+    {event_id:idSchema},['event_id'],false),
   tool('crm_cancel_meta_booking_diagnostic','Cancel a specific diagnostic run. Does not cancel a real booking or undo an in-flight provider request.',
     {event_id:idSchema},['event_id'],false),
 ]);
@@ -30,6 +33,12 @@ export function metaBookingDiagnosticTool(name,env) {
   return metaBookingDiagnosticTools(env).find(entry=>entry.name===name) || null;
 }
 function invalid(){throw new McpPluginActionError('diagnostic_unavailable','Diagnostic service unavailable or result unconfirmed.',503);}
+const SAFE_ERRORS=new Set(['meta_rate_limited','meta_provider_unavailable','meta_auth_rejected',
+  'meta_request_rejected','meta_response_invalid','meta_timeout','meta_network_error',
+  'meta_access_token_missing','meta_diagnostic_run_invalid','meta_diagnostic_unavailable',
+  'meta_connector_error','expired']);
+const BLOCKERS=new Set(['not_pending','provider_not_ready','retry_time_unconfirmed','not_due']);
+const timestamp=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
 function projection(action,value,args) {
   if(!value || typeof value!=='object')return invalid();
   if(action==='start'){
@@ -52,6 +61,13 @@ function projection(action,value,args) {
     || !(value.consentGranted===null||typeof value.consentGranted==='boolean'))return invalid();
   return {eventId:args.event_id,intakeState:value.intakeState,deliveryState:value.deliveryState,
     attempts:value.attempts,cancelled:value.cancelled,expired:value.expired,consentGranted:value.consentGranted,
+    referenceCount:Number.isInteger(value.referenceCount)&&value.referenceCount>=1&&value.referenceCount<=6?value.referenceCount:null,
+    nextAttemptAt:timestamp(value.nextAttemptAt),
+    providerAcknowledgedAt:value.deliveryState==='succeeded'?timestamp(value.providerAcknowledgedAt):null,
+    errorCode:SAFE_ERRORS.has(value.errorCode)?value.errorCode:null,
+    retryEligible:value.retryEligible===true && value.consentGranted===true && !value.cancelled && !value.expired
+      && ['pending','leased'].includes(value.deliveryState)&&value.attempts<3,
+    retryBlocker:BLOCKERS.has(value.retryBlocker)?value.retryBlocker:null,
     providerReceiptVerified:value.deliveryState==='succeeded',realBrowserFormVerified:false,
     browserLeadVerified:false,deduplicationVerified:false};
 }
