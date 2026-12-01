@@ -53,7 +53,7 @@ try{
         }
         const now=Math.floor(Date.now()/1000);
         const grant={diagnosticOnly:true,eventId,sourceKey:'vladimir-website',origin:ORIGIN,artistId,bookingSourceId,datasetId,graphApiVersion:'v26.0',testEventCode:'TEST12345',sourceUrl,issuedAt:now-10,expiresAt:now+600};
-        const response=await handleDiagnosticIntake(new Request(ORIGIN+'/internal-test/booking-diagnostic',{method:'POST',headers:{Origin:ORIGIN},body:form}),{META_BOOKING_DIAGNOSTICS_ENABLED:'true'},{
+        const response=await handleDiagnosticIntake(new Request(ORIGIN+'/internal-test/booking-diagnostic',{method:'POST',headers:{Origin:ORIGIN},body:form}),{META_BOOKING_DIAGNOSTICS_ENABLED:'true',META_DIAGNOSTIC_ISOLATED_DATASET_ID:datasetId},{
           claimRun:async args=>{assert.equal(args.eventId,eventId);assert.equal(args.token,token);return active.reject?null:grant;},
           persistEvidence:async evidence=>{active.evidence.push(evidence);return {...evidence,intakeState:'complete'};}
         });
