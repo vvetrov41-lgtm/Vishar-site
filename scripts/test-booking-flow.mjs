@@ -1728,6 +1728,76 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
   }});
   assert.equal((await delivered.json()).outcome,'intake_recorded');
   assert.deepEqual(deliveryCalls,['claim','provider','ack']);
+  // A retry may only advance a previously issued run, without reissuing,
+  // re-recording intake, or consuming a lease during status reads.
+  let current=clock;
+  let snapshot={eventId:diagRun.eventId,datasetId,intakeState:'complete',
+    consentGranted:true,referenceCount:1,deliveryState:'pending',attempts:1,
+    cancelled:false,expired:false,nextAttemptAt:new Date(clock+10000).toISOString(),
+    errorCode:'meta_provider_unavailable',providerAcknowledgedAt:null};
+  const retryCalls=[];
+  const retryEnv={...gatewayEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'true',
+    META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:'test-isolated-token'};
+  const retryDeps={now:()=>current,fetchImpl:async(url,init)=>{
+    const parsed=new URL(url);
+    const name=parsed.pathname.split('/').pop();
+    if(parsed.hostname==='graph.facebook.com'){
+      assert.equal(parsed.pathname,'/v26.0/'+datasetId+'/events');
+      const body=JSON.parse(init.body);
+      assert.equal(body.data[0].event_id,diagRun.eventId);
+      assert.equal(body.data[0].event_time,seconds);
+      assert.equal(body.test_event_code,'TEST12345');
+      retryCalls.push('provider');
+      return Response.json({events_received:1});
+    }
+    if(name==='get_meta_booking_diagnostic')return Response.json(snapshot);
+    if(name==='service_claim_meta_booking_diagnostic_delivery'){
+      retryCalls.push('claim');
+      return Response.json({leaseId,attempt:2,leaseUntil:Math.floor(current/1000)+30,
+        run:{...diagRun,datasetId,eventName:'Lead',intakeState:'complete',consentGranted:true,
+          sourceUrl:'https://vishartattoo.com/booking/',issuedAt:seconds-10,
+          eventTime:seconds,expiresAt:seconds+600,testEventCode:'TEST12345'},
+        route:{artistId:diagRun.artistId,bookingSourceId:diagRun.bookingSourceId,datasetId,
+          graphApiVersion:'v26.0',sourceUrl:'https://vishartattoo.com/booking/',integrationKey:'meta_ads_vladimir'}});
+    }
+    if(name==='service_ack_meta_booking_diagnostic_delivery'){
+      const body=JSON.parse(init.body);
+      assert.equal(body.p_event_id,diagRun.eventId);
+      assert.equal(body.p_succeeded,true);
+      snapshot={...snapshot,deliveryState:'succeeded',attempts:2,errorCode:null,
+        providerAcknowledgedAt:new Date(current).toISOString()};
+      retryCalls.push('ack');return Response.json(true);
+    }
+    if(!['gpt_artist_context','is_owner'].includes(name))throw Error('Unexpected diagnostic retry RPC');
+    return dependencies.fetchImpl(url,init);
+  }};
+  const readOrRetry=async(name,config=retryEnv)=> {
+    const response=await handleMetaDiagnosticMcpRequest(request('tattooai.internal',{event_id:diagRun.eventId},name),config,retryDeps);
+    assert.equal(response.status,200);return response.json();
+  };
+  assert.equal((await readOrRetry('status')).retryBlocker,'not_due');
+  assert.equal((await readOrRetry('retry')).retryEligible,false);
+  assert.deepEqual(retryCalls,[]);
+  current+=11000;
+  const ready=await readOrRetry('status');
+  assert.equal(ready.retryEligible,true);
+  assert.equal(ready.referenceCount,1);
+  assert.equal(ready.errorCode,'meta_provider_unavailable');
+  assert.equal((await readOrRetry('retry',{...retryEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'false'})).retryBlocker,'provider_not_ready');
+  assert.deepEqual(retryCalls,[]);
+  const finished=await readOrRetry('retry');
+  assert.equal(finished.deliveryState,'succeeded');
+  assert.equal(finished.attempts,2);
+  assert.equal(finished.retryEligible,false);
+  assert.equal(finished.providerAcknowledgedAt,new Date(current).toISOString());
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
+  await readOrRetry('retry');
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
+  snapshot={...snapshot,deliveryState:'pending',attempts:3};
+  assert.equal((await readOrRetry('retry')).retryBlocker,'not_pending');
+  snapshot={...snapshot,attempts:1,cancelled:true};
+  assert.equal((await readOrRetry('retry')).retryEligible,false);
+  assert.deepEqual(retryCalls,['claim','provider','ack']);
 });
 
 // ---------------------------------------------------------------------------
