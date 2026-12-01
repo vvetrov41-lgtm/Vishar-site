@@ -951,6 +951,17 @@ insert into expected_function_acl values
   ('public.service_finish_lead_magnet_job(uuid,text,uuid,text,text)', false, false, true),
   ('public.get_lead_magnet_summary(uuid)', false, true, false),
 
+  -- Dormant isolated diagnostic registry. Owner-only operator functions
+  -- enforce ownership and artist capability internally; service-only
+  -- wrappers accept only isolated run claims, evidence and delivery leases.
+  ('public.issue_meta_booking_diagnostic(uuid,text)', false, true, false),
+  ('public.get_meta_booking_diagnostic(uuid)', false, true, false),
+  ('public.cancel_meta_booking_diagnostic(uuid)', false, true, false),
+  ('public.service_claim_meta_booking_diagnostic(text,uuid,text)', false, false, true),
+  ('public.service_persist_meta_booking_diagnostic(uuid,text,boolean,integer)', false, false, true),
+  ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
+  ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
