@@ -37,7 +37,7 @@ end $$;
 
 create temporary table booked_project_fixture(n int, project_id uuid);
 do $$
-declare r jsonb; f record; v_project uuid; v_day timestamptz;
+declare r jsonb; fixture_row record; v_project uuid; v_day timestamptz;
 begin
   r := public.service_meta_crm_funnel('2128002004809955',current_date-2,current_date+2);
   if r->'rows'->0->'booked_tattoo_enquiries' is distinct from 'null'::jsonb then
@@ -49,17 +49,17 @@ begin
   if r->'rows'->0->'booked_tattoo_enquiries' is distinct from '0'::jsonb then
     raise exception 'Visible cohort with no bookings must return zero';
   end if;
-  for f in select ff.n,e.id,e.artist_id,e.client_id from funnel_fixture ff
+  for fixture_row in select ff.n,e.id,e.artist_id,e.client_id from funnel_fixture ff
     join public.enquiries e on e.id=ff.enquiry_id order by ff.n loop
     insert into public.projects(artist_id,client_id,enquiry_id,title,status)
-    values(f.artist_id,f.client_id,f.id,'Local booking fixture','draft')
+    values(fixture_row.artist_id,fixture_row.client_id,fixture_row.id,'Local booking fixture','draft')
     returning id into v_project;
-    insert into booked_project_fixture values(f.n,v_project);
-    v_day:=date_trunc('day',now())+interval '10 days'+f.n*interval '2 days';
+    insert into booked_project_fixture values(fixture_row.n,v_project);
+    v_day:=date_trunc('day',now())+interval '10 days'+fixture_row.n*interval '2 days';
     -- Proposed tattoo and confirmed consultation must not count.
     insert into public.sessions(artist_id,client_id,enquiry_id,project_id,appointment_type,status,start_at,end_at)
-    values(f.artist_id,f.client_id,f.id,v_project,'tattoo_session','proposed',v_day,v_day+interval '7 hours'),
-      (f.artist_id,f.client_id,f.id,null,'video_consultation','confirmed',v_day-interval '1 hour',v_day-interval '30 minutes');
+    values(fixture_row.artist_id,fixture_row.client_id,fixture_row.id,v_project,'tattoo_session','proposed',v_day,v_day+interval '7 hours'),
+      (fixture_row.artist_id,fixture_row.client_id,fixture_row.id,null,'video_consultation','confirmed',v_day-interval '1 hour',v_day-interval '30 minutes');
   end loop;
   r := public.service_meta_crm_funnel('2128002004809955',current_date-2,current_date+2);
   if r->'rows'->0->'booked_tattoo_enquiries' is distinct from '0'::jsonb then
