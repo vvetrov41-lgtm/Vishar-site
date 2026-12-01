@@ -302,6 +302,7 @@ begin
   if not found then return null; end if;
   select * into v_job from crm_private.meta_booking_diagnostic_delivery where event_id=p_event_id for update;
   if not found or v_job.state in ('succeeded','failed','expired') then return null; end if;
+  v_now := clock_timestamp();
   if v_job.state='leased' and v_job.lease_until>v_now then return null; end if;
   if not crm_private.meta_booking_diagnostic_route_valid(p_event_id) or v_run.expires_at<=v_now+interval '10 seconds' then
     update crm_private.meta_booking_diagnostic_delivery set state='expired',lease_id=null,lease_until=null,error_code='expired' where event_id=p_event_id;
@@ -352,6 +353,7 @@ begin
   select * into v_run from crm_private.meta_booking_diagnostic_runs where event_id=p_event_id for update;
   if not found then return false; end if;
   select * into v_job from crm_private.meta_booking_diagnostic_delivery where event_id=p_event_id for update;
+  v_now := clock_timestamp();
   if not found or v_job.state<>'leased' or v_job.lease_id is distinct from p_lease_id
     or v_job.lease_until<=v_now then return false; end if;
   v_error := case when p_error_code in ('meta_rate_limited','meta_provider_unavailable','meta_auth_rejected',
@@ -447,6 +449,7 @@ begin
       when d.state in ('pending','leased') and r.expires_at<=statement_timestamp() then 'expired'
       else d.state end,
     'attempts',coalesce(d.attempts,0),'nextAttemptAt',d.next_attempt_at,
+    'leaseExpiresAt',d.lease_until,
     'providerAcknowledgedAt',d.acknowledged_at,'errorCode',d.error_code,
     'browserLeadVerified',false,'deduplicationVerified',false)
   into v_result from crm_private.meta_booking_diagnostic_runs r
