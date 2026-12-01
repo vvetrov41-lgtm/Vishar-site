@@ -1704,6 +1704,7 @@ await test('native diagnostic gateway uses signed actor context, exact RPCs and 
       deliveryCalls.push('claim');
       return Response.json({leaseId,attempt:1,leaseUntil:seconds+30,
         run:{...diagRun,datasetId,eventName:'Lead',intakeState:'complete',consentGranted:true,
+          sourceUrl:'https://vishartattoo.com/booking/',
           issuedAt:seconds-10,eventTime:seconds,expiresAt:seconds+600,testEventCode:'TEST12345'},
         route:{artistId:diagRun.artistId,bookingSourceId:diagRun.bookingSourceId,datasetId,
           graphApiVersion:'v26.0',sourceUrl:'https://vishartattoo.com/booking/',integrationKey:'meta_ads_vladimir'}});
