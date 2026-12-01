@@ -168,7 +168,7 @@ import { buildMetaDiagnosticPayload } from './lib/meta-diagnostic-payload.js';
 const diagnosticRoute = {
   artistId: '11111111-1111-4111-8111-111111111111',
   bookingSourceId: '22222222-2222-4222-8222-222222222222',
-  datasetId: '9999999999999999',
+  datasetId: '2246231750105085',
   graphApiVersion: 'v26.0',
   sourceUrl: 'https://vishartattoo.com/booking/',
 };
@@ -230,8 +230,11 @@ const diagnosticTransportRoute = { ...diagnosticRoute, integrationKey: 'meta_ads
 const diagnosticEnv = {
   VISHAR_ENVIRONMENT: 'production', META_BOOKING_DIAGNOSTICS_ENABLED: 'true',
   META_DIAGNOSTIC_PROVIDER_SEND_ENABLED: 'true',
-  META_DIAGNOSTIC_ISOLATED_DATASET_ID: '9999999999999999',
+  META_DIAGNOSTIC_ISOLATED_DATASET_ID: '2246231750105085',
   META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN: 'synthetic-test-token-not-real',
+  META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID: '2246231750105085',
+  META_DIAGNOSTIC_VERIFIED_TEST_CODE: diagnosticRun.testEventCode,
+  META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT: new Date((diagnosticNow+600)*1000).toISOString(),
   META_ADS_VLADIMIR_ACCESS_TOKEN: 'test-normal-token-must-not-be-used',
   META_ADS_VLADIMIR_TEST_EVENT_CODE: 'TEST99999',
 };
@@ -250,7 +253,7 @@ test('diagnostic transport uses isolated dataset and credential with per-run tes
   }
   assert.equal(calls.length, 2);
   assert.deepEqual(calls[0], calls[1]);
-  assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/9999999999999999/events');
+  assert.equal(calls[0].url, 'https://graph.facebook.com/v26.0/2246231750105085/events');
   assert.equal(calls[0].redirect, 'manual');
   assert.equal(calls[0].payload.test_event_code, diagnosticRun.testEventCode);
   assert.equal(calls[0].payload.data[0].event_id, diagnosticRun.eventId);
@@ -278,6 +281,13 @@ test('diagnostic transport never calls Meta without valid test authorization and
   }
   await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'false'},baseline));
   await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,META_DIAGNOSTIC_ISOLATED_ACCESS_TOKEN:''},baseline));
+  for (const patch of [
+    {META_DIAGNOSTIC_VERIFIED_TEST_DATASET_ID:'2163876287819749'},
+    {META_DIAGNOSTIC_VERIFIED_TEST_CODE:'TEST99999'},
+    {META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date((diagnosticNow+10)*1000).toISOString()},
+    {META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date((diagnosticNow+901)*1000).toISOString()},
+    {META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:undefined},
+  ]) await assert.rejects(sendMetaBookingDiagnostic({...diagnosticEnv,...patch},baseline));
   assert.equal(calls,0);
 });
 
@@ -340,6 +350,20 @@ test('diagnostic delivery never sends for absent, expired, mismatched or exhaust
     const result=await processMetaBookingDiagnostic(diagnosticEnv,diagnosticRun.eventId,{...adapters,claimDelivery:async()=>job});
     assert.notEqual(result.outcome,'succeeded');
   }
+  let claims=0;
+  for(const patch of [
+    {META_DIAGNOSTIC_VERIFIED_TEST_CODE:undefined},
+    {META_DIAGNOSTIC_VERIFIED_TEST_EXPIRES_AT:new Date(diagnosticNow*1000).toISOString()},
+    {META_DIAGNOSTIC_PROVIDER_SEND_ENABLED:'false'},
+  ]) {
+    assert.deepEqual(await processMetaBookingDiagnostic({...diagnosticEnv,...patch},diagnosticRun.eventId,{
+      ...adapters,claimDelivery:async()=>{claims++;return diagnosticLease;}
+    }),{outcome:'unavailable'});
+  }
+  assert.equal(claims,0);
+  assert.deepEqual(await processMetaBookingDiagnostic(diagnosticEnv,diagnosticRun.eventId,{
+    ...adapters,claimDelivery:async()=>({...diagnosticLease,run:{...diagnosticRun,testEventCode:'TEST99999'}})
+  }),{outcome:'unrecorded'});
   assert.equal(sends,0);
   assert.equal(acks,0);
 });
