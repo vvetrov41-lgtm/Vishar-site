@@ -5,6 +5,7 @@
 import { DIAGNOSTIC_FIELD, validateDiagnosticBooking } from '../lib/diagnostic-booking-validation.js';
 import { parseBoundedMultipartFormData, RequestError } from '../lib/http.js';
 import { createMetaDiagnosticBackend } from '../lib/meta-diagnostic-backend.js';
+import { ISOLATED_META_DIAGNOSTIC_DATASET } from '../lib/meta-diagnostic-provider-context.js';
 
 const ORIGIN = 'https://vishartattoo.com';
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -13,11 +14,12 @@ const HEADERS = { 'cache-control': 'no-store', 'x-content-type-options': 'nosnif
 function reply(status, body) {
   return Response.json(body, { status, headers: HEADERS });
 }
-function validClaim(run, eventId) {
+function validClaim(run, eventId, env) {
   return run?.diagnosticOnly === true && run.eventId === eventId
     && run.origin === ORIGIN && run.sourceKey === 'vladimir-website'
     && UUID.test(run.artistId ?? '') && UUID.test(run.bookingSourceId ?? '')
-    && /^[1-9][0-9]{5,24}$/.test(run.datasetId ?? '')
+    && run.datasetId === ISOLATED_META_DIAGNOSTIC_DATASET
+    && env.META_DIAGNOSTIC_ISOLATED_DATASET_ID === run.datasetId
     && run.graphApiVersion === 'v26.0'
     && /^TEST[0-9]{1,20}$/.test(run.testEventCode ?? '');
 }
@@ -40,7 +42,7 @@ export async function handleDiagnosticIntake(request, env, { claimRun, persistEv
   let run;
   try { run = await claimRun({ token: tokens[0], eventId: ids[0], origin: ORIGIN }); }
   catch { return reply(403, { ok: false, code: 'diagnostic_run_invalid' }); }
-  if (!validClaim(run, ids[0])) return reply(403, { ok: false, code: 'diagnostic_run_invalid' });
+  if (!validClaim(run, ids[0], env)) return reply(403, { ok: false, code: 'diagnostic_run_invalid' });
   let evidence;
   try { evidence = await validateDiagnosticBooking(form, run); }
   catch (error) {

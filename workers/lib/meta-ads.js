@@ -5,6 +5,7 @@
 
 import { createSupabaseClient } from './supabase.js';
 import { buildMetaDiagnosticPayload } from './meta-diagnostic-payload.js';
+import { validDiagnosticProviderContext } from './meta-diagnostic-provider-context.js';
 
 const META_KIND = 'meta_conversion';
 const SUPPORTED_GRAPH_API_VERSION = 'v26.0';
@@ -302,7 +303,7 @@ async function sendMetaPayload(accessToken, datasetId, payload, fetchImpl) {
 export async function sendMetaBookingDiagnostic(env, {
   run, route, nowSeconds, fetchImpl = fetch,
 } = {}) {
-  if (env?.META_BOOKING_DIAGNOSTICS_ENABLED !== 'true'
+  if (!validDiagnosticProviderContext(env, nowSeconds * 1000, run)
     || route?.integrationKey !== 'meta_ads_vladimir'
     || route?.sourceUrl !== 'https://vishartattoo.com/booking/') {
     throw new MetaAdsError('meta_diagnostic_unavailable');
@@ -321,6 +322,9 @@ export async function sendMetaBookingDiagnostic(env, {
     || ['2163876287819749', '1729215778134902'].includes(testDataset)
     || diagnostic.datasetId !== testDataset
     || typeof accessToken !== 'string' || !accessToken.trim()) {
+    throw new MetaAdsError('meta_diagnostic_unavailable');
+  }
+  if (!validDiagnosticProviderContext(env, nowSeconds * 1000, run)) {
     throw new MetaAdsError('meta_diagnostic_unavailable');
   }
   return sendMetaPayload(accessToken.trim(), diagnostic.datasetId, diagnostic.body, fetchImpl);
