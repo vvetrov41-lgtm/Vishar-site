@@ -1,6 +1,6 @@
 # Vladimir Vishar
 
-> Official personal portfolio of Vladimir Vishar, a realism tattoo artist accepting enquiries for future London appointments.
+> Official personal portfolio of Vladimir Vishar, a realism tattoo artist based in West London, accepting tattoo enquiries by appointment.
 
 ## About
 
@@ -22,4 +22,5 @@
 - [Portrait Tattoos](https://vishartattoo.com/portrait-tattoo-artist-london/): Colour and black-and-grey realism portraits, with guidance on photographic references, scale and placement.
 - [Healed Tattoos](https://vishartattoo.com/healed-tattoos/): Confirmed healed tattoo evidence kept separate from fresh-session portfolio photography.
 - [FAQ](https://vishartattoo.com/faq/): Common questions about sessions, preparation, pain, healing, and cover-ups.
+- [Tattoo Price Calculator](https://vishartattoo.com/tattoo-price-calculator/): Optional estimate of tattoo project cost, time and sessions; final estimates depend on individual assessment.
 - [Aftercare](https://vishartattoo.com/aftercare/): Step-by-step tattoo aftercare and healing guidance.
