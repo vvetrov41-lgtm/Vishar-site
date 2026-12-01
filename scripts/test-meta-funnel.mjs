@@ -216,6 +216,7 @@ await test('booked tattoo enquiries preserve zero, suppression and backwards com
     {booked_tattoo_enquiries:5},{booked_tattoo_enquiries:-1},
     {booked_tattoo_enquiries:'3'},{booked_tattoo_enquiries:0,enquiries:null},
     {booked_tattoo_enquiries:3,enquiries:null},
+    {booked_tattoo_enquiries:0,enquiries:2},
   ]) assert.equal(projectFunnel({...DB_PAYLOAD,rows:[{...row,...patch}]},ACCOUNT),null);
   assert.equal(projectFunnel({...DB_PAYLOAD,rows:[{...row,booked_tattoo_enquiries:3},row]},ACCOUNT),null);
 });
