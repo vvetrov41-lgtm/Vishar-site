@@ -21,6 +21,7 @@ function fixture(run, consentGranted) {
     timing:'Flexible',idea:'Synthetic diagnostic fixture only',discoverySource:'instagram',
     website:'',source:'/booking/',privacyAcknowledged:'true',privacyNoticeVersion:'2026-09-09',
     metaAdsMeasurementConsent:consentGranted?'granted':'denied',
+    ...(consentGranted?{metaAdsSourceUrl:ORIGIN+'/booking/'}:{}),
   };
   for (const [key,value] of Object.entries(fields)) form.set(key,value);
   const bytes=Uint8Array.from(atob(PNG), character=>character.charCodeAt(0));
