@@ -7,6 +7,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 export async function processMetaBookingDiagnostic(env, eventId, {
   claimDelivery, acknowledgeDelivery, fetchImpl = fetch,
   now = () => Math.floor(Date.now() / 1000),
+  authorizeJob = () => true,
 } = {}) {
   if (env?.META_BOOKING_DIAGNOSTICS_ENABLED !== 'true' || !UUID.test(eventId ?? '')
     || typeof claimDelivery !== 'function' || typeof acknowledgeDelivery !== 'function') {
@@ -22,7 +23,7 @@ export async function processMetaBookingDiagnostic(env, eventId, {
 
   const nowSeconds = now();
   if (!Number.isSafeInteger(nowSeconds) || job.leaseUntil <= nowSeconds + 5
-    || job.run?.expiresAt <= nowSeconds + 5) return { outcome: 'unrecorded' };
+    || job.run?.expiresAt <= nowSeconds + 5 || authorizeJob(job) !== true) return { outcome: 'unrecorded' };
 
   let succeeded = false;
   let retryable = false;
