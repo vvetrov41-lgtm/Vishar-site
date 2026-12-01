@@ -20,6 +20,7 @@ create table crm_private.meta_booking_diagnostic_runs (
   issuer_id uuid not null,
   artist_id uuid not null references public.artists(id) on delete cascade,
   booking_source_id uuid not null references public.booking_sources(id) on delete cascade,
+  source_origin text not null check (source_origin ~ '^https://[a-z0-9.-]+$'),
   integration_id uuid not null references public.artist_integrations(id) on delete cascade,
   dataset_id text not null check (dataset_id ~ '^[1-9][0-9]{5,24}$'
     and dataset_id not in ('2163876287819749','1729215778134902')),
@@ -72,7 +73,7 @@ begin
           where d.event_id=r.event_id and d.state in ('pending','leased')))) then
     raise exception 'diagnostic already active' using errcode = '55000';
   end if;
-  select b.id as source_id, i.id as integration_id,
+  select b.id as source_id, b.allowed_origin as source_origin, i.id as integration_id,
          i.configuration->>'dataset_id' as dataset_id,
          i.configuration->>'graph_api_version' as graph_api_version
   into strict v_route
@@ -81,7 +82,7 @@ begin
   join public.artist_integrations i on i.artist_id = a.id and i.is_enabled
   where a.id = p_artist_id and a.is_active and a.slug = 'vladimir'
     and b.source_key = 'vladimir-website'
-    and b.allowed_origin = 'https://vishartattoo.com'
+    and b.allowed_origin ~ '^https://[a-z0-9.-]+$'
     and b.form_version = 'booking-v1'
     and i.integration_type = 'meta_ads' and i.provider = 'meta'
     and i.integration_key = 'meta_ads_vladimir';
@@ -91,11 +92,11 @@ begin
   then raise exception 'diagnostic unavailable' using errcode='42501'; end if;
   v_token := encode(extensions.gen_random_bytes(32), 'hex');
   insert into crm_private.meta_booking_diagnostic_runs(
-    token_hash, issuer_id, artist_id, booking_source_id, integration_id,
+    token_hash, issuer_id, artist_id, booking_source_id, source_origin, integration_id,
     dataset_id, live_dataset_id, graph_api_version, test_event_code, issued_at, expires_at
   ) values (
     extensions.digest(v_token, 'sha256'), v_issuer, p_artist_id,
-    v_route.source_id, v_route.integration_id, v_test_dataset, v_route.dataset_id,
+    v_route.source_id, v_route.source_origin, v_route.integration_id, v_test_dataset, v_route.dataset_id,
     v_route.graph_api_version, p_test_event_code, v_now, v_now + interval '15 minutes'
   ) returning * into v_run;
   return jsonb_build_object('eventId', v_run.event_id, 'token', v_token,
@@ -122,13 +123,14 @@ begin
     raise exception 'diagnostic unavailable' using errcode = '42501';
   end if;
   if p_token is null or p_token !~ '^[0-9a-f]{64}$'
-      or p_event_id is null or p_origin is distinct from 'https://vishartattoo.com' then
+      or p_event_id is null or p_origin is null or p_origin !~ '^https://[a-z0-9.-]+$' then
     raise exception 'diagnostic unavailable' using errcode = '42501';
   end if;
   update crm_private.meta_booking_diagnostic_runs r
   set claimed_at = v_now
   where r.event_id = p_event_id and r.token_hash = extensions.digest(p_token, 'sha256')
     and r.claimed_at is null and r.cancelled_at is null
+    and r.source_origin = p_origin
     and r.expires_at > v_now and r.issued_at <= v_now
     and exists (select 1 from crm_private.meta_booking_diagnostic_settings s
       where s.artist_id = r.artist_id and s.enabled and s.isolated_dataset_id=r.dataset_id)
@@ -263,7 +265,7 @@ as $body$
       and r.expires_at > statement_timestamp()
       and crm_private.capability_from_grant(p.role, aa.access_level, aa.can_view_finance,
         aa.can_manage_finance, aa.can_manage_sessions, aa.can_manage_integrations, 'manage_integrations')
-      and b.source_key='vladimir-website' and b.allowed_origin='https://vishartattoo.com' and b.form_version='booking-v1'
+      and b.source_key='vladimir-website' and b.allowed_origin=r.source_origin and b.form_version='booking-v1'
       and i.integration_type='meta_ads' and i.provider='meta' and i.integration_key='meta_ads_vladimir'
       and i.configuration->>'dataset_id'=r.live_dataset_id and i.configuration->>'graph_api_version'=r.graph_api_version
        and not exists (select 1 from public.artist_integrations where integration_type='meta_ads' and configuration->>'dataset_id'=r.dataset_id)
@@ -327,14 +329,14 @@ begin
     'leaseUntil',floor(extract(epoch from v_job.lease_until))::bigint,
     'run',jsonb_build_object('eventId',v_run.event_id,'artistId',v_run.artist_id,
       'bookingSourceId',v_run.booking_source_id,'datasetId',v_run.dataset_id,
-      'graphApiVersion',v_run.graph_api_version,'sourceUrl','https://vishartattoo.com/booking/',
+      'graphApiVersion',v_run.graph_api_version,'sourceUrl',v_run.source_origin || '/booking/',
       'diagnosticOnly',true,'consentGranted',true,'eventName','Lead','intakeState','complete',
       'issuedAt',floor(extract(epoch from v_run.issued_at))::bigint,
       'eventTime',floor(extract(epoch from v_evidence.recorded_at))::bigint,
       'expiresAt',floor(extract(epoch from v_run.expires_at))::bigint,'testEventCode',v_run.test_event_code),
     'route',jsonb_build_object('artistId',v_run.artist_id,'bookingSourceId',v_run.booking_source_id,
       'datasetId',v_run.dataset_id,'graphApiVersion',v_run.graph_api_version,
-      'sourceUrl','https://vishartattoo.com/booking/','integrationKey','meta_ads_vladimir'));
+      'sourceUrl',v_run.source_origin || '/booking/','integrationKey','meta_ads_vladimir'));
 end;
 $body$;
 revoke all on function crm_private.claim_meta_booking_diagnostic_delivery(uuid) from public, anon, authenticated, service_role;
