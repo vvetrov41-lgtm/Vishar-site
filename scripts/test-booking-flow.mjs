@@ -1438,7 +1438,7 @@ const diagnosticGrant = {
   diagnosticOnly: true, sourceKey: 'vladimir-website', origin: ORIGIN,
   eventId: '22222222-3333-4444-8555-666666666666',
 };
-const diagnosticFields = { email: DIAGNOSTIC_EMAIL, name: 'Diagnostic fixture', metaAdsMeasurementConsent: 'granted' };
+const diagnosticFields = { email: DIAGNOSTIC_EMAIL, name: 'Diagnostic fixture', metaAdsMeasurementConsent: 'granted', metaAdsSourceUrl: ORIGIN+'/booking/' };
 
 await test('diagnostic marker is rejected by normal intake even when blank or malformed', async () => {
   for (const value of ['', 'invalid-token']) {
@@ -1485,6 +1485,13 @@ await test('diagnostics refuse wrong artist/source, event id, real contact, or m
   await assert.rejects(() => validateDiagnosticBooking(v2Form({ fields: diagnosticFields, design: 0 }), diagnosticGrant));
   const denied = await validateDiagnosticBooking(v2Form({ fields: {...diagnosticFields, metaAdsMeasurementConsent:'denied'} }), diagnosticGrant);
   assert.equal(denied.consentGranted, false);
+  for (const source of ['', 'https://example.invalid/booking/', ORIGIN+'/other/']) {
+    const invalid = await validateDiagnosticBooking(v2Form({fields:{...diagnosticFields,metaAdsSourceUrl:source}}),diagnosticGrant);
+    assert.equal(invalid.consentGranted,false);
+  }
+  const duplicated=v2Form({fields:diagnosticFields});
+  duplicated.append('metaAdsMeasurementConsent','denied');
+  assert.equal((await validateDiagnosticBooking(duplicated,diagnosticGrant)).consentGranted,false);
   assert.equal(calls.rpc.length, 0);
   assert.equal(calls.uploads.length, 0);
   assert.equal(calls.telegram, 0);
