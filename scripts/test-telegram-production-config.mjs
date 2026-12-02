@@ -83,6 +83,21 @@ try {
   expectExcludes(enabledMeta, 'META_ADS_DRAIN_ENABLED = "false"', 'explicit Meta Ads CAPI opt-in');
   expectIncludes(enabledMeta, 'TELEGRAM_LINKING_ENABLED = "false"', 'Meta Ads opt-in must not change Telegram linking');
 
+  expectIncludes(generated, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'default spend off');
+  expectExcludes(generated, 'binding = "META_ANALYTICS_SERVICE"', 'default spend unbound');
+  for (const [option,flag] of [['--enable-marketing-spend','true'],['--disable-marketing-spend','false']]) {
+    const run = spawnSync(process.execPath,[generator,generatedPath,option],{encoding:'utf8'});
+    if (run.status !== 0) throw new Error(run.stderr || 'marketing config generation failed');
+    const config = directivesOf(fs.readFileSync(generatedPath,'utf8'));
+    expectIncludes(config, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "'+flag+'"', 'explicit marketing flag');
+    expectIncludes(config, 'binding = "META_ANALYTICS_SERVICE"', 'marketing service binding');
+    expectIncludes(config, 'service = "vishar-meta-analytics"', 'marketing service target');
+    expectIncludes(config, 'META_ADS_DRAIN_ENABLED = "false"', 'CAPI independent');
+    expectIncludes(config, 'crons = ["*/5 * * * *"]', 'existing cron unchanged');
+  }
+  const conflicting = spawnSync(process.execPath,[generator,generatedPath,'--enable-marketing-spend','--disable-marketing-spend'],{encoding:'utf8'});
+  if (conflicting.status === 0) throw new Error('generator accepted conflicting spend options');
+
   const badFlag = spawnSync(process.execPath, [generator, generatedPath, '--unknown'], { encoding: 'utf8' });
   if (badFlag.status === 0) throw new Error('generator accepted an unknown production option');
 } finally { fs.rmSync(tempDir, { recursive: true, force: true }); }
