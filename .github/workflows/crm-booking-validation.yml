@@ -355,7 +355,7 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/meta-booked-tattoo/registry-candidate-test.sql
 
-      - name: Exercise candidate marketing spend cache on disposable database
+      - name: Exercise canonical marketing spend cache on disposable database
         shell: bash
         run: |
           set -euo pipefail

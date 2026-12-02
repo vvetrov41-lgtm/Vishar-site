@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
--- CI disposable Supabase only; DDL and all data roll back.
+-- Canonical migration must already be installed on the disposable CI database.
+-- All fixtures roll back.
 begin;
-\ir spend-cache-candidate.sql
 do $$
 begin
   if has_table_privilege('anon','crm_private.marketing_spend_days','SELECT')
@@ -10,7 +10,10 @@ begin
     or has_function_privilege('anon','public.service_store_marketing_spend_snapshot(jsonb)','EXECUTE')
     or has_function_privilege('authenticated','public.service_store_marketing_spend_snapshot(jsonb)','EXECUTE')
     or has_function_privilege('authenticated','crm_private.store_marketing_spend_snapshot(jsonb)','EXECUTE')
-    or not has_function_privilege('service_role','public.service_store_marketing_spend_snapshot(jsonb)','EXECUTE') then
+    or not has_function_privilege('service_role','public.service_store_marketing_spend_snapshot(jsonb)','EXECUTE')
+    or has_function_privilege('anon','public.service_marketing_spend_identity(text)','EXECUTE')
+    or has_function_privilege('authenticated','public.service_marketing_spend_identity(text)','EXECUTE')
+    or not has_function_privilege('service_role','public.service_marketing_spend_identity(text)','EXECUTE') then
     raise exception 'spend ACL regression';
   end if;
 end $$;
@@ -34,6 +37,10 @@ declare
 begin
   if ((t+interval '1 minute') at time zone z)::date<>d then t:=t-interval '1 minute'; end if;
   d:=(t at time zone z)::date;
+  if public.service_marketing_spend_identity(a) is distinct from jsonb_build_object('account_id',a,'currency','GBP','timezone',z)
+     or public.service_marketing_spend_identity('act_899170029105750') is distinct from jsonb_build_object('account_id','act_899170029105750','currency','GBP','timezone','Europe/London')
+     or public.service_marketing_spend_identity('act_999999999999999') is not null
+     or public.service_marketing_spend_identity('invalid') is not null then raise exception 'account identity lookup'; end if;
   r:=jsonb_build_object('date',d-1,'campaign_id','3001','adset_id','2001','ad_id','1001','spend_minor',1276);
   s:=jsonb_build_object('version',1,'account_id',a,'currency','GBP','timezone',z,
     'date_basis','meta_account_local','since',d-1,'until',d,'complete',true,
