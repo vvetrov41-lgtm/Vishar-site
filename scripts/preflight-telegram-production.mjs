@@ -111,6 +111,8 @@ export function evaluatePreflight({
   allowLinkingDisable = false,
   allowMetaAds = false,
   allowMetaAdsDisable = false,
+  allowMarketingSpend = false,
+  allowMarketingSpendDisable = false,
 }) {
   const failures = [];
   const warnings = [];
@@ -234,6 +236,24 @@ export function evaluatePreflight({
     failures.push('deploy would disable live Meta CAPI; use the explicit --allow-meta-ads-disable rollback gate');
   }
 
+  // Spend refresh has its own activation and rollback boundary, independent
+  // of the existing Meta CAPI drain. Keep the binding on rollback.
+  const spendFlag = desired.vars.MARKETING_SPEND_SHARED_REFRESH_ENABLED;
+  const spendTarget = desired.services.META_ANALYTICS_SERVICE;
+  const liveSpend = (live.bindings || []).find(b => b.name === 'MARKETING_SPEND_SHARED_REFRESH_ENABLED');
+  const liveSpendBinding = (live.bindings || []).find(b => b.name === 'META_ANALYTICS_SERVICE');
+  if (spendFlag !== undefined && !['true','false'].includes(spendFlag)) failures.push('invalid marketing spend refresh flag');
+  if (spendTarget !== undefined && spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend binding has wrong target');
+  if (liveSpendBinding && liveSpendBinding.service !== 'vishar-meta-analytics') failures.push('live marketing spend binding has wrong target');
+  if (spendFlag === 'true') {
+    if (!allowMarketingSpend) failures.push('marketing spend enable requires --allow-marketing-spend');
+    if (spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend enable requires the exact Meta Analytics binding');
+  }
+  if (liveSpend?.text === 'true' && spendFlag !== 'true') {
+    if (!allowMarketingSpendDisable) failures.push('marketing spend rollback requires --allow-marketing-spend-disable');
+    if (spendFlag !== 'false' || spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend rollback must retain the binding and explicit off flag');
+  }
+
   if (desired.vars.TELEGRAM_DRAIN_ENABLED !== 'true') {
     failures.push('generated deploy config must enable the drain');
   }
@@ -270,6 +290,7 @@ export function evaluatePreflight({
       desired_crons: desired.crons,
       desired_linking_enabled: desiredLinking === 'true',
       desired_meta_ads_enabled: desiredMetaAds === 'true',
+      desired_marketing_spend_enabled: spendFlag === 'true',
       automation_tick_enabled: desired.vars.AUTOMATION_TICK_ENABLED === 'true',
       gmail_shared_drain_preserved: desired.services.GMAIL_SERVICE === GMAIL_SERVICE
         && desired.vars.GMAIL_SHARED_DRAIN_ENABLED === 'true',
@@ -336,7 +357,9 @@ if (invokedDirectly) {
   const allowLinkingDisable = args.includes('--allow-linking-disable');
   const allowMetaAds = args.includes('--allow-meta-ads');
   const allowMetaAdsDisable = args.includes('--allow-meta-ads-disable');
-  const knownFlags = new Set(['--report-only', '--allow-linking', '--allow-linking-disable', '--allow-meta-ads', '--allow-meta-ads-disable']);
+  const allowMarketingSpend = args.includes('--allow-marketing-spend');
+  const allowMarketingSpendDisable = args.includes('--allow-marketing-spend-disable');
+  const knownFlags = new Set(['--report-only', '--allow-linking', '--allow-linking-disable', '--allow-meta-ads', '--allow-meta-ads-disable', '--allow-marketing-spend', '--allow-marketing-spend-disable']);
   for (const arg of args.filter((a) => a.startsWith('--'))) {
     if (!knownFlags.has(arg)) {
       console.error(`unknown option: ${arg}`);
@@ -347,7 +370,7 @@ if (invokedDirectly) {
   if (!configPath) {
     console.error(
       'usage: preflight-telegram-production.mjs <generated-deploy-config.toml> '
-      + '[--report-only] [--allow-linking] [--allow-linking-disable] [--allow-meta-ads] [--allow-meta-ads-disable]',
+      + '[--report-only] [--allow-linking] [--allow-linking-disable] [--allow-meta-ads] [--allow-meta-ads-disable] [--allow-marketing-spend] [--allow-marketing-spend-disable]',
     );
     process.exit(1);
   }
@@ -367,6 +390,8 @@ if (invokedDirectly) {
     allowLinkingDisable,
     allowMetaAds,
     allowMetaAdsDisable,
+    allowMarketingSpend,
+    allowMarketingSpendDisable,
   });
 
   console.log(JSON.stringify(verdict.summary, null, 2));
