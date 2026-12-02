@@ -91,7 +91,14 @@ export async function runOperationalFailureAlerts(env, fetchImpl = fetch) {
       code: 'operational_alert_summary_invalid',
     });
   }
-  return { created };
+  if (env.LEAD_MAGNET_SHARED_DRAIN_ENABLED !== 'true') return { created };
+  const marketing = await supabase.rpc('service_sweep_marketing_delivery_alerts', { p_limit: 25 });
+  if (!Number.isSafeInteger(marketing) || marketing < 0 || marketing > 25) {
+    throw Object.assign(new Error('invalid marketing alert summary'), {
+      code: 'marketing_alert_summary_invalid',
+    });
+  }
+  return { created: created + marketing };
 }
 
 /**
