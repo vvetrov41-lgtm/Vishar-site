@@ -14,18 +14,26 @@ begin
     raise exception 'spend ACL regression';
   end if;
 end $$;
+-- Ensure both account mappings in this disposable fixture, regardless of seed.
+insert into crm_private.meta_ad_account_identity(artist_id,ad_account_id,timezone_name,verified_at)
+values ('a1111111-1111-4111-8111-111111111111','2128002004809955','Africa/Cairo',now()),
+       ('a2222222-2222-4222-8222-222222222222','899170029105750','Europe/London',now())
+on conflict (artist_id) do update set ad_account_id=excluded.ad_account_id,
+  timezone_name=excluded.timezone_name,verified_at=excluded.verified_at;
 set local role service_role;
 do $$
 declare
   z text := 'Africa/Cairo';
-  d date := (statement_timestamp() at time zone z)::date;
   a text := 'act_2128002004809955';
   t timestamptz := date_trunc('milliseconds',statement_timestamp())-interval '2 minutes';
+  d date := (t at time zone z)::date;
   s jsonb;
   n jsonb;
   r jsonb;
   bad jsonb;
 begin
+  if ((t+interval '1 minute') at time zone z)::date<>d then t:=t-interval '1 minute'; end if;
+  d:=(t at time zone z)::date;
   r:=jsonb_build_object('date',d-1,'campaign_id','3001','adset_id','2001','ad_id','1001','spend_minor',1276);
   s:=jsonb_build_object('version',1,'account_id',a,'currency','GBP','timezone',z,
     'date_basis','meta_account_local','since',d-1,'until',d,'complete',true,
