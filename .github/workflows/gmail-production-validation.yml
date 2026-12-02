@@ -15,6 +15,12 @@ on:
       - 'workers/lib/google-gmail.js'
       - 'workers/lib/gmail-supabase.js'
       - 'workers/lib/gmail-tool-contract.js'
+      - 'workers/lib/resend-correspondence.mjs'
+      - 'workers/lib/resend-correspondence-queue.mjs'
+      - 'workers/lib/resend-correspondence-webhook.mjs'
+      - 'scripts/test-resend-correspondence.mjs'
+      - 'supabase/migrations/20261202160000_resend_crm_correspondence.sql'
+      - 'supabase/tests/403_resend_crm_correspondence.sql'
       - 'workers/gpt-actions-production-full.js'
       - 'wrangler.gmail.production.toml'
       - 'wrangler.gpt-actions.production.toml'
@@ -66,6 +72,9 @@ jobs:
 
       - name: Gmail OAuth/provider regression
         run: node scripts/test-gmail-production.mjs
+
+      - name: Resend CRM correspondence regression
+        run: node scripts/test-resend-correspondence.mjs
 
       - name: CRM Gmail operator boundary regression
         run: node scripts/test-gmail-operator-api.mjs

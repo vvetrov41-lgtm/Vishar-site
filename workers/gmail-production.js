@@ -11,9 +11,13 @@ import {
   searchThreads,
   getThread,
   sendMessage,
+  gmailFetch,
+  findMessageByRfc822Id,
+  deterministicRfc822MessageId,
 } from './lib/google-gmail.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
-import { isOwnerResendTest, dispatchOwnerResendTest } from './lib/resend-correspondence-queue.mjs';
+import { resendRouteCandidate, dispatchResendCorrespondence, reconcileResendCorrespondence } from './lib/resend-correspondence-queue.mjs';
+import { RESEND_ARTIST, RESEND_INTEGRATION, RESEND_MAILBOX } from './lib/resend-correspondence.mjs';
 import { createLeadMagnetRpc } from './lib/lead-magnets/rpc.mjs';
 import { drainLeadMagnetJobs } from './lib/lead-magnets/delivery.mjs';
 import { resolveGuideSender, sendGuideViaResend } from './lib/lead-magnets/resend.mjs';
@@ -455,11 +459,6 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
   if (target.integration_key !== job.integration_key || target.mailbox_email !== job.mailbox_email || target.client_email !== String(job.to_email || '').trim().toLowerCase()) {
     throw new Error('gmail_email_route_changed');
   }
-  // Test mode only; the reservation RPC must exist before this flag may be enabled.
-  // If a reservation exists the legacy acknowledgment RPC refuses it even on error.
-  if (isOwnerResendTest(env, job, target)) {
-    return dispatchOwnerResendTest(job, env, db, target, id, fetchImpl);
-  }
   const accessToken = await accessForTarget(env, db, target, fetchImpl);
 
   let providerThreadId = null;
@@ -501,6 +500,23 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
       subject = latest.subject;
       inReplyTo = latest._rfc822_message_id;
       references = [latest._references, latest._rfc822_message_id].filter(Boolean).join(' ').trim();
+    }
+  }
+
+  if (resendRouteCandidate(env, target)) {
+    // A retried job may already have left through Gmail before the route
+    // changed. The legacy path below deduplicates and acknowledges that copy.
+    const priorGmail = job.attempt_count > 0
+      ? await findMessageByRfc822Id(accessToken, deterministicRfc822MessageId(job.email_message_id), fetchImpl)
+      : null;
+    if (!priorGmail) {
+      // The database route decides under the lease. null means "not a Resend
+      // job" and is known before any provider call; failures never reach Gmail.
+      const routed = await dispatchResendCorrespondence({
+        job, env, db, target, workerId: id, fetchImpl, subject, inReplyTo, references,
+        threadContextId: context ? job.thread_context_id : null, gmailThreadId: providerThreadId,
+      });
+      if (routed) return routed;
     }
   }
 
@@ -578,7 +594,22 @@ export async function drainEmailOutbox(env, { fetchImpl = fetch, limit = 10, lea
       results.push({ outbox_id: job?.outbox_id || null, outcome: 'failed', error_code: errorCode });
     }
   }
-  return { skipped: false, processed: results.length, results };
+  let resend = { skipped: true };
+  try {
+    resend = await reconcileResendCorrespondence({
+      env, db,
+      async openGmail() {
+        const accessToken = await accessForTarget(env, db, {
+          artist_id: RESEND_ARTIST, integration_key: RESEND_INTEGRATION, mailbox_email: RESEND_MAILBOX,
+        }, fetchImpl);
+        return (path) => gmailFetch(path, accessToken, { fetchImpl });
+      },
+    });
+  } catch (error) {
+    // Reconciliation never sends; a failure only delays history binding.
+    resend = { skipped: false, error_code: safeErrorCode(error) };
+  }
+  return { skipped: false, processed: results.length, results, resend };
 }
 
 export async function drainLeadMagnetOutbox(env, {fetchImpl=fetch, limit=5, id=workerId()}={}) {

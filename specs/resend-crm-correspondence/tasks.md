@@ -25,3 +25,6 @@
 - [x] Wire owner-only test dispatch to reservation and receipt RPC contract; add queue mock tests. Draft SQL excludes reserved rows from legacy Gmail claims and rejects legacy acknowledgements. Live legacy function hashes matched base manifest before editing. Candidate migration and manifest must pass isolated CI before promotion. No production flags enabled; owner client record absent in live DB.
 
 - [x] Head 906fa9ad9db73421f537dbbfb396ce2a21919368 passed normal CRM/Gmail/static CI. Isolated candidate applied successfully and produced precisely four expected function hashes; the candidate-check script failed because importing the canonical manifest CLI also invokes its command-line main(). Replace with independent strict parser; retain canonical verification in normal CI. Candidate lint and behavioral SQL tests still required.
+- [x] 2026-12-02: merge trunk, renumber migration to 20261202160000, durable route/reservation/receipt/expiry/copy-binding RPCs, wire all of Vladimir's approved_email jobs behind the DB route, blind Gmail copy, pgTAP 403 and Worker tests.
+- [ ] Release DB + Gmail Worker, set route to `test` with the owner's second address, controlled send/reply check, then `live`.
+- [ ] Signed webhook ingest once a webhook signing secret exists.

@@ -3,6 +3,9 @@ import { createBackendResponseObserver, readSafeSupabaseError } from './supabase
 const BACKEND_RPCS = new Set([
   'service_reserve_resend_correspondence',
   'service_record_resend_correspondence',
+  'service_expire_resend_correspondence_reservations',
+  'service_list_resend_copy_checks',
+  'service_record_resend_mailbox_copy',
   'service_resolve_gmail_target',
   'service_resolve_gmail_client_target',
   'service_resolve_gmail_mailbox',

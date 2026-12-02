@@ -1,25 +1,29 @@
-import {prepareResendRequest,sendResendCorrespondence} from './resend-correspondence.mjs';
+import {prepareResendRequest,sendResendCorrespondence,resendRouteCandidate,RESEND_SENDER} from './resend-correspondence.mjs';
 
-// Explicit opt-in, owner address, fresh human-approved standalone test only.
-// Selection is also validated under a locked DB lease; never infer from subject alone.
-export function isOwnerResendTest(env,job,target) {
-  return env?.VISHAR_ENVIRONMENT==='production'&&env?.RESEND_CORRESPONDENCE_MODE==='test'
-    &&target?.artist_id==='a1111111-1111-4111-8111-111111111111'
-    &&target?.integration_key==='google_gmail_vladimir'
-    &&target?.mailbox_email==='vvetrov41@gmail.com'&&target?.client_email==='vvetrov41@gmail.com'
-    &&target?.delivery_allowed===true&&job?.attempt_count===0&&!job?.thread_context_id
-    &&typeof job?.subject==='string'&&job.subject.startsWith('[Resend owner test] ')
-    &&target.configuration?.review_email!==true&&target.configuration?.booking_card_reply_in_existing_thread!==true;
+export {resendRouteCandidate};
+
+async function sha256Hex(value) {
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest),x=>x.toString(16).padStart(2,'0')).join('');
 }
 
-export async function dispatchOwnerResendTest(job,env,db,target,workerId,fetchImpl) {
-  if(!isOwnerResendTest(env,job,target))throw Error('resend_correspondence_scope_invalid');
-  const message={toEmail:target.client_email,emailMessageId:job.email_message_id,subject:job.subject,body:job.body,htmlBody:job.html_body??null};
-  // Validate immutable payload before reservation; no provider call here.
+// Returns null only when the database route says this job is not a Resend job
+// (route off, or test route and recipient not allow-listed). That decision is
+// made before any provider call. Every later problem throws or records a
+// terminal Resend receipt: never a Gmail fallback.
+export async function dispatchResendCorrespondence({job,env,db,target,workerId,fetchImpl,subject,inReplyTo=null,references=null,threadContextId=null,gmailThreadId=null}) {
+  if(!resendRouteCandidate(env,target))return null;
+  const message={toEmail:target.client_email,emailMessageId:job.email_message_id,subject,body:job.body,
+    htmlBody:job.html_body??null,inReplyTo:inReplyTo||null,references:references||null};
   const now=Date.now();
+  // Validate the immutable payload before reservation; no provider call here.
   const {payload}=prepareResendRequest(env,target,message,{preparedAt:now,now});
-  const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(payload)))),x=>x.toString(16).padStart(2,'0')).join('');
-  const reserved=await db.backendRpc('service_reserve_resend_correspondence',{p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash});
+  const hash=await sha256Hex(JSON.stringify(payload));
+  const reserved=await db.backendRpc('service_reserve_resend_correspondence',{
+    p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash,p_subject:subject,
+    p_thread_context_id:threadContextId,p_gmail_thread_id:gmailThreadId,
+  });
+  if(reserved?.routed===false)return null;
   if(reserved?.reserved!==true||reserved.email_message_id!==job.email_message_id)throw Error('resend_correspondence_reservation_denied');
   let state='uncertain',providerId=null;
   try{
@@ -27,9 +31,65 @@ export async function dispatchOwnerResendTest(job,env,db,target,workerId,fetchIm
     const sent=await sendResendCorrespondence(env,target,message,{preparedAt,fetchImpl});
     providerId=sent.providerMessageId;state='accepted';
   }catch(error){
-    if(['resend_correspondence_rejected','resend_correspondence_rate_limited'].includes(error?.message))state='rejected';
+    if(['resend_correspondence_rejected','resend_correspondence_rate_limited','resend_correspondence_attempt_expired'].includes(error?.message))state='rejected';
   }
   const receipt=await db.backendRpc('service_record_resend_correspondence',{p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash,p_state:state,p_provider_message_id:providerId});
   if(receipt?.state!==state)throw Error('resend_correspondence_receipt_unconfirmed');
-  return {outbox_id:job.outbox_id,outcome:state==='accepted'?'sent':state,error_code:state==='accepted'?undefined:'resend_correspondence_'+state};
+  return {outbox_id:job.outbox_id,outcome:state==='accepted'?'sent':state,provider:'resend',
+    ...(state==='accepted'?{}:{error_code:'resend_correspondence_'+state})};
+}
+
+const ID=/^[A-Za-z0-9_-]{4,255}$/;
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const RFC_ID=/^<[^\s<>]+>$/;
+const EMAIL=/^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$/;
+
+function header(message,name) {
+  const wanted=name.toLowerCase();
+  const row=(message?.payload?.headers||[]).find(h=>String(h?.name||'').toLowerCase()===wanted);
+  return typeof row?.value==='string'?row.value.trim():null;
+}
+
+// Find the blind Gmail copy of one accepted Resend message. Identity is the
+// exact X-Vishar-Email-ID we set plus our sender and recipient, not a subject
+// or date guess. Returns Gmail IDs and the RFC Message-ID Resend generated.
+export async function findResendMailboxCopy(gmailFetch,{emailMessageId,clientEmail}) {
+  if(!UUID.test(emailMessageId||'')||!EMAIL.test(clientEmail||''))throw Error('resend_copy_candidate_invalid');
+  const q=`from:${RESEND_SENDER} to:${clientEmail} newer_than:4d`;
+  const listing=await gmailFetch(`/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`);
+  const ids=(Array.isArray(listing?.messages)?listing.messages:[]).map(m=>m?.id).filter(id=>ID.test(id||'')).slice(0,10);
+  for(const id of ids){
+    const message=await gmailFetch(`/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata`
+      +'&metadataHeaders=X-Vishar-Email-ID&metadataHeaders=Message-ID&metadataHeaders=From&metadataHeaders=To');
+    if(header(message,'X-Vishar-Email-ID')?.toLowerCase()!==emailMessageId.toLowerCase())continue;
+    const from=String(header(message,'From')||'').toLowerCase();
+    const to=String(header(message,'To')||'').toLowerCase();
+    const rfc=header(message,'Message-ID');
+    if(!from.includes(RESEND_SENDER)||!to.includes(clientEmail.toLowerCase())||!ID.test(message?.id||'')
+      ||!ID.test(message?.threadId||'')||!rfc||rfc.length>998||!RFC_ID.test(rfc))return null;
+    return {gmailMessageId:message.id,gmailThreadId:message.threadId,rfcMessageId:rfc};
+  }
+  return null;
+}
+
+// Bounded post-send reconciliation: expire abandoned reservations as
+// uncertain (never resend), then bind accepted messages to their Gmail copy.
+export async function reconcileResendCorrespondence({env,db,openGmail}) {
+  if(env?.RESEND_CORRESPONDENCE_ENABLED!=='true')return {skipped:true};
+  await db.backendRpc('service_expire_resend_correspondence_reservations',{});
+  const candidates=await db.backendRpc('service_list_resend_copy_checks',{});
+  if(!Array.isArray(candidates)||candidates.length>3)throw Error('resend_copy_candidate_scope_invalid');
+  if(!candidates.length)return {skipped:false,checked:0,matched:0};
+  // Opened only when there is work; read-only Gmail access of the pinned mailbox.
+  const gmailFetch=await openGmail();
+  let matched=0;
+  for(const c of candidates){
+    let copy=null;
+    try{copy=await findResendMailboxCopy(gmailFetch,{emailMessageId:c.email_message_id,clientEmail:c.client_email});}
+    catch(error){if(error?.message==='resend_copy_candidate_invalid')continue;throw error;}
+    await db.backendRpc('service_record_resend_mailbox_copy',{p_email_message_id:c.email_message_id,
+      p_gmail_message_id:copy?.gmailMessageId??null,p_gmail_thread_id:copy?.gmailThreadId??null,p_rfc_message_id:copy?.rfcMessageId??null});
+    if(copy)matched++;
+  }
+  return {skipped:false,checked:candidates.length,matched};
 }

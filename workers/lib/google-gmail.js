@@ -576,6 +576,9 @@ export {
   normalizeMessage,
   extractEmails,
   sendMessage,
+  gmailFetch,
+  findMessageByRfc822Id,
+  deterministicRfc822MessageId,
 };
 
 export const __testing = Object.freeze({
