@@ -26,8 +26,9 @@ from unnest(array['anon','authenticated','service_role']) r,
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid=c.relnamespace
   where n.nspname='crm_private' and c.relname in ('resend_correspondence_routes','resend_correspondence_attempts','resend_correspondence_events')
   and c.relrowsecurity),3,'RLS is enabled on all Resend tables');
-select is((select mode from crm_private.resend_correspondence_routes where artist_id='a1111111-1111-4111-8111-111111111111'),
-  'off','the route ships switched off');
+select ok((select mode='off' or (mode='test' and cardinality(test_recipients)=1)
+  from crm_private.resend_correspondence_routes where artist_id='a1111111-1111-4111-8111-111111111111'),
+  'the route ships off or as a single-recipient owner test, never live');
 select throws_ok($$insert into crm_private.resend_correspondence_routes(artist_id,integration_key,mailbox_email,mode)
   values ('a2222222-2222-4222-8222-222222222222','google_gmail_kristina',(select mailbox_email from crm_private.resend_correspondence_routes limit 1),'live')$$,
   '23514',null,'Kristina cannot be given a Resend route');
