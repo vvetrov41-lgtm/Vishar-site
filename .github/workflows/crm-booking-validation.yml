@@ -355,6 +355,13 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/meta-booked-tattoo/registry-candidate-test.sql
 
+      - name: Exercise candidate marketing spend cache on disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
+            -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/spend-cache-candidate-test.sql
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
