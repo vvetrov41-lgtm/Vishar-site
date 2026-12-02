@@ -5,10 +5,13 @@ const source = new URL('../wrangler.telegram-drain.production.toml', import.meta
 const args = process.argv.slice(2);
 const enableLinking = args.includes('--enable-linking');
 const enableMetaAds = args.includes('--enable-meta-ads');
+const enableMarketingSpend = args.includes('--enable-marketing-spend');
+const disableMarketingSpend = args.includes('--disable-marketing-spend');
+if (enableMarketingSpend && disableMarketingSpend) throw new Error('Conflicting marketing spend options');
 const outputArg = args.find((arg) => !arg.startsWith('--'));
 if (!outputArg) throw new Error('output path is required');
 for (const arg of args) {
-  if (arg.startsWith('--') && arg !== '--enable-linking' && arg !== '--enable-meta-ads') {
+  if (arg.startsWith('--') && arg !== '--enable-linking' && arg !== '--enable-meta-ads' && arg !== '--enable-marketing-spend' && arg !== '--disable-marketing-spend') {
     throw new Error(`unknown option: ${arg}`);
   }
 }
@@ -46,6 +49,7 @@ const required = [
   'WHATSAPP_SHARED_DRAIN_ENABLED = "false"',
   'INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"',
   'META_ADS_DRAIN_ENABLED = "false"',
+  'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"',
   'CRM_AGENT_TELEGRAM_DIGEST_ENABLED = "false"',
   'CRM_TODAY_PULSE_ENABLED = "false"',
   'TELEGRAM_LINKING_ENABLED = "false"',
@@ -94,6 +98,9 @@ text = text.replace('ENQUIRY_AI_SHARED_DRAIN_ENABLED = "false"', 'ENQUIRY_AI_SHA
 text = text.replace('CRM_AGENT_SHARED_DRAIN_ENABLED = "false"', 'CRM_AGENT_SHARED_DRAIN_ENABLED = "true"');
 text = text.replace('WHATSAPP_SHARED_DRAIN_ENABLED = "false"', 'WHATSAPP_SHARED_DRAIN_ENABLED = "true"');
 text = text.replace('INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"', 'INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "true"');
+if (enableMarketingSpend) {
+  text = text.replace('MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"');
+}
 if (enableMetaAds) {
   text = text.replace('META_ADS_DRAIN_ENABLED = "false"', 'META_ADS_DRAIN_ENABLED = "true"');
 }
@@ -130,5 +137,8 @@ text += `\n[[services]]\nbinding = "GMAIL_SERVICE"\nservice = "vishar-gmail-prod
 text += `\n[[services]]\nbinding = "TATTOOAI_SERVICE"\nservice = "tattooai"\n`;
 text += `\n[[services]]\nbinding = "WHATSAPP_SERVICE"\nservice = "vishar-whatsapp-drain-production"\n`;
 text += `\n[[services]]\nbinding = "INSTAGRAM_SERVICE"\nservice = "vishar-instagram-production"\n`;
+if (enableMarketingSpend || disableMarketingSpend) {
+  text += '\n[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n';
+}
 text += `\n[triggers]\ncrons = ["*/5 * * * *"]\n\n[secrets]\nrequired = [\n  "SUPABASE_SECRET_KEY",\n  "ARTIST_TELEGRAM_VLADIMIR_HPRODUCTION",\n  "ARTIST_TELEGRAM_KRISTINA_HPRODUCTION",\n  "TELEGRAM_BOT_TOKEN",\n  "TELEGRAM_WEBHOOK_SECRET",\n]\n`;
 fs.writeFileSync(output, text, { mode: 0o600 });
