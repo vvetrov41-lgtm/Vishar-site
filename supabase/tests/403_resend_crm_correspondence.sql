@@ -26,9 +26,10 @@ from unnest(array['anon','authenticated','service_role']) r,
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid=c.relnamespace
   where n.nspname='crm_private' and c.relname in ('resend_correspondence_routes','resend_correspondence_attempts','resend_correspondence_events')
   and c.relrowsecurity),3,'RLS is enabled on all Resend tables');
-select ok((select mode='off' or (mode='test' and cardinality(test_recipient_sha256)=1)
+select ok((select mode in ('off','live') or (mode='test' and cardinality(test_recipient_sha256)=1)
   from crm_private.resend_correspondence_routes where artist_id='a1111111-1111-4111-8111-111111111111'),
-  'the route ships off or as a single-recipient owner test, never live');
+  'the route ships off, as a single-recipient owner test, or live for Vladimir only');
+select is((select count(*)::integer from crm_private.resend_correspondence_routes),1,'Vladimir is the only Resend route');
 select throws_ok($$insert into crm_private.resend_correspondence_routes(artist_id,integration_key,mailbox_email,mode)
   values ('a2222222-2222-4222-8222-222222222222','google_gmail_kristina',(select mailbox_email from crm_private.resend_correspondence_routes limit 1),'live')$$,
   '23514',null,'Kristina cannot be given a Resend route');
@@ -73,7 +74,9 @@ select lives_ok($$select public.service_set_gmail_integration('a1111111-1111-411
 reset role;
 select pg_temp.queue_email('off', 'f4032222-2222-4222-8222-222222222222', 'resend-client@example.test');
 
--- Off: routed=false, legacy Gmail path keeps the job.
+-- Off: routed=false, legacy Gmail path keeps the job. The shipped route may
+-- already be live, so switch it off explicitly for this scenario.
+update crm_private.resend_correspondence_routes set mode='off', test_recipient_sha256='{}';
 set local role service_role;
 select is((select count(*)::integer from public.claim_email_outbox('resend-worker',20,120)),1,'Gmail claim leases the job');
 select is(public.service_reserve_resend_correspondence((select outbox_id from resend_fixture where name='off'),
