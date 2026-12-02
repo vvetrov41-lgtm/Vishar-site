@@ -8,6 +8,7 @@
   const preview = document.body.dataset.mode !== 'live';
   const endpoint = 'https://api.vishartattoo.com/api/lead-magnets/cover-up-guide';
   const expectedDownload = 'https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf';
+  const trackedDownload = /^https:\/\/api\.vishartattoo\.com\/api\/lead-magnets\/download\?channel=website&id=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   let pending = false, requestId = null, lastFingerprint = null;
   function setStatus(message, error = false) { status.textContent = message; status.classList.toggle('error', error); }
   function showSuccess(url, message) {
@@ -57,7 +58,8 @@
       const response = await fetch(endpoint, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({request_id:requestId, first_name:name, email, marketing_opt_in:form.elements.namedItem('marketing').checked, marketing_consent_version:'coverup-email-v1', website:'', attribution:source}), credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(15000)});
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.ok !== true || data.download_url !== expectedDownload) throw new Error('delivery_not_confirmed');
-      showSuccess(data.download_url, 'Your request is confirmed. You can open the PDF now. A copy of the link has been queued for email delivery.');
+      const pdfUrl = trackedDownload.test(data.tracked_download_url) ? data.tracked_download_url : data.download_url;
+      showSuccess(pdfUrl, 'Your request is confirmed. You can open the PDF now. A copy of the link has been queued for email delivery.');
       measureGuide(requestId);
       // Dedicated first-party success event; never use the tattoo-enquiry Lead event.
       if(source.consent_version)window.dispatchEvent(new CustomEvent('GuideRequested',{detail:{eventId:requestId,magnet:'cover-up-guide'}}));
