@@ -44,8 +44,10 @@ begin
     from crm_private.lead_magnet_delivery_jobs where id = p_id and step = 0;
   end if;
 
-  if v_version is null or v_version !~ '^v[0-9]+$'
-     or v_download is distinct from 'https://vishartattoo.com/assets/lead-magnets/cover-up-guide-' || v_version || '.pdf' then
+  -- The Worker pins the origin before redirecting. The database checks the
+  -- stored asset path and immutable version before recording an issue.
+  if v_version is null or v_version !~ '^v[0-9]+$' or v_download is null
+     or v_download !~ ('^https://[a-zA-Z0-9.-]+/assets/lead-magnets/cover-up-guide-' || v_version || '[.]pdf$') then
     return null;
   end if;
 

@@ -825,4 +825,44 @@ for (const claims of [
   assert.equal(calls,1);
 }
 
+// Marketing reads are exposed only under their own flag and use the actor token.
+{
+  const name = 'crm_get_marketing_overview';
+  const service = { async fetch() { throw Error('unexpected ordinary action service call'); } };
+  const flags = { MCP_MARKETING_READS_ENABLED: 'true' };
+  const plain = await (await handlePluginMcpRequest(rpcRequest('tools/list'), env(service), authFetch())).json();
+  assert(!plain.result.tools.some(tool => tool.name === name));
+  const listed = await (await handlePluginMcpRequest(rpcRequest('tools/list'), env(service, flags), authFetch())).json();
+  assert.equal(listed.result.tools.filter(tool => /marketing|lead_magnet|email_sequence_status/.test(tool.name)
+    && tool.annotations.readOnlyHint).length, 7);
+
+  let reads = 0;
+  const fetchImpl = async (url, init) => {
+    if (new URL(url).pathname === '/auth/v1/user') return authFetch()(url, init);
+    reads++;
+    assert.equal(new URL(url).pathname, '/rest/v1/rpc/gpt_get_marketing_hub');
+    assert.match(init.headers.authorization, /^Bearer /);
+    assert.equal(init.redirect, 'error');
+    const body = JSON.parse(init.body);
+    assert.equal(body.p_view, 'overview');
+    assert.equal(body.p_since, '2026-12-01T00:00:00Z');
+    assert(!Object.hasOwn(body, 'p_artist_id'));
+    return Response.json({ metrics: { requests: 2 } });
+  };
+  await assertAuthChallenge(await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: {} }, null), env(service, flags), fetchImpl,
+  ));
+  const rejected = await (await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: { artist_id: USER } }), env(service, flags), fetchImpl,
+  )).json();
+  assert.equal(rejected.result.isError, true);
+  assert.equal(reads, 0);
+  const report = await (await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: { from: '2026-12-01T00:00:00Z' } }), env(service, flags), fetchImpl,
+  )).json();
+  assert.equal(report.result.isError, false);
+  assert.deepEqual(JSON.parse(report.result.content[0].text), { metrics: { requests: 2 } });
+  assert.equal(reads, 1);
+}
+
 console.log(`Plugin MCP tests passed: ${tools.length} generated tools across 13 domains, bootstrap fail-closed malformed probes, pre-auth tool discovery, runtime OAuth linking challenges, strict issuer/audience/client actor validation, explicit schemas/annotations, bounded Action-service adapter, initial exclusions preserved.`);

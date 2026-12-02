@@ -1,4 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
+import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
   McpPluginActionError,
@@ -379,7 +380,7 @@ async function measureReadLatency(request, env, args, metrics) {
   };
 }
 
-async function dispatch(request, env, body, metrics = null) {
+async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
   if (body.method === 'server/discover') {
     if (exactKeys(body.params, ['_meta']).length) return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
     return rpcResult(body.id, discoverResult());
@@ -391,6 +392,7 @@ async function dispatch(request, env, body, metrics = null) {
     return rpcResult(body.id, {
       resultType: 'complete',
       tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
+        ...marketingMcpTools(env).map(tool => tool.definition),
         ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
@@ -410,6 +412,16 @@ async function dispatch(request, env, body, metrics = null) {
         const code = ['permission_denied', 'authentication_required', 'rate_limited', 'invalid_argument', 'unexpected_argument', 'diagnostic_unavailable'].includes(safe.error)
           ? safe.error : 'diagnostic_failed';
         return rpcResult(body.id, toolResult({ error: code, message: 'The read latency probe could not complete.' }, true));
+      }
+    }
+    const marketing = marketingMcpTools(env).find(tool => tool.definition.name === body.params.name);
+    if (marketing) {
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(marketing.definition.inputSchema, args);
+        return rpcResult(body.id, toolResult(await callMarketingMcpTool(marketing, args, bearer(request), env, fetchImpl)));
+      } catch (error) {
+        return rpcResult(body.id, toolResult(safeToolError(error), true));
       }
     }
     const diagnostic = metaBookingDiagnosticTool(body.params.name, env);
@@ -500,7 +512,7 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
     const limited = await enforceRateLimit(env, token);
     if (limited) return limited;
     const metrics = started === null ? null : { started, authMs, rateMs: durationSince(rateStart), attempts: 0 };
-    return dispatch(request, env, body, metrics);
+    return dispatch(request, env, body, metrics, fetchImpl);
   }
 
   return dispatch(request, env, body);

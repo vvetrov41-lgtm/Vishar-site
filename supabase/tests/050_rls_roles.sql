@@ -950,6 +950,10 @@ insert into expected_function_acl values
   ('public.service_authorize_lead_magnet_job(uuid,text,uuid)', false, false, true),
   ('public.service_finish_lead_magnet_job(uuid,text,uuid,text,text)', false, false, true),
   ('public.get_lead_magnet_summary(uuid)', false, true, false),
+  ('public.service_lead_magnet_pdf_token(uuid)', false, false, true),
+  ('public.service_issue_lead_magnet_pdf(uuid,text)', false, false, true),
+  ('public.get_marketing_hub(uuid,timestamp with time zone,timestamp with time zone,uuid,text,text,boolean,uuid,integer)', false, true, false),
+  ('public.gpt_get_marketing_hub(text,timestamp with time zone,timestamp with time zone,uuid,text,text,uuid,integer)', false, true, false),
 
   -- Dormant isolated diagnostic registry. Owner-only operator functions
   -- enforce ownership and artist capability internally; service-only
