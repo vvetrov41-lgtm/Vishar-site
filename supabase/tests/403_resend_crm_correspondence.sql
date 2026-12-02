@@ -26,7 +26,7 @@ from unnest(array['anon','authenticated','service_role']) r,
 select is((select count(*)::integer from pg_class c join pg_namespace n on n.oid=c.relnamespace
   where n.nspname='crm_private' and c.relname in ('resend_correspondence_routes','resend_correspondence_attempts','resend_correspondence_events')
   and c.relrowsecurity),3,'RLS is enabled on all Resend tables');
-select ok((select mode='off' or (mode='test' and cardinality(test_recipients)=1)
+select ok((select mode='off' or (mode='test' and cardinality(test_recipient_sha256)=1)
   from crm_private.resend_correspondence_routes where artist_id='a1111111-1111-4111-8111-111111111111'),
   'the route ships off or as a single-recipient owner test, never live');
 select throws_ok($$insert into crm_private.resend_correspondence_routes(artist_id,integration_key,mailbox_email,mode)
@@ -83,7 +83,7 @@ select throws_ok($$select public.service_reserve_resend_correspondence((select o
 reset role;
 
 -- Test route: only allow-listed recipients use Resend.
-update crm_private.resend_correspondence_routes set mode='test', test_recipients=array['resend-client@example.test'];
+update crm_private.resend_correspondence_routes set mode='test', test_recipient_sha256=array[encode(sha256(convert_to('resend-client@example.test','UTF8')),'hex')];
 select pg_temp.queue_email('test', 'f4032222-2222-4222-8222-222222222222', 'resend-client@example.test');
 select pg_temp.queue_email('notlisted', 'f4032222-2222-4222-8222-222222222223', 'resend-other@example.test');
 set local role service_role;
@@ -121,7 +121,7 @@ reset role;
 update public.integration_outbox set status='succeeded', leased_by=null, leased_at=null, lease_expires_at=null
  where id=(select outbox_id from resend_fixture where name='test');
 
-update crm_private.resend_correspondence_routes set mode='live', test_recipients='{}';
+update crm_private.resend_correspondence_routes set mode='live', test_recipient_sha256='{}';
 select pg_temp.queue_email('live', 'f4032222-2222-4222-8222-222222222223', 'resend-other@example.test');
 select pg_temp.queue_email('rejected', 'f4032222-2222-4222-8222-222222222223', 'resend-other@example.test');
 select pg_temp.queue_email('stale', 'f4032222-2222-4222-8222-222222222223', 'resend-other@example.test');

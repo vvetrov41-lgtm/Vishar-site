@@ -20,11 +20,14 @@ create table crm_private.resend_correspondence_routes (
   -- the route row instead of embedding the owner mailbox.
   mailbox_email text not null check (mailbox_email = 'vvetrov41@gmail.com'),
   mode text not null check (mode in ('off','test','live')),
-  test_recipients text[] not null default '{}'::text[]
-    check (cardinality(test_recipients) <= 5
-      and array_position(test_recipients, null) is null
-      and not ('vvetrov41@gmail.com' = any(test_recipients))
-      and not ('info@vishartattoo.com' = any(test_recipients))),
+  -- Lower-case SHA-256 hex of each allow-listed test address, so personal
+  -- test mailboxes never appear in the repository.
+  test_recipient_sha256 text[] not null default '{}'::text[]
+    check (cardinality(test_recipient_sha256) <= 5
+      and array_position(test_recipient_sha256, null) is null
+      and array_to_string(test_recipient_sha256, ',') ~ '^([0-9a-f]{64}(,|$))*$'
+      and not (encode(sha256(convert_to('vvetrov41@gmail.com', 'UTF8')), 'hex') = any(test_recipient_sha256))
+      and not (encode(sha256(convert_to('info@vishartattoo.com', 'UTF8')), 'hex') = any(test_recipient_sha256))),
   updated_at timestamptz not null default now()
 );
 alter table crm_private.resend_correspondence_routes enable row level security;
@@ -368,7 +371,7 @@ begin
     or (p_subject<>m.subject and coalesce(t.configuration->>'booking_card_reply_in_existing_thread','false')<>'true') then
       raise exception 'Resend route scope denied' using errcode='42501';
   end if;
-  if r.mode='test' and not (t.client_email = any(r.test_recipients)) then
+  if r.mode='test' and not (encode(sha256(convert_to(t.client_email,'UTF8')),'hex') = any(r.test_recipient_sha256)) then
     return jsonb_build_object('routed',false);
   end if;
   insert into crm_private.resend_correspondence_attempts(email_message_id,outbox_id,artist_id,route_mode,recipient,
