@@ -96,6 +96,55 @@ function ContactHistory({ filters, label, locale }: { filters: MarketingFilters;
   </>;
 }
 
+function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: {
+  artistId: string | null; start: string; end: string; campaign: string | null; label: Labels; locale: string;
+}) {
+  const api = useApi();
+  const [selectedCampaign, setSelectedCampaign] = useState(campaign && /^[1-9][0-9]{1,24}$/.test(campaign) ? campaign : '');
+  const { data, loading, error, reload } = useAsync(
+    () => api.loadMarketingSpend(artistId, start || null, end || null, selectedCampaign || null),
+    [api, artistId, start, end, selectedCampaign],
+  );
+  const [campaignInput, setCampaignInput] = useState(selectedCampaign);
+  const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
+  return <div className="marketing-spend-panel">
+    <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
+    <form className="marketing-filters" onSubmit={event => { event.preventDefault(); setSelectedCampaign(campaignInput.trim()); }}>
+      <label>{label('ID кампании Meta', 'Meta campaign ID')}<input value={campaignInput} inputMode="numeric" pattern="[1-9][0-9]{1,24}" onChange={event => setCampaignInput(event.target.value)} /></label>
+      <button type="submit">{label('Показать', 'Apply')}</button>
+      {selectedCampaign && <button type="button" onClick={() => { setSelectedCampaign(''); setCampaignInput(''); }}>{label('Все кампании', 'All campaigns')}</button>}
+      <button type="button" onClick={reload}>{label('Обновить расходы', 'Refresh spend')}</button>
+    </form>
+    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.accounts.length
+      ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} /> : data.accounts.map(account => {
+      const status = account.status === 'complete' ? label('Полный период', 'Complete period')
+        : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
+        : account.status === 'stale' ? label('Данные устарели', 'Data is stale')
+        : account.status === 'incomplete' ? label('Не все дни загружены', 'Missing days')
+        : label('Данные ещё не поступили', 'No data received');
+      return <div className="marketing-spend-account" key={account.account_id}>
+        <h3>{account.artist_name}</h3>
+        <p>{account.since} – {account.until} · {account.timezone}</p>
+        <p>{status} · {account.covered_days}/{account.expected_days} {label('дней', 'days')}</p>
+        <div className="lead-magnet-metrics">
+          <div><span>{label('Расходы Meta', 'Meta spend')}</span><strong>{account.spend_minor === null ? '—' : money(account.spend_minor / 100)}</strong></div>
+          {account.cohort && <>
+            <div><span>{label('Связанные с гайдами записи', 'Guide-linked bookings')}</span><strong>{account.cohort.bookings}</strong></div>
+            <div><span>{label('Стоимость связанной записи', 'Cost per guide-linked booking')}</span><strong>{account.cohort.cost_per_guide_linked_booking_gbp === null ? '—' : money(account.cohort.cost_per_guide_linked_booking_gbp)}</strong></div>
+            <div><span>{label('Подтверждённые поступления', 'Confirmed linked receipts')}</span><strong>{money(account.cohort.confirmed_receipts_gbp)}</strong></div>
+            <div><span>{label('Поступления / расходы', 'Linked receipts / spend')}</span><strong>{account.cohort.guide_linked_receipts_to_spend.toFixed(2)}×</strong></div>
+          </>}
+        </div>
+        {account.cohort ? <p>{label('Учитываются поступления по связанным заявкам из всех гайдов выбранной кампании. Это не общая выручка или прибыль рекламы.', 'Receipts are linked to requests across all guides in the selected campaign. This is not total ad revenue or profit.')}</p>
+          : <p>{label('Для расчёта отношения поступлений к расходам выбери кампанию и полный завершённый период с данными.', 'Select a campaign and a fully covered, closed period for the receipts-to-spend ratio.')}</p>}
+        {!selectedCampaign && account.campaigns.length > 0 && <ul className="marketing-list">
+          {account.campaigns.map(row => <li key={row.campaign_id}><button type="button" className="marketing-contact" onClick={() => { setSelectedCampaign(row.campaign_id); setCampaignInput(row.campaign_id); }}><strong>{row.campaign_id}</strong><span>{money(row.spend_minor / 100)}</span></button></li>)}
+        </ul>}
+      </div>;
+    })}
+  </div>;
+}
+
 function MarketingContent({ artistId, label, locale }: { artistId: string | null; label: Labels; locale: string }) {
   const api = useApi();
   const [tab, setTab] = useState<typeof TABS[number][0]>('overview');
@@ -219,7 +268,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
       </Section>}
 
       {tab === 'ads' && <Section title={label('Рекламные источники', 'Advertising sources')}>
-        <p>{label('Данные о расходах пока недоступны.', 'Ad spend is currently unavailable.')}</p>
+        <MarketingSpendPanel key={JSON.stringify([artistId, campaign])} artistId={artistId} start={start} end={end} campaign={campaign} label={label} locale={locale} />
         {data.sources.length > 0 && <ul className="marketing-list">
           {data.sources.filter(row => !source || (row.source === source && row.campaign === campaign)).map(row =>
             <li key={JSON.stringify([row.source, row.campaign])}>
