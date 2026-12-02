@@ -98,4 +98,78 @@ begin
     raise exception 'wrong account mapping';
   end if;
 end $$;
+-- Authenticated report reads only the scope the caller can view, and never
+-- conflates uncovered dates with zero spend or invents a cost per booking.
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+insert into auth.users(id,email) values
+ ('11111111-aaaa-4111-8111-111111111111','spend-owner@example.test'),
+ ('22222222-aaaa-4222-8222-222222222222','spend-manager@example.test'),
+ ('33333333-aaaa-4333-8333-333333333333','spend-nonstaff@example.test');
+insert into public.profiles(id,email,display_name,role,is_active) values
+ ('11111111-aaaa-4111-8111-111111111111','spend-owner@example.test','Spend owner','owner',true),
+ ('22222222-aaaa-4222-8222-222222222222','spend-manager@example.test','Spend manager','booking_manager',true);
+insert into public.artist_memberships(profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active)
+values('22222222-aaaa-4222-8222-222222222222','a1111111-1111-4111-8111-111111111111','manager',false,false,true,true,true);
+create temporary table spend_test_dates as
+  select min(day) as closed_day,max(day) as partial_day from crm_private.marketing_spend_days
+  where ad_account_id='2128002004809955';
+grant select on spend_test_dates to authenticated;
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"11111111-aaaa-4111-8111-111111111111","role":"authenticated"}',true);
+do $$
+declare
+  a uuid := 'a1111111-1111-4111-8111-111111111111';
+  d date;
+  p date;
+  r jsonb;
+begin
+  select closed_day,partial_day into d,p from spend_test_dates;
+  r := public.get_marketing_spend_report(a,d,d,'3001')->'accounts'->0;
+  if r->>'status' is distinct from 'complete'
+     or (r->>'spend_minor')::numeric is distinct from 1310
+     or r->>'timezone' is distinct from 'Africa/Cairo'
+     or r->'cohort'->'cost_per_guide_linked_booking_gbp' is distinct from 'null'::jsonb
+     or (r->'cohort'->>'confirmed_receipts_gbp')::numeric is distinct from 0
+     or (r->'cohort'->>'guide_linked_receipts_to_spend')::numeric is distinct from 0 then
+    raise exception 'complete campaign projection: %',r;
+  end if;
+  r := public.get_marketing_spend_report(a,d,d,'9999')->'accounts'->0;
+  if (r->>'spend_minor')::numeric is distinct from 0 or r->'cohort' is distinct from 'null'::jsonb then
+    raise exception 'zero denominator';
+  end if;
+  r := public.get_marketing_spend_report(a,d-1,d,'3001')->'accounts'->0;
+  if r->>'status' is distinct from 'incomplete' or r->'spend_minor' is distinct from 'null'::jsonb
+     or r->'cohort' is distinct from 'null'::jsonb then raise exception 'incomplete coverage'; end if;
+  r := public.get_marketing_spend_report(a,d-2,d-2,null)->'accounts'->0;
+  if r->>'status' is distinct from 'unavailable' or r->'spend_minor' is distinct from 'null'::jsonb then
+    raise exception 'missing coverage'; end if;
+  r := public.get_marketing_spend_report(a,p,p,null)->'accounts'->0;
+  if r->>'status' is distinct from 'partial_today' or (r->>'spend_minor')::numeric is distinct from 0
+     or r->'cohort' is distinct from 'null'::jsonb then raise exception 'partial day'; end if;
+end $$;
+select set_config('request.jwt.claims','{"sub":"22222222-aaaa-4222-8222-222222222222","role":"authenticated"}',true);
+do $$
+begin
+  if public.get_marketing_spend_report(null,null,null,null)->'accounts' is distinct from '[]'::jsonb then
+    raise exception 'finance restricted scope returned spend';
+  end if;
+  begin
+    perform public.get_marketing_spend_report('a1111111-1111-4111-8111-111111111111',null,null,null);
+    raise exception 'finance restriction bypass';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.get_marketing_spend_report('a2222222-2222-4222-8222-222222222222',null,null,null);
+    raise exception 'cross artist restriction bypass';
+  exception when sqlstate '42501' then null;
+  end;
+end $$;
+select set_config('request.jwt.claims','{"sub":"33333333-aaaa-4333-8333-333333333333","role":"authenticated"}',true);
+do $$
+begin
+  if public.get_marketing_spend_report(null,null,null,null)->'accounts' is distinct from '[]'::jsonb then
+    raise exception 'nonstaff scope returned spend';
+  end if;
+end $$;
+reset role;
 rollback;
