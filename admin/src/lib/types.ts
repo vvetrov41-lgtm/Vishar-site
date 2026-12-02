@@ -342,6 +342,7 @@ export interface EmailMessage {
   sent_at: string | null;
   failed_at: string | null;
   error_code: string | null;
+  provider_delivery_status?: 'sent' | 'delivered' | 'delayed' | 'bounced' | 'complained' | 'failed' | 'suppressed' | null;
   /** Set only on the retired automatic intake reply drafts. */
   ai_intake_job_id?: string | null;
 }

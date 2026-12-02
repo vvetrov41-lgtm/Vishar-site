@@ -314,8 +314,8 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
               <div key={message.id} className="row">
                 <div className="inbox-row-head">
                   <span className="title">{message.subject}</span>
-                  <span className={`badge ${stateBadge(stateFor(message.status))}`}>
-                    {statusLabel(message.status, language)}
+                  <span className={`badge ${stateBadge(stateFor(message.provider_delivery_status === 'delivered' ? 'sent' : message.provider_delivery_status && ['bounced','complained','failed','suppressed'].includes(message.provider_delivery_status) ? 'failed' : message.provider_delivery_status === 'delayed' ? 'queued' : message.status))}`}>
+                    {message.provider_delivery_status ? COPY[language].providerDelivery[message.provider_delivery_status] : statusLabel(message.status, language)}
                   </span>
                 </div>
                 <div className="meta">
@@ -439,6 +439,7 @@ const COPY = {
       sent: 'Sent',
       closed: 'Closed',
     },
+    providerDelivery: { sent: 'Accepted by Resend', delivered: 'Delivered', delayed: 'Delivery delayed', bounced: 'Bounced', complained: 'Spam complaint', failed: 'Delivery failed', suppressed: 'Suppressed' },
     status: {
       draft: 'Draft',
       approved: 'Approved',
@@ -506,6 +507,7 @@ const COPY = {
       sent: 'Отправлено',
       closed: 'Закрыто',
     },
+    providerDelivery: { sent: 'Принято Resend', delivered: 'Доставлено', delayed: 'Доставка задержана', bounced: 'Отклонено сервером', complained: 'Жалоба на спам', failed: 'Ошибка доставки', suppressed: 'Доставка заблокирована' },
     status: {
       draft: 'Черновик',
       approved: 'Утверждено',
