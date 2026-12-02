@@ -40,3 +40,13 @@ test('production owner marketing requires explicit pilot flag and both live DB a
  assert.equal((await drainLeadMagnetJobs({...base,LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED:'true'},x)).results[0].outcome,'cancelled');
  assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'));
 });
+
+test('explicit public production delivery preserves both DB authorizations and supports non-owner recipients',async()=>{
+ const publicEnv={...enabled,VISHAR_ENVIRONMENT:'production',LEAD_MAGNET_PUBLIC_ENABLED:'true'};
+ for(const candidate of [job,{...job,step:3,unsubscribe_token:unsub},{...job,step:7,unsubscribe_token:unsub},{...job,step:14,unsubscribe_token:unsub}]){
+  const {calls,x}=setup();let count=0;x.db.authorize=async()=>{count++;return candidate};
+  assert.equal((await drainLeadMagnetJobs(publicEnv,x)).results[0].outcome,'sent');assert.equal(count,2);assert.equal(calls.filter(c=>Array.isArray(c)&&c[0]==='send').length,1);
+ }
+ const {calls,x}=setup();let count=0;x.db.authorize=async()=>++count===1?{...job,step:3,unsubscribe_token:unsub}:null;
+ assert.equal((await drainLeadMagnetJobs(publicEnv,x)).results[0].outcome,'cancelled');assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'));
+});

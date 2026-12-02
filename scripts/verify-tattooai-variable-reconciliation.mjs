@@ -55,6 +55,7 @@ export const PENDING_CHANGES = Object.freeze(new Map([
   ['LEAD_MAGNET_INTAKE_ENABLED', 'false'],
   ['LEAD_MAGNET_UNSUBSCRIBE_ENABLED', 'false'],
   ['LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED', null],
+  ['LEAD_MAGNET_PUBLIC_ENABLED', null],
 ]));
 
 function bindingsFrom(snapshot) {

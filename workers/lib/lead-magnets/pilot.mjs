@@ -14,3 +14,8 @@ export async function isGuidePilotRecipient(email,digests=OWNER_RECIPIENT_SHA256
 export function isGuidePilotMarketingEnabled(env){
  return env?.VISHAR_ENVIRONMENT==='production' && env?.LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED==='true';
 }
+
+// Explicitly approved public release; missing or malformed flag retains the pilot restriction.
+export function isGuidePublicEnabled(env){
+ return env?.VISHAR_ENVIRONMENT==='production' && env?.LEAD_MAGNET_PUBLIC_ENABLED==='true';
+}
