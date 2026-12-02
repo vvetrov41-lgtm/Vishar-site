@@ -74,7 +74,9 @@ select lives_ok($$select public.service_set_gmail_integration('a1111111-1111-411
 reset role;
 select pg_temp.queue_email('off', 'f4032222-2222-4222-8222-222222222222', 'resend-client@example.test');
 
--- Off: routed=false, legacy Gmail path keeps the job.
+-- Off: routed=false, legacy Gmail path keeps the job. The shipped route may
+-- already be live, so switch it off explicitly for this scenario.
+update crm_private.resend_correspondence_routes set mode='off', test_recipient_sha256='{}';
 set local role service_role;
 select is((select count(*)::integer from public.claim_email_outbox('resend-worker',20,120)),1,'Gmail claim leases the job');
 select is(public.service_reserve_resend_correspondence((select outbox_id from resend_fixture where name='off'),
