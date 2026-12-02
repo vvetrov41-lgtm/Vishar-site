@@ -28,6 +28,7 @@ invocation_logs = false
 [vars]
 # Owner-only pilot; marketing also requires explicit recorded consent and the database nurture switch. No other recipients.
 LEAD_MAGNET_DELIVERY_ENABLED = "true"
+LEAD_MAGNET_PDF_TRACKING_ENABLED = "true"
 LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED = "true"
 LEAD_MAGNET_PUBLIC_ENABLED = "true"
 VISHAR_ENVIRONMENT = "production"

@@ -1,0 +1,11 @@
+# Marketing Hub tasks
+
+- [x] M01 Verify CRM base, existing dashboard, private production table inventory and guide activation.
+- [x] M02 Add scoped reporting with bounded reads, test exclusion and contact/email status display. Exercise authorised, forbidden and cross-artist cases.
+- [x] M03 Add mobile navigation and filters. Verify old links and iPhone layout.
+- [x] M04 Register PDF issues and wire both link channels. Verify scanner previews, repeats, version changes and public-link compatibility.
+- [ ] M05 Implement spend, consented attribution, creative history, conversions and confirmed payment reporting.
+- [ ] M06 Add the seven scoped read-only MCP operations and CRM operational alerting.
+- [ ] M07 Verify exact-head CI, staged acceptance, release lineage, deployments and production readback.
+
+Local evidence includes TypeScript/build, navigation and permission tests, 37 Worker tests, an isolated Postgres fixture for scope and deduplication, and a 390 px browser check with fixture data. Exact-head CI, staging and production remain open. Three unrelated calendar/statistics failures reproduce on the verified base.
