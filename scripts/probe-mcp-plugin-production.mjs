@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { PLUGIN_MCP_TOOLS } from '../workers/lib/generated/mcp-plugin-tools.js';
+import { marketingMcpTools } from '../workers/lib/mcp-marketing.js';
 import { READ_TIMING_TOOL } from '../workers/lib/mcp-plugin-server.js';
 
 const origin = 'https://mcp.vishartattoo.com';
@@ -49,6 +50,9 @@ console.log('PASS MCP server discovery');
 
 const listing = await rpc('tools/list');
 const expectedTools = PLUGIN_MCP_TOOLS.map(entry => entry.definition);
+if (process.env.MCP_EXPECT_MARKETING_TOOLS === 'true') {
+  expectedTools.push(...marketingMcpTools({ MCP_MARKETING_READS_ENABLED: 'true' }).map(tool => tool.definition));
+}
 if (process.env.MCP_EXPECT_TIMING_TOOL === 'true') expectedTools.push(READ_TIMING_TOOL);
 assert.deepEqual(listing.result.tools, expectedTools);
 assert.ok(listing.result.tools.length > 100, 'production serves the broad Plugin tool surface');
