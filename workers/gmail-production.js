@@ -16,6 +16,7 @@ import {
   deterministicRfc822MessageId,
 } from './lib/google-gmail.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
+import { handleResendCorrespondenceWebhook } from './lib/resend-correspondence-webhook-handler.mjs';
 import { resendRouteCandidate, dispatchResendCorrespondence, reconcileResendCorrespondence } from './lib/resend-correspondence-queue.mjs';
 import { RESEND_ARTIST, RESEND_INTEGRATION, RESEND_MAILBOX } from './lib/resend-correspondence.mjs';
 import { createLeadMagnetRpc } from './lib/lead-magnets/rpc.mjs';
@@ -641,9 +642,11 @@ export default {
   async fetch(request, env) {
     if (!configured(env)) return json(404, { error: 'not_found' });
     const url = new URL(request.url);
-    const route = url.pathname.startsWith('/oauth/') ? 'oauth' : url.pathname.includes('/gmail/') ? 'gmail_action' : 'other';
+    const route = url.pathname === '/v1/webhooks/resend-correspondence' ? 'resend_webhook' : url.pathname.startsWith('/oauth/') ? 'oauth' : url.pathname.includes('/gmail/') ? 'gmail_action' : 'other';
     const limited = await enforceRateLimit(request, env, route);
     if (limited) return limited;
+    const webhook = await handleResendCorrespondenceWebhook(request, env, (name,args)=>createGmailSupabase(env).backendRpc(name,args));
+    if (webhook) return webhook;
 
     if (request.method === 'GET') {
       const start = await startOAuth(url, env);

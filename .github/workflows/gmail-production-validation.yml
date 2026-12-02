@@ -18,6 +18,7 @@ on:
       - 'workers/lib/resend-correspondence.mjs'
       - 'workers/lib/resend-correspondence-queue.mjs'
       - 'workers/lib/resend-correspondence-webhook.mjs'
+      - 'workers/lib/resend-correspondence-webhook-handler.mjs'
       - 'scripts/test-resend-correspondence.mjs'
       - 'supabase/migrations/20261202160000_resend_crm_correspondence.sql'
       - 'supabase/tests/403_resend_crm_correspondence.sql'
