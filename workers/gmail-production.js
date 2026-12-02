@@ -504,11 +504,11 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
   }
 
   if (resendRouteCandidate(env, target)) {
-    // A retried job may already have left through Gmail before the route
-    // changed. The legacy path below deduplicates and acknowledges that copy.
-    const priorGmail = job.attempt_count > 0
-      ? await findMessageByRfc822Id(accessToken, deterministicRfc822MessageId(job.email_message_id), fetchImpl)
-      : null;
+    // A job may already have left through Gmail before the route changed,
+    // including a reclaimed lease whose attempt_count is still zero. Always
+    // look first; the legacy path below deduplicates and acknowledges it.
+    const priorGmail = await findMessageByRfc822Id(
+      accessToken, deterministicRfc822MessageId(job.email_message_id), fetchImpl);
     if (!priorGmail) {
       // The database route decides under the lease. null means "not a Resend
       // job" and is known before any provider call; failures never reach Gmail.

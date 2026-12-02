@@ -165,12 +165,34 @@ await test('mailbox copy is matched by our exact X-Vishar-Email-ID, sender and r
  const store={copy_other:copyMessage('copy_other',{emailId:'44444444-4444-4444-8444-444444444444'}),copy_real:copyMessage('copy_real')};
  const paths=[];
  const gmailFetch=async(path)=>{paths.push(path);if(path.startsWith('/gmail/v1/users/me/messages?'))return {messages:[{id:'copy_other'},{id:'copy_real'}]};return store[path.split('/').pop().split('?')[0]];};
- assert.deepEqual(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test'}),{gmailMessageId:'copy_real',gmailThreadId:'thread_copy_real',rfcMessageId:'<copy@resend.dev>'});
- assert.equal(new URL('https://x'+paths[0]).searchParams.get('q'),'from:info@vishartattoo.com to:client@example.test newer_than:4d');
+ assert.deepEqual(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test',acceptedAt:'2026-12-02T12:00:00Z'}),{gmailMessageId:'copy_real',gmailThreadId:'thread_copy_real',rfcMessageId:'<copy@resend.dev>'});
+ assert.equal(new URL('https://x'+paths[0]).searchParams.get('q'),'from:info@vishartattoo.com to:client@example.test after:1796212500 before:1796234400');
+ await assert.rejects(findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test',acceptedAt:'nope'}),/candidate_invalid/);
  store.copy_real=copyMessage('copy_real',{from:'stranger@example.test'});
- assert.equal(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test'}),null);
+ assert.equal(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test',acceptedAt:'2026-12-02T12:00:00Z'}),null);
  store.copy_real=copyMessage('copy_real',{rfc:'<bad>\r\nBcc: x'});
- assert.equal(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test'}),null);
+ assert.equal(await findResendMailboxCopy(gmailFetch,{emailMessageId:resendTestId,clientEmail:'client@example.test',acceptedAt:'2026-12-02T12:00:00Z'}),null);
+});
+await test('mailbox copy beyond the first listing page is still reached, within a page bound',async()=>{
+ const pages=[];
+ const fill=(n,p)=>Array.from({length:n},(_,i)=>({id:`busy_${p}_${i}`}));
+ const gmailFetch=async(path)=>{
+  if(path.startsWith('/gmail/v1/users/me/messages?')){
+   const token=new URL('https://x'+path).searchParams.get('pageToken');pages.push(token);
+   if(!token)return {messages:fill(25,0),nextPageToken:'page2'};
+   if(token==='page2')return {messages:[{id:'copy_real'}],nextPageToken:'page3'};
+   return {messages:fill(25,9),nextPageToken:'never'};
+  }
+  const id=path.split('/').pop().split('?')[0];
+  return id==='copy_real'?copyMessage('copy_real'):copyMessage(id,{emailId:'44444444-4444-4444-8444-444444444444'});
+ };
+ const args={emailMessageId:resendTestId,clientEmail:'client@example.test',acceptedAt:'2026-12-02T12:00:00Z'};
+ assert.equal((await findResendMailboxCopy(gmailFetch,args)).gmailMessageId,'copy_real');
+ assert.deepEqual(pages,[null,'page2']);
+ pages.length=0;
+ const endless=async(path)=>path.startsWith('/gmail/v1/users/me/messages?')?(pages.push(1),{messages:fill(25,pages.length),nextPageToken:'more'}):copyMessage('x',{emailId:'44444444-4444-4444-8444-444444444444'});
+ assert.equal(await findResendMailboxCopy(endless,args),null);
+ assert.equal(pages.length,4);
 });
 await test('reconciliation expires stale reservations, never sends and opens Gmail only when needed',async()=>{
  const calls=[];let opened=0;
@@ -180,7 +202,7 @@ await test('reconciliation expires stale reservations, never sends and opens Gma
  assert.deepEqual(calls.map(x=>x[0]),['service_expire_resend_correspondence_reservations','service_list_resend_copy_checks']);
  calls.length=0;
  const gmailFetch=async(path)=>path.startsWith('/gmail/v1/users/me/messages?')?{messages:[{id:'copy_real'}]}:copyMessage('copy_real');
- const result=await reconcileResendCorrespondence({env:resendTestEnv,db:db([{email_message_id:resendTestId,client_email:'client@example.test'}]),openGmail:async()=>gmailFetch});
+ const result=await reconcileResendCorrespondence({env:resendTestEnv,db:db([{email_message_id:resendTestId,client_email:'client@example.test',accepted_at:'2026-12-02T12:00:00Z'}]),openGmail:async()=>gmailFetch});
  assert.deepEqual(result,{skipped:false,checked:1,matched:1});
  assert.deepEqual(calls.at(-1),['service_record_resend_mailbox_copy',{p_email_message_id:resendTestId,p_gmail_message_id:'copy_real',p_gmail_thread_id:'thread_copy_real',p_rfc_message_id:'<copy@resend.dev>'}]);
  assert.deepEqual(await reconcileResendCorrespondence({env:{...resendTestEnv,RESEND_CORRESPONDENCE_ENABLED:'false'},db:db([]),openGmail:async()=>{throw Error('no');}}),{skipped:true});
@@ -208,6 +230,7 @@ await test('Vladimir job on the Resend route never calls Gmail send and keeps re
   if(String(url).includes('/threads/thread_ctx?'))return Response.json({id:'thread_ctx',messages:[{id:'incoming',internalDate:'1700000000000',payload:{mimeType:'text/plain',headers:[
    {name:'From',value:job.to_email},{name:'To',value:'info@vishartattoo.com'},{name:'Subject',value:job.subject},
    {name:'Message-ID',value:'<client@example.test>'},{name:'References',value:'<copy@resend.dev>'}],body:{data:Buffer.from('Hi').toString('base64url')}}}]});
+  if(String(url).includes('/messages?'))return Response.json({resultSizeEstimate:0});
   if(url==='https://api.resend.com/emails'){resendBody=JSON.parse(options.body);return Response.json({id:'99999999-9999-4999-8999-999999999999'});}
   throw Error('unexpected '+url);
  };
@@ -220,8 +243,9 @@ await test('Vladimir job on the Resend route never calls Gmail send and keeps re
  assert.equal(reserve.p_thread_context_id,job.thread_context_id);assert.equal(reserve.p_gmail_thread_id,'thread_ctx');
  assert(!rpc.some(x=>x[0]==='record_email_outbox_result'||x[0]==='service_upsert_gmail_thread_context'));
 
- // A retried job already sent by Gmail before the route changed stays on the
- // legacy path, which deduplicates instead of sending a second copy.
+ // A job already sent by Gmail before the route changed stays on the legacy
+ // path, which deduplicates instead of sending a second copy. attempt_count
+ // stays zero when an expired lease is reclaimed, so it must not gate this.
  const legacy=[];
  const dbRetry={async backendRpc(name){legacy.push(name);
   if(name==='service_resolve_gmail_outbox_target')return [{...job,client_email:job.to_email,delivery_allowed:true}];
@@ -229,7 +253,7 @@ await test('Vladimir job on the Resend route never calls Gmail send and keeps re
   if(name==='service_upsert_gmail_thread_context'||name==='record_email_outbox_result')return {};
   throw Error('unexpected rpc '+name);}};
  const retryFetch=async(url,options)=>String(url).includes('/messages?')?Response.json({messages:[{id:'gmail_sent_1',threadId:'thread_ctx'}]}):fetchImpl(url,options);
- assert.equal((await worker.processEmailJob({...job,attempt_count:1},env,dbRetry,'local-worker',retryFetch)).outcome,'deduplicated');
+ assert.equal((await worker.processEmailJob({...job,attempt_count:0},env,dbRetry,'local-worker',retryFetch)).outcome,'deduplicated');
  assert(!legacy.includes('service_reserve_resend_correspondence'));
 });
 console.log(`Resend correspondence tests passed: ${passes}`);

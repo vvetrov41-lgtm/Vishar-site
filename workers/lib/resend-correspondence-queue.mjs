@@ -52,22 +52,32 @@ function header(message,name) {
 
 // Find the blind Gmail copy of one accepted Resend message. Identity is the
 // exact X-Vishar-Email-ID we set plus our sender and recipient, not a subject
-// or date guess. Returns Gmail IDs and the RFC Message-ID Resend generated.
-export async function findResendMailboxCopy(gmailFetch,{emailMessageId,clientEmail}) {
-  if(!UUID.test(emailMessageId||'')||!EMAIL.test(clientEmail||''))throw Error('resend_copy_candidate_invalid');
-  const q=`from:${RESEND_SENDER} to:${clientEmail} newer_than:4d`;
-  const listing=await gmailFetch(`/gmail/v1/users/me/messages?maxResults=10&q=${encodeURIComponent(q)}`);
-  const ids=(Array.isArray(listing?.messages)?listing.messages:[]).map(m=>m?.id).filter(id=>ID.test(id||'')).slice(0,10);
-  for(const id of ids){
-    const message=await gmailFetch(`/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata`
-      +'&metadataHeaders=X-Vishar-Email-ID&metadataHeaders=Message-ID&metadataHeaders=From&metadataHeaders=To');
-    if(header(message,'X-Vishar-Email-ID')?.toLowerCase()!==emailMessageId.toLowerCase())continue;
-    const from=String(header(message,'From')||'').toLowerCase();
-    const to=String(header(message,'To')||'').toLowerCase();
-    const rfc=header(message,'Message-ID');
-    if(!from.includes(RESEND_SENDER)||!to.includes(clientEmail.toLowerCase())||!ID.test(message?.id||'')
-      ||!ID.test(message?.threadId||'')||!rfc||rfc.length>998||!RFC_ID.test(rfc))return null;
-    return {gmailMessageId:message.id,gmailThreadId:message.threadId,rfcMessageId:rfc};
+// or date guess. The search is pinned to a window around acceptance and
+// paged with a hard bound, so a busy recipient cannot push the copy out of
+// reach. Returns Gmail IDs and the RFC Message-ID Resend generated.
+const COPY_WINDOW_BEFORE=300, COPY_WINDOW_AFTER=6*3600, COPY_PAGE=25, COPY_PAGES=4;
+export async function findResendMailboxCopy(gmailFetch,{emailMessageId,clientEmail,acceptedAt}) {
+  const accepted=Math.floor(Date.parse(acceptedAt)/1000);
+  if(!UUID.test(emailMessageId||'')||!EMAIL.test(clientEmail||'')||!Number.isFinite(accepted))throw Error('resend_copy_candidate_invalid');
+  const q=`from:${RESEND_SENDER} to:${clientEmail} after:${accepted-COPY_WINDOW_BEFORE} before:${accepted+COPY_WINDOW_AFTER}`;
+  let pageToken=null;
+  for(let page=0;page<COPY_PAGES;page++){
+    const listing=await gmailFetch(`/gmail/v1/users/me/messages?maxResults=${COPY_PAGE}&q=${encodeURIComponent(q)}`
+      +(pageToken?`&pageToken=${encodeURIComponent(pageToken)}`:''));
+    const ids=(Array.isArray(listing?.messages)?listing.messages:[]).map(m=>m?.id).filter(id=>ID.test(id||'')).slice(0,COPY_PAGE);
+    for(const id of ids){
+      const message=await gmailFetch(`/gmail/v1/users/me/messages/${encodeURIComponent(id)}?format=metadata`
+        +'&metadataHeaders=X-Vishar-Email-ID&metadataHeaders=Message-ID&metadataHeaders=From&metadataHeaders=To');
+      if(header(message,'X-Vishar-Email-ID')?.toLowerCase()!==emailMessageId.toLowerCase())continue;
+      const from=String(header(message,'From')||'').toLowerCase();
+      const to=String(header(message,'To')||'').toLowerCase();
+      const rfc=header(message,'Message-ID');
+      if(!from.includes(RESEND_SENDER)||!to.includes(clientEmail.toLowerCase())||!ID.test(message?.id||'')
+        ||!ID.test(message?.threadId||'')||!rfc||rfc.length>998||!RFC_ID.test(rfc))return null;
+      return {gmailMessageId:message.id,gmailThreadId:message.threadId,rfcMessageId:rfc};
+    }
+    pageToken=typeof listing?.nextPageToken==='string'&&/^[A-Za-z0-9_-]{1,512}$/.test(listing.nextPageToken)?listing.nextPageToken:null;
+    if(!pageToken)break;
   }
   return null;
 }
@@ -85,7 +95,7 @@ export async function reconcileResendCorrespondence({env,db,openGmail}) {
   let matched=0;
   for(const c of candidates){
     let copy=null;
-    try{copy=await findResendMailboxCopy(gmailFetch,{emailMessageId:c.email_message_id,clientEmail:c.client_email});}
+    try{copy=await findResendMailboxCopy(gmailFetch,{emailMessageId:c.email_message_id,clientEmail:c.client_email,acceptedAt:c.accepted_at});}
     catch(error){if(error?.message==='resend_copy_candidate_invalid')continue;throw error;}
     await db.backendRpc('service_record_resend_mailbox_copy',{p_email_message_id:c.email_message_id,
       p_gmail_message_id:copy?.gmailMessageId??null,p_gmail_thread_id:copy?.gmailThreadId??null,p_rfc_message_id:copy?.rfcMessageId??null});

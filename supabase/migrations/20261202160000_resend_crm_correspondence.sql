@@ -471,8 +471,9 @@ set search_path to 'pg_catalog','public','crm_private'
 as $function$
 begin
   if not crm_private.is_service_backend() then raise exception 'backend only' using errcode='42501'; end if;
-  return coalesce((select jsonb_agg(jsonb_build_object('email_message_id',x.email_message_id,'client_email',x.recipient)) from (
-    select a.email_message_id,a.recipient from crm_private.resend_correspondence_attempts a
+  return coalesce((select jsonb_agg(jsonb_build_object('email_message_id',x.email_message_id,'client_email',x.recipient,
+      'accepted_at',x.accepted_at)) from (
+    select a.email_message_id,a.recipient,a.accepted_at from crm_private.resend_correspondence_attempts a
     where a.state='accepted' and a.copy_recorded_at is null and a.accepted_at>now()-interval '3 days'
       and a.copy_check_count<40 and (a.copy_checked_at is null or a.copy_checked_at<now()-interval '2 minutes')
     order by a.copy_checked_at nulls first,a.accepted_at limit 3) x),'[]'::jsonb);
