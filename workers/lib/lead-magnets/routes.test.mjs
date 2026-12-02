@@ -20,3 +20,15 @@ test('owner opt-in requires explicit pilot and unsubscribe gates; non-owner is a
  assert.equal((await dispatchLeadMagnet(req(url,optin),enabled,{},deps)).status,200);
  assert.equal(captured.length,1);assert.equal(captured[0].p_marketing_opt_in,true);
 });
+
+test('explicit public production release accepts normal recipients but never implies marketing consent',async()=>{
+ const captures=[];const deps={createDb:()=>({capture:async args=>{captures.push(args);return {ok:true,delivery_queued:true,download_url:'https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf'}}})};
+ const publicEnv={...env,LEAD_MAGNET_PUBLIC_ENABLED:'true'};const reader={...p,email:'reader@example.invalid'};
+ assert.equal((await dispatchLeadMagnet(req(url,reader),publicEnv,{},deps)).status,200);
+ assert.equal(captures[0].p_marketing_opt_in,false);
+ assert.equal((await dispatchLeadMagnet(req(url,{...reader,marketing_opt_in:true}),publicEnv,{},deps)).status,403);
+ assert.equal((await dispatchLeadMagnet(req(url,{...reader,marketing_opt_in:true}),{...publicEnv,LEAD_MAGNET_UNSUBSCRIBE_ENABLED:'true'},{},deps)).status,200);
+ assert.equal(captures[1].p_marketing_opt_in,true);
+ assert.equal(captures.length,2);
+ for(const flag of ['false','TRUE','',undefined])assert.equal((await dispatchLeadMagnet(req(url,reader),{...env,LEAD_MAGNET_PUBLIC_ENABLED:flag},{},deps)).status,403);
+});
