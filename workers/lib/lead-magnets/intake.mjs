@@ -1,3 +1,4 @@
+import { leadMagnetDownloadUrl } from './download.mjs';
 import { isGuidePilotRecipient, isGuidePilotMarketingEnabled, isGuidePublicEnabled } from './pilot.mjs';
 // Isolated release-candidate intake adapter. NOT wired to a production route.
 // Wire only to the verified artist-owned Worker route after the CRM migration is accepted.
@@ -51,6 +52,15 @@ export async function handleLeadMagnetIntake(request, env, deps) {
   try {
     const row=await deps.capture({p_artist_slug:'vladimir',p_magnet_slug:'cover-up-guide',p_request_id:b.request_id,p_first_name:name,p_email:email,p_marketing_opt_in:b.marketing_opt_in,p_consent_version:CONSENT_VERSION,p_attribution:b.attribution});
     if(!row||row.ok!==true||row.download_url!==EXPECTED_DOWNLOAD||row.delivery_queued!==true)return response(503,{ok:false,error:'not_confirmed'},origin);
-    return response(200,{ok:true,download_url:row.download_url},origin);
+    let trackedUrl;
+    if (env.LEAD_MAGNET_PDF_TRACKING_ENABLED === 'true') {
+      try {
+        const token = await deps.pdfToken(b.request_id);
+        if (typeof token === 'string' && UUID.test(token)) trackedUrl = leadMagnetDownloadUrl(token, 'website');
+      } catch {
+        // A tracking outage must not block access to a requested public PDF.
+      }
+    }
+    return response(200,{ok:true,download_url:row.download_url,tracked_download_url:trackedUrl},origin);
   }catch{ return response(503,{ok:false,error:'not_confirmed'},origin); }
 }

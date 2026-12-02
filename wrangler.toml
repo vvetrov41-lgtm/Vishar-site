@@ -55,6 +55,7 @@ invocation_logs = false
 [vars]
 # Owner-only pilot; production recipient gate enforced in code.
 LEAD_MAGNET_INTAKE_ENABLED = "true"
+LEAD_MAGNET_PDF_TRACKING_ENABLED = "true"
 # Closed owner-only nurture pilot. The database nurture switch stays off until the exact assets and both Worker releases are verified.
 LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED = "true"
 LEAD_MAGNET_PUBLIC_ENABLED = "true"

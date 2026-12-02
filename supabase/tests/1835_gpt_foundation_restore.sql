@@ -91,4 +91,10 @@ select is(
   'both disabled private-GPT integration metadata rows are restored'
 );
 
+select ok(
+  not has_function_privilege('anon', 'public.gpt_get_marketing_hub(text,timestamptz,timestamptz,uuid,text,text,uuid,integer)', 'EXECUTE')
+  and not has_function_privilege('service_role', 'public.gpt_get_marketing_hub(text,timestamptz,timestamptz,uuid,text,text,uuid,integer)', 'EXECUTE'),
+  'the dedicated Marketing Hub GPT read is unavailable to anonymous and service roles'
+);
+
 select * from finish(true);

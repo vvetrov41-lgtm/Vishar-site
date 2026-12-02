@@ -1,11 +1,92 @@
 import type { CrmClient } from './api';
 import { currentLanguage } from './i18n';
-export interface LeadMagnetRow {artist_id:string;artist_name:string;slug:string;version:string;active:boolean;recipients:number;requests:number;opted_in:number;delivered:number;delivery_attention:number;matched_enquiries:number;sources:{source:string;campaign:string;requests:number}[]}
-export function createLeadMagnetsApi(client:CrmClient) {
-  return {async loadLeadMagnets(artistId:string|null):Promise<LeadMagnetRow[]> {
-    const {data,error}=await client.rpc('get_lead_magnet_summary',{p_artist_id:artistId});
-    if(error||!Array.isArray(data?.magnets))throw new Error(currentLanguage()==='ru'?'Не удалось загрузить лид-магниты.':'Could not load lead magnets.');
-    return data.magnets as LeadMagnetRow[];
-  }};
+
+interface Guide {
+  id: string;
+  artist_name: string;
+  slug: string;
+  asset_version: string;
+  active: boolean;
+  nurture_enabled: boolean;
 }
-export type LeadMagnetsApi=ReturnType<typeof createLeadMagnetsApi>;
+
+interface Recipient {
+  enrolment_id: string;
+  magnet_id: string;
+  contact_id: string;
+  first_name: string;
+  email: string;
+  subscribed: boolean;
+  test_contact: boolean;
+  consent_recorded_at: string | null;
+  marketing_suppressed_at: string | null;
+  last_request: string;
+  source: string;
+  campaign: string;
+  creative: string | null;
+}
+
+interface EmailJob {
+  id: string;
+  enrolment_id: string;
+  step: number;
+  status: string;
+  due_at: string;
+  sent_at: string | null;
+  attempts: number;
+  error_code: string | null;
+}
+
+export interface MarketingReport {
+  guides: Guide[];
+  metrics: {
+    requests: number; recipients: number; subscribers: number; sent: number; pdf_issues: number;
+    enquiries: number; consultations: number; bookings: number; completed_tattoo: number;
+    receipts: { currency: string; total: number; deposit_count: number }[] | null;
+  };
+  sources: { source: string; campaign: string; requests: number }[];
+  recipients: Recipient[];
+  has_more: boolean;
+  sequence: { step: number; status: string; count: number }[];
+  history: {
+    requests: { id: string; created_at: string; marketing_opt_in: boolean; attribution_consent: boolean }[];
+    jobs: EmailJob[];
+    issues: { enrolment_id: string; asset_version: string; channel: string; issued_at: string }[];
+  } | null;
+}
+
+export interface MarketingFilters {
+  artistId: string | null;
+  since: string | null;
+  until: string | null;
+  guideId: string | null;
+  source: string | null;
+  campaign: string | null;
+  includeTest: boolean;
+  contactId?: string;
+  offset?: number;
+}
+
+export function createLeadMagnetsApi(client: CrmClient) {
+  return {
+    async loadMarketingHub(filters: MarketingFilters): Promise<MarketingReport> {
+      const { data, error } = await client.rpc('get_marketing_hub', {
+        p_artist_id: filters.artistId,
+        p_since: filters.since,
+        p_until: filters.until,
+        p_magnet_id: filters.guideId,
+        p_source: filters.source,
+        p_campaign: filters.campaign,
+        p_include_test: filters.includeTest,
+        p_contact_id: filters.contactId ?? null,
+        p_offset: filters.offset ?? 0,
+      });
+      if (error || !Array.isArray(data?.guides)) {
+        throw new Error(currentLanguage() === 'ru' ? 'Не удалось загрузить маркетинг.' : 'Could not load marketing.');
+      }
+      return data as MarketingReport;
+    },
+  };
+}
+
+export type LeadMagnetsApi = ReturnType<typeof createLeadMagnetsApi>;

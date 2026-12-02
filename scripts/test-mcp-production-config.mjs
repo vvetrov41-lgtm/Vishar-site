@@ -62,7 +62,7 @@ function rpc(method, params = {}, { token = TOKEN, name = null } = {}) {
 }
 
 await test('tracked production config keeps every activation flag fail-closed', async () => {
-  for (const flag of ['MCP_ENABLED', 'MCP_PLUGIN_TOOLS_ENABLED', 'MCP_GMAIL_TOOLS_ENABLED', 'MCP_META_TOOLS_ENABLED', 'MCP_META_BOOKING_DIAGNOSTICS_ENABLED']) {
+  for (const flag of ['MCP_ENABLED', 'MCP_PLUGIN_TOOLS_ENABLED', 'MCP_GMAIL_TOOLS_ENABLED', 'MCP_META_TOOLS_ENABLED', 'MCP_META_BOOKING_DIAGNOSTICS_ENABLED', 'MCP_MARKETING_READS_ENABLED']) {
     assert.match(PRODUCTION, new RegExp(`^${flag} = "false"$`, 'm'), `${flag} must ship disabled`);
     assert.match(DORMANT, new RegExp(`^${flag} = "false"$`, 'm'), `${flag} must stay disabled in the dormant config`);
   }

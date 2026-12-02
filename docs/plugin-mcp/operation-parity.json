@@ -9406,7 +9406,7 @@
     {
       "operationId": "getLeadMagnetSummary",
       "status": "excluded_initial_release",
-      "reason": "Staged CRM-only pilot; a bounded profile-scoped GPT read is owed but is not exposed or required to deliver the guide. Not in the current 13 OpenAPI schemas."
+      "reason": "CRM marketing reads and the native read-only MCP surface share an artist-scoped projection. Legacy GPT Action exposure remains pending. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "setEnquiryFileClassification",

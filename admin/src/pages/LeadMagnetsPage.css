@@ -1,1 +1,84 @@
-.lead-magnets-page{display:grid;gap:12px;min-width:0}.lead-magnet-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px;margin:14px 0 20px}.lead-magnet-metrics>div{display:flex;flex-direction:column;gap:5px;padding:12px;border:1px solid currentColor;border-color:color-mix(in srgb,currentColor 18%,transparent);border-radius:8px;overflow-wrap:anywhere}.lead-magnet-metrics span{font-size:.83rem}.lead-magnet-metrics strong{font-size:1.55rem;font-variant-numeric:tabular-nums}.lead-magnet-sources{list-style:none;padding:0}.lead-magnet-sources li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}.lead-magnet-sources span{overflow-wrap:anywhere;min-width:0}
+.lead-magnets-page {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.marketing-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.lead-magnets-page button,
+.marketing-filters input:not([type='checkbox']),
+.marketing-filters select {
+  min-height: 44px;
+}
+
+.marketing-tabs button[aria-pressed='true'] {
+  border-color: currentColor;
+  font-weight: 700;
+}
+
+.marketing-filters,
+.lead-magnet-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  align-items: end;
+  gap: 10px;
+}
+
+.marketing-filters label,
+.lead-magnet-metrics > div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+
+.marketing-filters select,
+.marketing-filters input:not([type='checkbox']) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+
+.marketing-filters .marketing-checkbox {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.lead-magnet-metrics > div {
+  align-self: stretch;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.lead-magnet-metrics strong {
+  font-size: 1.55rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.marketing-list {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.marketing-list li,
+.marketing-contact {
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.marketing-contact {
+  width: 100%;
+  text-align: start;
+}
