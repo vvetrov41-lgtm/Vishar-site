@@ -69,6 +69,31 @@ returns boolean language sql immutable strict set search_path = pg_catalog as $$
 $$;
 revoke all on function crm_private.is_lead_magnet_test_contact(text) from public, anon, authenticated;
 
+-- Only link new conversions when an attribution consent precedes the enquiry.
+create or replace function crm_private.reconcile_lead_magnet_conversions(p_job uuid)
+returns void language plpgsql security definer set search_path=pg_catalog,public,crm_private as $$
+begin
+  with candidates as (
+    select e.id,(select q.id from public.enquiries q join public.clients cl on cl.id=q.client_id
+      where q.artist_id=e.artist_id and lower(btrim(cl.email))=c.email
+        and not q.excluded_from_analytics
+        and exists (
+          select 1 from crm_private.lead_magnet_requests r
+          where r.enrolment_id=e.id and r.artist_id=e.artist_id and r.created_at < q.created_at
+            and r.attribution->>'consent_version' = 'guide-attribution-v1'
+        )
+      order by q.created_at,q.id limit 1) as enquiry_id
+    from crm_private.lead_magnet_enrolments e join crm_private.lead_magnet_contacts c on c.id=e.contact_id and c.artist_id=e.artist_id
+    where e.converted_at is null
+      and (p_job is null or exists(select 1 from crm_private.lead_magnet_delivery_jobs j where j.id=p_job and j.enrolment_id=e.id))
+  )
+  update crm_private.lead_magnet_enrolments e set converted_at=now(),converted_enquiry_id=x.enquiry_id
+    from candidates x where e.id=x.id and x.enquiry_id is not null and e.converted_at is null;
+  update crm_private.lead_magnet_delivery_jobs j set status='cancelled',leased_by=null,lease_expires_at=null,lease_token=null
+    from crm_private.lead_magnet_enrolments e where j.enrolment_id=e.id and j.artist_id=e.artist_id and e.converted_at is not null
+    and j.step>0 and j.status in ('pending','failed','leased');
+end; $$;
+
 create function public.get_marketing_hub(
   p_artist_id uuid default null,
   p_since timestamptz default null,
@@ -128,6 +153,50 @@ begin
       select created_at, source, campaign, creative from matched_requests
       where enrolment_id = e.id order by created_at desc, id desc limit 1
     ) r on true
+  ), chosen_attribution as (
+    -- Resolve the last consented request before each linked enquiry first.
+    -- Applying report filters afterwards prevents crediting it to a second campaign.
+    select distinct on (q.id) q.id as enquiry_id, q.artist_id, q.client_id, q.created_at, r.id as request_id
+    from magnets m
+    join crm_private.lead_magnet_enrolments e on e.magnet_id = m.id and e.artist_id = m.artist_id
+    join public.enquiries q on q.id = e.converted_enquiry_id and q.artist_id = e.artist_id
+    join crm_private.lead_magnet_requests r on r.enrolment_id = e.id and r.artist_id = e.artist_id
+    where not q.excluded_from_analytics and r.created_at < q.created_at
+      and r.attribution->>'consent_version' = 'guide-attribution-v1'
+    order by q.id, r.created_at desc, r.id desc
+  ), attributed as (
+    select a.* from chosen_attribution a join matched_requests r on r.id = a.request_id
+  ), attributed_projects as (
+    select p.id, a.enquiry_id, a.artist_id, a.client_id
+    from attributed a
+    join public.projects p on p.enquiry_id = a.enquiry_id and p.artist_id = a.artist_id and p.client_id = a.client_id
+    where p.status <> 'cancelled'
+  ), attributed_visits as (
+    select s.id, a.enquiry_id, a.artist_id, a.client_id, s.appointment_type, s.status
+    from attributed a
+    join public.sessions s on s.artist_id = a.artist_id and s.client_id = a.client_id
+    left join public.projects p on p.id = s.project_id and p.artist_id = a.artist_id and p.client_id = a.client_id
+    where s.status in ('confirmed', 'completed')
+      and (s.enquiry_id = a.enquiry_id and (
+        s.project_id is null or (p.id is not null and p.status <> 'cancelled' and (p.enquiry_id is null or p.enquiry_id = a.enquiry_id))
+      ) or s.enquiry_id is null and p.enquiry_id = a.enquiry_id and p.status <> 'cancelled')
+  ), receipt_links as (
+    select t.id, t.currency, t.amount, t.direction, t.transaction_type, r.purpose,
+      coalesce(s.enquiry_id, p.enquiry_id) as enquiry_id
+    from public.payment_transactions t
+    join public.payment_requests r on r.id = t.payment_request_id and r.artist_id = t.artist_id
+    left join attributed_visits s
+      on s.id = r.session_id and s.artist_id = r.artist_id and s.client_id = r.client_id
+      and s.appointment_type = 'tattoo_session'
+    left join attributed_projects p
+      on p.id = r.project_id and p.artist_id = r.artist_id and p.client_id = r.client_id
+    where t.status = 'succeeded' and (s.enquiry_id is not null or p.enquiry_id is not null)
+      and (r.session_id is null or s.enquiry_id is not null)
+      and (s.enquiry_id is null or p.enquiry_id is null or s.enquiry_id = p.enquiry_id)
+      and crm_private.has_artist_capability(t.artist_id, 'view_finance')
+  ), receipts as (
+    select distinct t.id, t.currency, t.amount, t.direction, t.transaction_type, t.purpose, t.enquiry_id
+    from receipt_links t join attributed a on a.enquiry_id = t.enquiry_id
   ), jobs as (
     select j.id, j.enrolment_id, j.step, j.status, j.due_at, j.sent_at, j.attempts, j.asset_version, j.error_code
     from crm_private.lead_magnet_delivery_jobs j
@@ -153,7 +222,23 @@ begin
       'subscribers', (select count(distinct contact_id) from cohort where subscribed),
       'sent', (select count(distinct e.contact_id) from jobs j join cohort e on e.id = j.enrolment_id
         where j.step = 0 and j.status = 'sent'),
-      'pdf_issues', (select count(*) from issues)
+      'pdf_issues', (select count(*) from issues),
+      'enquiries', (select count(*) from attributed),
+      'consultations', (select count(distinct enquiry_id) from attributed_visits
+        where appointment_type in ('in_person_consultation', 'video_consultation')),
+      'bookings', (select count(distinct enquiry_id) from attributed_visits where appointment_type = 'tattoo_session'),
+      'completed_tattoo', (select count(distinct enquiry_id) from attributed_visits
+        where appointment_type = 'tattoo_session' and status = 'completed'),
+      'receipts', case when exists (
+        select 1 from magnets m where (p_magnet_id is null or m.id = p_magnet_id)
+          and crm_private.has_artist_capability(m.artist_id, 'view_finance') is distinct from true
+      ) then null else coalesce((select jsonb_agg(to_jsonb(t) order by t.currency) from (
+        select currency, sum(case when direction = 'debit' or transaction_type in ('refund', 'partial_refund')
+          then -amount else amount end) as total,
+          count(distinct enquiry_id) filter (where purpose = 'deposit' and direction = 'credit'
+            and transaction_type not in ('refund', 'partial_refund')) as deposit_count
+        from receipts group by currency
+      ) t), '[]'::jsonb) end
     ),
     'sources', coalesce((select jsonb_agg(to_jsonb(s) order by s.requests desc, s.source, s.campaign)
       from (select source, campaign, count(*) as requests from period_requests

@@ -46,7 +46,7 @@ begin
     when 'attribution' then jsonb_build_object(
       'sources', (select coalesce(jsonb_agg(source), '[]'::jsonb) from jsonb_array_elements(v_report->'sources') source
         where (p_source is null or source->>'source' = p_source) and (p_campaign is null or source->>'campaign' = p_campaign)),
-      'spend', null, 'bookings', null
+      'spend', null, 'bookings', v_report->'metrics'->'bookings'
     )
   end;
 end;

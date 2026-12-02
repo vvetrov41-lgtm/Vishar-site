@@ -4,7 +4,7 @@
 - [x] M02 Add scoped reporting with bounded reads, test exclusion and contact/email status display. Exercise authorised, forbidden and cross-artist cases.
 - [x] M03 Add mobile navigation and filters. Verify old links and iPhone layout.
 - [x] M04 Register PDF issues and wire both link channels. Verify scanner previews, repeats, version changes and public-link compatibility.
-- [ ] M05 Implement spend, consented attribution, creative history, conversions and confirmed payment reporting.
+- [ ] M05 Connect cached Meta spend and creative version history. CRM-side consented attribution, booked and completed visits, and confirmed net receipts are implemented. Compare the shared date grain before calculating cost or return.
 - [ ] M06 Release the seven scoped read-only MCP operations and implement CRM operational alerting. The MCP code requires a deployed database migration and guarded activation.
 - [ ] M07 Verify exact-head CI, staged acceptance, release lineage, deployments and production readback.
 

@@ -122,6 +122,10 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
     [label('Активные подписчики', 'Active subscribers'), data.metrics.subscribers],
     [label('Гайд отправлен', 'Guide emails sent'), data.metrics.sent],
     [label('Выдачи PDF', 'PDF issues'), data.metrics.pdf_issues],
+    [label('Заявки с атрибуцией', 'Attributed enquiries'), data.metrics.enquiries],
+    [label('Консультации', 'Consultations'), data.metrics.consultations],
+    [label('Записи на тату', 'Tattoo bookings'), data.metrics.bookings],
+    [label('Завершённые тату-сеансы', 'Completed tattoo visits'), data.metrics.completed_tattoo],
   ];
   const nurtureEnabled = data?.guides.some(guide => (!guideId || guide.id === guideId) && guide.nurture_enabled);
 
@@ -161,9 +165,19 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
       {tab === 'overview' && <Section title={label('Воронка', 'Funnel')}>
         <div className="lead-magnet-metrics">
           {overviewMetrics?.map(([name, value]) => <div key={name}><span>{name}</span><strong>{value}</strong></div>)}
-          {[label('Переходы на сайт', 'Site visits'), label('Консультации', 'Consultations'), label('Записи на тату', 'Tattoo bookings')]
-            .map(name => <div key={name}><span>{name}</span><strong aria-label={label('Нет данных', 'Unavailable')}>—</strong></div>)}
+          <div><span>{label('Переходы на сайт', 'Site visits')}</span>
+            <strong aria-label={label('Нет данных', 'Unavailable')}>—</strong>
+          </div>
         </div>
+        {data.metrics.receipts?.length ? <>
+          <h3>{label('Получено по связанным заявкам', 'Confirmed receipts from attributed enquiries')}</h3>
+          <ul className="marketing-list">
+            {data.metrics.receipts.map(row => <li key={row.currency}>
+              <strong>{new Intl.NumberFormat(locale, { style: 'currency', currency: row.currency }).format(row.total)}</strong>
+              <span>{label('Заявки с подтверждённым депозитом', 'Enquiries with a confirmed deposit')} {row.deposit_count}</span>
+            </li>)}
+          </ul>
+        </> : null}
       </Section>}
 
       {tab === 'guides' && data.guides.filter(guide => !guideId || guide.id === guideId).map(guide =>

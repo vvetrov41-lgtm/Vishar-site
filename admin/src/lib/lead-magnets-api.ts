@@ -39,7 +39,11 @@ interface EmailJob {
 
 export interface MarketingReport {
   guides: Guide[];
-  metrics: { requests: number; recipients: number; subscribers: number; sent: number; pdf_issues: number };
+  metrics: {
+    requests: number; recipients: number; subscribers: number; sent: number; pdf_issues: number;
+    enquiries: number; consultations: number; bookings: number; completed_tattoo: number;
+    receipts: { currency: string; total: number; deposit_count: number }[] | null;
+  };
   sources: { source: string; campaign: string; requests: number }[];
   recipients: Recipient[];
   has_more: boolean;

@@ -842,7 +842,7 @@ for (const claims of [
     reads++;
     assert.equal(new URL(url).pathname, '/rest/v1/rpc/gpt_get_marketing_hub');
     assert.match(init.headers.authorization, /^Bearer /);
-    assert.equal(init.redirect, 'error');
+    assert.equal(init.redirect, 'manual');
     const body = JSON.parse(init.body);
     assert.equal(body.p_view, 'overview');
     assert.equal(body.p_since, '2026-12-01T00:00:00Z');

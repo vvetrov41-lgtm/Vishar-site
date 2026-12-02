@@ -46,7 +46,7 @@ export async function callMarketingMcpTool(entry, args, token, env, fetchImpl) {
   };
   try {
     const result = await fetchImpl(env.SUPABASE_URL + '/rest/v1/rpc/gpt_get_marketing_hub', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
       headers: {
         authorization: 'Bearer ' + token, apikey: env.SUPABASE_PUBLISHABLE_KEY,
         accept: 'application/json', 'content-type': 'application/json',
