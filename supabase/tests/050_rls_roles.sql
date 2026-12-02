@@ -958,6 +958,7 @@ insert into expected_function_acl values
   -- expires and binds Vladimir's Resend sends to their Gmail mailbox copy.
   ('public.service_reserve_resend_correspondence(uuid,text,text,text,uuid,text)', false, false, true),
   ('public.service_record_resend_correspondence(uuid,text,text,text,uuid)', false, false, true),
+  ('public.service_record_resend_delivery_event(text,uuid,text,text,text[],text,timestamptz)', false, false, true),
   ('public.service_expire_resend_correspondence_reservations()', false, false, true),
   ('public.service_list_resend_copy_checks()', false, false, true),
   ('public.service_record_resend_mailbox_copy(uuid,text,text,text)', false, false, true),

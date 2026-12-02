@@ -362,28 +362,6 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/spend-cache-candidate-test.sql
 
-      - name: Exercise Resend delivery candidate and generate canonical migration metadata
-        shell: bash
-        run: |
-          set -euo pipefail
-          export PGPASSWORD=postgres
-          supabase migration new resend_correspondence_delivery_events
-          generated="$(find supabase/migrations -name '*_resend_correspondence_delivery_events.sql' -print)"
-          test "$(printf '%s\n' "$generated" | wc -l)" -eq 1
-          echo "Generated migration: $generated"
-          cp specs/resend-crm-correspondence/webhook-ingest-candidate.sql "$generated"
-          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f "$generated"
-          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql | grep 'public.service_record_resend_delivery_event'
-          python3 - <<'PY'
-          from pathlib import Path
-          original=Path('supabase/tests/403_resend_crm_correspondence.sql').read_text()
-          assertions=Path('specs/resend-crm-correspondence/webhook-ingest-candidate-test.sql').read_text()
-          assert original.count('select * from finish();') == 1
-          Path('/tmp/resend-delivery-test.sql').write_text(original.replace('select * from finish();', assertions+'\nselect * from finish();'))
-          PY
-          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f /tmp/resend-delivery-test.sql | tee /tmp/resend-delivery-test.log
-          ! grep -Eq '^not ok|Looks like you failed' /tmp/resend-delivery-test.log
-
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup

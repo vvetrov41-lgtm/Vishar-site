@@ -1,4 +1,4 @@
--- Candidate only: promote using the pinned CLI and manifest after disposable CI.
+-- Signed receipt events; keep transport acceptance distinct from delivery.
 alter table public.email_messages add column provider_delivery_status text
   check (provider_delivery_status is null or
     (provider is not distinct from 'resend' and provider_delivery_status in
