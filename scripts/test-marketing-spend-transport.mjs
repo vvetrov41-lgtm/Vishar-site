@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import {handleMarketingSpendRequest,isMarketingSpendPath} from '../workers/routes/marketing-spend.mjs';
+import {ALLOWED_RPCS,READ_ONLY_RPCS,MARKETING_SPEND_RPCS} from '../workers/lib/supabase.js';
+import entry from '../workers/tattooai-entry.js';
 import {receiveMarketingSpend,MARKETING_SPEND_PATH} from '../workers/lib/marketing-spend-transport.mjs';
 const account='act_2128002004809955',secret='s'.repeat(40),now=()=>Date.parse('2026-12-02T10:00:00.000Z');
 const identity={account_id:account,currency:'GBP',timezone:'Africa/Cairo'};
@@ -25,3 +28,25 @@ assert.equal((await receiveMarketingSpend(await signed(),env,{...deps,store:asyn
 assert.equal((await receiveMarketingSpend(await signed(),env,{...deps,store:async()=> 'duplicate'})).status,200);
 assert.equal((await receiveMarketingSpend(await signed(),env,{...deps,store:async()=>{throw Error('db');}})).status,503);
 console.log('Marketing spend transport: signature, scope, limits and receipt checks passed');
+
+const backendCalls=[];
+const backendEnv={...env,SUPABASE_URL:'https://project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'legacy-test-key'};
+const fetchImpl=async(url,init)=>{
+ const name=String(url).split('/').at(-1);backendCalls.push({name,args:JSON.parse(init.body)});
+ if(name==='service_marketing_spend_identity')return Response.json(identity);
+ if(name==='service_store_marketing_spend_snapshot')return Response.json('applied');
+ throw Error('unexpected RPC');
+};
+for(const name of ['service_marketing_spend_identity','service_store_marketing_spend_snapshot']){
+ assert.ok(MARKETING_SPEND_RPCS.has(name));assert.ok(!ALLOWED_RPCS.has(name));assert.ok(!READ_ONLY_RPCS.has(name));
+}
+assert.ok(isMarketingSpendPath(await signed()));
+assert.ok(!isMarketingSpendPath(await signed({path:MARKETING_SPEND_PATH+'/other'})));
+r=await handleMarketingSpendRequest(await signed({key:'x'.repeat(40)}),backendEnv,{now,fetchImpl});
+assert.equal(r.status,404);assert.equal(backendCalls.length,0);
+r=await handleMarketingSpendRequest(await signed(),backendEnv,{now,fetchImpl});
+assert.equal(r.status,200);assert.equal(r.headers.get('access-control-allow-origin'),null);
+assert.deepEqual(backendCalls,[{name:'service_marketing_spend_identity',args:{p_account_id:account}},{name:'service_store_marketing_spend_snapshot',args:{p_snapshot:snapshot}}]);
+r=await entry.fetch(await signed(),{},{});
+assert.equal(r.status,404);assert.equal(r.headers.get('access-control-allow-origin'),null);
+console.log('Marketing spend route: exact RPC and disabled entrypoint verified');

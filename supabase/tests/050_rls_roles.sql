@@ -816,6 +816,10 @@ insert into expected_function_acl values
   ('public.claim_meta_conversion_outbox(text,integer,integer)', false, false, true),
   ('public.record_meta_conversion_outbox_result(uuid,text,boolean,boolean,text)', false, false, true),
   ('public.service_meta_crm_funnel(text,date,date)', false, false, true),
+  -- Signed marketing spend intake: backend only, with no direct client table grant.
+  ('crm_private.store_marketing_spend_snapshot(jsonb)', false, false, true),
+  ('public.service_store_marketing_spend_snapshot(jsonb)', false, false, true),
+  ('public.service_marketing_spend_identity(text)', false, false, true),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.

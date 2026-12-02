@@ -22,6 +22,7 @@ import {
 import { handleHostedBookingRequest, isHostedBookingPath } from './routes/hosted-booking.js';
 import { handlePublicBookingRequest, isPublicBookingPath } from './routes/public-booking.js';
 import { handleMetaFunnelRequest, isMetaFunnelPath } from './routes/meta-funnel.js';
+import { handleMarketingSpendRequest, isMarketingSpendPath } from './routes/marketing-spend.mjs';
 import { handleMetaDiagnosticRequest, isMetaDiagnosticPath } from './routes/meta-booking-diagnostics.js';
 import { handleMetaDiagnosticMcpRequest, isMetaDiagnosticMcpPath } from './lib/meta-diagnostic-mcp-gateway.js';
 import {
@@ -287,6 +288,10 @@ export default {
     }
 
     // Server-to-server, HMAC-signed, aggregates only; 404 unless configured.
+    if (isMarketingSpendPath(request)) {
+      return handleMarketingSpendRequest(request, env);
+    }
+
     if (isMetaFunnelPath(request)) {
       return handleMetaFunnelRequest(request, env, { fetchImpl: fetch });
     }
