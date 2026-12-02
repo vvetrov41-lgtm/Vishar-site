@@ -1,6 +1,12 @@
-import {prepareResendRequest,sendResendCorrespondence,resendRouteCandidate,RESEND_SENDER} from './resend-correspondence.mjs';
+import {sendResendCorrespondence,resendRouteCandidate,RESEND_SENDER} from './resend-correspondence.mjs';
 
 export {resendRouteCandidate};
+
+// Errors raised before or without any accepted provider request: never sent.
+const NOT_SENT=new Set(['resend_correspondence_rejected','resend_correspondence_rate_limited',
+  'resend_correspondence_attempt_expired','resend_correspondence_message_invalid',
+  'resend_correspondence_headers_invalid','resend_correspondence_recipient_invalid',
+  'resend_correspondence_scope_invalid','resend_correspondence_disabled']);
 
 async function sha256Hex(value) {
   const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
@@ -15,10 +21,11 @@ export async function dispatchResendCorrespondence({job,env,db,target,workerId,f
   if(!resendRouteCandidate(env,target))return null;
   const message={toEmail:target.client_email,emailMessageId:job.email_message_id,subject,body:job.body,
     htmlBody:job.html_body??null,inReplyTo:inReplyTo||null,references:references||null};
-  const now=Date.now();
-  // Validate the immutable payload before reservation; no provider call here.
-  const {payload}=prepareResendRequest(env,target,message,{preparedAt:now,now});
-  const hash=await sha256Hex(JSON.stringify(payload));
+  // The database route decides eligibility first, so Resend-only limits never
+  // affect a job that stays on Gmail. The hash binds the exact message fields;
+  // transport validation runs after reservation and, on failure, records a
+  // terminal rejection before any provider call.
+  const hash=await sha256Hex(JSON.stringify(message));
   const reserved=await db.backendRpc('service_reserve_resend_correspondence',{
     p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash,p_subject:subject,
     p_thread_context_id:threadContextId,p_gmail_thread_id:gmailThreadId,
@@ -31,7 +38,7 @@ export async function dispatchResendCorrespondence({job,env,db,target,workerId,f
     const sent=await sendResendCorrespondence(env,target,message,{preparedAt,fetchImpl});
     providerId=sent.providerMessageId;state='accepted';
   }catch(error){
-    if(['resend_correspondence_rejected','resend_correspondence_rate_limited','resend_correspondence_attempt_expired'].includes(error?.message))state='rejected';
+    if(NOT_SENT.has(error?.message))state='rejected';
   }
   const receipt=await db.backendRpc('service_record_resend_correspondence',{p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash,p_state:state,p_provider_message_id:providerId});
   if(receipt?.state!==state)throw Error('resend_correspondence_receipt_unconfirmed');

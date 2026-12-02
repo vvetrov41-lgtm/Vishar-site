@@ -132,6 +132,16 @@ await test('database route decides before any provider call; routed=false keeps 
  const result=await dispatchResendCorrespondence(dispatchArgs({backendRpc:async(name)=>{assert.equal(name,'service_reserve_resend_correspondence');return {routed:false};}},async()=>{calls++;}));
  assert.equal(result,null);assert.equal(calls,0);
 });
+await test('Resend-only limits never block a job the route keeps on Gmail; routed invalid jobs are rejected unsent',async()=>{
+ const longSubject='Re: '+'x'.repeat(600);
+ let calls=0;
+ const offRoute=await dispatchResendCorrespondence({...dispatchArgs({backendRpc:async()=>({routed:false})},async()=>{calls++;}),subject:longSubject});
+ assert.equal(offRoute,null);assert.equal(calls,0);
+ const states=[];
+ const db={backendRpc:async(name,args)=>{if(name==='service_reserve_resend_correspondence')return {routed:true,reserved:true,email_message_id:resendTestId,prepared_at:new Date(Date.now()-1000).toISOString()};states.push(args.p_state);return {state:args.p_state};}};
+ const routed=await dispatchResendCorrespondence({...dispatchArgs(db,async()=>{calls++;}),subject:longSubject});
+ assert.equal(routed.outcome,'rejected');assert.deepEqual(states,['rejected']);assert.equal(calls,0);
+});
 await test('queue reserves before provider call and records uncertainty without fallback',async()=>{
  const events=[];
  const db={backendRpc:async(name,args)=>{events.push([name,args]);if(name==='service_reserve_resend_correspondence')return {routed:true,reserved:true,email_message_id:resendTestId,prepared_at:new Date(Date.now()-1000).toISOString()};return {state:args.p_state};}};
