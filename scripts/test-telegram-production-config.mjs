@@ -89,6 +89,8 @@ try {
 
 const sharedScheduler = spawnSync(process.execPath, [path.join(root, 'scripts/test-enquiry-ai-shared-scheduler.mjs')], { encoding: 'utf8' });
 if (sharedScheduler.status !== 0) throw new Error(sharedScheduler.stderr || sharedScheduler.stdout || 'shared enquiry AI scheduler test failed');
+const marketingScheduler = spawnSync(process.execPath, [path.join(root, 'scripts/test-marketing-spend-shared-scheduler.mjs')], { encoding: 'utf8' });
+if (marketingScheduler.status !== 0) throw new Error(marketingScheduler.stderr || marketingScheduler.stdout || 'shared marketing spend scheduler test failed');
 
 const workflow = read('.github/workflows/deploy-private-production-telegram.yml');
 for (const needle of ['environment: crm-production','release/private-crm-rc*','approved_sha','node scripts/generate-telegram-production-deploy-config.mjs','GMAIL_SHARED_DRAIN_ENABLED = "true"','binding = "GMAIL_SERVICE"','crons = ["*/5 * * * *"]','--dry-run','WRANGLER_OUTPUT_FILE_PATH="$deploy_output"','wrangler versions list']) expectIncludes(workflow, needle, 'production workflow');
