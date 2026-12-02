@@ -16,6 +16,9 @@
 create table crm_private.resend_correspondence_routes (
   artist_id uuid primary key check (artist_id = 'a1111111-1111-4111-8111-111111111111'::uuid),
   integration_key text not null check (integration_key = 'google_gmail_vladimir'),
+  -- Pinned here (a constraint, not a function body) so RPCs compare against
+  -- the route row instead of embedding the owner mailbox.
+  mailbox_email text not null check (mailbox_email = 'vvetrov41@gmail.com'),
   mode text not null check (mode in ('off','test','live')),
   test_recipients text[] not null default '{}'::text[]
     check (cardinality(test_recipients) <= 5
@@ -26,8 +29,8 @@ create table crm_private.resend_correspondence_routes (
 );
 alter table crm_private.resend_correspondence_routes enable row level security;
 revoke all on crm_private.resend_correspondence_routes from public, anon, authenticated, service_role;
-insert into crm_private.resend_correspondence_routes(artist_id, integration_key, mode)
-values ('a1111111-1111-4111-8111-111111111111', 'google_gmail_vladimir', 'off');
+insert into crm_private.resend_correspondence_routes(artist_id, integration_key, mailbox_email, mode)
+values ('a1111111-1111-4111-8111-111111111111', 'google_gmail_vladimir', 'vvetrov41@gmail.com', 'off');
 
 create table crm_private.resend_correspondence_attempts (
   email_message_id uuid primary key references public.email_messages(id) on delete cascade,
@@ -358,7 +361,7 @@ begin
   select * into strict t from public.service_resolve_gmail_outbox_target(j.id,p_worker_id);
   if t.delivery_allowed is distinct from true or t.artist_id is distinct from j.artist_id
     or t.email_message_id is distinct from m.id or t.client_id is distinct from j.client_id
-    or t.integration_key is distinct from r.integration_key or t.mailbox_email is distinct from 'vvetrov41@gmail.com'
+    or t.integration_key is distinct from r.integration_key or t.mailbox_email is distinct from r.mailbox_email
     or lower(btrim(m.to_email)) is distinct from t.client_email or m.status<>'approved'
     or m.provider_message_id is not null
     or p_thread_context_id is distinct from (case when p_thread_context_id is null then null else m.gmail_thread_context_id end)
@@ -517,7 +520,8 @@ begin
   update crm_private.review_email_deliveries set provider_message_id=p_gmail_message_id,provider_thread_id=p_gmail_thread_id,
     rfc822_message_id=p_rfc_message_id
     where email_message_id=a.email_message_id and provider_message_id is null and provider_thread_id is null and rfc822_message_id is null
-      and client_email=a.recipient and mailbox_email='vvetrov41@gmail.com';
+      and client_email=a.recipient and mailbox_email=(select r.mailbox_email from crm_private.resend_correspondence_routes r
+        where r.artist_id=a.artist_id);
   if a.thread_context_id is not null then
     update crm_private.gmail_thread_contexts set last_provider_message_id=p_gmail_message_id,last_rfc822_message_id=p_rfc_message_id,updated_at=now()
       where id=a.thread_context_id and artist_id=a.artist_id and provider_thread_id=p_gmail_thread_id;
