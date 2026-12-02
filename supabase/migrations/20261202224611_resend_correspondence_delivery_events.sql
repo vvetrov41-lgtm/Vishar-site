@@ -1,4 +1,8 @@
 -- Signed receipt events; keep transport acceptance distinct from delivery.
+-- Pin sender in the private route, not in function bodies.
+alter table crm_private.resend_correspondence_routes
+  add column sender_email text not null default 'info@vishartattoo.com'
+  check (sender_email = 'info@vishartattoo.com');
 alter table public.email_messages add column provider_delivery_status text
   check (provider_delivery_status is null or
     (provider is not distinct from 'resend' and provider_delivery_status in
@@ -26,7 +30,9 @@ begin
   end if;
   if p_event_id is null or p_event_id !~ '^[A-Za-z0-9_-]{8,200}$'
      or p_provider_message_id is null
-     or p_sender is distinct from 'info@vishartattoo.com'
+     or p_sender is null
+     or p_sender is distinct from (select sender_email from crm_private.resend_correspondence_routes
+       where artist_id='a1111111-1111-4111-8111-111111111111')
      or p_event_type is null or p_event_type not in
       ('email.sent','email.delivered','email.delivery_delayed','email.bounced','email.complained','email.failed','email.suppressed')
      or p_occurred_at is null or p_occurred_at > now()+interval '5 minutes'
