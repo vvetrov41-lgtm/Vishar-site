@@ -39,6 +39,20 @@ for (const invalid of [
   audioTransition + '\n | 20261106020000 | t',
 ]) assert.throws(() => verifyTodayLineage(invalid));
 
+// Meta qualification is a single release after the preceding Today migration.
+const metaQualification = ' Local | Remote | Time\n 20261128194714 | 20261128194714 | t\n 20261128230000 | | t';
+assert.equal(verifyTodayLineage(metaQualification), '20261128230000');
+assert.equal(deferredTodayMigration(metaQualification), null);
+for (const invalid of [
+  metaQualification.replaceAll('20261128194714', '20261128081500'),
+  metaQualification.replace('20261128230000 | |', '20261128230001 | |'),
+  metaQualification + '\n 20261128230001 | | t',
+  metaQualification + '\n | 20261128220000 | t',
+]) {
+  assert.throws(() => verifyTodayLineage(invalid));
+  assert.throws(() => deferredTodayMigration(invalid));
+}
+
 // The consultation address fix is the sole permitted next DB migration.
 const consultationAddress = ' Local | Remote | Time\n 20261109190000 | 20261109190000 | t\n 20261109220000 | | t';
 assert.equal(verifyTodayLineage(consultationAddress), '20261109220000');
@@ -796,3 +810,73 @@ assert.throws(()=>verifyTodayLineage(lmBoth));
 assert.equal(verifyTodayLineage(lmSecond), '20261127200100');
 assert.equal(deferredTodayMigration(lmSecond), null);
 for (const bad of [lmBoth+'\n 20261127200200 | | t',lmBoth.replace('20261127200100 | |','20261127200101 | |'),lmSecond.replace('20261127200000 | 20261127200000','20261127200000 | ')+'\n 20261127200200 | | t']) assert.throws(()=>deferredTodayMigration(bad));
+
+// Only the reviewed first-outbound echo migration may follow live reporting.
+const firstWhatsAppEchoTransition = [
+  ' Local | Remote | Time',
+  ' 20261127200100 | 20261127200100 | t',
+  ' 20261128081500 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(firstWhatsAppEchoTransition), '20261128081500');
+assert.equal(deferredTodayMigration(firstWhatsAppEchoTransition), null);
+for (const invalid of [
+  firstWhatsAppEchoTransition.replace('20261128081500 | |', '20261128081501 | |'),
+  firstWhatsAppEchoTransition + '\n 20261128081600 | | t',
+  firstWhatsAppEchoTransition.replace('20261127200100 | 20261127200100', '20261127200100 | '),
+  firstWhatsAppEchoTransition + '\n | 20261128090000 | t',
+]) assert.throws(() => verifyTodayLineage(invalid));
+
+
+ // Clean proposals must follow the deployed qualified-lead migration.
+ const cleanCopyTransition = [
+   ' Local | Remote | Time',
+   ' 20261128194714 | 20261128194714 | t',
+   ' 20261128230000 | 20261128230000 | t',
+   ' 20261129103500 | | t',
+ ].join('\n');
+ assert.equal(verifyTodayLineage(cleanCopyTransition), '20261129103500');
+ assert.equal(deferredTodayMigration(cleanCopyTransition), null);
+ assert.throws(()=>verifyTodayLineage(cleanCopyTransition.replace('20261128230000 | 20261128230000','20261128230000 | ')));
+ assert.throws(()=>verifyTodayLineage(cleanCopyTransition+'\n 20261129103600 | | t'));
+
+// Clean activation cannot skip the candidate staging migration.
+const cleanActivationTransition = [
+  ' Local | Remote | Time',
+  ' 20261128230000 | 20261128230000 | t',
+  ' 20261129103500 | 20261129103500 | t',
+  ' 20261129230000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(cleanActivationTransition),'20261129230000');
+assert.equal(deferredTodayMigration(cleanActivationTransition),null);
+assert.throws(()=>verifyTodayLineage(cleanActivationTransition.replace('20261129103500 | 20261129103500','20261129103500 | ')));
+assert.throws(()=>verifyTodayLineage(cleanActivationTransition+'\n 20261129230001 | | t'));
+
+const manualWakeTransition = [
+  ' Local | Remote | Time',
+  ' 20261129103500 | 20261129103500 | t',
+  ' 20261129230000 | 20261129230000 | t',
+  ' 20261130100000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(manualWakeTransition),'20261130100000');
+assert.equal(deferredTodayMigration(manualWakeTransition),null);
+assert.throws(()=>verifyTodayLineage(manualWakeTransition.replace('20261129230000 | 20261129230000','20261129230000 | ')));
+assert.throws(()=>verifyTodayLineage(manualWakeTransition+'\n 20261130100100 | | t'));
+
+const factBatchTransition = [
+  ' Local | Remote | Time',
+  ' 20261129230000 | 20261129230000 | t',
+  ' 20261130100000 | 20261130100000 | t',
+  ' 20261130201429 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(factBatchTransition), '20261130201429');
+assert.equal(deferredTodayMigration(factBatchTransition), null);
+for (const bad of [
+  factBatchTransition.replace('20261130100000 | 20261130100000','20261130100000 | '),
+  factBatchTransition.replace('20261130201429 | |','20261130201430 | |'),
+  factBatchTransition+'\n 20261130201430 | | t',
+  factBatchTransition+'\n | 20261130150000 | t',
+  factBatchTransition.replace('20261130201429 | |','20261130201429 | 20261130201429 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(bad));
+  assert.throws(()=>deferredTodayMigration(bad));
+}

@@ -3279,7 +3279,16 @@
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "properties": {}
+        "properties": {
+          "view": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "full"
+            ],
+            "description": "Use summary for broad triage; full (default) includes message previews and UI navigation fields."
+          }
+        }
       },
       "outputShape": null,
       "outputNote": "Legacy Action JSON; exact output schema is not declared in this OpenAPI operation.",
@@ -9397,7 +9406,7 @@
     {
       "operationId": "getLeadMagnetSummary",
       "status": "excluded_initial_release",
-      "reason": "Staged CRM-only pilot; a bounded profile-scoped GPT read is owed but is not exposed or required to deliver the guide. Not in the current 13 OpenAPI schemas."
+      "reason": "CRM marketing reads and the native read-only MCP surface share an artist-scoped projection. Legacy GPT Action exposure remains pending. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "setEnquiryFileClassification",

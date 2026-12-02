@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { buildPluginTools, parseGeneratedYaml, PLUGIN_TOOL_GUIDANCE } from './build-mcp-plugin-tools.mjs';
-import { handlePluginMcpRequest, __testing as pluginServerTesting } from '../workers/lib/mcp-plugin-server.js';
+import { handlePluginMcpRequest, READ_TIMING_TOOL, __testing as pluginServerTesting } from '../workers/lib/mcp-plugin-server.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
+import { META_BOOKING_DIAGNOSTIC_TOOLS } from '../workers/lib/mcp-booking-diagnostics.js';
 
 const PUBLISHABLE = 'sb_publishable_synthetic_value_1234567890';
 const USER = '11111111-1111-4111-8111-111111111111';
@@ -202,6 +203,31 @@ assert.equal(searchWeb?.definition.annotations.openWorldHint, true);
   const client = byOperation.get('getClient').definition.description;
   assert.match(client, /Contact and profile fields only/);
   assert.match(client, /it is not a required step for consultation prep, a client brief or a summary/);
+  // One authoritative enquiry read, and no unnecessary follow-up after a write.
+  const enquiryFull = byOperation.get('getEnquiryFull').definition.description;
+  assert.match(enquiryFull, /do not call crm_get_enquiry, crm_get_client or crm_list_enquiry_files merely to repeat them/);
+  assert.match(enquiryFull, /Read additional current messages or missing facts only when needed/);
+  assert.match(byOperation.get('getEnquiry').definition.description, /only its safe detail is needed/);
+  assert.match(byOperation.get('getEnquiryAiResult').definition.description, /AI output is not authoritative/);
+  assert.match(client, /After crm_get_enquiry_full, do not re-read contact fields that it already returned/);
+  assert.match(byOperation.get('checkBookingConflicts').definition.description, /never treat it as a reservation/);
+  const booking = byOperation.get('scheduleAppointment').definition.description;
+  assert.match(booking, /Check conflicts first/);
+  assert.match(booking, /do not repeat an unchanged successful preflight/);
+  assert.match(booking, /prefer crm_schedule_appointment_with_price/);
+  for (const operationId of ['scheduleAppointmentWithPrice', 'scheduleProjectSession']) {
+    const tool = byOperation.get(operationId);
+    assert.equal(tool.definition.annotations.readOnlyHint, false);
+    assert.match(tool.definition.description, /user-authorized/);
+    assert.match(tool.definition.description, /artist schedule lock/);
+    assert.match(tool.definition.description, /when availability is uncertain/);
+    assert.match(tool.definition.description, /A booking result does not prove delivery of a confirmation/);
+  }
+  assert.match(byOperation.get('scheduleAppointmentWithPrice').definition.description, /never use a replay to edit an existing price/);
+  assert.match(byOperation.get('scheduleAppointmentWithPrice').definition.description, /do not silently pick another/);
+  assert.match(byOperation.get('scheduleProjectSession').definition.description, /same request_id only for an identical retry/);
+  assert.match(byOperation.get('getSessionBookingCardStatus').definition.description, /do not claim sent until recorded/);
+  assert.match(byOperation.get('getSessionBookingCardStatus').definition.description, /Do not poll automatically or send a duplicate manual confirmation/);
   assert.throws(() => buildPluginTools({ guidance: { notARealOperation: 'x' } }), /unknown operations: notARealOperation/);
 
   // The shared Unified/legacy GPT schemas never carry the Plugin-only text.
@@ -297,7 +323,8 @@ assert.equal(searchWeb?.definition.annotations.openWorldHint, true);
     assert.equal(frontmatter(text).name, name, `${name}: frontmatter name matches its folder`);
     for (const tool of new Set(text.match(/crm_[a-z_]+/g) || [])) {
       if (tool === 'crm_facts') continue; // AI state field, not a tool
-      assert(tools.some((entry) => entry.name === tool), `${name} names a real tool: ${tool}`);
+      const nativeDiagnostic = name === 'vishar-crm' && META_BOOKING_DIAGNOSTIC_TOOLS.some(entry => entry.name === tool);
+      assert(tools.some((entry) => entry.name === tool) || nativeDiagnostic, `${name} names a real tool: ${tool}`);
     }
     assert(!existsSync(new URL(`${name}/agents`, skillsRoot)), `${name}: no extra MCP dependency file`);
   }
@@ -657,6 +684,185 @@ for (const claims of [
   const blocked = await handlePluginMcpRequest(rpcRequest('tools/call',params),env(success,{...enabled,MCP_RATE_LIMIT:{async limit(){return {success:false}}}}),authFetch());
   assert.equal(blocked.status,429);
   assert.equal(blocked.headers.get('server-timing'),null);
+}
+
+
+{
+  const flag = { MCP_READ_TIMING_DIAGNOSTICS: 'true' };
+  const params = {name: READ_TIMING_TOOL.name, arguments:{target:'capabilities'}};
+  const privateMarker = 'synthetic_payload_must_never_be_returned';
+  let actions = 0;
+  const service = {async fetch(request) {
+    actions += 1;
+    assert.equal(request.method,'GET');
+    assert.equal(new URL(request.url).search,'');
+    return Response.json([{secret_test_marker:privateMarker}]);
+  }};
+  const offList = await handlePluginMcpRequest(rpcRequest('tools/list',{},null),env(service),authFetch());
+  assert.equal((await offList.json()).result.tools.some(t=>t.name===READ_TIMING_TOOL.name),false);
+  const onList = await handlePluginMcpRequest(rpcRequest('tools/list',{},null),env(service,flag),authFetch());
+  assert.deepEqual((await onList.json()).result.tools.at(-1),READ_TIMING_TOOL);
+  const off = await handlePluginMcpRequest(rpcRequest('tools/call',params),env(service),authFetch());
+  assert.equal((await off.json()).error.code,-32602);
+  assert.equal(actions,0);
+  for (const target of ['capabilities','integrations']) {
+    const res = await handlePluginMcpRequest(rpcRequest('tools/call',{...params,arguments:{target}}),env(service,flag),authFetch());
+    const body = await res.json();
+    assert.equal(body.result.isError,false);
+    assert(!JSON.stringify(body).includes(privateMarker));
+    const value = JSON.parse(body.result.content[0].text);
+    assert.deepEqual(Object.keys(value).sort(),['target','auth_ms','rate_ms','action_ms','total_ms','attempts','response_bytes'].sort());
+    assert.equal(value.target,target);
+    for(const key of ['auth_ms','rate_ms','action_ms','total_ms','response_bytes'])assert(Number.isInteger(value[key])&&value[key]>=0);
+    assert.equal(value.attempts,1);
+  }
+  assert.equal(actions,2);
+  for (const args of [{target:'clients'},{target:'capabilities',artist_id:USER},{}, {target:'integrations',limit:1}]) {
+    const res = await handlePluginMcpRequest(rpcRequest('tools/call',{...params,arguments:args}),env(service,flag),authFetch());
+    assert.equal((await res.json()).result.isError,true);
+  }
+  assert.equal(actions,2,'invalid arguments never reach action service');
+  const denied = await handlePluginMcpRequest(rpcRequest('tools/call',params,null),env(service,flag),authFetch());
+  await assertAuthChallenge(denied);
+  const blocked = await handlePluginMcpRequest(rpcRequest('tools/call',params),env(service,{...flag,MCP_RATE_LIMIT:{async limit(){return {success:false}}}}),authFetch());
+  assert.equal(blocked.status,429);
+  assert.equal(actions,2);
+  let deniedCalls=0;
+  const rejected = await handlePluginMcpRequest(rpcRequest('tools/call',params),env({async fetch(){deniedCalls++;return Response.json({error:'permission_denied',message:privateMarker},{status:403})}},flag),authFetch());
+  const failure=await rejected.json();
+  assert.equal(failure.result.isError,true);
+  assert.equal(JSON.parse(failure.result.content[0].text).error,'permission_denied');
+  assert(!JSON.stringify(failure).includes(privateMarker));
+  assert.equal(deniedCalls,1);
+}
+
+// Summary is an opt-in, MCP-local projection. No ranked rows, IDs, reasons,
+// action metadata, unknown facts, artist scope or legacy full response are lost.
+{
+  const entry = tools.find(t => t.operationId === 'getTodayPulse');
+  assert.deepEqual(entry.definition.inputSchema.properties.view.enum, ['summary','full']);
+  assert(!entry.definition.inputSchema.required?.includes('view'));
+  assert(!entry.queryParams.includes('view'));
+  const payload = { enabled:true, generated_at:'synthetic', artists:[{artist_id:USER}], items:[
+    {kind:'new_enquiry',rank:1,key:'ui:1',href:'/enquiry/1',reason:'new',client_id:USER, acknowledgement:{kind:'enquiry',entity_id:USER,observed_at:'synthetic'}, ai_suggestion:{id:USER,action_type:'reply',reason:'unanswered'}, future_fact:'keep'},
+    {kind:'client_follow_up_due',rank:2,key:'ui:2',href:'/client/2',context:{channel:'email',conversation_id:USER,preview:'synthetic private message',future_fact:'keep'}},
+  ]};
+  let calls=0;
+  const service={async fetch(request){
+    calls++;
+    assert.equal(request.method,'GET');
+    assert.equal(new URL(request.url).search,'');
+    return Response.json(payload);
+  }};
+  async function invoke(name,args,flag={},access=token()){
+    return handlePluginMcpRequest(rpcRequest('tools/call',{name,arguments:args},access),env(service,flag),authFetch());
+  }
+  const getValue=async response=>{
+    const body=await response.json();
+    assert.equal(body.result.isError,false);
+    return JSON.parse(body.result.content[0].text);
+  };
+  for(const args of [{},{view:'full'}])assert.deepEqual(await getValue(await invoke(entry.name,args)),payload);
+  const expected={...payload,items:payload.items.map(({key,href,...row})=>{
+    if(row.context){const {preview,...context}=row.context;row.context=context;}
+    return row;
+  })};
+  const summary=await getValue(await invoke(entry.name,{view:'summary'}));
+  assert.deepEqual(summary,expected);
+  assert(JSON.stringify(summary).length < JSON.stringify(payload).length);
+  assert.equal(calls,3);
+  for(const args of [{view:'other'},{view:'summary',artist_id:USER}]){
+    const body=await (await invoke(entry.name,args)).json();
+    assert.equal(body.result.isError,true);
+  }
+  assert.equal(calls,3);
+  await assertAuthChallenge(await invoke(entry.name,{view:'summary'},{},null));
+  assert.equal(calls,3);
+  const flag={MCP_READ_TIMING_DIAGNOSTICS:'true'};
+  const fullTiming=await getValue(await invoke(READ_TIMING_TOOL.name,{target:'today_full'},flag));
+  const summaryTiming=await getValue(await invoke(READ_TIMING_TOOL.name,{target:'today_summary'},flag));
+  assert.equal(fullTiming.response_bytes,new TextEncoder().encode(JSON.stringify(payload)).byteLength);
+  assert.equal(summaryTiming.response_bytes,new TextEncoder().encode(JSON.stringify(expected)).byteLength);
+  assert(summaryTiming.response_bytes<fullTiming.response_bytes);
+  assert.equal(calls,5);
+  assert(!JSON.stringify(summaryTiming).includes(USER));
+  assert(!JSON.stringify(summaryTiming).includes('synthetic'));
+}
+
+// Native booking diagnostics remain absent until explicitly enabled with a
+// separate binding. No generic RPC, artist selector, test token or secrets.
+{
+  const names=['crm_start_meta_booking_diagnostic','crm_get_meta_booking_diagnostic','crm_retry_meta_booking_diagnostic','crm_cancel_meta_booking_diagnostic'];
+  let calls=0;
+  const diagnosticService={async fetch(request){
+    calls+=1;
+    assert.equal(new URL(request.url).origin,'https://tattooai.internal');
+    assert.equal(new URL(request.url).pathname,'/internal/meta-booking-diagnostic/start');
+    assert.deepEqual(await request.json(),{scenario:'consent_granted'});
+    return Response.json({outcome:'intake_recorded',eventId:USER,consentGranted:true,
+      token:'must-not-leak',testEventCode:'TEST12345',browserLeadVerified:true});
+  }};
+  const service={async fetch(){throw Error('unexpected ordinary action service call');}};
+  const flags={MCP_META_BOOKING_DIAGNOSTICS_ENABLED:'true',META_DIAGNOSTIC_SERVICE:diagnosticService};
+  for(const flag of [{},{MCP_META_BOOKING_DIAGNOSTICS_ENABLED:'true'}]){
+    const result=await (await handlePluginMcpRequest(rpcRequest('tools/list'),env(service,flag),authFetch())).json();
+    assert(!result.result.tools.some(t=>names.includes(t.name)));
+  }
+  const result=await (await handlePluginMcpRequest(rpcRequest('tools/list'),env(service,flags),authFetch())).json();
+  assert.equal(result.result.tools.filter(t=>names.includes(t.name)).length,4);
+  const params={name:names[0],arguments:{scenario:'consent_granted'}};
+  await assertAuthChallenge(await handlePluginMcpRequest(rpcRequest('tools/call',params,null),env(service,flags),authFetch()));
+  const invalid=await (await handlePluginMcpRequest(rpcRequest('tools/call',{...params,arguments:{...params.arguments,artist_id:USER}}),env(service,flags),authFetch())).json();
+  assert.equal(invalid.result.isError,true);
+  assert.equal(calls,0);
+  const valid=await (await handlePluginMcpRequest(rpcRequest('tools/call',params),env(service,flags),authFetch())).json();
+  assert.equal(valid.result.isError,false);
+  assert.deepEqual(JSON.parse(valid.result.content[0].text),{outcome:'intake_recorded',eventId:USER,
+    consentGranted:true,syntheticFixture:true,realBrowserFormVerified:false,providerReceiptVerified:false,
+    browserLeadVerified:false,deduplicationVerified:false});
+  assert(!JSON.stringify(valid).includes('must-not-leak'));
+  assert(!JSON.stringify(valid).includes('TEST12345'));
+  assert.equal(calls,1);
+}
+
+// Marketing reads are exposed only under their own flag and use the actor token.
+{
+  const name = 'crm_get_marketing_overview';
+  const service = { async fetch() { throw Error('unexpected ordinary action service call'); } };
+  const flags = { MCP_MARKETING_READS_ENABLED: 'true' };
+  const plain = await (await handlePluginMcpRequest(rpcRequest('tools/list'), env(service), authFetch())).json();
+  assert(!plain.result.tools.some(tool => tool.name === name));
+  const listed = await (await handlePluginMcpRequest(rpcRequest('tools/list'), env(service, flags), authFetch())).json();
+  assert.equal(listed.result.tools.filter(tool => /marketing|lead_magnet|email_sequence_status/.test(tool.name)
+    && tool.annotations.readOnlyHint).length, 7);
+
+  let reads = 0;
+  const fetchImpl = async (url, init) => {
+    if (new URL(url).pathname === '/auth/v1/user') return authFetch()(url, init);
+    reads++;
+    assert.equal(new URL(url).pathname, '/rest/v1/rpc/gpt_get_marketing_hub');
+    assert.match(init.headers.authorization, /^Bearer /);
+    assert.equal(init.redirect, 'manual');
+    const body = JSON.parse(init.body);
+    assert.equal(body.p_view, 'overview');
+    assert.equal(body.p_since, '2026-12-01T00:00:00Z');
+    assert(!Object.hasOwn(body, 'p_artist_id'));
+    return Response.json({ metrics: { requests: 2 } });
+  };
+  await assertAuthChallenge(await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: {} }, null), env(service, flags), fetchImpl,
+  ));
+  const rejected = await (await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: { artist_id: USER } }), env(service, flags), fetchImpl,
+  )).json();
+  assert.equal(rejected.result.isError, true);
+  assert.equal(reads, 0);
+  const report = await (await handlePluginMcpRequest(
+    rpcRequest('tools/call', { name, arguments: { from: '2026-12-01T00:00:00Z' } }), env(service, flags), fetchImpl,
+  )).json();
+  assert.equal(report.result.isError, false);
+  assert.deepEqual(JSON.parse(report.result.content[0].text), { metrics: { requests: 2 } });
+  assert.equal(reads, 1);
 }
 
 console.log(`Plugin MCP tests passed: ${tools.length} generated tools across 13 domains, bootstrap fail-closed malformed probes, pre-auth tool discovery, runtime OAuth linking challenges, strict issuer/audience/client actor validation, explicit schemas/annotations, bounded Action-service adapter, initial exclusions preserved.`);

@@ -181,6 +181,19 @@ export function verifyTodayLineage(source) {
     // Lead magnet: inert foundation first, reporting and attribution second.
     ['20261126233317', '20261127200000'],
     ['20261127200000', '20261127200100'],
+    // First outbound WhatsApp echo for a unique, existing artist-scoped client.
+    ['20261127200100', '20261128081500'],
+    // PR #1371: batched read-only Today pulse; exactly one approved migration.
+    ['20261128081500', '20261128194714'],
+    // PR #1373: Meta qualification only after Today is already live.
+    ['20261128194714', '20261128230000'],
+    // Stage clean WhatsApp proposals after the deployed qualified-lead migration.
+    ['20261128230000', '20261129103500'],
+    // Promote only the reviewed clean template activation after its staging migration.
+    ['20261129103500', '20261129230000'],
+    ['20261129230000', '20261130100000'],
+    // Sole read-only Today fact-conflict optimization after manual wake.
+    ['20261130100000', '20261130201429'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');

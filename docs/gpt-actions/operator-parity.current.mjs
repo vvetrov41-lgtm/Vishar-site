@@ -53,6 +53,9 @@ export const PARITY_METADATA = Object.freeze({
   // is listed with the reason so the drift test can prove nothing is silently
   // skipped.
   nonOperatorUiRpcs: Object.freeze({
+    issue_meta_booking_diagnostic: 'Ephemeral credential for the owner-controlled Meta Test Events browser handoff, not a normal CRM operator action. Never expose the run token to an assistant tool.',
+    get_meta_booking_diagnostic: 'Status read in the same isolated, default-off diagnostic UI; provider receipt and browser deduplication are deliberately distinct. Revisit parity after the test-session workflow is reviewed.',
+    cancel_meta_booking_diagnostic: 'Cancels the same ephemeral diagnostic browser handoff; never cancels normal CRM bookings or provider messages. Revisit parity after the test-session workflow is reviewed.',
     list_accessible_artists: 'Artist scope picker; the GPT equivalent is context.list.',
     list_assignable_profiles: 'Assignee picker feeding enquiries.assign; covered by enquiries.artist_staff.list.',
     get_gpt_action_consent_summary: 'Renders the GPT OAuth consent screen itself (gpt.oauth.consent).',
@@ -141,8 +144,8 @@ export const OPERATOR_PARITY = Object.freeze([
   row('statistics.summary', 'CRM Core', 'view_enquiries', 'read', A, 'getStatistics',
     ['public.gpt_get_statistics', 'public.get_statistics', 'RLS:public.statistics_enquiries', 'RLS:public.statistics_sessions', 'RLS:public.statistics_projects', 'RLS:public.statistics_payment_requests', 'RLS:public.statistics_payment_transactions'],
     { note: 'The CRM screen (get_statistics) and the GPT (gpt_get_statistics) read one definition, crm_private.statistics_core, over these views; money only with view_finance.' }),
-  row('lead_magnets.summary', 'Automations', 'view_enquiries', 'read', N, 'getLeadMagnetSummary', ['public.get_lead_magnet_summary'],
-    { note: 'Staged CRM-only pilot; a bounded profile-scoped GPT read is owed but is not exposed or required to deliver the guide.' }),
+  row('lead_magnets.summary', 'Automations', 'view_enquiries', 'read', N, 'getLeadMagnetSummary', ['public.get_lead_magnet_summary', 'public.get_marketing_hub', 'public.gpt_get_marketing_hub'],
+    { note: 'CRM marketing reads and the native read-only MCP surface share an artist-scoped projection. Legacy GPT Action exposure remains pending.' }),
   row('deliveries.failed.list', 'CRM Core', 'view_crm', 'read', A, 'listFailedDeliveries', ['public.gpt_list_failed_deliveries', 'RLS:public.integration_outbox']),
   row('clients.list', 'CRM Core', 'view_clients', 'read', A, 'listClients', ['public.gpt_list_clients']),
   row('clients.search_for_appointment', 'CRM Core', 'view_clients', 'read', A, 'searchAppointmentClients', ['public.gpt_search_clients']),

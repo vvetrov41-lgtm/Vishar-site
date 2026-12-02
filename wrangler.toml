@@ -53,8 +53,13 @@ enabled = true
 invocation_logs = false
 
 [vars]
-LEAD_MAGNET_INTAKE_ENABLED = "false"
-LEAD_MAGNET_UNSUBSCRIBE_ENABLED = "false"
+# Owner-only pilot; production recipient gate enforced in code.
+LEAD_MAGNET_INTAKE_ENABLED = "true"
+LEAD_MAGNET_PDF_TRACKING_ENABLED = "true"
+# Closed owner-only nurture pilot. The database nurture switch stays off until the exact assets and both Worker releases are verified.
+LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED = "true"
+LEAD_MAGNET_PUBLIC_ENABLED = "true"
+LEAD_MAGNET_UNSUBSCRIBE_ENABLED = "true"
 ALLOWED_ORIGINS = "https://vishartattoo.com,https://booking.vishartattoo.com,https://www.kristinavishar.com"
 BOOKING_SOURCE_KEY = "vladimir-website"
 BOOKING_FORM_VERSION = "booking-v1"
@@ -66,6 +71,11 @@ OUTGOING_AI_REVIEW_ENABLED = "true"
 # the owner 2026-11-20. Drafts only: nothing is sent. "false" is the kill switch.
 REPLY_DRAFTS_ENABLED = "true"
 VISHAR_ENVIRONMENT = "production"
+# Explicit owner-only diagnostics release gates. Test context and dedicated
+# OAuth client binding must be provisioned by reviewed server configuration.
+META_BOOKING_DIAGNOSTICS_ENABLED = "false"
+META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED = "false"
+META_DIAGNOSTIC_PROVIDER_SEND_ENABLED = "false"
 # Emergency email backup kill switch. Disable independently of CRM and Gmail.
 BOOKING_FALLBACK_ENABLED = "true"
 # Intake extraction is off (2026-10-04): it duplicated the booking form, was

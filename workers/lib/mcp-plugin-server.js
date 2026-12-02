@@ -1,4 +1,6 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
+import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
+import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
   McpPluginActionError,
   callPluginMcpTool,
@@ -318,7 +320,67 @@ function attachReadTimings(response, metrics) {
   return response;
 }
 
-async function dispatch(request, env, body, metrics = null) {
+// Separate opt-in diagnostic tool; never change existing CRM response shapes.
+// Both allowed targets use the normal authenticated, actor-scoped read path.
+// No arbitrary endpoint, caller arguments, stored samples, or CRM payloads.
+const TIMING_TARGETS = Object.freeze({
+  capabilities: 'crm_list_my_capabilities',
+  integrations: 'crm_list_integration_status',
+  today_full: 'crm_get_today_pulse',
+  today_summary: 'crm_get_today_pulse',
+});
+export const READ_TIMING_TOOL = Object.freeze({
+  name: 'crm_measure_read_latency',
+  description: 'Measure one authorized CRM read (capabilities, integration status, full or summary Today). Returns only timings in milliseconds, attempt count and serialized response byte count. Use only for explicit latency diagnostics.',
+  inputSchema: {
+    type: 'object',
+    properties: { target: { type: 'string', enum: ['capabilities', 'integrations', 'today_full', 'today_summary'] } },
+    required: ['target'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
+});
+
+// Keep the full response unchanged for existing callers. Summary removes only
+// presentation fields and message previews, not rank, reasons, action IDs,
+// acknowledgement metadata or the set of matched items. Preserve unknown fields.
+function summarizeTodayPulse(value) {
+  if (!value || !Array.isArray(value.items) || value.items.some(item => !item || typeof item !== 'object' || Array.isArray(item))) return value;
+  return { ...value, items: value.items.map(item => {
+    const { key, href, ...rest } = item;
+    if (rest.context && typeof rest.context === 'object' && !Array.isArray(rest.context)) {
+      const { preview, ...context } = rest.context;
+      rest.context = context;
+    }
+    return rest;
+  }) };
+}
+
+async function measureReadLatency(request, env, args, metrics) {
+  validateSchema(READ_TIMING_TOOL.inputSchema, args);
+  const entry = pluginMcpToolByName(TIMING_TARGETS[args.target]);
+  if (!entry || entry.definition.annotations?.readOnlyHint !== true || !['GET', 'HEAD'].includes(entry.method)) {
+    throw new McpPluginActionError('diagnostic_unavailable', 'The configured read probe is unavailable.', 503);
+  }
+  validateSchema(entry.definition.inputSchema, {});
+  const actionStart = performance.now();
+  const value = await callPluginMcpTool(entry, {}, request, env, metrics);
+  metrics.actionMs = durationSince(actionStart);
+  const resultValue = args.target === 'today_summary' ? summarizeTodayPulse(value) : value;
+  const responseBytes = new TextEncoder().encode(JSON.stringify(resultValue == null ? {} : resultValue)).byteLength;
+  return {
+    target: args.target,
+    auth_ms: metrics.authMs,
+    rate_ms: metrics.rateMs,
+    action_ms: metrics.actionMs,
+    total_ms: durationSince(metrics.started),
+    attempts: metrics.attempts,
+    response_bytes: responseBytes,
+  };
+}
+
+async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
   if (body.method === 'server/discover') {
     if (exactKeys(body.params, ['_meta']).length) return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
     return rpcResult(body.id, discoverResult());
@@ -329,7 +391,9 @@ async function dispatch(request, env, body, metrics = null) {
     }
     return rpcResult(body.id, {
       resultType: 'complete',
-      tools: pluginMcpToolDefinitions(),
+      tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
+        ...marketingMcpTools(env).map(tool => tool.definition),
+        ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
       _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -339,6 +403,37 @@ async function dispatch(request, env, body, metrics = null) {
     if (exactKeys(body.params, ['_meta', 'name', 'arguments']).length || typeof body.params.name !== 'string') {
       return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
     }
+    if (body.params.name === READ_TIMING_TOOL.name && metrics) {
+      try {
+        return rpcResult(body.id, toolResult(await measureReadLatency(request, env, body.params.arguments ?? {}, metrics)));
+      } catch (error) {
+        // Do not forward upstream error text: only a fixed error category.
+        const safe = safeToolError(error);
+        const code = ['permission_denied', 'authentication_required', 'rate_limited', 'invalid_argument', 'unexpected_argument', 'diagnostic_unavailable'].includes(safe.error)
+          ? safe.error : 'diagnostic_failed';
+        return rpcResult(body.id, toolResult({ error: code, message: 'The read latency probe could not complete.' }, true));
+      }
+    }
+    const marketing = marketingMcpTools(env).find(tool => tool.definition.name === body.params.name);
+    if (marketing) {
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(marketing.definition.inputSchema, args);
+        return rpcResult(body.id, toolResult(await callMarketingMcpTool(marketing, args, bearer(request), env, fetchImpl)));
+      } catch (error) {
+        return rpcResult(body.id, toolResult(safeToolError(error), true));
+      }
+    }
+    const diagnostic = metaBookingDiagnosticTool(body.params.name, env);
+    if (diagnostic) {
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(diagnostic.inputSchema,args);
+        return rpcResult(body.id,toolResult(await callMetaBookingDiagnosticTool(diagnostic,args,request,env)));
+      } catch(error) {
+        return rpcResult(body.id,toolResult(safeToolError(error),true));
+      }
+    }
     const entry = pluginMcpToolByName(body.params.name);
     if (!entry) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
     try {
@@ -347,9 +442,15 @@ async function dispatch(request, env, body, metrics = null) {
       const timedRead = metrics && entry.definition.annotations?.readOnlyHint === true
         && ['GET', 'HEAD'].includes(entry.method);
       const actionStart = timedRead ? performance.now() : 0;
-      const value = await callPluginMcpTool(entry, args, request, env, timedRead ? metrics : null);
+      let actionArgs = args;
+      const summary = entry.operationId === 'getTodayPulse' && args.view === 'summary';
+      if (entry.operationId === 'getTodayPulse') {
+        const { view, ...forwarded } = args;
+        actionArgs = forwarded;
+      }
+      const value = await callPluginMcpTool(entry, actionArgs, request, env, timedRead ? metrics : null);
       if (timedRead) metrics.actionMs = durationSince(actionStart);
-      const result = rpcResult(body.id, toolResult(value));
+      const result = rpcResult(body.id, toolResult(summary ? summarizeTodayPulse(value) : value));
       return timedRead ? attachReadTimings(result, metrics) : result;
     } catch (error) {
       return rpcResult(body.id, toolResult(safeToolError(error), true));
@@ -411,7 +512,7 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
     const limited = await enforceRateLimit(env, token);
     if (limited) return limited;
     const metrics = started === null ? null : { started, authMs, rateMs: durationSince(rateStart), attempts: 0 };
-    return dispatch(request, env, body, metrics);
+    return dispatch(request, env, body, metrics, fetchImpl);
   }
 
   return dispatch(request, env, body);

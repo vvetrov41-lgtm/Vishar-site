@@ -223,5 +223,157 @@ select is((
   ) i where i ->> 'kind' = 'integration_failure'
 ), '/integrations', 'the actionable delivery warning opens the integrations diagnostic screen');
 
+-- Batched Today must match the original scalar reply calculation, including
+-- complete item data/order, for every finance/integration combination.
+-- Build the reference only in this test transaction from the unchanged
+-- remainder of the current pulse and the original scalar helper.
+do $reference$
+declare
+  d text := pg_get_functiondef('crm_private.pulse_items(uuid,boolean,boolean,timestamptz)'::regprocedure);
+  start_at integer := strpos(d, '  conv_scope as materialized (');
+  end_at integer := strpos(d, '  -- Email grouped the way the Inbox groups it:');
+begin
+  if start_at = 0 or end_at <= start_at then
+    raise exception 'Cannot construct scalar Today reference';
+  end if;
+  d := overlay(d placing $scalar$  conv as (
+    select c.*, crm_private.conversation_awaiting_reply_since(c.id) as awaiting_since
+    from public.communication_conversations c
+    where c.artist_id = p_artist_id and c.state = 'open'
+  ),
+$scalar$ from start_at for end_at-start_at);
+  d := replace(d, 'FUNCTION crm_private.pulse_items(', 'FUNCTION pg_temp.today_pulse_scalar_reference(');
+  if strpos(d, 'FUNCTION pg_temp.today_pulse_scalar_reference(') = 0 then
+    raise exception 'Cannot rename scalar Today reference';
+  end if;
+  execute replace(d, 'SECURITY DEFINER', 'SECURITY INVOKER');
+end;
+$reference$;
+
+select is(crm_private.pulse_items(a.id,f.val,i.val,now()),
+          pg_temp.today_pulse_scalar_reference(a.id,f.val,i.val,now()),
+          'batch matches full scalar pulse for artist and capability combination')
+from public.artists a
+cross join (values (false),(true)) f(val)
+cross join (values (false),(true)) i(val)
+where a.is_active;
+
+-- A studio reply followed by an explicit closing message is not a new
+-- obligation. The newer actionable question must re-open the obligation.
+insert into public.communication_messages (
+  id, conversation_id, artist_id, channel, direction, origin, status, body,
+  provider_timestamp, created_at
+) values
+  ('d4410000-0000-4000-8000-000000000004', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app', 'sent',
+   'Synthetic answer', now()-interval '1 hour', now()-interval '1 hour'),
+  ('d4410000-0000-4000-8000-000000000005', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+   'Thanks!', now()-interval '30 minutes', now()-interval '30 minutes');
+
+select ok(not exists (
+  select 1 from jsonb_array_elements(crm_private.pulse_items(
+    'a1111111-1111-4111-8111-111111111111',true,true,now())) e
+  where e->>'key'='reply-d4400000-0000-4000-8000-000000000001'
+), 'explicit closing message does not reopen a reply obligation');
+
+select is(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          pg_temp.today_pulse_scalar_reference('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          'batch matches the scalar pulse after explicit closing');
+
+insert into public.communication_messages (
+  id, conversation_id, artist_id, channel, direction, origin, status, body,
+  provider_timestamp, created_at
+) values
+  ('d4410000-0000-4000-8000-000000000006', 'd4400000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+   'Can we change the date?', now()-interval '15 minutes', now()-interval '15 minutes');
+
+select ok(exists (
+  select 1 from jsonb_array_elements(crm_private.pulse_items(
+    'a1111111-1111-4111-8111-111111111111',true,true,now())) e
+  where e->>'key'='reply-d4400000-0000-4000-8000-000000000001'
+), 'new actionable inbound reopens the obligation');
+
+select is(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          pg_temp.today_pulse_scalar_reference('a1111111-1111-4111-8111-111111111111',true,true,now()),
+          'batch matches the scalar pulse after a new question');
+
+select ok(not has_function_privilege('anon','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute')
+      and not has_function_privilege('authenticated','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute')
+      and not has_function_privilege('service_role','crm_private.pulse_items(uuid,boolean,boolean,timestamptz)','execute'),
+  'the existing internal pulse remains private to its owner');
+
+
+-- Reconstruct the pre-migration attention calculation in a temporary function.
+-- Verify the exact original body before using it as the scalar oracle.
+do $fact_reference$
+declare
+  batch text := pg_get_functiondef('crm_private.pulse_attention_batch(uuid,timestamptz)'::regprocedure);
+  items text := pg_get_functiondef('crm_private.pulse_items(uuid,boolean,boolean,timestamptz)'::regprocedure);
+  start_at integer := strpos(batch, '), fact_latest as materialized (');
+  end_at integer := strpos(batch, '), items as materialized (');
+  new_call constant text := $new$to_jsonb(array(
+    select x.code from unnest(crm_private.pulse_structural_conflicts(p_artist_id,c.client_id)
+      || coalesce(fc.codes,'{}'::text[])) as x(code) order by x.code
+  ))$new$;
+begin
+  if start_at=0 or end_at<=start_at or strpos(batch,new_call)=0
+    or strpos(batch,' left join fact_codes fc using(client_id)')=0 then
+    raise exception 'Cannot reconstruct scalar fact conflict reference';
+  end if;
+  batch := overlay(batch placing '' from start_at for end_at-start_at);
+  batch := replace(batch,new_call,'to_jsonb(crm_private.pulse_conflicts(p_artist_id,c.client_id))');
+  batch := replace(batch,' left join fact_codes fc using(client_id)','');
+  batch := replace(batch,'FUNCTION crm_private.pulse_attention_batch(','FUNCTION pg_temp.attention_batch_scalar_reference(');
+  execute replace(batch,'SECURITY DEFINER','SECURITY INVOKER');
+  if (select md5(prosrc) from pg_proc where oid='pg_temp.attention_batch_scalar_reference(uuid,timestamptz)'::regprocedure)
+    is distinct from 'ceccb4df1317d06bdd18981d1f9b71ce' then
+    raise exception 'Scalar fact reference does not match pre-migration body';
+  end if;
+  items := replace(items,'FUNCTION crm_private.pulse_items(','FUNCTION pg_temp.pulse_items_fact_reference(');
+  items := replace(items,'crm_private.pulse_attention_batch(','pg_temp.attention_batch_scalar_reference(');
+  execute replace(items,'SECURITY DEFINER','SECURITY INVOKER');
+end;
+$fact_reference$;
+
+-- Only test fixtures are mutated; the enclosing transaction rolls back.
+update public.enquiries set placement='upper arm', approximate_size='10 cm'
+where id='d4300000-0000-4000-8000-000000000001';
+insert into public.client_ai_state(artist_id,workspace_id,client_id,summary,brief,source_watermark,provider,model)
+select a.id,a.workspace_id,'d4200000-0000-4000-8000-000000000001','Synthetic conflict',
+  '{"project_summary":null,"stage":"new_enquiry","placement":"lower leg","style":null,"colour":null,"size":"25 cm","cover_up_context":null,"constraints":[],"decisions_made":[],"open_questions":[],"promises_to_client":[],"waiting_on":"artist","last_interaction":null,"discussed":{"session_estimate":{"value":null,"status":"not_discussed"},"price":{"value":null,"status":"not_discussed"},"deposit":{"value":null,"status":"not_discussed"},"candidate_dates":{"value":null,"status":"not_discussed"},"confirmed_dates":{"value":null,"status":"not_discussed"}}}'::jsonb,
+  crm_private.client_ai_watermark(a.id,'d4200000-0000-4000-8000-000000000001'),'workers_ai','synthetic-test'
+from public.artists a where a.id='a1111111-1111-4111-8111-111111111111';
+
+select is(crm_private.pulse_fact_conflicts('a1111111-1111-4111-8111-111111111111','d4200000-0000-4000-8000-000000000001'),
+  array['fact_conflict_placement','fact_conflict_size']::text[], 'fixture exercises both current fact conflicts');
+select is((select a->'conflicts' from crm_private.pulse_attention_batch('a1111111-1111-4111-8111-111111111111',now())
+  where client_id='d4200000-0000-4000-8000-000000000001'),
+  to_jsonb(crm_private.pulse_conflicts('a1111111-1111-4111-8111-111111111111','d4200000-0000-4000-8000-000000000001')),
+  'candidate preserves ordered conflict codes');
+select is(pg_temp.pulse_items_fact_reference(a.id,f.val,i.val,now()),crm_private.pulse_items(a.id,f.val,i.val,now()),
+  'candidate matches complete Today with current facts and artist/capability combination')
+from public.artists a cross join (values (false),(true)) f(val)
+cross join (values (false),(true)) i(val) where a.is_active;
+
+update public.client_ai_state set source_watermark=repeat('0',64)
+where artist_id='a1111111-1111-4111-8111-111111111111' and client_id='d4200000-0000-4000-8000-000000000001';
+select is(crm_private.pulse_fact_conflicts('a1111111-1111-4111-8111-111111111111','d4200000-0000-4000-8000-000000000001'),
+  '{}'::text[], 'stale AI brief suppresses fact conflicts');
+select is(pg_temp.pulse_items_fact_reference(a.id,f.val,i.val,now()),crm_private.pulse_items(a.id,f.val,i.val,now()),
+  'candidate matches complete Today with stale facts and artist/capability combination')
+from public.artists a cross join (values (false),(true)) f(val)
+cross join (values (false),(true)) i(val) where a.is_active;
+
+select ok(not has_function_privilege('authenticated','crm_private.pulse_attention_batch(uuid,timestamptz)','execute')
+  and not has_function_privilege('anon','crm_private.pulse_attention_batch(uuid,timestamptz)','execute')
+  and not has_function_privilege('service_role','crm_private.pulse_attention_batch(uuid,timestamptz)','execute'),
+  'production attention batch remains private');
+select ok(not has_function_privilege('authenticated','crm_private.pulse_structural_conflicts(uuid,uuid)','execute')
+  and not has_function_privilege('anon','crm_private.pulse_structural_conflicts(uuid,uuid)','execute')
+  and not has_function_privilege('service_role','crm_private.pulse_structural_conflicts(uuid,uuid)','execute'),
+  'new structural conflict helper remains private');
+
 select * from finish(true);
 rollback;

@@ -1,0 +1,9 @@
+# Marketing Hub
+
+An authorised CRM user can open Marketing on iPhone and browse Overview, Guides, Subscribers, Email sequences and Ads using the current CRM session and artist selection. Cover-up Guide is the first guide. Overview, contacts and message history use the same scope, period and guide filters. The overview distinguishes guide requests, unique recipients, active subscribers, sent emails and recorded PDF issues. Pilot records are excluded by default and can be inspected explicitly. Missing data appears as unavailable.
+
+A visitor can obtain the guide without agreeing to marketing, attribution or Meta measurement. A deliberate PDF action can record one issue per enrolment, version and channel. Preview requests do not create events, repeat actions do not inflate totals and identifiers contain no contact details. Legacy public PDF links keep working. Neither an HTTP response nor email acceptance demonstrates that a person read the guide or that their inbox received it.
+
+Subscribers can be inspected with consent and message history. Existing cancellation, suppression and provider controls apply. Marketing never creates tattoo enquiries. Attribution requires consent and an authoritative CRM relationship. Ads reports distinguish creative versions where evidence supports that split. Spend, cost per result and confirmed receipts use compatible date scopes and denominators. Unknown values remain unavailable. ChatGPT reads use existing artist authorization. CRM raises operational alerts only for real delivery, consent, queue or stale-reporting incidents.
+
+Acceptance includes independent consent combinations, deduplication, failure recovery, both artist profiles, matching date filters, mobile navigation, historical compatibility, and production readback after a guarded release.

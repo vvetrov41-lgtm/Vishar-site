@@ -269,6 +269,7 @@ function Routes() {
     // by the database to anyone the database refuses those tables to, and the
     // money block appears only where finance rows came back.
     case '/lead-magnets':
+    case '/marketing':
       return <RequireCapability capability="viewEnquiries"><LeadMagnetsPage /></RequireCapability>;
     case '/statistics':
       return <RequireCapability capability="viewEnquiries"><StatisticsPage /></RequireCapability>;

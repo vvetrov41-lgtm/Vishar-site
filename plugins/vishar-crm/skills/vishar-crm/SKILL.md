@@ -63,6 +63,13 @@ Follow-up prioritisation and pipeline triage use the Attention and triage rules 
 
 A Sales recommendation is read-only analysis. Sending a message, creating or changing an appointment, changing enquiry/project status, requesting a deposit, recording a payment or creating a CRM follow-up remains a separate Vishar CRM write and must follow the normal safeguards below.
 
+## Enquiry and booking efficiency
+
+- For a full review of one identified enquiry, call `crm_get_enquiry_full` directly. Reuse its returned enquiry/client IDs, original answers, contact fields and reference analyses. Do not call the narrow enquiry, client, file-list or separate AI result tools just to repeat those facts. Use the narrow enquiry read when safe detail alone is sufficient; read current messages or missing evidence when needed.
+- If the user is choosing a date, availability is uncertain, or a conflict check is requested, read the relevant slot first. For `crm_schedule_appointment`, check the exact slot once; do not repeat an unchanged successful preflight. A preflight never reserves a slot.
+- For an exact user-authorized tattoo booking with a known client, slot, project/enquiry linkage and agreed price, prefer `crm_schedule_appointment_with_price` over creating an appointment and setting the price separately. For an exact project session use `crm_schedule_project_session`. The proposed/confirmed write checks the slot under the artist schedule lock. If refused, report the actual conflict; do not silently choose another slot. Do not use a replay to edit the price. Reconcile ambiguous writes before retry.
+- Reuse authoritative returned IDs and booking status instead of re-reading them. A confirmed booking does not prove confirmation delivery. Read `crm_get_session_booking_card_status` when actual delivery evidence is needed. Do not poll automatically or send a duplicate manual confirmation because a booking succeeded; retain exact-message approval.
+
 ## Consequential actions
 
 - Respect each tool's annotations and the confirmation/review behavior provided by ChatGPT.
@@ -72,6 +79,10 @@ A Sales recommendation is read-only analysis. Sending a message, creating or cha
 - Before a manual payment, establish the exact amount and target payment record. Before a team, role, membership, workspace or Artist change, identify the person and exact change and obtain a yes.
 - For Cloudflare, inspect first. A deployment, route, DNS, cache or Worker change needs an explicit target and effect from the user, not an inference from a diagnostic request.
 - Never ask for passwords, OAuth client secrets, API tokens, webhook secrets or one-time codes in chat. Authentication and provider consent belong in their designated service flow.
+
+## Booking-to-Meta diagnostics
+
+When the native diagnostic tools are available and the owner asks to diagnose booking-to-Meta delivery, use them instead of instructing the owner to operate the CRM card. Resolve the authorized Artist context first. Start with `crm_start_meta_booking_diagnostic` for the requested synthetic consent scenario, reuse the returned event ID with `crm_get_meta_booking_diagnostic`, and cancel only the specified run when requested or when the authorized test must be stopped. If the redacted status has retryEligible=true, call `crm_retry_meta_booking_diagnostic` for that same event ID without asking the owner to operate the CRM. If retry is not due, use nextAttemptAt; do not busy-poll or claim background work is scheduled. Stop at a terminal state, cancellation, expiry, three attempts, missing provider context or a permanent error. Report intake, consent, reference count, delivery state, attempts, safe error, next retry, provider acknowledgement and unverified browser/deduplication separately. Never request credentials or a test code in chat. The server supplies the verified test context. A synthetic intake, provider acknowledgement, browser receipt and deduplication are distinct evidence; report missing evidence explicitly. Do not claim browser or deduplication verification from the synthetic fixture. Do not create ordinary enquiries or alter campaigns to compensate for a refused or unavailable diagnostic. Mandatory human provider authorization remains in the provider flow.
 
 ## CRM data safety
 

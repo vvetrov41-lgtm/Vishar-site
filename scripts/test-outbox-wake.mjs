@@ -61,5 +61,13 @@ wakeAfterBookingRpc('gpt_schedule_appointment','a.b.c',env,ctx,async(url,init)=>
 });
 wakeAfterBookingRpc('gpt_list_appointments','a.b.c',env,ctx,()=>{throw Error('read must not wake');});
 wakeAfterBookingRpc('gpt_schedule_appointment','a.b.c',{...env,VISHAR_ENVIRONMENT:'staging'},ctx,()=>{throw Error('staging must not wake');});
-assert.equal(waits.length,1);await Promise.all(waits);
+for(const rpc of ['gpt_send_whatsapp_message','gpt_send_communication_reply']){
+ wakeAfterBookingRpc(rpc,'a.b.c',env,ctx,async(url,init)=>{
+  assert.equal(url,wakeUrl);assert.equal(init.headers.authorization,'Bearer a.b.c');
+  assert.equal(init.method,'POST');assert.equal(init.redirect,'manual');
+  return new Response(null,{status:202});
+ });
+}
+wakeAfterBookingRpc('gpt_list_communication_messages','a.b.c',env,ctx,()=>{throw Error('read must not wake');});
+assert.equal(waits.length,3);await Promise.all(waits);
 console.log('outbox wake boundary tests passed');

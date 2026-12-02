@@ -27,6 +27,11 @@ simple = { limit = 60, period = 60 }
 binding = "GPT_ACTIONS_SERVICE"
 service = "vishar-gpt-actions-production"
 
+# Internal diagnostics only; tools remain hidden while the explicit flag is false.
+[[services]]
+binding = "META_DIAGNOSTIC_SERVICE"
+service = "tattooai"
+
 [vars]
 VISHAR_ENVIRONMENT = "production"
 MCP_PUBLIC_HOST = "mcp.vishartattoo.com"
@@ -34,4 +39,6 @@ MCP_ENABLED = "false"
 MCP_PLUGIN_TOOLS_ENABLED = "false"
 MCP_GMAIL_TOOLS_ENABLED = "false"
 MCP_META_TOOLS_ENABLED = "false"
+MCP_META_BOOKING_DIAGNOSTICS_ENABLED = "false"
+MCP_MARKETING_READS_ENABLED = "false"
 SUPABASE_URL = "https://vfjexhfdbrjmuxfdvbdx.supabase.co"

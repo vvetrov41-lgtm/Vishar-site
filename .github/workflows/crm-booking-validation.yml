@@ -209,6 +209,35 @@ jobs:
         working-directory: .
         run: node scripts/check-private-crm-artifact.mjs admin/dist
 
+  offline-meta-browser:
+    name: Offline Meta booking browser compatibility
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout CRM candidate
+        uses: actions/checkout@v4
+        with:
+          path: crm-source
+          persist-credentials: false
+      - name: Checkout exact public booking form snapshot
+        uses: actions/checkout@v4
+        with:
+          ref: c0e1bd6a1f3e380a93cd98961a4ff0b5734d35a6
+          path: public-source
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: crm-source/admin/package-lock.json
+      - name: Install locked browser dependency
+        working-directory: crm-source/admin
+        run: npm ci
+      - name: Exercise real five-step form against isolated local handler
+        working-directory: crm-source
+        run: node scripts/test-meta-diagnostic-browser.mjs ../public-source
+
   supabase:
     name: Supabase migrations and pgTAP
     runs-on: ubuntu-latest
@@ -306,6 +335,25 @@ jobs:
 
       - name: Lint PostgreSQL functions
         run: supabase db lint --local --schema public,crm_private --level error --fail-on error
+
+      # The diagnostic registry is now a canonical dormant migration.
+      # Exercise the same rollback-only fixtures against the migrated database;
+      # never install the registry candidate a second time.
+      - name: Exercise isolated Meta diagnostic SQL on canonical database
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp supabase/migrations/20261201010533_meta_booking_diagnostics.sql specs/meta-booking-diagnostics/registry-candidate.sql
+          export PGPASSWORD=postgres
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -v ON_ERROR_STOP=1 -f specs/meta-booking-diagnostics/registry-candidate-test.sql
+
+      - name: Exercise candidate booked tattoo metric on disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmp supabase/migrations/20261201085500_meta_booked_tattoo_enquiries.sql specs/meta-booked-tattoo/registry-candidate.sql
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
+            -X -v ON_ERROR_STOP=1 -f specs/meta-booked-tattoo/registry-candidate-test.sql
 
       - name: Stop local Supabase stack
         if: always()

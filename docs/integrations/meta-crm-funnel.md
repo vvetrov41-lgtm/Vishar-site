@@ -30,8 +30,9 @@ Consumer: `vvetrov41-lgtm/vishar-meta-analytics`, tool `meta_get_funnel_report` 
   - `enquiries`;
   - `consultations`: confirmed or completed consultation appointments;
   - `confirmed_projects`: project `active` or `completed`;
+  - `booked_tattoo_enquiries` (additive, optional for older producer revisions): distinct consented enquiries with a confirmed or completed tattoo session, with consistent enquiry/project/artist/client linkage and no cancelled linked project. Draft projects may qualify. Repeat sessions count once; consultations and touch-ups do not count.
   - `deposits_count` and `deposits_minor`: project deposit `paid`, GBP only.
-- Counts of 1 or 2 are returned as `null`. The deposit total is null with its count.
+- Counts of 1 or 2 are returned as `null`. The deposit total is null with its count. The booked-tattoo metric is also null when its enquiry cohort is suppressed; monthly booked-tattoo totals require every underlying daily booking and enquiry count to be visible. An absent metric in older responses is unknown, not zero.
 - For a **complete calendar month only**, the response may also contain `campaign_totals`. The monthly enquiry total uses complementary suppression across all publicly queryable daily ad cells; it is hidden when a sole suppressed cell or an extreme sum would allow reconstruction.
 - Monthly consultations, confirmed projects, paid-deposit counts and sums are included only when **every underlying daily ad cell for that metric is already visible**. Their correlations with enquiries could otherwise reveal hidden daily client counts. The Worker independently rejects unsafe or malformed monthly secondary metrics.
 - Partial or custom ranges never include `campaign_totals`. Ad-level reports do not receive independent monthly totals.

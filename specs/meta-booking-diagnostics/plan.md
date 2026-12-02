@@ -1,0 +1,13 @@
+# Implementation plan
+
+Baseline: canonical private CRM branch agent/platform-telegram-self-service at 15dd10eee274668a91ec0daa159805397b1183d6; public booking source on main must be compared at its current exact head before integration.
+
+Observed 2026-11-30: current dataset accepts browser PageView and Graph API Explorer TestEvent; this does not validate CRM Lead or dedup. Current database exposes create_trusted_enquiry_intake, finalize_enquiry_intake, enqueue_meta_event and claim_meta_conversion_outbox. public.enquiries.excluded_from_analytics exists; finalize_enquiry_intake queues telegram:enquiry_created. Exclusion alone is therefore insufficient. Older CAPI spec contains historical dataset ID; use current server-owned mapping, not this historical value. Four older booking probe Edge Functions exist; verify source/authorization before reuse.
+
+## Phases
+1. Trace exact private trunk Worker and ordered SQL migrations for trusted intake, uploads, finalization, notification triggers, CAPI claim/ack and existing test classification. Trace public form conversion paths and privacy. Compare active production routes/bindings and migration lineage read-only.
+2. Implement isolated diagnostics registry and owner-scoped short-lived credentials. Prefer dedicated diagnostic intake persistence sharing validated intake logic over normal enquiry insertion unless every business trigger is proven gated. RLS/revokes, hashed nonce, atomic consume/idempotency, server-side artist/source/dataset mapping. No public bypass or blanket test switch.
+3. Wire diagnostic mode to real form and Worker validation; fail closed on invalid credential; separate ordinary and diagnostic response. Keep conversion consent, attachments, validation and durable result. Prevent all normal downstream side effects. No browser secrets or real contacts; disable normal pixel/analytics routes in diagnostics.
+4. Add isolated CAPI delivery with required test_event_code, explicit diagnostic provenance, stable event_id and bounded retry. Scope to verified dataset; absent/expired code means no send. If browser test isolation cannot be verified, use isolated staging dataset until resolved.
+5. Owner CRM UI and redacted run status; manual Meta verification of both source receipts/dedup. Record exact evidence, not assumptions.
+6. Test unit/contract, SQL privileges, cross-artist negative tests, browser consent/denial/failure/retry, no ordinary notification or analytics, exact-head CI, staging and explicit release approval. Rollback by disabling diagnostic issuance and delivery while preserving ordinary intake; expire existing diagnostic runs. No production schema mutation until reviewed migration release.
