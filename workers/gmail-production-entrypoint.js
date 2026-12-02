@@ -20,7 +20,7 @@ function summarizeDrain(result) {
   for (const row of rows) {
     if (row?.outcome === 'sent') sent += 1;
     else if (row?.outcome === 'deduplicated') deduplicated += 1;
-    else if (row?.outcome === 'failed') failed += 1;
+    else if (['failed', 'uncertain', 'rejected'].includes(row?.outcome)) failed += 1;
   }
   const processed = safeCount(result?.processed);
   return {

@@ -953,6 +953,14 @@ insert into expected_function_acl values
   ('public.service_lead_magnet_pdf_token(uuid)', false, false, true),
   ('public.service_issue_lead_magnet_pdf(uuid,text)', false, false, true),
   ('public.service_sweep_marketing_delivery_alerts(integer)', false, false, true),
+
+  -- Resend correspondence: only the Gmail Worker backend reserves, records,
+  -- expires and binds Vladimir's Resend sends to their Gmail mailbox copy.
+  ('public.service_reserve_resend_correspondence(uuid,text,text,text,uuid,text)', false, false, true),
+  ('public.service_record_resend_correspondence(uuid,text,text,text,uuid)', false, false, true),
+  ('public.service_expire_resend_correspondence_reservations()', false, false, true),
+  ('public.service_list_resend_copy_checks()', false, false, true),
+  ('public.service_record_resend_mailbox_copy(uuid,text,text,text)', false, false, true),
   ('public.get_marketing_hub(uuid,timestamp with time zone,timestamp with time zone,uuid,text,text,boolean,uuid,integer)', false, true, false),
 
   -- Dormant isolated diagnostic registry. Owner-only operator functions
