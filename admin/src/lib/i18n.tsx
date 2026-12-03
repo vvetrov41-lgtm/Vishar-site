@@ -1199,7 +1199,7 @@ const RU: Record<TranslationKey, string> = {
   'clientWorkspace.action.reschedule_appointment': 'Рассмотреть перенос',
   'clientWorkspace.action.reschedule_appointmentWhy': 'Клиент попросил изменить время текущей записи.',
   'clientWorkspace.action.request_deposit': 'Разобраться с депозитом',
-  'clientWorkspace.action.request_depositWhy': 'У проекта с записью не закрыто требование по депозиту. Проверьте историю оплат.'
+  'clientWorkspace.action.request_depositWhy': 'У проекта с записью не закрыто требование по депозиту. Проверьте историю оплат.',
   'clientWorkspace.action.book_session': 'Записать на следующий сеанс',
   'clientWorkspace.action.book_sessionWhy': 'Работа активна, а в расписании ничего нет.',
   'clientWorkspace.action.open_enquiry': 'Обработать открытую заявку',
