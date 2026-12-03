@@ -67,8 +67,44 @@ export interface MarketingFilters {
   offset?: number;
 }
 
+export interface MarketingSpendAccount {
+  artist_id: string;
+  artist_name: string;
+  account_id: string;
+  currency: 'GBP';
+  timezone: string;
+  since: string;
+  until: string;
+  status: 'unavailable' | 'incomplete' | 'stale' | 'partial_today' | 'complete';
+  covered_days: number;
+  expected_days: number;
+  oldest_extracted_at: string | null;
+  spend_minor: number | null;
+  campaigns: { campaign_id: string; spend_minor: number }[];
+  cohort: {
+    bookings: number;
+    confirmed_receipts_gbp: number;
+    cost_per_guide_linked_booking_gbp: number | null;
+    guide_linked_receipts_to_spend: number;
+  } | null;
+}
+export interface MarketingSpendReport {
+  date_basis: 'meta_account_local';
+  campaign_id: string | null;
+  accounts: MarketingSpendAccount[];
+}
+
 export function createLeadMagnetsApi(client: CrmClient) {
   return {
+    async loadMarketingSpend(artistId: string | null, since: string | null, until: string | null, campaign: string | null): Promise<MarketingSpendReport> {
+      const { data, error } = await client.rpc('get_marketing_spend_report', {
+        p_artist_id: artistId, p_since: since, p_until: until, p_campaign: campaign,
+      });
+      if (error || data?.date_basis !== 'meta_account_local' || !Array.isArray(data?.accounts)) {
+        throw new Error(currentLanguage() === 'ru' ? 'Расходы недоступны для выбранного периода или уровня доступа.' : 'Spend is unavailable for this period or access level.');
+      }
+      return data as MarketingSpendReport;
+    },
     async loadMarketingHub(filters: MarketingFilters): Promise<MarketingReport> {
       const { data, error } = await client.rpc('get_marketing_hub', {
         p_artist_id: filters.artistId,

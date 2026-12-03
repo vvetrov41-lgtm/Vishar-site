@@ -231,6 +231,49 @@ export async function runMetaAdsDrain(env) {
   }
 }
 
+// Dedicated service binding, no Meta tokens or CRM write keys in this scheduler.
+// A refresh failure must not cancel the unrelated email or appointment jobs.
+const MARKETING_SPEND_REFRESH_URL = 'https://meta-analytics.internal/internal/marketing-spend/refresh';
+const MARKETING_ACCOUNTS = new Set(['act_2128002004809955','act_899170029105750']);
+
+export function assertMarketingSpendRefresh(value) {
+  if (!value || value.status !== 'ok' || !Array.isArray(value.accounts)
+      || value.accounts.length < 1 || value.accounts.length > 2) {
+    throw failure('marketing_spend_refresh_invalid', 'invalid marketing spend refresh summary');
+  }
+  const seen = new Set();
+  const summary = { applied: 0, duplicate: 0, stale: 0, throttled: 0 };
+  for (const row of value.accounts) {
+    if (!row || !MARKETING_ACCOUNTS.has(row.account_id) || seen.has(row.account_id)
+        || !Object.hasOwn(summary,row.status)) {
+      throw failure('marketing_spend_refresh_invalid', 'invalid marketing spend refresh account');
+    }
+    seen.add(row.account_id);
+    summary[row.status]++;
+  }
+  return summary;
+}
+
+export async function runSharedMarketingSpendRefresh(env) {
+  try {
+    if (typeof env?.META_ANALYTICS_SERVICE?.fetch !== 'function') {
+      throw failure('marketing_spend_binding_missing', 'marketing spend binding unavailable');
+    }
+    const response = await env.META_ANALYTICS_SERVICE.fetch(MARKETING_SPEND_REFRESH_URL, {method:'POST'});
+    if (!response?.ok) throw failure('marketing_spend_refresh_failed', 'marketing spend refresh failed');
+    const text = await response.text();
+    if (text.length > 4096) throw failure('marketing_spend_refresh_invalid', 'marketing spend summary too large');
+    const summary = assertMarketingSpendRefresh(JSON.parse(text));
+    if (summary.applied || summary.duplicate || summary.stale) console.log('marketing spend refresh',JSON.stringify(summary));
+    return summary;
+  } catch (error) {
+    const code = typeof error?.code === 'string' && /^[a-z][a-z0-9_]{2,63}$/.test(error.code)
+      ? error.code : 'marketing_spend_refresh_error';
+    console.error('marketing spend refresh failed',JSON.stringify({code}));
+    throw failure(code,'marketing spend refresh failed');
+  }
+}
+
 async function settle(tasks) {
   const results = await Promise.allSettled(tasks);
   const failed = results.find((result) => result.status === 'rejected');
@@ -297,6 +340,14 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       if (env?.VISHAR_ENVIRONMENT === 'production'
           && env?.META_ADS_DRAIN_ENABLED === 'true') {
         tasks.push(runMetaAdsDrain(env));
+      }
+
+      // Remain dormant until the separate protected release installs the
+      // service binding and enables both sides. The provider enforces an
+      // account-scoped durable hourly limit across scheduler ticks.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MARKETING_SPEND_SHARED_REFRESH_ENABLED === 'true') {
+        tasks.push(runSharedMarketingSpendRefresh(env));
       }
 
       if (!tasks.length) return;
