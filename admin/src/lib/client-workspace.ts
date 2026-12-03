@@ -88,13 +88,22 @@ function isLive(appointment: Appointment): boolean {
 }
 
 /**
- * "Has the deposit been paid?" is asked about the work in front of the client,
- * not about every project they have ever had. Prefer an active project, then the
- * most recently updated one, so a finished piece from last year does not answer
- * a question about the sleeve being booked now.
+ * A booked appointment identifies its own project. Never substitute a newer
+ * project (or a different artist's project) for that booking's deposit.
+ * With no upcoming appointment, retain the existing active-project summary.
+ * This is the project-level requirement only, not session payment evidence.
  */
-function pickDepositProject(projects: Project[]): Project | null {
-  const ranked = projects.filter((project) => !project.archived_at).sort((left, right) => {
+function pickDepositProject(projects: Project[], next: Appointment | null, clientId: string): Project | null {
+  const eligible = projects.filter((project) =>
+    !project.archived_at && project.status !== 'cancelled' && project.client_id === clientId
+  );
+  if (next) {
+    if (!next.project_id || next.client_id !== clientId) return null;
+    return eligible.find((project) =>
+      project.id === next.project_id && project.artist_id === next.artist_id
+    ) ?? null;
+  }
+  const ranked = eligible.sort((left, right) => {
     const leftActive = left.status === 'active' ? 0 : 1;
     const rightActive = right.status === 'active' ? 0 : 1;
     if (leftActive !== rightActive) return leftActive - rightActive;
@@ -155,7 +164,7 @@ export function summariseClientWorkspace(input: ClientWorkspaceInput): ClientWor
   const activeProjects = input.projects.filter((project) =>
     !project.archived_at && project.status === 'active'
   );
-  const depositProject = pickDepositProject(input.projects);
+  const depositProject = pickDepositProject(input.projects, nextAppointment, input.clientId);
 
   return {
     nextAppointment,
@@ -230,6 +239,7 @@ function deriveNextAction(input: {
   const deposit = input.depositProject;
   if (
     input.nextAppointment
+    && ['tattoo_session', 'touch_up'].includes(input.nextAppointment.appointment_type)
     && deposit
     && deposit.deposit_status !== 'paid'
     && deposit.deposit_status !== 'not_required'

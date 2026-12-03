@@ -43,7 +43,7 @@ describe('client workspace', () => {
 
     // "Has the deposit been paid?" — answered by state, and linked to where it
     // is settled.
-    const deposit = screen.getByText('Deposit').closest('div') as HTMLElement;
+    const deposit = screen.getByText('Project deposit').closest('div') as HTMLElement;
     expect(within(deposit).getByText('requested')).toBeInTheDocument();
     expect(within(deposit).getByRole('link')).toHaveAttribute('href', `#/projects/${PROJECT_ID}`);
 
