@@ -26,6 +26,17 @@ expectIncludes('main = "workers/tattooai-entry.js"', 'exact Worker entrypoint');
 expectIncludes("! grep -Eq '^\\s*\\[triggers\\]\\s*$|^\\s*crons\\s*=' wrangler.toml", 'no standalone cron release gate');
 expectIncludes('command: deploy --config wrangler.toml --env="" --strict --tag ${{ github.sha }}', 'defensive tagged deploy');
 expectExcludes(' --strict --keep-vars --tag', 'forbidden untracked Worker variables');
+// The dashboard-provenance exception is pinned to one audited version pair.
+expectIncludes("$d.versions[0].version_id == \"52782e2b-e438-46f6-91ed-33892fd46ebb\"", 'audited dashboard version only');
+expectIncludes('versions/410d123c-bccf-40bc-a7ae-920f7048bea8', 'audited prior Wrangler version');
+expectIncludes('"workers/message"] == "Updated secret: MARKETING_SPEND_KEYS"', 'audited dashboard change message');
+expectIncludes("versions deploy '52782e2b-e438-46f6-91ed-33892fd46ebb@100%'", 're-promotes only the audited version');
+expectIncludes('last_deployed_from == "wrangler"', 'provenance readback before strict deploy');
+if ((workflow.match(/ --strict --tag/g) || []).length !== 1) throw new Error('the code deploy must stay the single --strict deploy');
+if (workflow.indexOf('Verify audited dashboard secret transition') > workflow.indexOf('Deploy exact code snapshot')
+  || workflow.indexOf('Snapshot live state') > workflow.indexOf('Verify audited dashboard secret transition')) {
+  throw new Error('audited transition check must run after variable reconciliation and before the strict deploy');
+}
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --self-test', 'CI variable reconciliation test');
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json" --allow-legacy-deepseek --allow-pending-changes', 'pre-release drift gate');
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-after.json" --compare-before "$RUNNER_TEMP/tattooai-settings-before.json"', 'post-release binding preservation and orphan removal');
