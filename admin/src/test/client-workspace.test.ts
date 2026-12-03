@@ -281,11 +281,58 @@ describe('client workspace next action', () => {
   it('does not raise a deposit that is paid or not required', () => {
     for (const depositStatus of ['paid', 'not_required'] as const) {
       const snapshot = summariseClientWorkspace(input({
-        appointments: [appointment({ status: 'confirmed' })],
+        appointments: [appointment({ status: 'confirmed', client_response: 'attendance_confirmed', client_response_calendar_version: 0 })],
         projects: [project({ deposit_status: depositStatus })],
       }));
       expect(snapshot.nextAction.kind).toBe('none');
     }
+  });
+
+  it('shows client confirmation pending without confusing it with an operator confirmation', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ id: 'waiting', status: 'confirmed' })],
+      projects: [project({ deposit_status: 'paid' })],
+    }));
+    expect(snapshot.unconfirmedAppointments).toEqual([]);
+    expect(snapshot.nextAction).toEqual({ kind: 'await_client_confirmation', href: '/appointments/waiting' });
+  });
+
+  it('does not accept a confirmation from a previous calendar version', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({
+        id: 'moved', status: 'confirmed', calendar_version: 2,
+        client_response: 'attendance_confirmed', client_response_calendar_version: 1,
+      })],
+    }));
+    expect(snapshot.nextAction).toEqual({ kind: 'await_client_confirmation', href: '/appointments/moved' });
+  });
+
+  it('surfaces a current reschedule request before an unsettled deposit', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({
+        id: 'move', calendar_version: 3,
+        client_response: 'reschedule_requested', client_response_calendar_version: 3,
+      })],
+      projects: [project({ deposit_status: 'requested' })],
+    }));
+    expect(snapshot.nextAction).toEqual({ kind: 'reschedule_appointment', href: '/appointments/move' });
+  });
+
+  it('does not surface a cancelled appointment or a stale reschedule request as a reschedule action', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [
+        appointment({ id: 'cancelled', status: 'cancelled', cancelled_at: '2026-08-29T10:00:00Z', client_response: 'reschedule_requested', client_response_calendar_version: 0 }),
+        appointment({ id: 'stale', calendar_version: 2, client_response: 'reschedule_requested', client_response_calendar_version: 1 }),
+      ],
+    }));
+    expect(snapshot.nextAction).toEqual({ kind: 'await_client_confirmation', href: '/appointments/stale' });
+  });
+
+  it('uses the supplied snapshot clock for future consultations', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ id: 'consult', appointment_type: 'video_consultation' })],
+    }));
+    expect(snapshot.nextAction).toEqual({ kind: 'await_client_confirmation', href: '/appointments/consult' });
   });
 
   it('suggests booking when work is active and the diary is empty', () => {

@@ -12,6 +12,7 @@
 // should I do next?" rule testable without a database.
 
 import type { Appointment } from './appointment-api';
+import { appointmentAttendanceState } from './appointment-display-status';
 import { clientConversationNeedsReply, type ClientConversation } from './communications-api';
 import type { Enquiry, FollowUp, Project } from './types';
 
@@ -33,6 +34,8 @@ export type ClientNextActionKind =
   | 'reply'
   | 'follow_up'
   | 'confirm_appointment'
+  | 'await_client_confirmation'
+  | 'reschedule_appointment'
   | 'request_deposit'
   | 'book_session'
   | 'open_enquiry'
@@ -128,6 +131,13 @@ export function summariseClientWorkspace(input: ClientWorkspaceInput): ClientWor
     (appointment) => appointment.status === 'draft' || appointment.status === 'proposed'
   );
 
+  const awaitingClientConfirmation = future.find((appointment) =>
+    appointmentAttendanceState(appointment, nowMs) === 'awaiting_client'
+  ) ?? null;
+  const rescheduleRequested = future.find((appointment) =>
+    appointmentAttendanceState(appointment, nowMs) === 'reschedule_requested'
+  ) ?? null;
+
   const conversations = [...input.conversations].sort(
     (left, right) => time(right.last_message_at) - time(left.last_message_at)
   );
@@ -163,6 +173,8 @@ export function summariseClientWorkspace(input: ClientWorkspaceInput): ClientWor
       replyNeeded,
       overdueFollowUps,
       unconfirmedAppointments,
+      awaitingClientConfirmation,
+      rescheduleRequested,
       nextAppointment,
       depositProject,
       activeProjects,
@@ -188,6 +200,8 @@ function deriveNextAction(input: {
   replyNeeded: ClientConversation | null;
   overdueFollowUps: FollowUp[];
   unconfirmedAppointments: Appointment[];
+  awaitingClientConfirmation: Appointment | null;
+  rescheduleRequested: Appointment | null;
   nextAppointment: Appointment | null;
   depositProject: Project | null;
   activeProjects: Project[];
@@ -207,6 +221,10 @@ function deriveNextAction(input: {
     return { kind: 'confirm_appointment', href: `/appointments/${unconfirmed.id}` };
   }
 
+  if (input.rescheduleRequested) {
+    return { kind: 'reschedule_appointment', href: `/appointments/${input.rescheduleRequested.id}` };
+  }
+
   // A booked session with an unsettled deposit is the one money question that
   // has a deadline attached to it.
   const deposit = input.depositProject;
@@ -217,6 +235,10 @@ function deriveNextAction(input: {
     && deposit.deposit_status !== 'not_required'
   ) {
     return { kind: 'request_deposit', href: `/projects/${deposit.id}` };
+  }
+
+  if (input.awaitingClientConfirmation) {
+    return { kind: 'await_client_confirmation', href: `/appointments/${input.awaitingClientConfirmation.id}` };
   }
 
   if (!input.nextAppointment) {

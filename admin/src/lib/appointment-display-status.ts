@@ -21,9 +21,9 @@ export function consultationAwaitingOutcome(
 export type AppointmentAttendanceState = 'outcome_pending' | 'client_confirmed' | 'reschedule_requested' | 'awaiting_client';
 
 /** Attendance state of a `confirmed` booking; null for any other lifecycle status. Never reads a stale reply. */
-export function appointmentAttendanceState(appointment: Appointment): AppointmentAttendanceState | null {
+export function appointmentAttendanceState(appointment: Appointment, now: number = Date.now()): AppointmentAttendanceState | null {
   if (appointment.status !== 'confirmed') return null;
-  if (consultationAwaitingOutcome(appointment)) return 'outcome_pending';
+  if (consultationAwaitingOutcome(appointment, now)) return 'outcome_pending';
   const current = appointment.client_response_calendar_version === appointment.calendar_version;
   if (current && appointment.client_response === 'attendance_confirmed') return 'client_confirmed';
   if (current && appointment.client_response === 'reschedule_requested') return 'reschedule_requested';
