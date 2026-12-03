@@ -58,7 +58,7 @@ begin
   for r in select value from jsonb_array_elements(p_snapshot->'rows') loop
     if jsonb_typeof(r) is distinct from 'object'
        or not (r ?& array['date','campaign_id','adset_id','ad_id','spend_minor'])
-       or (select count(*) from jsonb_object_keys(r)) <> case when p_snapshot->'version'='2'::jsonb then 6 else 5 end
+       or (select count(*) from jsonb_object_keys(r)) <> (case when p_snapshot->'version'='2'::jsonb then 6 else 5 end)
        or (p_snapshot->'version'='2'::jsonb and (
          not (r ? 'campaign_name') or (r->'campaign_name' is distinct from 'null'::jsonb and (
            jsonb_typeof(r->'campaign_name') is distinct from 'string'
