@@ -75,6 +75,25 @@ begin
     exception when sqlstate '22023' then null;
     end;
   end loop;
+  -- V2 is accepted only with explicitly named (or null) metadata. V1 above
+  -- remains supported for rolling deployments. Names never change amounts.
+  n:=jsonb_set(jsonb_set(jsonb_set(n,'{version}','2'),'{rows,0,campaign_name}',to_jsonb('Cover-up test campaign'::text)),'{extracted_at}',
+    to_jsonb(to_char((t+interval '1 minute 1 millisecond') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
+  if public.service_store_marketing_spend_snapshot(n)<>'applied' then raise exception 'v2 names'; end if;
+  if public.service_store_marketing_spend_snapshot(n)<>'duplicate' then raise exception 'v2 replay'; end if;
+  for bad in select value from jsonb_array_elements(jsonb_build_array(
+    jsonb_set(n,'{version}','3'),
+    n #- '{rows,0,campaign_name}',
+    jsonb_set(n,'{rows,0,campaign_name}','123'),
+    jsonb_set(n,'{rows,0,campaign_name}',to_jsonb(repeat('x',201))),
+    jsonb_set(n,'{rows,0,campaign_name}',to_jsonb('   '::text))
+  )) loop
+    begin
+      perform public.service_store_marketing_spend_snapshot(bad);
+      raise exception 'invalid named snapshot accepted';
+    exception when sqlstate '22023' then null;
+    end;
+  end loop;
   -- Independently mapped account uses its own timezone and current-day coverage.
   bad:=jsonb_build_object('version',1,'account_id','act_899170029105750','currency','GBP','timezone','Europe/London',
     'date_basis','meta_account_local','since',(t at time zone 'Europe/London')::date,
@@ -135,6 +154,7 @@ begin
   r := public.get_marketing_spend_report(a,d,d,'3001')->'accounts'->0;
   if r->>'status' is distinct from 'complete'
      or (r->>'spend_minor')::numeric is distinct from 1310
+     or r->'campaigns'->0->>'campaign_name' is distinct from 'Cover-up test campaign'
      or r->>'timezone' is distinct from 'Africa/Cairo'
      or r->'cohort'->'cost_per_guide_linked_booking_gbp' is distinct from 'null'::jsonb
      or (r->'cohort'->>'confirmed_receipts_gbp')::numeric is distinct from 0
