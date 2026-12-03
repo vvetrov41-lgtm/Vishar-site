@@ -229,15 +229,22 @@ export function InboxPage() {
     const conversationsTask = wantsMessaging
       ? (async () => {
         const rows: ConversationSummary[] = [];
+        const seen = new Set<string>();
         let before: string | undefined;
         let more = false;
         for (let page = 0; page < pages; page += 1) {
           const batch = await api.listConversations({ channel: messagingChannel, linkState, limit: PAGE_SIZE, before });
-          rows.push(...batch);
+          const fresh = batch.filter((row) => !seen.has(row.id));
+          for (const row of fresh) seen.add(row.id);
+          rows.push(...fresh);
           more = batch.length === PAGE_SIZE;
           const last = batch.at(-1)?.last_message_at;
-          if (!more || !last) break;
-          before = last;
+          // The RPC pages with "last_message_at < before" only. Asking for
+          // "< last + 1µs" re-reads the boundary timestamp, so conversations
+          // sharing it are not skipped; repeats are dropped by id above. A
+          // page with nothing new means the boundary holds a full page: stop.
+          if (!more || !last || fresh.length === 0) break;
+          before = nextMicrosecond(last) ?? last;
         }
         return { rows, more };
       })()
@@ -711,4 +718,19 @@ function useClientSearch(term: string): Client[] | null {
     return () => { cancelled = true; };
   }, [api, term]);
   return rows;
+}
+
+/**
+ * The instant one microsecond after a Postgres timestamp, as text the RPC
+ * accepts. Null when the value is not in the expected shape.
+ */
+export function nextMicrosecond(value: string): string | null {
+  const match = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|[+-]\d{2}(?::?\d{2})?)?$/.exec(value);
+  if (!match) return null;
+  const micros = Number((match[2] ?? '').padEnd(6, '0')) + 1;
+  if (micros < 1_000_000) return `${match[1]}.${String(micros).padStart(6, '0')}${match[3] ?? ''}`;
+  const zone = match[3] ?? 'Z';
+  const next = new Date(Date.parse(`${match[1].replace(' ', 'T')}${zone.length === 3 ? `${zone}:00` : zone}`) + 1000);
+  if (Number.isNaN(next.getTime())) return null;
+  return `${next.toISOString().slice(0, 19)}.000000Z`;
 }

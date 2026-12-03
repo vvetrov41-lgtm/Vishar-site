@@ -15,6 +15,7 @@ import type { EmailMessage } from '../lib/types';
 import { mergeInbox, type InboxItem } from '../lib/inbox-items';
 import { translationPieces } from '../lib/message-translate-api';
 import { compareMessages } from '../lib/communications-api';
+import { nextMicrosecond } from '../pages/InboxPage';
 import type { LiveGmailMessage } from '../lib/email-api';
 
 const crm = (overrides: Partial<EmailMessage> = {}): EmailMessage => ({
@@ -174,5 +175,14 @@ describe('message order', () => {
       { id: 'd', created_at: '2026-12-03T05:59:59.9+00:00' },
     ];
     expect([...rows].sort(compareMessages).map((row) => row.id)).toEqual(['d', 'b', 'c', 'a']);
+  });
+});
+
+describe('conversation paging cursor', () => {
+  it('moves one microsecond past the boundary so ties are re-read, not skipped', () => {
+    expect(nextMicrosecond('2026-12-03T06:00:00.123456+00:00')).toBe('2026-12-03T06:00:00.123457+00:00');
+    expect(nextMicrosecond('2026-12-03T06:00:00+00:00')).toBe('2026-12-03T06:00:00.000001+00:00');
+    expect(nextMicrosecond('2026-12-03T06:00:00.999999Z')).toBe('2026-12-03T06:00:01.000000Z');
+    expect(nextMicrosecond('not a time')).toBeNull();
   });
 });
