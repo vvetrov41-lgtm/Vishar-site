@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import rowStyles from '../components/RecordRow.css?raw';
 import { RecordRow } from '../components/RecordRow';
 import { RouterProvider, useRouter } from '../lib/router';
 
@@ -9,6 +10,10 @@ function CurrentPath() {
 }
 
 describe('shared CRM record row', () => {
+  it('keeps grid layout more specific than the later global .row rule', () => {
+    expect(rowStyles).toMatch(/\.row\.crm-record-row\s*\{[^}]*display:\s*grid\s*;/);
+  });
+
   it('keeps one native link, readable identity, contextual details and existing route', () => {
     render(
       <RouterProvider initialPath="/clients?q=sample">
@@ -18,6 +23,7 @@ describe('shared CRM record row', () => {
       </RouterProvider>,
     );
     const link = screen.getByRole('link', { name: /Sample Client/ });
+    expect(link).toHaveClass('row', 'crm-record-row');
     expect(link).toHaveAttribute('href', '#/clients/example');
     expect(within(link).getByText('sample@example.invalid')).toBeVisible();
     expect(within(link).getByText('Artist: Example')).toBeVisible();
