@@ -306,6 +306,13 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     });
   }, [api, conversation, conversationId, mayReply]);
 
+  // New inbound messages that the operator actually scrolls onto while the
+  // conversation is open are read too; ones still below the fold stay unread.
+  const markSeen = useCallback(() => {
+    if (!mayReply) return;
+    void api.markRead(conversationId).catch(() => undefined);
+  }, [api, conversationId, mayReply]);
+
   // The header names the client when one is linked; the read is the same
   // RLS-scoped client read the context strip makes.
   const { data: linkedClient } = useAsync(
@@ -645,6 +652,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           conversationId={conversationId}
           translationAvailable={translationAvailable === true}
           scrollKey={history.scrollKey}
+          onLatestSeen={markSeen}
         />
       </section>
 
@@ -849,7 +857,7 @@ function mergeMessages(first: ConversationMessage[], second: ConversationMessage
 }
 
 function MessageStream({
-  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey,
+  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey, onLatestSeen,
 }: {
   messages: ConversationMessage[];
   firstUnreadId: string | null;
@@ -858,24 +866,37 @@ function MessageStream({
   conversationId: string;
   translationAvailable: boolean;
   scrollKey: ScrollIntent;
+  onLatestSeen?: () => void;
 }) {
   const unreadRef = useRef<HTMLLIElement | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const lastHeight = useRef(0);
   const nearBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
-  const seenCount = useRef(0);
+  const seenIds = useRef<Set<string>>(new Set());
+  // Inbound messages that arrived below the fold and have not been reached yet.
+  const unseenInbound = useRef(false);
+  const latestSeen = useRef(onLatestSeen);
+  latestSeen.current = onLatestSeen;
+  const reachLatest = useCallback(() => {
+    if (!unseenInbound.current) return;
+    unseenInbound.current = false;
+    latestSeen.current?.();
+  }, []);
 
   useEffect(() => {
     const onScroll = () => {
       const distance = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
       nearBottom.current = distance < 240;
-      if (nearBottom.current) setShowJump(false);
+      if (nearBottom.current) {
+        setShowJump(false);
+        reachLatest();
+      }
     };
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
-  }, []);
+  }, [reachLatest]);
 
   // Before a prepend, remember the document height so the viewport can stay
   // on the same message once older ones are inserted above it.
@@ -888,13 +909,24 @@ function MessageStream({
       // otherwise on the newest one.
       if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
       else reveal(endRef.current, { block: 'end' });
-    } else if (scrollKey.kind === 'bottom') {
-      reveal(endRef.current, { block: 'end', behavior: 'smooth' });
-    } else if (scrollKey.kind === 'latest' && messages.length > seenCount.current && seenCount.current > 0) {
-      if (nearBottom.current) reveal(endRef.current, { block: 'end', behavior: 'smooth' });
-      else setShowJump(true);
+    } else if (scrollKey.kind === 'bottom' || scrollKey.kind === 'latest') {
+      const fresh = seenIds.current.size > 0
+        ? messages.filter((message) => !seenIds.current.has(message.id))
+        : [];
+      if (fresh.some((message) => message.direction === 'inbound')) unseenInbound.current = true;
+      if (scrollKey.kind === 'bottom') {
+        reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+        reachLatest();
+      } else if (fresh.length > 0) {
+        if (nearBottom.current) {
+          reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+          reachLatest();
+        } else {
+          setShowJump(true);
+        }
+      }
     }
-    seenCount.current = messages.length;
+    seenIds.current = new Set(messages.map((message) => message.id));
     lastHeight.current = height;
     // Only a new intent repositions the viewport.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -931,7 +963,7 @@ function MessageStream({
           type="button"
           className="chat-jump"
           aria-label={copy.jumpToLatest}
-          onClick={() => { reveal(endRef.current, { block: 'end', behavior: 'smooth' }); setShowJump(false); }}
+          onClick={() => { reveal(endRef.current, { block: 'end', behavior: 'smooth' }); setShowJump(false); reachLatest(); }}
         >
           <DownIcon />
         </button>

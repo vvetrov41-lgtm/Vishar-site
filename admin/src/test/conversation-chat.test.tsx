@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { App } from '../App';
-import { LINKED_CONVERSATION_ID, renderWithSession } from './fixtures';
+import { CONVERSATION_MESSAGES, LINKED_CONVERSATION_ID, renderWithSession } from './fixtures';
 
 function stubWorker(translations: Record<string, string>) {
   const posts: { url: string; body: any }[] = [];
@@ -101,5 +101,42 @@ describe('conversation chat', () => {
     await screen.findByText('Do you do cover ups?');
     expect(screen.queryByRole('button', { name: 'Translate' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Translate my reply to English' })).not.toBeInTheDocument();
+  });
+
+  it('marks a new inbound message read only once the operator reaches it', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    const reads = () => rpcCalls.filter((entry) => entry.name === 'mark_communication_conversation_read').length;
+    const root = document.documentElement;
+    const height = Object.getOwnPropertyDescriptor(root, 'scrollHeight');
+    const poll = () => document.dispatchEvent(new Event('visibilitychange'));
+    const arrive = (id: string, body: string, minute: number) => {
+      CONVERSATION_MESSAGES.push({ ...CONVERSATION_MESSAGES[0], id, body, created_at: `2026-08-18T09:${minute}:00Z` });
+    };
+    try {
+      renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}`, rpcCalls });
+      await screen.findByText('Do you do cover ups?');
+      await waitFor(() => expect(reads()).toBe(1));
+
+      // At the bottom: the new message is on screen, so it is read.
+      arrive('b1111111-1111-4111-8111-111111111111', 'Is Friday free?', 10);
+      poll();
+      await screen.findByText('Is Friday free?');
+      await waitFor(() => expect(reads()).toBe(2));
+
+      // Scrolled up: the next one stays unread until the operator jumps to it.
+      Object.defineProperty(root, 'scrollHeight', { configurable: true, value: 5000 });
+      fireEvent.scroll(window);
+      arrive('c1111111-1111-4111-8111-111111111111', 'Or Saturday?', 20);
+      poll();
+      await screen.findByText('Or Saturday?');
+      const jump = await screen.findByRole('button', { name: 'Jump to the latest message' });
+      expect(reads()).toBe(2);
+      fireEvent.click(jump);
+      await waitFor(() => expect(reads()).toBe(3));
+    } finally {
+      CONVERSATION_MESSAGES.splice(1);
+      if (height) Object.defineProperty(root, 'scrollHeight', height);
+      else delete (root as { scrollHeight?: number }).scrollHeight;
+    }
   });
 });
