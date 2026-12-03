@@ -110,6 +110,14 @@ insert into public.profiles(id,email,display_name,role,is_active) values
  ('22222222-aaaa-4222-8222-222222222222','spend-manager@example.test','Spend manager','booking_manager',true);
 insert into public.artist_memberships(profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active)
 values('22222222-aaaa-4222-8222-222222222222','a1111111-1111-4111-8111-111111111111','manager',false,false,true,true,true);
+-- Disposable OAuth clients exercise the real GPT and finance ceilings.
+insert into crm_private.gpt_action_clients
+  (id,artist_id,integration_key,display_name,oauth_client_id,is_active,can_read_enquiries,can_manage_finance)
+values
+  ('11111111-bbbb-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
+    'spend-test-finance','Spend test finance','spend-test-finance',true,true,true),
+  ('22222222-bbbb-4222-8222-222222222222','a1111111-1111-4111-8111-111111111111',
+    'spend-test-read','Spend test read','spend-test-read',true,true,false);
 create temporary table spend_test_dates as
   select min(day) as closed_day,max(day) as partial_day from crm_private.marketing_spend_days
   where ad_account_id='2128002004809955';
@@ -146,6 +154,49 @@ begin
   r := public.get_marketing_spend_report(a,p,p,null)->'accounts'->0;
   if r->>'status' is distinct from 'partial_today' or (r->>'spend_minor')::numeric is distinct from 0
      or r->'cohort' is distinct from 'null'::jsonb then raise exception 'partial day'; end if;
+end $$;
+-- Exercise actual OAuth context and selected artist, not a mocked permission.
+select set_config('request.jwt.claims','{"sub":"11111111-aaaa-4111-8111-111111111111","role":"authenticated","client_id":"spend-test-finance"}',true);
+do $$
+declare
+  d date;
+  p date;
+  s timestamptz;
+  e timestamptz;
+  r jsonb;
+begin
+  select closed_day,partial_day into d,p from spend_test_dates;
+  s:=d::timestamp at time zone 'Africa/Cairo';
+  e:=(d+1)::timestamp at time zone 'Africa/Cairo';
+  r:=public.gpt_get_marketing_hub('attribution',s,e,null,'fb','3001');
+  if r->>'spend_status' is distinct from 'complete'
+    or (r->'spend'->>'spend_minor')::numeric is distinct from 1310
+    or r->'spend'->>'scope' is distinct from 'whole_campaign'
+    or r->'spend'->>'account_id' is distinct from 'act_2128002004809955'
+    or r->'spend' ? 'cohort' then raise exception 'MCP spend projection: %',r; end if;
+  r:=public.gpt_get_marketing_hub('attribution',s+interval '1 hour',e);
+  if r->>'spend_status' is distinct from 'account_local_dates_required'
+    or r->'spend' is distinct from 'null'::jsonb then raise exception 'unaligned dates'; end if;
+  r:=public.gpt_get_marketing_hub('attribution',s,e,null,'email','3001');
+  if r->>'spend_status' is distinct from 'unsupported_spend_scope'
+    or r->'spend' is distinct from 'null'::jsonb then raise exception 'non-Meta source'; end if;
+  r:=public.gpt_get_marketing_hub('attribution',s,e,'11111111-cccc-4111-8111-111111111111',null,'3001');
+  if r->>'spend_status' is distinct from 'unsupported_spend_scope'
+    or r->'spend' is distinct from 'null'::jsonb then raise exception 'guide allocation'; end if;
+  r:=public.gpt_get_marketing_hub('attribution',s-interval '1 day',e);
+  if r->>'spend_status' is distinct from 'incomplete'
+    or r->'spend'->'spend_minor' is distinct from 'null'::jsonb then raise exception 'coverage'; end if;
+  r:=public.gpt_get_marketing_hub('attribution',p::timestamp at time zone 'Africa/Cairo',(p+1)::timestamp at time zone 'Africa/Cairo');
+  if r->>'spend_status' is distinct from 'partial_today'
+    or (r->'spend'->>'spend_minor')::numeric is distinct from 0 then raise exception 'partial zero'; end if;
+end $$;
+select set_config('request.jwt.claims','{"sub":"11111111-aaaa-4111-8111-111111111111","role":"authenticated","client_id":"spend-test-read"}',true);
+do $$
+declare r jsonb;
+begin
+  r:=public.gpt_get_marketing_hub('attribution');
+  if r->>'spend_status' is distinct from 'finance_unavailable'
+    or r->'spend' is distinct from 'null'::jsonb then raise exception 'GPT finance ceiling bypass'; end if;
 end $$;
 select set_config('request.jwt.claims','{"sub":"22222222-aaaa-4222-8222-222222222222","role":"authenticated"}',true);
 do $$
