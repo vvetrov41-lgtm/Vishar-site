@@ -175,8 +175,8 @@ jobs:
         run: |
           set -euo pipefail
           preflight_config="$RUNNER_TEMP/telegram.preflight.toml"
-          node scripts/generate-telegram-production-deploy-config.mjs "$preflight_config"
-          node scripts/preflight-telegram-production.mjs "$preflight_config" --report-only
+          node scripts/generate-telegram-production-deploy-config.mjs "$preflight_config" --preserve-marketing-spend
+          node scripts/preflight-telegram-production.mjs "$preflight_config" --report-only --preserve-marketing-spend
           rm -f "$preflight_config"
 
       - name: Verify exact pre-provisioned production Worker secret names
@@ -236,7 +236,7 @@ jobs:
             preflight_args+=(--allow-meta-ads-disable)
           fi
 
-          node scripts/generate-telegram-production-deploy-config.mjs "${generator_args[@]}"
+          node scripts/generate-telegram-production-deploy-config.mjs "${generator_args[@]}" --preserve-marketing-spend
           grep -Fq 'TELEGRAM_DRAIN_ENABLED = "true"' "$deploy_config"
           grep -Fq 'GMAIL_SHARED_DRAIN_ENABLED = "true"' "$deploy_config"
           grep -Fq "TELEGRAM_LINKING_ENABLED = \"$expected_linking\"" "$deploy_config"
@@ -249,7 +249,7 @@ jobs:
           # This is the fail-closed replacement-safety gate. It compares the
           # current Cloudflare control-plane state with the generated config
           # immediately before the mutation and rejects unsafe drift.
-          node scripts/preflight-telegram-production.mjs "${preflight_args[@]}"
+          node scripts/preflight-telegram-production.mjs "${preflight_args[@]}" --preserve-marketing-spend
 
           XDG_CONFIG_HOME=.wrangler/config \
           WRANGLER_LOG_PATH=.wrangler/telegram-production-wrangler.log \
@@ -271,7 +271,7 @@ jobs:
 
           # Read the Cloudflare control plane back after mutation using the same
           # allow-list that authorized this transition.
-          node scripts/preflight-telegram-production.mjs "${preflight_args[@]}"
+          node scripts/preflight-telegram-production.mjs "${preflight_args[@]}" --preserve-marketing-spend
 
           rm -f "$deploy_config"
           trap - EXIT
