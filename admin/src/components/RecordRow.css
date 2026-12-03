@@ -1,6 +1,6 @@
 /* Reuse the existing row surface, focus style and theme tokens. Only the
    layout is scoped here; no global list or card rules are changed. */
-.crm-record-row {
+.row.crm-record-row {
   display: grid;
   grid-template-columns: 38px minmax(0, 1fr) 16px;
   align-items: center;
