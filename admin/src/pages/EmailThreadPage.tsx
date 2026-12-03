@@ -490,6 +490,9 @@ function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
   const [open, setOpen] = useState(false);
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState('');
+  // What the composer holds now, for answers that arrive after an edit.
+  const liveBody = useRef(body);
+  liveBody.current = body;
   const [original, setOriginal] = useState<string | null>(null);
   const [translating, setTranslating] = useState(false);
   const [translateFailed, setTranslateFailed] = useState(false);
@@ -500,6 +503,8 @@ function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
     setTranslateFailed(false);
     try {
       const translated = await api.translateMessage({ clientId }, body, 'en');
+      // The operator kept typing: their newer text wins.
+      if (liveBody.current !== body) return;
       setOriginal(body);
       setBody(translated);
     } catch {

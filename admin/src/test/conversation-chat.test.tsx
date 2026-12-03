@@ -71,6 +71,31 @@ describe('conversation chat', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('drops a reply translation that arrives after the operator kept typing', async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'OPTIONS') return new Response(null, { status: 204 });
+      if (String(input).endsWith('/crm/message-translate')) {
+        await gate;
+        return Response.json({ ok: true, translation: 'Yes, we do cover-ups.' });
+      }
+      return Response.json({ ok: true, issues: [] });
+    }));
+    try {
+      renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
+      const box = await screen.findByPlaceholderText('Write a reply…');
+      fireEvent.change(box, { target: { value: 'Да, делаем.' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Translate my reply to English' }));
+      fireEvent.change(box, { target: { value: 'Да, делаем перекрытия по пятницам.' } });
+      release?.();
+
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Translate my reply to English' })).not.toBeDisabled());
+      expect(box).toHaveValue('Да, делаем перекрытия по пятницам.');
+      expect(screen.queryByRole('button', { name: 'Restore my text' })).not.toBeInTheDocument();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('hides translation when the Worker does not serve it', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
     await screen.findByText('Do you do cover ups?');

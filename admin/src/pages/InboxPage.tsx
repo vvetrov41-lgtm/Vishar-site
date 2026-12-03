@@ -100,6 +100,8 @@ const COPY = {
     sendFailed: 'Send failed',
     archived: 'Archived',
     emailUnavailable: 'Email conversations could not be loaded.',
+    unknownUnavailable: 'New senders could not be loaded, so this queue may be incomplete.',
+    retry: 'Try again',
     unmatchedHint: 'Not clients yet, and not counted as enquiries. Open one to link it to a client, create a client or enquiry, mark it personal, or mark it handled outside the CRM.',
     unmatchedNone: 'No unknown sender is waiting on you',
     loadMore: 'Show older conversations',
@@ -142,6 +144,8 @@ const COPY = {
     sendFailed: 'Письмо не отправлено',
     archived: 'В архиве',
     emailUnavailable: 'Не удалось загрузить переписку по почте.',
+    unknownUnavailable: 'Не удалось загрузить новых отправителей, список может быть неполным.',
+    retry: 'Повторить',
     unmatchedHint: 'Это ещё не клиенты и не заявки. Открой диалог, чтобы связать с клиентом, создать клиента или заявку, отметить как личное или как обработанное вне CRM.',
     unmatchedNone: 'Неизвестных отправителей, ждущих решения, нет',
     loadMore: 'Показать более старые',
@@ -170,6 +174,10 @@ interface InboxData {
   hasMore: boolean;
   items: InboxItem[];
   unknown: InboxItem[];
+  /** The unknown-sender rows behind `unknown`, kept for a failed refresh. */
+  unknownRows?: ConversationSummary[];
+  /** The unknown-sender read failed: never shown as an empty queue. */
+  unknownFailed?: boolean;
   emailFailed: boolean;
 }
 
@@ -238,7 +246,7 @@ export function InboxPage() {
     // the client rows.
     const unknownTask = wantsMessaging
       ? api.listConversations({ channel: messagingChannel, linkState: 'unmatched', needsReply: true, limit: 100 })
-        .catch(() => [] as ConversationSummary[])
+        .catch(() => null)
       : Promise.resolve([] as ConversationSummary[]);
     const emailTask: Promise<EmailMessage[] | null> = wantsEmail
       ? api.listEmailMessages({ artistId: selectedArtistId ?? undefined, limit: 200 }).catch(() => null)
@@ -247,9 +255,11 @@ export function InboxPage() {
       ? api.listGmailMetadataSnapshots(selectedArtistId ?? undefined).catch(() => null)
       : Promise.resolve([]);
 
-    const [conversationResult, unknownRows, emails, snapshots] = await Promise.all([
+    const [conversationResult, unknownResult, emails, snapshots] = await Promise.all([
       conversationsTask, unknownTask, emailTask, snapshotTask,
     ]);
+    const unknownFailed = unknownResult === null;
+    const unknownRows = unknownResult ?? [];
     const emailFailed = emails === null || snapshots === null;
     const threads = groupEmailThreads(emails ?? []);
     const discovered = (snapshots ?? []).map((entry) => gmailDiscoveryItem({
@@ -305,6 +315,8 @@ export function InboxPage() {
       unknown: unknownRows.map((conversation) => conversationItem(
         conversation, participantLabel(conversation, copy.unknownSender),
       )),
+      unknownRows,
+      unknownFailed,
       emailFailed,
     };
   }, [api, channel, copy.unknownSender, linkState, selectedArtistId]);
@@ -316,8 +328,20 @@ export function InboxPage() {
     try {
       const next = await loadPages(pages);
       if (request !== requestRef.current) return;
-      setData(next);
-      writeInboxCache(scopeKey, next);
+      setData((previous) => {
+        // A failed unknown-sender read keeps the last good queue on screen
+        // (flagged as unavailable) instead of replacing it with nothing.
+        const merged = next.unknownFailed && previous
+          ? {
+            ...next,
+            unknown: previous.unknown,
+            unknownRows: previous.unknownRows ?? [],
+            conversations: [...next.conversations, ...(previous.unknownRows ?? [])],
+          }
+          : next;
+        writeInboxCache(scopeKey, merged);
+        return merged;
+      });
     } catch (cause) {
       if (request !== requestRef.current) return;
       // A failed background refresh keeps what is already on screen.
@@ -538,8 +562,14 @@ export function InboxPage() {
         <p className="notice warn msg-notice" role="status">{copy.emailUnavailable}</p>
       ) : null}
       {view === 'unmatched' && data ? <p className="meta msg-notice">{copy.unmatchedHint}</p> : null}
+      {view === 'unmatched' && data?.unknownFailed ? (
+        <p className="notice warn msg-notice" role="status">
+          {copy.unknownUnavailable}{' '}
+          <button type="button" className="link-button" onClick={() => { void refresh(data.pages, false); }}>{copy.retry}</button>
+        </p>
+      ) : null}
 
-      {data && visible.length === 0 && extraClients.length === 0 ? (
+      {data && visible.length === 0 && extraClients.length === 0 && !(view === 'unmatched' && data.unknownFailed) ? (
         <EmptyState {...emptyCopy(copy, view, Boolean(search) || channel !== '')} />
       ) : null}
 

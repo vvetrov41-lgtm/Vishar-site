@@ -251,6 +251,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [body, setBody] = useState('');
+  // What the composer holds now, for answers that arrive after an edit.
+  const liveComposer = useRef({ body, conversationId });
+  liveComposer.current = { body, conversationId };
   const [review, setReview] = useState<{ target: string; body: string; issues: OutgoingReviewIssue[]; unavailable: boolean } | null>(null);
   // The draft only fills the textarea. Sending stays the existing two-step
   // review-then-send path, so a draft is never sent without the artist.
@@ -402,6 +405,8 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     setReplyTranslateError(false);
     try {
       const translated = await api.translateMessage({ conversationId }, text, 'en');
+      // The operator kept typing or moved on: their newer text wins.
+      if (liveComposer.current.body !== body || liveComposer.current.conversationId !== conversationId) return;
       // Never cut a translation to fit: a lost tail can drop a date or price.
       if (translated.length > 1000) {
         setReplyTranslateError('too_long');
@@ -760,6 +765,8 @@ function useMessageHistory(conversationId: string) {
   const [scrollKey, setScrollKey] = useState<ScrollIntent>({ kind: 'initial', n: 0 });
   const current = useRef(conversationId);
   current.current = conversationId;
+  const loaded = useRef(messages);
+  loaded.current = messages;
 
   useEffect(() => {
     let cancelled = false;
@@ -782,7 +789,18 @@ function useMessageHistory(conversationId: string) {
     const target = conversationId;
     void api.listMessages(target, PAGE).then((rows) => {
       if (current.current !== target) return;
-      setMessages((existing) => mergeMessages(existing, rows));
+      const existing = loaded.current;
+      const known = new Set(existing.map((message) => message.id));
+      // A full newest page that shares nothing with what is on screen means
+      // more arrived than one page holds (a hidden tab, failed polls). Joining
+      // the two would leave an invisible hole that "earlier" can never fill,
+      // so start again from the newest contiguous page.
+      if (existing.length > 0 && rows.length === PAGE && !rows.some((row) => known.has(row.id))) {
+        setMessages(rows);
+        setHasEarlier(true);
+      } else {
+        setMessages((previous) => mergeMessages(previous, rows));
+      }
       setScrollKey((key) => ({ kind: options.stickToBottom ? 'bottom' : 'latest', n: key.n + 1 }));
     }).catch(() => undefined);
   }, [api, conversationId]);

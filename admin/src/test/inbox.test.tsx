@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
+  CONVERSATIONS,
   CONVERSATION_ID,
   LINKED_CONVERSATION_ID,
   renderWithSession,
@@ -128,6 +129,21 @@ describe('inbox list', () => {
     await waitFor(() => expect(screen.getByRole('tab', { name: 'Email' })).toHaveAttribute('aria-selected', 'true'));
     // Email has no stranger queue, so the view chip is gone with it.
     expect(screen.queryByRole('button', { name: /^New senders/ })).not.toBeInTheDocument();
+  });
+
+  it('says the new-sender queue is unavailable when its read fails, never that it is empty', async () => {
+    renderWithSession(<App />, {
+      role: 'booking_manager',
+      path: '/inbox?view=unmatched',
+      rpcHandlers: {
+        list_communication_conversations: (args) => (args?.p_link_state === 'unmatched'
+          ? { data: null, error: { message: 'timeout', code: '57014' } }
+          : { data: CONVERSATIONS.filter((row) => row.link_state === 'linked'), error: null }),
+      },
+    });
+    expect(await screen.findByText(/New senders could not be loaded/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByText('Do you do cover ups?')).not.toBeInTheDocument();
   });
 
   it('separates who is waiting on a reply from what has merely been read', async () => {
