@@ -112,3 +112,9 @@ for (const needle of ['environment: crm-production','release/private-crm-rc*','a
 for (const needle of ['wrangler secret put','wrangler secret bulk','wrangler pages deploy','supabase db push','wrangler.telegram-drain.staging.toml','gwaliusblwrzisrwnsvs','TELEGRAM_CHAT_ID']) expectExcludes(workflow, needle, 'production workflow');
 
 console.log('Telegram production configuration boundaries passed: one shared 5-minute scheduler owns Telegram, Gmail, lifecycle, enquiry AI and CRM Five Pillars dispatch; TattooAI has no standalone cron.');
+for (const name of ['private-production-release.yml','backend-auth-scheduler-release.yml','deploy-private-production-telegram.yml']) {
+  const source=read('.github/workflows/'+name);
+  const calls=source.split('\n').filter(line=>/^\s*node scripts\/(generate-telegram-production-deploy-config|preflight-telegram-production)\.mjs /.test(line));
+  if(calls.length<2||calls.some(line=>!line.includes('--preserve-marketing-spend'))) throw new Error(name+': production release must preserve marketing state');
+}
+console.log('All production scheduler release paths preserve marketing state.');

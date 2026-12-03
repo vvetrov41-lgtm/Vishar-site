@@ -1,3 +1,4 @@
+import { marketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
 // Validation-only preflight for the production Telegram Worker.
 //
 // This exists because live Cloudflare state and the tracked configuration had
@@ -113,6 +114,7 @@ export function evaluatePreflight({
   allowMetaAdsDisable = false,
   allowMarketingSpend = false,
   allowMarketingSpendDisable = false,
+  preserveMarketingSpend = false,
 }) {
   const failures = [];
   const warnings = [];
@@ -245,8 +247,18 @@ export function evaluatePreflight({
   if (spendFlag !== undefined && !['true','false'].includes(spendFlag)) failures.push('invalid marketing spend refresh flag');
   if (spendTarget !== undefined && spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend binding has wrong target');
   if (liveSpendBinding && liveSpendBinding.service !== 'vishar-meta-analytics') failures.push('live marketing spend binding has wrong target');
+  if (preserveMarketingSpend) {
+    if (allowMarketingSpend || allowMarketingSpendDisable) failures.push('Preservation cannot authorize marketing spend transitions');
+    try {
+      const mode = marketingSpendReleaseMode(live.bindings);
+      const desiredMode = spendFlag === 'true' && spendTarget === 'vishar-meta-analytics'
+        ? 'enabled' : spendFlag === 'false'
+          ? (spendTarget === 'vishar-meta-analytics' ? 'disabled-bound' : 'disabled-unbound') : 'invalid';
+      if (mode !== desiredMode) failures.push('Marketing spend state changed during ordinary release; refusing deploy');
+    } catch { failures.push('Marketing spend live state invalid'); }
+  }
   if (spendFlag === 'true') {
-    if (!allowMarketingSpend) failures.push('marketing spend enable requires --allow-marketing-spend');
+    if (!allowMarketingSpend && !preserveMarketingSpend) failures.push('marketing spend enable requires --allow-marketing-spend');
     if (spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend enable requires the exact Meta Analytics binding');
   }
   if (liveSpend?.text === 'true' && spendFlag !== 'true') {
@@ -359,7 +371,8 @@ if (invokedDirectly) {
   const allowMetaAdsDisable = args.includes('--allow-meta-ads-disable');
   const allowMarketingSpend = args.includes('--allow-marketing-spend');
   const allowMarketingSpendDisable = args.includes('--allow-marketing-spend-disable');
-  const knownFlags = new Set(['--report-only', '--allow-linking', '--allow-linking-disable', '--allow-meta-ads', '--allow-meta-ads-disable', '--allow-marketing-spend', '--allow-marketing-spend-disable']);
+  const preserveMarketingSpend = args.includes('--preserve-marketing-spend');
+  const knownFlags = new Set(['--report-only', '--allow-linking', '--allow-linking-disable', '--allow-meta-ads', '--allow-meta-ads-disable', '--allow-marketing-spend', '--allow-marketing-spend-disable', '--preserve-marketing-spend']);
   for (const arg of args.filter((a) => a.startsWith('--'))) {
     if (!knownFlags.has(arg)) {
       console.error(`unknown option: ${arg}`);
@@ -370,7 +383,7 @@ if (invokedDirectly) {
   if (!configPath) {
     console.error(
       'usage: preflight-telegram-production.mjs <generated-deploy-config.toml> '
-      + '[--report-only] [--allow-linking] [--allow-linking-disable] [--allow-meta-ads] [--allow-meta-ads-disable] [--allow-marketing-spend] [--allow-marketing-spend-disable]',
+      + '[--report-only] [--allow-linking] [--allow-linking-disable] [--allow-meta-ads] [--allow-meta-ads-disable] [--allow-marketing-spend] [--allow-marketing-spend-disable] [--preserve-marketing-spend]',
     );
     process.exit(1);
   }
@@ -392,6 +405,7 @@ if (invokedDirectly) {
     allowMetaAdsDisable,
     allowMarketingSpend,
     allowMarketingSpendDisable,
+    preserveMarketingSpend,
   });
 
   console.log(JSON.stringify(verdict.summary, null, 2));

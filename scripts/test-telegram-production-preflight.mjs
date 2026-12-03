@@ -1,3 +1,4 @@
+import { marketingSpendReleaseMode, readMarketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
 // The preflight exists to catch one specific class of accident: a deploy that
 // resolves a divergence between live Cloudflare state and tracked config by
 // deleting or changing the difference. The LIVE fixture is the production
@@ -289,3 +290,34 @@ console.log('Telegram production preflight tests passed, including gated Meta CA
   assert.equal(evaluatePreflight({live:liveSpend,desired:disabled,allowMarketingSpendDisable:true}).ok,true);
   assert.equal(evaluatePreflight({live:liveSpend,desired,allowMarketingSpendDisable:true}).ok,false);
 }
+
+{
+  const flag = text => ({name:'MARKETING_SPEND_SHARED_REFRESH_ENABLED',type:'plain_text',text});
+  const service = {name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'};
+  assert.equal(marketingSpendReleaseMode([]),'disabled-unbound');
+  assert.equal(marketingSpendReleaseMode([flag('false')]),'disabled-unbound');
+  assert.equal(marketingSpendReleaseMode([flag('false'),service]),'disabled-bound');
+  assert.equal(marketingSpendReleaseMode([flag('true'),service]),'enabled');
+  for(const bad of [[flag('true')],[service],[flag('maybe')],[flag('false'),{...service,service:'wrong'}],[flag('true'),flag('true'),service]]){
+    assert.throws(()=>marketingSpendReleaseMode(bad));
+  }
+  const account='787a19ac4890ba7a114d44cabf085588';
+  assert.equal(await readMarketingSpendReleaseMode('test-token',account,async()=>Response.json({success:true,result:{bindings:[flag('true'),service]}})),'enabled');
+  await assert.rejects(readMarketingSpendReleaseMode('test-token',account,async()=>new Response(null,{status:403})));
+  await assert.rejects(readMarketingSpendReleaseMode('test-token','wrong-account',async()=>{throw Error('must not call');}));
+  const config = (state,bound) => parseDeployConfig(GENERATED
+    .replace('META_ADS_DRAIN_ENABLED = "false"','META_ADS_DRAIN_ENABLED = "false"\nMARKETING_SPEND_SHARED_REFRESH_ENABLED = "'+state+'"')
+    .replace('[triggers]',bound?'[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n\n[triggers]':'[triggers]'));
+  const active = {...READY_LIVE,bindings:[...READY_LIVE.bindings,flag('true'),service]};
+  const paused = {...READY_LIVE,bindings:[...READY_LIVE.bindings,flag('false'),service]};
+  const preserve = (live,desired,extra={})=>evaluatePreflight({live,desired,preserveMarketingSpend:true,...extra});
+  assert.equal(preserve(READY_LIVE,config('false',false)).ok,true);
+  assert.equal(preserve(active,config('true',true)).ok,true);
+  assert.equal(preserve(paused,config('false',true)).ok,true);
+  assert.equal(preserve(active,config('false',true)).ok,false);
+  assert.equal(preserve(paused,config('true',true)).ok,false);
+  assert.equal(preserve(READY_LIVE,config('true',true)).ok,false);
+  assert.equal(preserve(active,config('true',true),{allowMarketingSpend:true}).ok,false);
+  assert.equal(preserve(paused,config('false',false)).ok,false);
+}
+console.log('Marketing spend preservation checks passed.');

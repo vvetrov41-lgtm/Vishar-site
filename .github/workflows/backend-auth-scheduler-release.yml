@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           deploy_config="$RUNNER_TEMP/telegram.deploy.toml"
-          node scripts/generate-telegram-production-deploy-config.mjs "$deploy_config" --enable-linking --enable-meta-ads
+          node scripts/generate-telegram-production-deploy-config.mjs "$deploy_config" --enable-linking --enable-meta-ads --preserve-marketing-spend
           grep -Fq 'TELEGRAM_DRAIN_ENABLED = "true"' "$deploy_config"
           grep -Fq 'GMAIL_SHARED_DRAIN_ENABLED = "true"' "$deploy_config"
           grep -Fq 'TELEGRAM_LINKING_ENABLED = "true"' "$deploy_config"
@@ -129,12 +129,12 @@ jobs:
           deploy_config="$RUNNER_TEMP/telegram.deploy.toml"
           deploy_output="$RUNNER_TEMP/telegram-production-wrangler-output.ndjson"
           trap 'rm -f "$deploy_config" "$deploy_output"' EXIT
-          node scripts/generate-telegram-production-deploy-config.mjs "$deploy_config" --enable-linking --enable-meta-ads
-          node scripts/preflight-telegram-production.mjs "$deploy_config" --allow-linking --allow-meta-ads
+          node scripts/generate-telegram-production-deploy-config.mjs "$deploy_config" --enable-linking --enable-meta-ads --preserve-marketing-spend
+          node scripts/preflight-telegram-production.mjs "$deploy_config" --allow-linking --allow-meta-ads --preserve-marketing-spend
           rm -f "$deploy_output"
           WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
             npx wrangler deploy --config "$deploy_config" --name "$WORKER_NAME" --tag "$APPROVED_SHA"
-          node scripts/preflight-telegram-production.mjs "$deploy_config" --allow-linking --allow-meta-ads
+          node scripts/preflight-telegram-production.mjs "$deploy_config" --allow-linking --allow-meta-ads --preserve-marketing-spend
           node <<'NODE'
           const fs = require('fs');
           const lines = fs.readFileSync(process.env.RUNNER_TEMP + '/telegram-production-wrangler-output.ndjson', 'utf8')

@@ -1,19 +1,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readMarketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
 
 const source = new URL('../wrangler.telegram-drain.production.toml', import.meta.url);
 const args = process.argv.slice(2);
 const enableLinking = args.includes('--enable-linking');
 const enableMetaAds = args.includes('--enable-meta-ads');
-const enableMarketingSpend = args.includes('--enable-marketing-spend');
-const disableMarketingSpend = args.includes('--disable-marketing-spend');
-if (enableMarketingSpend && disableMarketingSpend) throw new Error('Conflicting marketing spend options');
+const preserveMarketingSpend = args.includes('--preserve-marketing-spend');
+let enableMarketingSpend = args.includes('--enable-marketing-spend');
+let disableMarketingSpend = args.includes('--disable-marketing-spend');
+if (Number(enableMarketingSpend) + Number(disableMarketingSpend) + Number(preserveMarketingSpend) > 1) throw new Error('Conflicting marketing spend options');
 const outputArg = args.find((arg) => !arg.startsWith('--'));
 if (!outputArg) throw new Error('output path is required');
 for (const arg of args) {
-  if (arg.startsWith('--') && arg !== '--enable-linking' && arg !== '--enable-meta-ads' && arg !== '--enable-marketing-spend' && arg !== '--disable-marketing-spend') {
+  if (arg.startsWith('--') && arg !== '--enable-linking' && arg !== '--enable-meta-ads' && arg !== '--enable-marketing-spend' && arg !== '--disable-marketing-spend' && arg !== '--preserve-marketing-spend') {
     throw new Error(`unknown option: ${arg}`);
   }
+}
+
+if (preserveMarketingSpend) {
+  const mode = await readMarketingSpendReleaseMode(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
+  enableMarketingSpend = mode === 'enabled';
+  disableMarketingSpend = mode === 'disabled-bound';
 }
 
 const output = path.resolve(outputArg);
