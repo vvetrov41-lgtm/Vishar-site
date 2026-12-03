@@ -109,6 +109,7 @@ function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: 
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
   return <div className="marketing-spend-panel">
     <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
+    <p>{label('Названия получены из Meta при загрузке данных; это не история переименований.', 'Names are observed when data is fetched from Meta, not a rename history.')}</p>
     <form className="marketing-filters" onSubmit={event => { event.preventDefault(); setSelectedCampaign(campaignInput.trim()); }}>
       <label>{label('ID кампании Meta', 'Meta campaign ID')}<input value={campaignInput} inputMode="numeric" pattern="[1-9][0-9]{1,24}" onChange={event => setCampaignInput(event.target.value)} /></label>
       <button type="submit">{label('Показать', 'Apply')}</button>
@@ -137,8 +138,9 @@ function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: 
         </div>
         {account.cohort ? <p>{label('Учитываются поступления по связанным заявкам из всех гайдов выбранной кампании. Это не общая выручка или прибыль рекламы.', 'Receipts are linked to requests across all guides in the selected campaign. This is not total ad revenue or profit.')}</p>
           : <p>{label('Для расчёта отношения поступлений к расходам выбери кампанию и полный завершённый период с данными.', 'Select a campaign and a fully covered, closed period for the receipts-to-spend ratio.')}</p>}
+        {selectedCampaign && account.campaigns[0]?.campaign_name && <p>{account.campaigns[0].campaign_name}</p>}
         {!selectedCampaign && account.campaigns.length > 0 && <ul className="marketing-list">
-          {account.campaigns.map(row => <li key={row.campaign_id}><button type="button" className="marketing-contact" onClick={() => { setSelectedCampaign(row.campaign_id); setCampaignInput(row.campaign_id); }}><strong>{row.campaign_id}</strong><span>{money(row.spend_minor / 100)}</span></button></li>)}
+          {account.campaigns.map(row => <li key={row.campaign_id}><button type="button" className="marketing-contact" onClick={() => { setSelectedCampaign(row.campaign_id); setCampaignInput(row.campaign_id); }}><strong title={row.campaign_id}>{row.campaign_name || row.campaign_id}</strong><span>{money(row.spend_minor / 100)}</span></button></li>)}
         </ul>}
       </div>;
     })}

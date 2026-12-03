@@ -19,4 +19,12 @@ assert.throws(()=>check({...snapshot,rows:[row,row]}),/invalid_marketing_spend_s
 assert.throws(()=>check({...snapshot,rows:[row,{...row,date:'2026-12-02',campaign_id:'3002'}]}),/invalid_marketing_spend_snapshot/);
 assert.throws(()=>check({...snapshot,rows:Array.from({length:5001},()=>row)}),/invalid_marketing_spend_snapshot/);
 assert.throws(()=>check({...snapshot,rows:Array.from({length:100},(_,i)=>({...row,ad_id:String(1001+i),spend_minor:99999999999999}))}),/invalid_marketing_spend_snapshot/);
+const named={...snapshot,version:2,rows:[{...row,campaign_name:'Cover-up test'}]};
+assert.deepEqual(check(named),named);
+assert.deepEqual(check({...named,rows:[{...row,campaign_name:null}]}).rows,[{...row,campaign_name:null}]);
+for(const name of ['', '   ', 'a'.repeat(201), 'bad\nname', 100, {}, []]){
+ assert.throws(()=>check({...named,rows:[{...row,campaign_name:name}]}),/invalid_marketing_spend_snapshot/);
+}
+assert.throws(()=>check({...named,version:1}),/invalid_marketing_spend_snapshot/);
+assert.throws(()=>check({...named,version:3}),/invalid_marketing_spend_snapshot/);
 console.log('Marketing spend snapshot: all validation checks passed');
