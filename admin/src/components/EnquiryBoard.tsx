@@ -1,4 +1,5 @@
 import { Link } from '../lib/router';
+import { EnquiryOwnership } from './EnquiryOwnership';
 import { formatDateTime } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
 import {
@@ -59,9 +60,7 @@ export function EnquiryBoard({
                     <div className="enquiry-board-card-title">{name}</div>
                     <div className="enquiry-board-card-status">
                       <span className="badge">{label('enquiryStatus', enquiry.status)}</span>{' '}
-                      {enquiry.assigned_to ? null : (
-                        <span className="badge warn">{t('common.unassigned')}</span>
-                      )}
+                      <EnquiryOwnership enquiry={enquiry} />
                     </div>
                     <div className="enquiry-board-card-brief">
                       {enquiryBrief(enquiry)
