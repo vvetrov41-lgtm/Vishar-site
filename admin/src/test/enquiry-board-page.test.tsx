@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
 import { ENQUIRY_ID, renderWithSession } from './fixtures';
@@ -9,6 +9,14 @@ beforeEach(() => {
 });
 
 describe('enquiry board page', () => {
+  it('distinguishes the enquiry artist from an unassigned staff member', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/enquiries?view=board' });
+    const card = (await screen.findByText('No staff assignee')).closest('article') as HTMLElement;
+    expect(within(card).getByText('Artist: Vladimir Vishar')).toBeInTheDocument();
+    expect(within(card).queryByText('Unassigned')).not.toBeInTheDocument();
+    expect(within(card).getByRole('link')).toHaveAttribute('href', `#/enquiries/${ENQUIRY_ID}`);
+  });
+
   it('reads only active board statuses and changes state through the authoritative transition RPC', async () => {
     const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
     const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
