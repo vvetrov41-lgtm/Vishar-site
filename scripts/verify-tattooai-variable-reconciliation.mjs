@@ -79,6 +79,10 @@ export function verifySnapshot(snapshot, tracked, {
   allowLegacyDeepseek = false, before = null, pendingChanges = null,
 } = {}) {
   const bindings = bindingsFrom(snapshot);
+  if (tracked.get('MARKETING_SPEND_RECEIVE_ENABLED') === 'true'
+      && !bindings.some(item => item.name === 'MARKETING_SPEND_KEYS' && item.type === 'secret_text')) {
+    throw new Error('Marketing spend receiver requires its dedicated secret');
+  }
   const remote = new Map(bindings.filter(item => item.type === 'plain_text')
     .map(item => [item.name, item.text]));
   for (const [name, value] of tracked) {
@@ -110,9 +114,16 @@ function selfTest() {
   const base = { success: true, result: { bindings: [
     { name: 'AI', type: 'ai' },
     { name: 'SERVICE_KEY', type: 'secret_text' },
+    { name: 'MARKETING_SPEND_KEYS', type: 'secret_text' },
     ...[...vars].map(([name, text]) => ({ name, text, type: 'plain_text' })),
   ] } };
   assert.equal(verifySnapshot(base, vars).legacyVariablePresent, false);
+  const receiverSecretMissing = structuredClone(base);
+  receiverSecretMissing.result.bindings = receiverSecretMissing.result.bindings.filter(item => item.name !== 'MARKETING_SPEND_KEYS');
+  assert.throws(() => verifySnapshot(receiverSecretMissing, vars), /dedicated secret/);
+  const receiverPaused = structuredClone(base);
+  receiverPaused.result.bindings.find(item => item.name === 'MARKETING_SPEND_RECEIVE_ENABLED').text = 'false';
+  assert.throws(() => verifySnapshot(receiverPaused, vars, {pendingChanges:PENDING_CHANGES}), /drift/);
   const legacy = structuredClone(base);
   legacy.result.bindings.push({ name: 'AI_MODEL_DEEPSEEK_TEXT', text: 'retired', type: 'plain_text' });
   assert.equal(verifySnapshot(legacy, vars, { allowLegacyDeepseek: true }).legacyVariablePresent, true);
