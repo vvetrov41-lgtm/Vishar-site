@@ -28,3 +28,5 @@ assert.deepEqual(marketingRefreshFailure(503,{status:'partial_failure',accounts:
 assert.deepEqual(marketingRefreshFailure(404,null),{http_status:404,result:'unrecognized',accounts:[]});
 assert.deepEqual(marketingRefreshFailure(503,{status:'unconfigured',accounts:[{account_id:'invalid',status:'failed',stage:'configuration'},{account_id:A,status:'failed',stage:'arbitrary private text'}]}),{http_status:503,result:'unconfigured',accounts:[]});
 await assert.rejects(runSharedMarketingSpendRefresh({...env,META_ANALYTICS_SERVICE:{fetch:async()=>new Response('x'.repeat(4097),{status:503})}}),/marketing spend refresh failed/);
+
+assert.deepEqual(marketingRefreshFailure(503,{status:'partial_failure',accounts:[{account_id:A,status:'failed',stage:'deliver',reason:'delivery_not_found'}]}),{http_status:503,result:'partial_failure',accounts:[{account_id:A,stage:'deliver',reason:'delivery_not_found'}]});
