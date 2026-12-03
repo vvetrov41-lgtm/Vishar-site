@@ -80,7 +80,7 @@ export interface MarketingSpendAccount {
   expected_days: number;
   oldest_extracted_at: string | null;
   spend_minor: number | null;
-  campaigns: { campaign_id: string; spend_minor: number }[];
+  campaigns: { campaign_id: string; campaign_name?: string | null; spend_minor: number }[];
   cohort: {
     bookings: number;
     confirmed_receipts_gbp: number;
