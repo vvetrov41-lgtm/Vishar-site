@@ -118,6 +118,18 @@ describe('inbox list', () => {
     expect(screen.getByRole('tab', { name: 'Email' })).toBeInTheDocument();
   });
 
+  it('switches to Email from New senders in one step, leaving the stranger queue', async () => {
+    renderWithSession(<App />, { role: 'booking_manager', path: '/inbox' });
+    await screen.findByText('Can we move Friday?');
+    fireEvent.click(screen.getByRole('button', { name: /^New senders/ }));
+    await screen.findByText('Do you do cover ups?');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Email' }));
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Email' })).toHaveAttribute('aria-selected', 'true'));
+    // Email has no stranger queue, so the view chip is gone with it.
+    expect(screen.queryByRole('button', { name: /^New senders/ })).not.toBeInTheDocument();
+  });
+
   it('separates who is waiting on a reply from what has merely been read', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: '/inbox' });
     await screen.findByText('Can we move Friday?');

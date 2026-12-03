@@ -128,6 +128,7 @@ const COPY = {
     translationLabel: 'Machine translation',
     hideTranslation: 'Hide',
     translateFailed: 'Translation is unavailable right now. The original stays above.',
+    translateTooLong: 'The English version is longer than 1,000 characters. Shorten the reply and translate again.',
     translateReply: 'To English',
     translateReplyFull: 'Translate my reply to English',
     restoreOriginal: 'Restore my text',
@@ -219,6 +220,7 @@ const COPY = {
     translationLabel: 'Машинный перевод',
     hideTranslation: 'Скрыть',
     translateFailed: 'Перевод сейчас недоступен. Оригинал остаётся выше.',
+    translateTooLong: 'Английский вариант длиннее 1000 символов. Сократи ответ и переведи снова.',
     translateReply: 'На английский',
     translateReplyFull: 'Перевести мой ответ на английский',
     restoreOriginal: 'Вернуть мой текст',
@@ -258,7 +260,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   // kept so one tap restores them.
   const [replyOriginal, setReplyOriginal] = useState<string | null>(null);
   const [replyTranslating, setReplyTranslating] = useState(false);
-  const [replyTranslateError, setReplyTranslateError] = useState(false);
+  const [replyTranslateError, setReplyTranslateError] = useState<false | 'failed' | 'too_long'>(false);
   const { data: draftsAvailable } = useAsync<boolean>(
     () => (mayReply ? api.replyDraftsAvailable() : Promise.resolve(false)),
     [api, mayReply],
@@ -400,11 +402,16 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     setReplyTranslateError(false);
     try {
       const translated = await api.translateMessage({ conversationId }, text, 'en');
+      // Never cut a translation to fit: a lost tail can drop a date or price.
+      if (translated.length > 1000) {
+        setReplyTranslateError('too_long');
+        return;
+      }
       setReplyOriginal(body);
-      setBody(translated.slice(0, 1000));
+      setBody(translated);
       setReview(null);
     } catch {
-      setReplyTranslateError(true);
+      setReplyTranslateError('failed');
     } finally {
       setReplyTranslating(false);
     }
@@ -651,7 +658,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
                 </button>
               </p>
             ) : null}
-            {replyTranslateError ? <p className="chat-note warn" role="status">{copy.translateFailed}</p> : null}
+            {replyTranslateError ? <p className="chat-note warn" role="status">{replyTranslateError === 'too_long' ? copy.translateTooLong : copy.translateFailed}</p> : null}
             {reviewed ? (
               <div className={review!.unavailable || review!.issues.length ? 'chat-note warn' : 'chat-note'} role="status">
                 <p>{review!.unavailable ? copy.reviewUnavailable

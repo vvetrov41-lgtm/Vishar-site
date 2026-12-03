@@ -83,6 +83,13 @@ describe('email timeline', () => {
     expect(entries[0].body).toBe('Here is the link.');
     expect(entries[1].direction).toBe('inbound');
   });
+  it('merges a Gmail-sent letter without a mailbox id on one unambiguous match', () => {
+    // The operator history routes do not carry provider ids.
+    const merged = buildEmailTimeline([live()], [crm({ provider: 'google_gmail', provider_message_id: 'g-1' })]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].crm?.id).toBe('e1');
+    expect(buildEmailTimeline([live(), live({ timestamp: '2026-08-31T10:02:00Z' })], [crm({ provider: 'google_gmail' })])).toHaveLength(3);
+  });
   it('merges a Resend letter only on one unambiguous mailbox match', () => {
     const merged = buildEmailTimeline([live()], [crm()]);
     expect(merged).toHaveLength(1);

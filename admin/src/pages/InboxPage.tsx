@@ -26,7 +26,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { Avatar, ChannelIcon, DeliveryIcon, SearchIcon } from '../components/MessengerIcons';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
-import { Link, useQueryState } from '../lib/router';
+import { Link, useQueryState, useRouter } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
 import { useDebouncedValue } from '../lib/use-debounced-value';
@@ -179,8 +179,9 @@ export function InboxPage() {
   const { language } = useLanguage();
   const copy = COPY[language];
   const { selectedArtistId } = useArtistScope();
-  const [channelParam, setChannel] = useQueryState('channel');
+  const [channelParam] = useQueryState('channel');
   const [viewParam, setView] = useQueryState('view');
+  const { replaceQuery } = useRouter();
   const [searchParam, setSearchParam] = useQueryState('q');
   const channel = (['', 'whatsapp', 'instagram', 'email'].includes(channelParam) ? channelParam : '') as ChannelFilter;
   const view = (VIEWS.includes(viewParam as ViewFilter) ? viewParam : '') as ViewFilter;
@@ -517,9 +518,11 @@ export function InboxPage() {
               title={label}
               className={channel === value ? 'msg-segment-item selected' : 'msg-segment-item'}
               onClick={() => {
-                setChannel(value);
-                if (value === 'email' && view === 'unmatched') setView('');
-                if ((value === 'whatsapp' || value === 'instagram') && view === 'drafts') setView('');
+                // One URL update: two setters in a row would each start from
+                // the URL of the last render and the second would undo the first.
+                const clearView = (value === 'email' && view === 'unmatched')
+                  || ((value === 'whatsapp' || value === 'instagram') && view === 'drafts');
+                replaceQuery(clearView ? { channel: value || null, view: null } : { channel: value || null });
               }}
             >
               {value ? <ChannelIcon channel={value} size={16} /> : null}

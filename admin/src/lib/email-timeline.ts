@@ -9,8 +9,9 @@
 // - A Gmail-sent CRM message carries the Gmail message id as its provider
 //   receipt. When the live mailbox copy carries the same id, they are the
 //   same message: one entry, with the mailbox body and the CRM status.
-// - A Resend-sent CRM message has no browser-visible link to its mailbox
-//   copy. It is merged only when exactly one unclaimed outbound mailbox
+// - Without that exact link (the operator history routes do not carry
+//   provider ids, and a Resend send has no browser-visible link to its
+//   mailbox copy), a CRM message is merged only when exactly one unclaimed outbound mailbox
 //   message matches recipient, subject and a narrow time window, and that
 //   mailbox message matches no other CRM row. Anything ambiguous stays as two
 //   entries: a duplicate is visible and harmless, a wrong merge hides a
@@ -102,7 +103,10 @@ export function buildEmailTimeline(
   // A mailbox message wanted by two CRM rows is ambiguous for both.
   const wanted = new Map<number, number>();
   const options = pending.map((row) => {
-    const found = row.provider === 'google_gmail' ? [] : candidatesFor(row);
+    // Gmail rows reach here only without an exact id match (the operator
+    // history does not carry provider ids), so they take the same
+    // unambiguous-only match as Resend copies.
+    const found = candidatesFor(row);
     for (const index of found) wanted.set(index, (wanted.get(index) ?? 0) + 1);
     return found;
   });

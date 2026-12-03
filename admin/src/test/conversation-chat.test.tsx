@@ -58,6 +58,19 @@ describe('conversation chat', () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it('refuses a reply translation over the composer limit instead of cutting it', async () => {
+    stubWorker({ en: `See you on Friday at 3pm. ${'x'.repeat(1000)} The deposit is £100.` });
+    try {
+      renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
+      const box = await screen.findByPlaceholderText('Write a reply…');
+      fireEvent.change(box, { target: { value: 'Длинный ответ.' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Translate my reply to English' }));
+
+      expect(await screen.findByText(/longer than 1,000 characters/)).toBeInTheDocument();
+      expect(box).toHaveValue('Длинный ответ.');
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('hides translation when the Worker does not serve it', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
     await screen.findByText('Do you do cover ups?');

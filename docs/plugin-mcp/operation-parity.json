@@ -1288,7 +1288,8 @@
         "email"
       ],
       "handler": [
-        "public.gpt_create_email_draft"
+        "public.gpt_create_email_draft",
+        "public.create_email_draft"
       ],
       "compatibility": "existing_action_adapter",
       "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
