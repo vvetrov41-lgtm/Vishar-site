@@ -1,0 +1,26 @@
+/* Reuse the existing row surface, focus style and theme tokens. Only the
+   layout is scoped here; no global list or card rules are changed. */
+.row.crm-record-row {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 16px;
+  align-items: center;
+  gap: 10px;
+}
+.crm-record-row-avatar {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: .82rem;
+  font-weight: 600;
+}
+.crm-record-row-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.crm-record-row-chevron {
+  color: var(--muted);
+}

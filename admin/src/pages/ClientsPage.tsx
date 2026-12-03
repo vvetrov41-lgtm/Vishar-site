@@ -5,7 +5,8 @@ import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { collectClientArtistIds } from '../lib/client-artist-relationships';
 import { formatDate } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
-import { Link, useQueryState } from '../lib/router';
+import { useQueryState } from '../lib/router';
+import { RecordRow } from '../components/RecordRow';
 import { useApi } from '../lib/session';
 import type { Client } from '../lib/types';
 import { useDebouncedValue } from '../lib/use-debounced-value';
@@ -60,20 +61,18 @@ export function ClientsPage() {
       {!loading && !error && data && data.length > 0 ? (
         <div className="list">
           {data.map((client) => (
-            <Link key={client.id} to={`/clients/${client.id}`} className="row">
-              <div className="title">{client.full_name}</div>
-              <div className="meta">
-                {client.email ?? t('clients.noEmail')} · {t('common.firstSeen', { date: formatDate(client.created_at, language) })}
-              </div>
-              {clientArtistIds ? (
-                <div className="meta">
-                  <ArtistRelationship
-                    artistIds={clientArtistIds.get(client.id) ?? []}
-                    showEmpty
-                  />
-                </div>
+            <RecordRow
+              key={client.id}
+              to={`/clients/${client.id}`}
+              title={client.full_name}
+              summary={<>{client.email ?? t('clients.noEmail')} · {t('common.firstSeen', { date: formatDate(client.created_at, language) })}</>}
+              context={clientArtistIds ? (
+                <ArtistRelationship
+                  artistIds={clientArtistIds.get(client.id) ?? []}
+                  showEmpty
+                />
               ) : null}
-            </Link>
+            />
           ))}
         </div>
       ) : null}
