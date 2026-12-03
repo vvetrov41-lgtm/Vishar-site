@@ -1,25 +1,34 @@
 // One email conversation, with live mailbox history and the protected CRM
 // approval path in the same workspace.
 //
-// Live Gmail is read-only. Draft approval still releases mail through the
-// existing outbox; this screen deliberately has no direct-send composer.
+// Live Gmail is read-only. Mailbox replies and CRM sends are shown as one
+// timeline (see email-timeline.ts for the dedupe rules). The composer only
+// creates a human draft; the existing review -> confirm -> approve path and
+// the protected outbox remain the only way an email leaves.
 
 import { useBlockingLoad } from '../lib/detail-loading';
-import { BackButton } from '../components/DetailContext';
-import { useState } from 'react';
+import { reveal, useChatChrome } from '../lib/use-chat-chrome';
+import './Inbox.css';
+import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { translationPieces } from '../lib/message-translate-api';
 import { useAsync } from '../components/AsyncData';
 import { EmailDraftEditor } from '../components/EmailDraftEditor';
 import { ClientContextStrip } from '../components/ClientContextStrip';
-import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import type { LiveGmailMessage } from '../lib/email-api';
+import { buildEmailTimeline, isLongEmail, type TimelineEntry } from '../lib/email-timeline';
+import { Avatar, ChannelIcon, ChatBackLink, MoreIcon, TranslateIcon } from '../components/MessengerIcons';
+import {
+  avatarHue, avatarInitials, clockTime, dayKey, dayLabel, emailDisplayState, emailStateLabel, emailStateTone, isEmailDeliveryProblem,
+} from '../lib/messenger';
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can } from '../lib/permissions';
 import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
-import { groupEmailThreads, stateFor, type EmailThread } from '../lib/email-threads';
+import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
 import type { EmailMessageDetail } from '../lib/types';
 
 type LiveGmailMessageGroup = {
@@ -29,7 +38,7 @@ type LiveGmailMessageGroup = {
 };
 
 interface ThreadView {
-  thread: Omit<EmailThread, 'artist_id'> | null;
+  thread: (Omit<EmailThread, 'artist_id'> & { client_name?: string | null }) | null;
   actionable: EmailMessageDetail | null;
   liveGmail: LiveGmailMessageGroup[] | null;
   liveGmailError: string | null;
@@ -43,6 +52,7 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
   const role = profile?.role;
   const mayApprove = can(role, 'approveEmail');
   const mayDismissFailure = mayApprove;
+  useChatChrome();
   const [busy, setBusy] = useState(false);
   const [editingDraft, setEditingDraft] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -53,9 +63,9 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
     async () => {
       const [kind, id] = splitKey(threadKey);
       const messages = kind === 'enquiry'
-        ? await api.listEmailMessages({ enquiryId: id, limit: 100 })
+        ? await api.listEmailMessages({ enquiryId: id, limit: 100, includeBody: true })
         : kind === 'client'
-          ? await api.listEmailMessages({ clientId: id, limit: 100 })
+          ? await api.listEmailMessages({ clientId: id, limit: 100, includeBody: true })
           : (await api.listEmailMessages({ limit: 200 })).filter((message) => message.id === id);
 
       // Inbox and Today use client keys, while stored drafts normally carry an
@@ -84,9 +94,15 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
           actionable_message_id: null, messages: [],
         };
       }
-      const actionable = thread?.actionable_message_id
-        ? await api.getEmailMessage(thread.actionable_message_id)
-        : null;
+      const [actionable, clientName] = await Promise.all([
+        thread?.actionable_message_id ? api.getEmailMessage(thread.actionable_message_id) : Promise.resolve(null),
+        // The header names the person, not the address. A failed read only
+        // falls back to the address.
+        thread?.client_id
+          ? api.getClient(thread.client_id).then((client) => client?.full_name ?? null).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (thread) thread = { ...thread, client_name: clientName };
 
       let liveGmail: LiveGmailMessageGroup[] | null = null;
       let liveGmailError: string | null = null;
@@ -177,41 +193,73 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
   }
 
   const { thread, actionable, liveGmail, liveGmailError } = data;
+  const mayDraft = can(role, 'createEmailDraft');
+  const timeline = buildEmailTimeline(
+    (liveGmail ?? []).flatMap((group) => group.messages.map((message) => ({ ...message, thread_subject: group.subject }))),
+    thread.messages.filter((message) => message.id !== actionable?.id
+      && !(message.status === 'draft' && message.created_by_kind !== 'human')),
+  );
+  const label = thread.client_name || thread.to_email || copy.email;
+  const lastSubject = [...timeline].reverse().find((entry) => entry.subject)?.subject ?? thread.subject;
+  // A new draft needs a record that tells the database whose letter it is.
+  const composeTarget = thread.enquiry_id || thread.project_id;
+  const canCompose = mayDraft && Boolean(composeTarget) && Boolean(thread.to_email) && !actionable;
 
   return (
-    <>
-      <div className="card conversation-header">
-        <BackButton to="/inbox" className="badge" fallbackLabel={copy.back} />
-        <h2 className="conversation-title">{thread.subject || copy.noSubject}</h2>
-        <div className="meta conversation-badges">
-          <span className="badge channel-email">{copy.email}</span>
-          {thread.messages.length ? <span className={badgeClass(thread)}>{stateLabel(thread, language)}</span> : null}
+    <div className="chat chat-email">
+      <header className="chat-head">
+        <ChatBackLink to="/inbox" label={copy.back} />
+        <Avatar label={label} hue={avatarHue(label)} initials={avatarInitials(label)} />
+        <div className="chat-head-title">
+          <h2 className="chat-name">{label}</h2>
+          <span className="chat-sub">
+            <ChannelIcon channel="email" />
+            <span className="chat-sub-text">{thread.to_email || copy.email}</span>
+          </span>
         </div>
-        <p className="meta">{copy.to}: {thread.to_email}</p>
-
         {thread.client_id ? (
-          <>
-            <ClientContextStrip clientId={thread.client_id} />
-            <div className="actions">
-              <Link to={`/clients/${thread.client_id}`} className="badge">{copy.openClient}</Link>
-              {thread.enquiry_id ? (
-                <Link to={`/enquiries/${thread.enquiry_id}`} className="badge">{copy.openEnquiry}</Link>
-              ) : null}
-              {thread.project_id ? (
-                <Link to={`/projects/${thread.project_id}`} className="badge">{copy.openProject}</Link>
-              ) : null}
+          <Link to={`/clients/${thread.client_id}`} className="chat-icon-button" ariaLabel={copy.openClient}>
+            <PersonGlyph />
+          </Link>
+        ) : null}
+        {thread.client_id || thread.enquiry_id || thread.project_id ? (
+          <details className="chat-menu">
+            <summary className="chat-icon-button" aria-label={copy.moreActions}><MoreIcon /></summary>
+            <div className="chat-menu-sheet" role="menu">
+              {thread.client_id ? <Link to={`/clients/${thread.client_id}`} className="chat-menu-item">{copy.openClient}</Link> : null}
+              {thread.enquiry_id ? <Link to={`/enquiries/${thread.enquiry_id}`} className="chat-menu-item">{copy.openEnquiry}</Link> : null}
+              {thread.project_id ? <Link to={`/projects/${thread.project_id}`} className="chat-menu-item">{copy.openProject}</Link> : null}
             </div>
-          </>
-        ) : (
-          <p className="meta">{copy.noClient}</p>
-        )}
-      </div>
+          </details>
+        ) : null}
+      </header>
+
+      {thread.client_id ? (
+        <div className="chat-context"><ClientContextStrip clientId={thread.client_id} /></div>
+      ) : <p className="chat-note">{copy.noClient}</p>}
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
       {notice ? <p className="notice ok" role="status">{notice}</p> : null}
 
+      {liveGmailError ? (
+        <div className="notice warn" role="status">
+          <p>{liveGmailError === 'gmail_reconnect_required' ? copy.gmailReconnect : copy.gmailUnavailable}</p>
+          <button type="button" onClick={reload}>{copy.retry}</button>
+        </div>
+      ) : null}
+      {!liveGmail && !liveGmailError ? <p className="chat-note">{copy.liveNeedsEnquiry}</p> : null}
+
+      <section className="chat-stream" aria-label={copy.conversation}>
+        <h3 className="visually-hidden">{copy.conversation}</h3>
+        {timeline.length === 0 && !actionable ? (
+          <EmptyState title={copy.noHistory} hint={liveGmail ? copy.noLiveHistoryHint : copy.noHistoryHint} compact />
+        ) : null}
+        <EmailTimeline entries={timeline} language={language} clientId={thread.client_id} />
+      </section>
+
       {actionable && (thread.state === 'send_failed' || actionable.created_by_kind === 'human') ? (
-        <Section title={thread.state === 'send_failed' ? copy.failedTitle : copy.draftTitle}>
+        <section className={thread.state === 'send_failed' ? 'card chat-approval failed' : 'card chat-approval'}>
+          <h3>{thread.state === 'send_failed' ? copy.failedTitle : copy.draftTitle}</h3>
           {thread.state === 'send_failed' ? (
             <p className="meta">{copy.failedHint}</p>
           ) : (
@@ -219,8 +267,13 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
               {actionable.created_by_kind === 'human' ? copy.draftByPerson : copy.draftByMachine}
             </p>
           )}
+          <p className="meta">
+            <span className={`msg-flag ${emailStateTone(emailDisplayState(actionable))}`}>
+              {emailStateLabel(emailDisplayState(actionable), language, actionable.provider)}
+            </span>
+          </p>
           <p className="email-subject"><strong>{actionable.subject}</strong></p>
-          {actionable.status === 'draft' && actionable.updated_at && can(role, 'createEmailDraft') ? (
+          {actionable.status === 'draft' && actionable.updated_at && mayDraft ? (
             <EmailDraftEditor key={`${actionable.id}-${actionable.updated_at}`} draft={{ ...actionable, updated_at: actionable.updated_at }}
               api={api} language={language} onEditingChange={setEditingDraft} onSaved={reload} />
           ) : <pre className="email-body">{actionable.body}</pre>}
@@ -267,88 +320,283 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
               </button>
             </div>
           ) : null}
-        </Section>
+        </section>
       ) : null}
 
-      {liveGmail || liveGmailError ? (
-        <Section title={copy.liveHistory}>
-          {liveGmailError ? (
-            <div className="notice warn" role="status">
-              <p>{liveGmailError === 'gmail_reconnect_required' ? copy.gmailReconnect : copy.gmailUnavailable}</p>
-              <button type="button" onClick={reload}>{copy.retry}</button>
-            </div>
-          ) : liveGmail?.length ? (
-            <div className="list">
-              {liveGmail.map((liveThread, threadIndex) => (
-                <div key={`gmail-${threadIndex}`} className="row">
-                  <div className="inbox-row-head">
-                    <span className="title">{liveThread.subject || copy.noSubject}</span>
-                    <span className="badge">{copy.live}</span>
-                  </div>
-                  <div className="list">
-                    {liveThread.messages.map((message, index) => (
-                      <LiveMessage
-                        key={`gmail-${threadIndex}-${index}`}
-                        message={message}
-                        language={language}
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <EmptyState title={copy.noLiveHistory} hint={copy.noLiveHistoryHint} />
-          )}
-        </Section>
-      ) : (
-        <p className="meta email-scope-note">{copy.liveNeedsEnquiry}</p>
-      )}
+      {canCompose ? (
+        <EmailComposer
+          key={thread.key}
+          language={language}
+          defaultSubject={replySubject(lastSubject)}
+          clientId={thread.client_id}
+          busy={busy}
+          onCreate={async (subject, body) => {
+            setActionError(null);
+            setNotice(null);
+            setBusy(true);
+            try {
+              await api.createEmailDraft({
+                toEmail: thread.to_email,
+                subject,
+                body,
+                clientId: thread.client_id,
+                enquiryId: thread.enquiry_id,
+                projectId: thread.project_id,
+              });
+              setNotice(copy.draftCreated);
+              reload();
+              return true;
+            } catch (cause) {
+              setActionError(cause instanceof Error ? cause.message : copy.draftFailed);
+              return false;
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      ) : mayDraft && !actionable && !composeTarget ? (
+        <p className="chat-note">{copy.composeNeedsEnquiry}</p>
+      ) : null}
 
-      <Section title={copy.crmHistory}>
-        {thread.messages.length === 0 ? (
-          <EmptyState title={copy.noHistory} hint={copy.noHistoryHint} />
-        ) : (
-          <div className="list">
-            {thread.messages.map((message) => (
-              <div key={message.id} className="row">
-                <div className="inbox-row-head">
-                  <span className="title">{message.subject}</span>
-                  <span className={`badge ${stateBadge(stateFor(message.provider_delivery_status === 'delivered' ? 'sent' : message.provider_delivery_status && ['bounced','complained','failed','suppressed'].includes(message.provider_delivery_status) ? 'failed' : message.provider_delivery_status === 'delayed' ? 'queued' : message.status))}`}>
-                    {message.provider_delivery_status ? COPY[language].providerDelivery[message.provider_delivery_status] : statusLabel(message.status, language)}
-                  </span>
-                </div>
-                <div className="meta">
-                  {formatDateTime(message.created_at, language)}
-                  {message.error_code ? ` · ${copy.deliveryProblem}` : ''}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Section>
+      <p className="chat-window-note">{copy.sendBoundary}</p>
+    </div>
+  );
+}
 
-      <p className="meta email-scope-note">{copy.sendBoundary}</p>
+function replySubject(subject: string): string {
+  const trimmed = subject.trim();
+  if (!trimmed) return '';
+  return /^re\s*:/i.test(trimmed) ? trimmed : `Re: ${trimmed}`;
+}
+
+function PersonGlyph() {
+  return (
+    <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </svg>
+  );
+}
+
+function EmailTimeline({ entries, language, clientId }: {
+  entries: TimelineEntry[]; language: Language; clientId: string | null;
+}) {
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const placed = useRef(false);
+  useLayoutEffect(() => {
+    if (placed.current || entries.length === 0) return;
+    placed.current = true;
+    reveal(endRef.current, { block: 'end' });
+  }, [entries.length]);
+  let previousDay = '';
+  return (
+    <>
+      <ol className="chat-messages">
+        {entries.map((entry) => {
+          const day = dayKey(entry.at);
+          const separator = day !== previousDay ? dayLabel(entry.at, language) : null;
+          previousDay = day;
+          return (
+            <Fragment key={entry.key}>
+              {separator ? <li className="chat-day" role="separator"><span>{separator}</span></li> : null}
+              <EmailBubble entry={entry} language={language} clientId={clientId} />
+            </Fragment>
+          );
+        })}
+      </ol>
+      <div ref={endRef} className="chat-end" />
     </>
   );
 }
 
-function LiveMessage({ message, language }: { message: LiveGmailMessage; language: Language }) {
+function EmailBubble({ entry, language, clientId }: { entry: TimelineEntry; language: Language; clientId: string | null }) {
+  const api = useApi();
   const copy = COPY[language];
+  const { data: translationAvailable } = useAsync<boolean>(() => api.messageTranslationAvailable(), [api]);
+  const [expanded, setExpanded] = useState(false);
+  const [translation, setTranslation] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState<false | 'failed' | 'too_long'>(false);
+  const outbound = entry.direction === 'outbound';
+  const long = isLongEmail(entry.body);
+  const state = entry.crm ? emailDisplayState(entry.crm) : null;
+  const problem = state ? isEmailDeliveryProblem(state) : false;
+
+  async function translate() {
+    if (!entry.body || !clientId) return;
+    setTranslating(true);
+    setTranslateFailed(false);
+    try {
+      // The whole letter or nothing: a translation of only its beginning
+      // would drop whatever the client wrote at the end.
+      const pieces = translationPieces(entry.body);
+      if (!pieces) {
+        setTranslateFailed('too_long');
+        return;
+      }
+      const parts: string[] = [];
+      for (const piece of pieces) parts.push(await api.translateMessage({ clientId }, piece, 'ru'));
+      setTranslation(parts.join('\n\n'));
+    } catch {
+      setTranslateFailed('failed');
+    } finally {
+      setTranslating(false);
+    }
+  }
+
   return (
-    <div className="row">
-      <div className="inbox-row-head">
-        <span className="title">{message.direction === 'inbound' ? copy.clientMessage : copy.studioMessage}</span>
-        <span className={`badge ${message.direction === 'inbound' ? 'warn' : 'ok'}`}>
-          {message.direction === 'inbound' ? copy.incoming : copy.outgoing}
-        </span>
+    <li className={outbound ? 'chat-bubble-row outbound' : 'chat-bubble-row inbound'}>
+      <div className={problem ? 'chat-bubble email failed' : 'chat-bubble email'}>
+        {entry.subject ? <div className="chat-email-subject">{entry.subject}</div> : null}
+        {entry.body ? (
+          <div className={long && !expanded ? 'chat-text email-text folded' : 'chat-text email-text'}>{entry.body}</div>
+        ) : <div className="chat-text muted">{copy.bodyNotLoaded}</div>}
+        {long ? (
+          <button type="button" className="link-button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? copy.collapse : copy.expand}
+          </button>
+        ) : null}
+        {translation ? (
+          <div className="chat-translation">
+            <span className="chat-translation-label">{copy.translationLabel}</span>
+            <div className="chat-text">{translation}</div>
+          </div>
+        ) : null}
+        <div className="chat-meta">
+          <time dateTime={entry.at} title={formatDateTime(entry.at, language)}>{clockTime(entry.at, language)}</time>
+          {state ? (
+            <span className={`chat-email-state ${emailStateTone(state)}`}>
+              {emailStateLabel(state, language, entry.crm?.provider)}
+            </span>
+          ) : outbound ? <span className="chat-email-state muted">{copy.fromMailbox}</span> : null}
+        </div>
       </div>
-      <div className="meta">
-        {message.from} → {message.to}
-        {message.timestamp ? ` · ${formatDateTime(message.timestamp, language)}` : ''}
+      {!outbound && entry.body && clientId && translationAvailable ? (
+        <div className="chat-bubble-actions">
+          {translation ? (
+            <button type="button" className="link-button" onClick={() => setTranslation(null)}>{copy.hideTranslation}</button>
+          ) : (
+            <button type="button" className="link-button" disabled={translating} onClick={() => { void translate(); }}>
+              {translating ? copy.translating : copy.translate}
+            </button>
+          )}
+          {translateFailed ? <span className="chat-note warn">{translateFailed === 'too_long' ? copy.translateTooLong : copy.translateFailed}</span> : null}
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
+  language: Language;
+  defaultSubject: string;
+  clientId: string | null;
+  busy: boolean;
+  onCreate: (subject: string, body: string) => Promise<boolean>;
+}) {
+  const api = useApi();
+  const copy = COPY[language];
+  const { data: translationAvailable } = useAsync<boolean>(() => api.messageTranslationAvailable(), [api]);
+  const [open, setOpen] = useState(false);
+  const [subject, setSubject] = useState(defaultSubject);
+  const [body, setBody] = useState('');
+  // What the composer holds now, for answers that arrive after an edit.
+  const liveBody = useRef(body);
+  liveBody.current = body;
+  const [original, setOriginal] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState(false);
+
+  async function toEnglish() {
+    if (!clientId || !body.trim()) return;
+    setTranslating(true);
+    setTranslateFailed(false);
+    try {
+      const translated = await api.translateMessage({ clientId }, body, 'en');
+      // The operator kept typing: their newer text wins.
+      if (liveBody.current !== body) return;
+      setOriginal(body);
+      setBody(translated);
+    } catch {
+      setTranslateFailed(true);
+    } finally {
+      setTranslating(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <div className="chat-composer chat-composer-email collapsed">
+        <button type="button" className="chat-send primary chat-compose-open" onClick={() => setOpen(true)}>
+          {copy.writeLetter}
+        </button>
       </div>
-      <pre className="email-body">{message.body}</pre>
-    </div>
+    );
+  }
+
+  return (
+    <form
+      className="chat-composer chat-composer-email"
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!subject.trim() || !body.trim()) return;
+        void onCreate(subject.trim(), body.trim()).then((ok) => {
+          if (ok) { setBody(''); setOriginal(null); setOpen(false); }
+        });
+      }}
+    >
+      <label htmlFor="email-subject" className="visually-hidden">{copy.subject}</label>
+      <input
+        id="email-subject"
+        className="chat-subject-input"
+        value={subject}
+        maxLength={200}
+        placeholder={copy.subject}
+        disabled={busy}
+        onChange={(event) => setSubject(event.target.value)}
+      />
+      {original !== null ? (
+        <p className="chat-note" role="status">
+          {copy.replyTranslated}{' '}
+          <button type="button" className="link-button" onClick={() => { setBody(original); setOriginal(null); }}>{copy.restoreOriginal}</button>
+        </p>
+      ) : null}
+      {translateFailed ? <p className="chat-note warn" role="status">{copy.translateFailed}</p> : null}
+      {clientId && translationAvailable ? (
+        <div className="chat-tools">
+          <button type="button" className="chat-tool" aria-label={copy.translateReplyFull}
+            disabled={busy || translating || !body.trim()} onClick={() => { void toEnglish(); }}>
+            <TranslateIcon /> {translating ? copy.translating : copy.translateReply}
+          </button>
+        </div>
+      ) : null}
+      <div className="chat-input-row">
+        <label htmlFor="email-reply" className="visually-hidden">{copy.reply}</label>
+        <textarea
+          id="email-reply"
+          rows={2}
+          value={body}
+          maxLength={10000}
+          disabled={busy}
+          placeholder={copy.replyPlaceholder}
+          onFocus={() => document.documentElement.classList.add('chat-composing')}
+          onBlur={() => document.documentElement.classList.remove('chat-composing')}
+          onChange={(event) => {
+            setBody(event.target.value);
+            const node = event.target;
+            node.style.height = 'auto';
+            node.style.height = `${Math.min(node.scrollHeight, Math.max(140, Math.round(window.innerHeight / 3)))}px`;
+          }}
+        />
+        <div className="chat-compose-actions">
+          <button type="button" onClick={() => { setOpen(false); setOriginal(null); }} disabled={busy}>{copy.cancel}</button>
+          <button type="submit" className="chat-send primary" disabled={busy || !subject.trim() || !body.trim()}>
+            <span>{copy.createDraft}</span>
+          </button>
+        </div>
+      </div>
+      <p className="chat-window-note">{copy.draftHint}</p>
+    </form>
   );
 }
 
@@ -358,31 +606,35 @@ function splitKey(key: string): ['enquiry' | 'client' | 'message', string] {
   return ['message', key.replace(/^message-/, '')];
 }
 
-function badgeClass(thread: Pick<EmailThread, 'state'>): string {
-  if (thread.state === 'send_failed') return 'badge danger';
-  if (thread.state === 'awaiting_approval') return 'badge warn';
-  if (thread.state === 'sent') return 'badge ok';
-  return 'badge';
-}
-
-function stateBadge(state: ReturnType<typeof stateFor>): string {
-  if (state === 'send_failed') return 'danger';
-  if (state === 'awaiting_approval') return 'warn';
-  if (state === 'sent') return 'ok';
-  return '';
-}
-
-function stateLabel(thread: Pick<EmailThread, 'state'>, language: Language): string {
-  return COPY[language].state[thread.state];
-}
-
-function statusLabel(status: EmailMessageDetail['status'], language: Language): string {
-  return COPY[language].status[status];
-}
-
 const COPY = {
   en: {
     email: 'Email',
+    conversation: 'Email conversation',
+    moreActions: 'More actions',
+    expand: 'Show full letter',
+    collapse: 'Fold letter',
+    bodyNotLoaded: 'Text is not stored for this message.',
+    fromMailbox: 'From the mailbox',
+    translate: 'Translate to Russian',
+    translating: 'Translating…',
+    translationLabel: 'Translation',
+    hideTranslation: 'Hide translation',
+    translateFailed: 'Translation is unavailable right now.',
+    translateTooLong: 'This letter is too long to translate here (over 16,000 characters).',
+    translateReply: 'To English',
+    translateReplyFull: 'Translate my reply to English',
+    replyTranslated: 'Translated to English. Check it before saving.',
+    restoreOriginal: 'Restore my text',
+    subject: 'Subject',
+    reply: 'Reply',
+    replyPlaceholder: 'Write a letter…',
+    createDraft: 'Save draft',
+    writeLetter: 'Write a letter',
+    cancel: 'Cancel',
+    draftHint: 'This saves a draft. It is checked and approved above before anything is sent.',
+    draftCreated: 'Draft saved. Check and approve it to send.',
+    draftFailed: 'Could not save that draft.',
+    composeNeedsEnquiry: 'A new letter can be written once this conversation is linked to an enquiry or project.',
     back: 'Back to Inbox',
     loading: 'Loading this email…',
     notFound: 'That email conversation is not here',
@@ -431,7 +683,7 @@ const COPY = {
     noHistory: 'Nothing sent yet',
     noHistoryHint: 'Approved emails appear here once they leave.',
     deliveryProblem: 'delivery problem',
-    sendBoundary: 'Live Gmail above is read-only. Sending still goes through CRM draft approval and the protected outbox.',
+    sendBoundary: 'Mailbox letters are read-only here. Sending goes only through draft approval and the protected CRM outbox.',
     state: {
       send_failed: 'Send failed',
       awaiting_approval: 'Draft to approve',
@@ -451,6 +703,32 @@ const COPY = {
   },
   ru: {
     email: 'Почта',
+    conversation: 'Переписка по почте',
+    moreActions: 'Ещё действия',
+    expand: 'Показать письмо целиком',
+    collapse: 'Свернуть письмо',
+    bodyNotLoaded: 'Текст этого письма не сохранён.',
+    fromMailbox: 'Из почтового ящика',
+    translate: 'Перевести на русский',
+    translating: 'Переводим…',
+    translationLabel: 'Перевод',
+    hideTranslation: 'Скрыть перевод',
+    translateFailed: 'Перевод сейчас недоступен.',
+    translateTooLong: 'Письмо слишком длинное для перевода здесь (больше 16 000 символов).',
+    translateReply: 'На английский',
+    translateReplyFull: 'Перевести мой ответ на английский',
+    replyTranslated: 'Переведено на английский. Проверь перед сохранением.',
+    restoreOriginal: 'Вернуть мой текст',
+    subject: 'Тема',
+    reply: 'Ответ',
+    replyPlaceholder: 'Напиши письмо…',
+    createDraft: 'Сохранить черновик',
+    writeLetter: 'Написать письмо',
+    cancel: 'Отмена',
+    draftHint: 'Сохраняется черновик. Перед отправкой его нужно проверить и утвердить выше.',
+    draftCreated: 'Черновик сохранён. Проверь и утверди его для отправки.',
+    draftFailed: 'Не удалось сохранить черновик.',
+    composeNeedsEnquiry: 'Новое письмо можно написать, когда переписка связана с заявкой или проектом.',
     back: 'Назад к сообщениям',
     loading: 'Загружаем письмо…',
     notFound: 'Этой переписки здесь нет',
@@ -499,7 +777,7 @@ const COPY = {
     noHistory: 'Пока ничего не отправлено',
     noHistoryHint: 'Утверждённые письма появятся здесь после отправки.',
     deliveryProblem: 'проблема с доставкой',
-    sendBoundary: 'Gmail выше работает только на чтение. Отправка по-прежнему идёт через утверждение черновика и защищённую очередь CRM.',
+    sendBoundary: 'Письма из почты здесь только читаются. Отправка идёт только через утверждение черновика и защищённую очередь CRM.',
     state: {
       send_failed: 'Не отправлено',
       awaiting_approval: 'На утверждение',

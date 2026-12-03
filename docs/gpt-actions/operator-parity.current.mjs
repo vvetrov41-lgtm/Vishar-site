@@ -281,7 +281,7 @@ export const OPERATOR_PARITY = Object.freeze([
   row('whatsapp.messages.list', 'Communications', 'view_communications', 'read', A, 'listWhatsAppMessages', ['public.gpt_list_whatsapp_messages']),
   row('whatsapp.message.send', 'Communications', 'manage_communications', 'provider_send', A, 'sendWhatsAppMessage', ['public.gpt_send_whatsapp_message', 'public.queue_whatsapp_message']),
   row('email.messages.list', 'Communications', 'view_communications', 'read', A, 'listEmailMessages', ['public.gpt_list_email_messages']),
-  row('email.draft.create', 'Communications', 'manage_communications', 'write', A, 'createEmailDraft', ['public.gpt_create_email_draft']),
+  row('email.draft.create', 'Communications', 'manage_communications', 'write', A, 'createEmailDraft', ['public.gpt_create_email_draft', 'public.create_email_draft']),
   row('email.draft.edit', 'Communications', 'manage_communications', 'write', A, 'editEmailDraft', ['public.edit_email_draft']),
   row('email.draft.approve_send', 'Communications', 'manage_communications', 'provider_send', A, 'approveEmailDraft', ['public.gpt_approve_email_draft', 'public.approve_email_draft']),
   row('email.failed.dismiss', 'Communications', 'manage_communications', 'write', A, 'dismissFailedEmail', ['public.dismiss_failed_email_message']),

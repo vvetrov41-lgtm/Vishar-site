@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { beforeEach, vi } from 'vitest';
+import { clearInboxCache } from '../lib/inbox-session';
 
 // No test may reach the network, and none should wait to find that out.
 //
@@ -12,6 +13,9 @@ import { beforeEach, vi } from 'vitest';
 // Gmail stubs `fetch` itself, and every other test sees the gateway as
 // unavailable, which is exactly the degraded path those screens must survive.
 beforeEach(() => {
+  // The Messages list keeps its last page in memory between visits; tests
+  // must not inherit one another's.
+  clearInboxCache();
   vi.stubGlobal('fetch', vi.fn(async () => {
     throw new TypeError('network disabled in tests');
   }));

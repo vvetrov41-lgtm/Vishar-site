@@ -13,6 +13,12 @@
 import { conversationNeedsReply, type ConversationSummary } from './communications-api';
 import type { GmailInboxClient } from './email-api';
 import { threadNeedsOperator, type EmailThread } from './email-threads';
+import {
+  emailDisplayState,
+  isEmailDeliveryProblem,
+  type DeliveryTone,
+  type EmailDisplayState,
+} from './messenger';
 
 export type InboxChannel = 'whatsapp' | 'instagram' | 'email';
 
@@ -43,10 +49,33 @@ export interface InboxItem {
   reason: InboxWaitingReason;
   /** Unread is a messaging-only idea; email has no read state to speak of. */
   unread: boolean;
+  /**
+   * An unapproved email draft sits on this row. Kept apart from `reason`,
+   * because a client reply outranks the draft there but the draft still waits.
+   */
+  draft_pending?: boolean;
+  /** Who wrote the newest message, when that is known. */
+  latest_from?: 'client' | 'studio' | null;
+  /** Provider-reported state of the newest outbound message (messaging). */
+  delivery?: DeliveryTone | null;
+  /** State of the newest stored email (email rows). */
+  email_state?: EmailDisplayState | null;
+  /** The newest email delivery problem nobody dismissed, shown in the list. */
+  delivery_problem?: EmailDisplayState | null;
+  /** When the studio last sent something on this row (email rows). */
+  last_outbound_at?: string | null;
+  /** Unknown senders live in their own queue and never mix with client rows. */
+  link_state?: 'linked' | 'unmatched';
+  /** Extra text the list search may match: handle, address, subject. */
+  search_text?: (string | null)[];
 }
 
 export function isWaiting(item: Pick<InboxItem, 'reason'>): boolean {
   return item.reason !== 'none';
+}
+
+export function hasPendingDraft(item: Pick<InboxItem, 'reason' | 'draft_pending'>): boolean {
+  return item.draft_pending === true || item.reason === 'draft_awaiting_approval';
 }
 
 /** Anything carrying the two links that decide whether a row is studio work. */
@@ -95,6 +124,17 @@ export function conversationItem(
     timestamp: conversation.last_message_at,
     reason: conversationNeedsReply(conversation) ? 'client_replied' : 'none',
     unread: conversation.has_unread,
+    latest_from: conversation.latest_direction === 'inbound'
+      ? 'client'
+      : conversation.latest_direction === 'outbound' ? 'studio' : null,
+    delivery: null,
+    link_state: conversation.link_state,
+    search_text: [
+      conversation.client_name,
+      conversation.external_username,
+      conversation.external_display_label,
+      conversation.latest_preview,
+    ],
   };
 }
 
@@ -126,6 +166,9 @@ export function gmailDiscoveryItem(
     timestamp: client.last_message_at,
     reason: client.direction === 'inbound' ? 'client_replied' : 'none',
     unread: false,
+    latest_from: client.direction === 'inbound' ? 'client' : 'studio',
+    link_state: 'linked',
+    search_text: [client.client_name, client.subject],
   };
 }
 
@@ -147,7 +190,35 @@ export function emailItem(thread: EmailThread, title: string): InboxItem {
     // Email has no per-operator read state in this CRM, and inventing one from
     // "not yet sent" would put a badge on every outbound message.
     unread: false,
+    latest_from: 'studio',
+    email_state: thread.messages[0] ? emailDisplayState(thread.messages[0]) : null,
+    delivery_problem: newestDeliveryProblem(thread),
+    last_outbound_at: newestSentAt(thread),
+    link_state: thread.client_id || thread.enquiry_id ? 'linked' : 'unmatched',
+    search_text: [thread.to_email, ...thread.messages.map((message) => message.subject)],
   };
+}
+
+/**
+ * A bounce, complaint, block or failed send stays visible in the list until
+ * something newer was accepted or delivered after it. A failure the operator
+ * dismissed is cancelled in the database and no longer counts.
+ */
+function newestDeliveryProblem(thread: EmailThread): EmailDisplayState | null {
+  for (const message of thread.messages) {
+    const state = emailDisplayState(message);
+    if (isEmailDeliveryProblem(state)) return state;
+    if (state === 'delivered' || state === 'accepted') return null;
+  }
+  return null;
+}
+
+function newestSentAt(thread: EmailThread): string | null {
+  let newest: string | null = null;
+  for (const message of thread.messages) {
+    if (message.sent_at) newest = newerOf(newest, message.sent_at);
+  }
+  return newest;
 }
 
 /**
@@ -212,17 +283,37 @@ function mergeSameConversation(left: InboxItem, right: InboxItem): InboxItem {
       ? right
       : left;
   const stored = discovered === left ? right : left;
+  // Two enquiry-scoped threads of one client can both be stored rows: keep
+  // the studio's newest send and any open draft or failure from either one.
+  const lastOutboundAt = newerOf(stored.last_outbound_at ?? null, discovered.last_outbound_at ?? null);
+  const replied = clientRepliedAfter(discovered, lastOutboundAt);
+  const pending = [stored.reason, discovered.reason]
+    .find((reason) => reason !== 'none' && reason !== 'client_replied');
   return {
     ...stored,
     timestamp: newerOf(stored.timestamp, discovered.timestamp),
     preview: stored.preview ?? discovered.preview,
     // A waiting reason from either side still means somebody is waiting, and a
-    // client who replied outranks a draft nobody approved.
-    reason: discovered.reason === 'client_replied'
-      ? 'client_replied'
-      : stored.reason !== 'none' ? stored.reason : discovered.reason,
+    // client who replied outranks a draft nobody approved. The client's mail
+    // only counts as a reply when it is newer than the studio's last sent
+    // email: a CRM email sent after it (Gmail or Resend) answered it.
+    reason: replied ? 'client_replied' : pending ?? 'none',
+    latest_from: replied ? 'client' : stored.latest_from,
+    last_outbound_at: lastOutboundAt,
+    delivery_problem: stored.delivery_problem ?? discovered.delivery_problem ?? null,
     unread: stored.unread || discovered.unread,
+    draft_pending: hasPendingDraft(stored) || hasPendingDraft(discovered),
+    search_text: [...(stored.search_text ?? []), ...(discovered.search_text ?? [])],
   };
+}
+
+function clientRepliedAfter(discovered: InboxItem, lastOutboundAt: string | null): boolean {
+  if (discovered.reason !== 'client_replied') return false;
+  if (!lastOutboundAt || !discovered.timestamp) return true;
+  const inbound = Date.parse(discovered.timestamp);
+  const outbound = Date.parse(lastOutboundAt);
+  if (!Number.isFinite(inbound) || !Number.isFinite(outbound)) return true;
+  return inbound > outbound;
 }
 
 function newerOf(a: string | null, b: string | null): string | null {

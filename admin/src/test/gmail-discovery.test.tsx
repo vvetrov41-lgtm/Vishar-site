@@ -97,7 +97,7 @@ describe('CRM-owned Gmail metadata snapshot', () => {
     });
 
     await screen.findByText('Is Friday still free?');
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
     expect(await screen.findByText('Is Friday still free?')).toBeInTheDocument();
   });
 
@@ -140,7 +140,7 @@ describe('CRM-owned Gmail metadata snapshot', () => {
     );
     expect(rows).toHaveLength(1);
     expect(rows[0]).toHaveAttribute('href', `#/inbox/email/enquiry-${ENQUIRY_ID}`);
-    expect(within(rows[0]).getByText('Needs reply')).toBeInTheDocument();
+    expect(within(rows[0]).getByRole('img', { name: 'Needs reply' })).toBeInTheDocument();
   });
 
   it('never renders provider identifiers even if an over-wide fixture row contains one', async () => {

@@ -12,10 +12,11 @@
 // screen having its own idea of what belonged.
 //
 // Nothing is deleted to achieve it. The unknown conversation is still stored,
-// still readable, still one deliberate click away under its own view.
+// still readable, and reachable only through its own "New senders" decision
+// queue, which never mixes with client rows or counts.
 
 import { describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
@@ -100,7 +101,7 @@ describe('unknown senders are not studio work', () => {
     });
     await screen.findByText('Can we move Friday?');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
 
     // The stranger spoke last and nobody has answered, so the raw
     // "client spoke last" rule would have admitted it here.
@@ -151,7 +152,7 @@ describe('unknown senders are not studio work', () => {
     const row = (await screen.findByText('Can we move Friday?')).closest('a') as HTMLElement;
     expect(row).toHaveAttribute('href', `#/inbox/${KNOWN_ID}`);
     expect(within(row).getByText('Fixture Client')).toBeInTheDocument();
-    expect(within(row).getByText('Needs reply')).toBeInTheDocument();
+    expect(within(row).getByRole('img', { name: /Unread|Needs reply/ })).toBeInTheDocument();
   });
 
   it('applies the same rule to Instagram, because the path is shared', async () => {
@@ -193,11 +194,11 @@ describe('unknown senders are not studio work', () => {
     expect(screen.queryByText('is this the tattoo place')).not.toBeInTheDocument();
   });
 
-  it('offers no way to pull unknown senders into the work queue', async () => {
-    // Not even as a tab. A filter that reveals a backlog is still a backlog the
-    // operator feels responsible for, which is the thing being removed. The
-    // rows remain in the database for webhook history and audit; this screen is
-    // simply not where they live.
+  it('keeps unknown senders in their own decision queue, apart from client work', async () => {
+    // Unknown senders have exactly one place: the New senders view, where the
+    // operator decides to link, create a client or enquiry, mark personal or
+    // mark handled outside the CRM. They never appear in All, Needs reply or
+    // Unread, and the link-state filters of old do not come back.
     renderWithSession(<App />, {
       role: 'owner',
       path: '/inbox',
@@ -210,9 +211,16 @@ describe('unknown senders are not studio work', () => {
     expect(screen.queryByRole('button', { name: 'Linked clients' })).not.toBeInTheDocument();
     expect(screen.queryByText('is this the tattoo place')).not.toBeInTheDocument();
     expect(screen.queryByText('Not linked')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Unread/ }));
+    expect(screen.queryByText('is this the tattoo place')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^New senders/ }));
+    expect(await screen.findByText('is this the tattoo place')).toBeInTheDocument();
+    expect(screen.queryByText('Can we move Friday?')).not.toBeInTheDocument();
   });
 
-  it('never asks the server for anything but linked conversations', async () => {
+  it('asks for client work and unknown senders separately, never mixed', async () => {
     const { rpcCalls } = renderWithSession(<App />, {
       role: 'owner',
       path: '/inbox',
@@ -220,14 +228,18 @@ describe('unknown senders are not studio work', () => {
     });
     await screen.findByText('Can we move Friday?');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
     fireEvent.click(screen.getByRole('tab', { name: 'WhatsApp' }));
+    await waitFor(() => expect(
+      rpcCalls.filter((call) => call.name === 'list_communication_conversations').at(-1)?.args?.p_channel,
+    ).toBe('whatsapp'));
 
     const listed = rpcCalls.filter((call) => call.name === 'list_communication_conversations');
     expect(listed.length).toBeGreaterThan(0);
-    // Whatever the operator clicks, unmatched rows are never requested at all.
+    // No request ever asks for both at once (a null link state).
     for (const call of listed) {
-      expect(call.args?.p_link_state).toBe('linked');
+      expect(['linked', 'unmatched']).toContain(call.args?.p_link_state);
+      if (call.args?.p_link_state === 'unmatched') expect(call.args?.p_needs_reply).toBe(true);
     }
   });
 });

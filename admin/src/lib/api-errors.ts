@@ -29,6 +29,7 @@ interface Operation {
 export const API_OPERATIONS = {
   'activate that account': { kind: 'write', ru: 'включить эту учётную запись' },
   'approve that email draft': { kind: 'write', ru: 'утвердить это письмо' },
+  'save that email draft': { kind: 'write', ru: 'сохранить черновик письма' },
   'assign that enquiry': { kind: 'write', ru: 'назначить исполнителя по заявке' },
   'attach that one-off Monzo payment link': { kind: 'write', ru: 'привязать эту одноразовую ссылку Monzo' },
   'block that time': { kind: 'write', ru: 'заблокировать это время' },

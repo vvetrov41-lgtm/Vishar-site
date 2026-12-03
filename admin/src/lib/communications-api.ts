@@ -66,6 +66,9 @@ export interface ConversationDetail {
   external_username: string | null;
   external_display_label: string | null;
   last_message_at: string | null;
+  /** Read boundary: inbound after operator_read_at is unread. Optional for older fixtures. */
+  last_inbound_at?: string | null;
+  operator_read_at?: string | null;
 }
 
 /**
@@ -105,6 +108,7 @@ export interface ConversationMessage {
   error_code: string | null;
 }
 
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 /**
@@ -214,7 +218,8 @@ export function createCommunicationsApi(client: CrmClient) {
         .from('communication_conversations')
         .select(
           'id, artist_id, channel, link_state, state, client_id, enquiry_id, '
-          + 'external_username, external_display_label, last_message_at',
+          + 'external_username, external_display_label, last_message_at, '
+          + 'last_inbound_at, operator_read_at',
         )
         .eq('id', conversationId)
         .maybeSingle();
@@ -244,17 +249,69 @@ export function createCommunicationsApi(client: CrmClient) {
       return (result.data ?? []) as ClientConversation[];
     },
 
-    // History is loaded per conversation and bounded. The inbox never pulls
-    // message bodies for every row in the list.
-    async listMessages(conversationId: string, limit = 100): Promise<ConversationMessage[]> {
-      const result = await client
+    /**
+     * The newest page of one conversation, returned oldest-first for display.
+     *
+     * Ordered newest-first on the server so a long conversation (production
+     * has threads of 2,000 messages) opens on its latest messages rather than
+     * its first hundred. `before` pages backwards with the (created_at, id)
+     * index, so "load earlier" never re-reads what is already on screen.
+     */
+    async listMessages(
+      conversationId: string,
+      limit = 60,
+      before?: { created_at: string; id: string },
+    ): Promise<ConversationMessage[]> {
+      let query = client
         .from('communication_messages')
         .select('id, direction, origin, status, message_type, body, attachments, created_at, error_code')
         .eq('conversation_id', conversationId)
-        .order('created_at', { ascending: true })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .limit(limit);
+      if (before) {
+        // Exact keyset on (created_at, id): rows sharing the boundary timestamp
+        // are neither skipped nor repeated. Both values are validated first,
+        // because they are interpolated into a PostgREST filter.
+        // The stored value is used verbatim (microsecond precision): a value
+        // rounded to milliseconds could skip rows inside the same millisecond.
+        const at = before.created_at;
+        if (!UUID.test(before.id) || !TIMESTAMP.test(at)) {
+          throw new ApiError(apiMessage('Could not load those messages.'));
+        }
+        query = query.or(`created_at.lt."${at}",and(created_at.eq."${at}",id.lt.${before.id})`);
+      }
+      const result = await query;
       if (result.error) throw new ApiError(apiMessage('Could not load those messages.'), result.error);
-      return (result.data ?? []) as ConversationMessage[];
+      const rows = (result.data ?? []) as ConversationMessage[];
+      return [...rows].sort(compareMessages);
+    },
+
+    /**
+     * Provider-reported state of the newest outbound message for each listed
+     * conversation, in one bounded read. Only conversations whose newest
+     * message is outbound are asked about, so the first outbound row found is
+     * that newest message. A conversation the read does not reach simply shows
+     * no tick, never an invented one.
+     */
+    async listLatestOutboundStatuses(conversationIds: string[]): Promise<Map<string, CommunicationStatus>> {
+      const ids = [...new Set(conversationIds)].filter((id) => UUID.test(id)).slice(0, 100);
+      const statuses = new Map<string, CommunicationStatus>();
+      if (ids.length === 0) return statuses;
+      const result = await client
+        .from('communication_messages')
+        .select('conversation_id, status, created_at')
+        .in('conversation_id', ids)
+        .eq('direction', 'outbound')
+        .order('created_at', { ascending: false })
+        .limit(Math.min(400, ids.length * 4));
+      if (result.error) return statuses;
+      for (const row of (result.data ?? []) as { conversation_id?: string; status?: CommunicationStatus }[]) {
+        if (typeof row.conversation_id === 'string' && row.status && !statuses.has(row.conversation_id)) {
+          statuses.set(row.conversation_id, row.status);
+        }
+      }
+      return statuses;
     },
 
     async sendReply(conversationId: string, body: string, requestId: string) {
@@ -407,3 +464,27 @@ export function createCommunicationsApi(client: CrmClient) {
 }
 
 export type CommunicationsApi = ReturnType<typeof createCommunicationsApi>;
+
+/**
+ * Chronological order of messages exactly as the server keys them: (created_at,
+ * id). Postgres keeps microseconds, which Date.parse drops, so the fraction is
+ * compared as digits; otherwise two messages in one millisecond would fall back
+ * to id order and the paging cursor (the oldest row) could stop moving.
+ */
+export function compareMessages(
+  a: { created_at: string; id: string },
+  b: { created_at: string; id: string },
+): number {
+  const [aSeconds, aFraction] = timeParts(a.created_at);
+  const [bSeconds, bFraction] = timeParts(b.created_at);
+  if (aSeconds !== bSeconds) return aSeconds - bSeconds;
+  if (aFraction !== bFraction) return aFraction < bFraction ? -1 : 1;
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
+function timeParts(value: string): [number, string] {
+  const match = /^(.*?T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$/.exec(value);
+  if (!match) return [Date.parse(value) || 0, ''];
+  const seconds = Date.parse(`${match[1]}${match[3] || 'Z'}`);
+  return [Number.isFinite(seconds) ? seconds : 0, (match[2] ?? '').padEnd(9, '0')];
+}
