@@ -19,44 +19,62 @@ import type { CrmRole, Enquiry, EnquiryFile } from '../lib/types';
 import { ClientBrief } from './ClientBrief';
 import { EnquiryProjectDetails, isStructuredProjectDetails } from './EnquiryProjectDetails';
 import { SignedImage } from './SignedImage';
-import { Section } from './StateViews';
+import { LoadingState, Section } from './StateViews';
 
 const COPY = {
-  en: { title: 'Original request', unavailable: 'The original enquiry could not be loaded.', clientWords: 'Client\'s description', photos: 'Photos from the enquiry', none: 'No photos' },
-  ru: { title: 'Исходная заявка', unavailable: 'Не удалось загрузить исходную заявку.', clientWords: 'Описание клиента', photos: 'Фото из заявки', none: 'Нет фото' },
+  en: { title: 'Original request', unavailable: 'The original enquiry could not be loaded.', clientWords: 'Client\'s description', photos: 'Photos from the enquiry', none: 'No photos', loading: 'Loading original request…', photosLoading: 'Loading photos…', photosUnavailable: 'Photos could not be loaded.' },
+  ru: { title: 'Исходная заявка', unavailable: 'Не удалось загрузить исходную заявку.', clientWords: 'Описание клиента', photos: 'Фото из заявки', none: 'Нет фото', loading: 'Загрузка исходной заявки…', photosLoading: 'Загрузка фото…', photosUnavailable: 'Не удалось загрузить фото.' },
 } as const;
 
 export function ProjectSourceEnquiry({ enquiryId, role }: { enquiryId: string; role: CrmRole | null | undefined }) {
+  // Unmount old record state immediately when identity or role changes.
+  // Never fetch a source enquiry when the current role cannot view it.
+  if (!can(role, 'viewEnquiries')) return null;
+  return <ProjectSourceEnquiryContent key={`${enquiryId}:${role}`} enquiryId={enquiryId} mayViewFiles={can(role, 'viewEnquiryFiles')} />;
+}
+
+function ProjectSourceEnquiryContent({ enquiryId, mayViewFiles }: { enquiryId: string; mayViewFiles: boolean }) {
   const api = useApi();
   const { t, language } = useLanguage();
   const copy = COPY[language] ?? COPY.en;
-  const mayViewFiles = can(role, 'viewEnquiryFiles');
   const [enquiry, setEnquiry] = useState<Enquiry | null>(null);
   const [files, setFiles] = useState<EnquiryFile[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [filesLoading, setFilesLoading] = useState(mayViewFiles);
   const [failed, setFailed] = useState(false);
+  const [filesFailed, setFilesFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     setFailed(false);
-    Promise.all([
-      api.getEnquiry(enquiryId),
-      mayViewFiles ? api.listEnquiryFiles(enquiryId) : Promise.resolve([] as EnquiryFile[]),
-    ])
-      .then(([loaded, loadedFiles]) => {
+    setEnquiry(null);
+    setFiles([]);
+    setFilesLoading(mayViewFiles);
+    setFilesFailed(false);
+    api.getEnquiry(enquiryId)
+      .then((loaded) => {
         if (cancelled) return;
         setEnquiry(loaded);
-        setFiles(loadedFiles.filter((file) => file.upload_state === 'ready'));
         if (!loaded) setFailed(true);
       })
-      .catch(() => { if (!cancelled) setFailed(true); });
+      .catch(() => { if (!cancelled) setFailed(true); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    if (mayViewFiles) {
+      api.listEnquiryFiles(enquiryId)
+        .then((loaded) => {
+          if (!cancelled) setFiles(loaded.filter((file) => file.upload_state === 'ready'));
+        })
+        .catch(() => { if (!cancelled) setFilesFailed(true); })
+        .finally(() => { if (!cancelled) setFilesLoading(false); });
+    }
     return () => { cancelled = true; };
   }, [api, enquiryId, mayViewFiles]);
 
-  if (!can(role, 'viewEnquiries')) return null;
-
   return (
     <Section title={copy.title} id="project-source-enquiry">
-      {failed ? <p className="meta">{copy.unavailable}</p> : null}
+      {loading ? <LoadingState label={copy.loading} /> : null}
+      {failed ? <p className="notice warn" role="status">{copy.unavailable}</p> : null}
       {enquiry ? (
         <div data-testid="project-source-enquiry">
           {enquiryHeadline(enquiry) ? <p style={{ fontWeight: 600, marginTop: 0 }}>{enquiryHeadline(enquiry)}</p> : null}
@@ -73,8 +91,8 @@ export function ProjectSourceEnquiry({ enquiryId, role }: { enquiryId: string; r
           <ClientBrief text={enquiry.idea} language={language} />
           {mayViewFiles ? (
             <>
-              <div className="meta" style={{ fontWeight: 600, marginTop: 12 }}>{copy.photos} ({files.length})</div>
-              {files.length === 0 ? <p className="meta">{copy.none}</p> : imageGroups(files).map((group) => (
+              <div className="meta" style={{ fontWeight: 600, marginTop: 12 }}>{copy.photos}{!filesLoading && !filesFailed ? ` (${files.length})` : null}</div>
+              {filesLoading ? <LoadingState label={copy.photosLoading} /> : filesFailed ? <p className="notice warn" role="status">{copy.photosUnavailable}</p> : files.length === 0 ? <p className="meta">{copy.none}</p> : imageGroups(files).map((group) => (
                 <div key={group.key} data-testid={`project-source-images-${group.key}`}>
                   {group.titleKey ? (
                     <div className="meta" style={{ margin: '8px 0 4px' }}>{t(group.titleKey)} ({group.files.length})</div>
