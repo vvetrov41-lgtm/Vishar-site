@@ -40,6 +40,7 @@ import {
   conversationItem,
   emailItem,
   gmailDiscoveryItem,
+  hasPendingDraft,
   isActionableConversation,
   isWaiting,
   mergeInbox,
@@ -449,7 +450,7 @@ export function InboxPage() {
     needs_reply: scoped.linked.filter(isWaiting).length,
     unread: scoped.linked.filter((item) => item.unread).length,
     unmatched: scoped.unknown.length,
-    drafts: scoped.linked.filter((item) => item.reason === 'draft_awaiting_approval').length,
+    drafts: scoped.linked.filter(hasPendingDraft).length,
   }), [scoped]);
 
   const visible = useMemo(() => {
@@ -457,7 +458,7 @@ export function InboxPage() {
     return source.filter((item) => {
       if (view === 'needs_reply' && !isWaiting(item)) return false;
       if (view === 'unread' && !item.unread) return false;
-      if (view === 'drafts' && item.reason !== 'draft_awaiting_approval') return false;
+      if (view === 'drafts' && !hasPendingDraft(item)) return false;
       if (!search) return true;
       return matchesSearch(search, [item.title, ...(item.search_text ?? [])])
         || (item.client_id !== null && matchedClientIds.has(item.client_id));
@@ -651,7 +652,7 @@ function InboxRow({
         : copy.noPreview);
   const fromStudio = item.latest_from === 'studio' && item.channel !== 'email';
   const waiting = item.reason === 'client_replied';
-  const flag = item.reason === 'draft_awaiting_approval'
+  const flag = item.reason !== 'send_failed' && hasPendingDraft(item)
     ? { tone: 'warn', label: copy.draftWaiting }
     : item.reason === 'send_failed'
       ? { tone: 'danger', label: copy.sendFailed }

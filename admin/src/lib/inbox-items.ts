@@ -49,6 +49,11 @@ export interface InboxItem {
   reason: InboxWaitingReason;
   /** Unread is a messaging-only idea; email has no read state to speak of. */
   unread: boolean;
+  /**
+   * An unapproved email draft sits on this row. Kept apart from `reason`,
+   * because a client reply outranks the draft there but the draft still waits.
+   */
+  draft_pending?: boolean;
   /** Who wrote the newest message, when that is known. */
   latest_from?: 'client' | 'studio' | null;
   /** Provider-reported state of the newest outbound message (messaging). */
@@ -67,6 +72,10 @@ export interface InboxItem {
 
 export function isWaiting(item: Pick<InboxItem, 'reason'>): boolean {
   return item.reason !== 'none';
+}
+
+export function hasPendingDraft(item: Pick<InboxItem, 'reason' | 'draft_pending'>): boolean {
+  return item.draft_pending === true || item.reason === 'draft_awaiting_approval';
 }
 
 /** Anything carrying the two links that decide whether a row is studio work. */
@@ -293,6 +302,7 @@ function mergeSameConversation(left: InboxItem, right: InboxItem): InboxItem {
     last_outbound_at: lastOutboundAt,
     delivery_problem: stored.delivery_problem ?? discovered.delivery_problem ?? null,
     unread: stored.unread || discovered.unread,
+    draft_pending: hasPendingDraft(stored) || hasPendingDraft(discovered),
     search_text: [...(stored.search_text ?? []), ...(discovered.search_text ?? [])],
   };
 }

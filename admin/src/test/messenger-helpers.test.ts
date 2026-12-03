@@ -12,7 +12,7 @@ import {
 import { buildEmailTimeline, isLongEmail, normalizeSubject } from '../lib/email-timeline';
 import { clearInboxCache, readInboxCache, recallInboxScroll, rememberInboxScroll, writeInboxCache } from '../lib/inbox-session';
 import type { EmailMessage } from '../lib/types';
-import { mergeInbox, type InboxItem } from '../lib/inbox-items';
+import { hasPendingDraft, mergeInbox, type InboxItem } from '../lib/inbox-items';
 import { translationPieces } from '../lib/message-translate-api';
 import { compareMessages } from '../lib/communications-api';
 import { nextMicrosecond } from '../pages/InboxPage';
@@ -151,6 +151,17 @@ describe('stored email threads of one client', () => {
     ]);
     expect(merged.reason).toBe('draft_awaiting_approval');
     expect(merged.last_outbound_at).toBe('2026-08-30T09:00:00Z');
+  });
+  it('still counts a pending draft when the client has also written back', () => {
+    const [merged] = mergeInbox([
+      item({ key: 'email-q1', reason: 'draft_awaiting_approval' }),
+      item({
+        key: 'gmail-c1', enquiry_id: null, reason: 'client_replied', latest_from: 'client',
+        timestamp: '2026-09-01T10:00:00Z',
+      }),
+    ]);
+    expect(merged.reason).toBe('client_replied');
+    expect(hasPendingDraft(merged)).toBe(true);
   });
 });
 
