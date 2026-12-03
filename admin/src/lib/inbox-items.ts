@@ -274,6 +274,12 @@ function mergeSameConversation(left: InboxItem, right: InboxItem): InboxItem {
       ? right
       : left;
   const stored = discovered === left ? right : left;
+  // Two enquiry-scoped threads of one client can both be stored rows: keep
+  // the studio's newest send and any open draft or failure from either one.
+  const lastOutboundAt = newerOf(stored.last_outbound_at ?? null, discovered.last_outbound_at ?? null);
+  const replied = clientRepliedAfter(discovered, lastOutboundAt);
+  const pending = [stored.reason, discovered.reason]
+    .find((reason) => reason !== 'none' && reason !== 'client_replied');
   return {
     ...stored,
     timestamp: newerOf(stored.timestamp, discovered.timestamp),
@@ -282,12 +288,10 @@ function mergeSameConversation(left: InboxItem, right: InboxItem): InboxItem {
     // client who replied outranks a draft nobody approved. The client's mail
     // only counts as a reply when it is newer than the studio's last sent
     // email: a CRM email sent after it (Gmail or Resend) answered it.
-    reason: clientRepliedAfter(discovered, stored.last_outbound_at ?? null)
-      ? 'client_replied'
-      : stored.reason !== 'none' && stored.reason !== 'client_replied'
-        ? stored.reason
-        : 'none',
-    latest_from: clientRepliedAfter(discovered, stored.last_outbound_at ?? null) ? 'client' : stored.latest_from,
+    reason: replied ? 'client_replied' : pending ?? 'none',
+    latest_from: replied ? 'client' : stored.latest_from,
+    last_outbound_at: lastOutboundAt,
+    delivery_problem: stored.delivery_problem ?? discovered.delivery_problem ?? null,
     unread: stored.unread || discovered.unread,
     search_text: [...(stored.search_text ?? []), ...(discovered.search_text ?? [])],
   };

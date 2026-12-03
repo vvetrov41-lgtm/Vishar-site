@@ -10,6 +10,7 @@ import { useBlockingLoad } from '../lib/detail-loading';
 import { reveal, useChatChrome } from '../lib/use-chat-chrome';
 import './Inbox.css';
 import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { translationPieces } from '../lib/message-translate-api';
 import { useAsync } from '../components/AsyncData';
 import { EmailDraftEditor } from '../components/EmailDraftEditor';
 import { ClientContextStrip } from '../components/ClientContextStrip';
@@ -415,7 +416,7 @@ function EmailBubble({ entry, language, clientId }: { entry: TimelineEntry; lang
   const [expanded, setExpanded] = useState(false);
   const [translation, setTranslation] = useState<string | null>(null);
   const [translating, setTranslating] = useState(false);
-  const [translateFailed, setTranslateFailed] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState<false | 'failed' | 'too_long'>(false);
   const outbound = entry.direction === 'outbound';
   const long = isLongEmail(entry.body);
   const state = entry.crm ? emailDisplayState(entry.crm) : null;
@@ -426,9 +427,18 @@ function EmailBubble({ entry, language, clientId }: { entry: TimelineEntry; lang
     setTranslating(true);
     setTranslateFailed(false);
     try {
-      setTranslation(await api.translateMessage({ clientId }, entry.body.slice(0, 4000), 'ru'));
+      // The whole letter or nothing: a translation of only its beginning
+      // would drop whatever the client wrote at the end.
+      const pieces = translationPieces(entry.body);
+      if (!pieces) {
+        setTranslateFailed('too_long');
+        return;
+      }
+      const parts: string[] = [];
+      for (const piece of pieces) parts.push(await api.translateMessage({ clientId }, piece, 'ru'));
+      setTranslation(parts.join('\n\n'));
     } catch {
-      setTranslateFailed(true);
+      setTranslateFailed('failed');
     } finally {
       setTranslating(false);
     }
@@ -470,7 +480,7 @@ function EmailBubble({ entry, language, clientId }: { entry: TimelineEntry; lang
               {translating ? copy.translating : copy.translate}
             </button>
           )}
-          {translateFailed ? <span className="chat-note warn">{copy.translateFailed}</span> : null}
+          {translateFailed ? <span className="chat-note warn">{translateFailed === 'too_long' ? copy.translateTooLong : copy.translateFailed}</span> : null}
         </div>
       ) : null}
     </li>
@@ -610,6 +620,7 @@ const COPY = {
     translationLabel: 'Translation',
     hideTranslation: 'Hide translation',
     translateFailed: 'Translation is unavailable right now.',
+    translateTooLong: 'This letter is too long to translate here (over 16,000 characters).',
     translateReply: 'To English',
     translateReplyFull: 'Translate my reply to English',
     replyTranslated: 'Translated to English. Check it before saving.',
@@ -703,6 +714,7 @@ const COPY = {
     translationLabel: 'Перевод',
     hideTranslation: 'Скрыть перевод',
     translateFailed: 'Перевод сейчас недоступен.',
+    translateTooLong: 'Письмо слишком длинное для перевода здесь (больше 16 000 символов).',
     translateReply: 'На английский',
     translateReplyFull: 'Перевести мой ответ на английский',
     replyTranslated: 'Переведено на английский. Проверь перед сохранением.',

@@ -86,3 +86,27 @@ export function createMessageTranslateApi(
 }
 
 export type MessageTranslateApi = ReturnType<typeof createMessageTranslateApi>;
+
+/**
+ * Split a long letter into pieces the translation route accepts, at paragraph,
+ * then line, then word boundaries, so a whole letter can be translated instead
+ * of only its beginning. Returns null when it would take more than `maxPieces`
+ * requests: the caller then says the letter is too long rather than
+ * translating part of it.
+ */
+export function translationPieces(text: string, max = MAX_TRANSLATE_CHARS, maxPieces = 4): string[] | null {
+  const pieces: string[] = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    const window = rest.slice(0, max + 1);
+    let cut = window.lastIndexOf('\n\n');
+    if (cut < max / 2) cut = window.lastIndexOf('\n');
+    if (cut < max / 2) cut = window.lastIndexOf(' ');
+    if (cut < max / 2) cut = max;
+    pieces.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+    if (pieces.length >= maxPieces) return null;
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}

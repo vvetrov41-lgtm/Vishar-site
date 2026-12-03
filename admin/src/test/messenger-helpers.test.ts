@@ -12,6 +12,8 @@ import {
 import { buildEmailTimeline, isLongEmail, normalizeSubject } from '../lib/email-timeline';
 import { clearInboxCache, readInboxCache, recallInboxScroll, rememberInboxScroll, writeInboxCache } from '../lib/inbox-session';
 import type { EmailMessage } from '../lib/types';
+import { mergeInbox, type InboxItem } from '../lib/inbox-items';
+import { translationPieces } from '../lib/message-translate-api';
 import type { LiveGmailMessage } from '../lib/email-api';
 
 const crm = (overrides: Partial<EmailMessage> = {}): EmailMessage => ({
@@ -123,5 +125,34 @@ describe('list memory', () => {
     expect(recallInboxScroll('other')).toBeNull();
     clearInboxCache();
     expect(recallInboxScroll('scope')).toBeNull();
+  });
+});
+
+describe('stored email threads of one client', () => {
+  const item = (overrides: Partial<InboxItem>): InboxItem => ({
+    href: '#/inbox/email/x', key: 'email-x', channel: 'email', artist_id: 'a1', client_id: 'c1',
+    enquiry_id: 'q1', project_id: null, title: 'Diana', preview: 'Subject', timestamp: '2026-08-31T10:00:00Z',
+    reason: 'none', unread: false, latest_from: 'studio', email_state: null, delivery_problem: null,
+    last_outbound_at: null, link_state: 'linked', search_text: [], ...overrides,
+  } as InboxItem);
+  it('keeps a pending draft when a sent thread of the same client merges into it', () => {
+    const [merged] = mergeInbox([
+      item({ key: 'email-q1', reason: 'draft_awaiting_approval' }),
+      item({ key: 'email-q2', enquiry_id: 'q2', last_outbound_at: '2026-08-30T09:00:00Z' }),
+    ]);
+    expect(merged.reason).toBe('draft_awaiting_approval');
+    expect(merged.last_outbound_at).toBe('2026-08-30T09:00:00Z');
+  });
+});
+
+describe('translation pieces', () => {
+  it('splits a long letter at paragraph boundaries and refuses one that needs too many requests', () => {
+    const paragraph = 'word '.repeat(300).trim();
+    const pieces = translationPieces([paragraph, paragraph, paragraph, paragraph].join('\n\n'), 4000);
+    expect(pieces).not.toBeNull();
+    expect(pieces!.every((piece) => piece.length <= 4000)).toBe(true);
+    expect(pieces!.join(' ').split(/\s+/).length).toBe(1200);
+    expect(translationPieces('x'.repeat(17000), 4000)).toBeNull();
+    expect(translationPieces('short')).toEqual(['short']);
   });
 });
