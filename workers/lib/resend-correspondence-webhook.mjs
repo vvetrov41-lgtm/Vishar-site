@@ -23,7 +23,8 @@ export async function verifyResendEvent({rawBody,headers,secret,nowSeconds=Math.
   const id=headers?.get('svix-id'),ts=headers?.get('svix-timestamp'),sig=headers?.get('svix-signature');
   if(!EVENT_ID.test(id||'')||!/^\d{1,12}$/.test(ts||'')||!Number.isSafeInteger(nowSeconds)||Math.abs(nowSeconds-Number(ts))>MAX_SKEW||typeof sig!=='string'||sig.length>4096)throw Error('resend_webhook_invalid');
   const keyBytes=fromBase64(secret.slice(6));
-  if(keyBytes.length<32)throw Error('resend_webhook_invalid');
+  // Svix's documented generated symmetric keys can be 24 bytes (192 bits).
+  if(keyBytes.length<24)throw Error('resend_webhook_invalid');
   const key=await crypto.subtle.importKey('raw',keyBytes,{name:'HMAC',hash:'SHA-256'},false,['verify']);
   const message=enc.encode(id+'.'+ts+'.'+rawBody);
   let verified=false;

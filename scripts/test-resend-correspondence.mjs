@@ -87,8 +87,8 @@ const {verifyResendEvent}=await import('../workers/lib/resend-correspondence-web
 const webhookSecret='whsec_'+Buffer.alloc(32,17).toString('base64');
 const webhookNow=1795813200;
 const webhookEvent={type:'email.sent',created_at:'2026-11-27T21:00:00Z',data:{email_id:resendTestId,from:'Vladimir Vishar <info@vishartattoo.com>',to:['client@example.test'],message_id:'<provider-rfc@example.test>',subject:'Do not retain'}};
-async function webhookHeaders(raw,ts=webhookNow,id='msg_synthetic_webhook'){
-  const key=await crypto.subtle.importKey('raw',Buffer.alloc(32,17),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+async function webhookHeaders(raw,ts=webhookNow,id='msg_synthetic_webhook',keyBytes=Buffer.alloc(32,17)){
+  const key=await crypto.subtle.importKey('raw',keyBytes,{name:'HMAC',hash:'SHA-256'},false,['sign']);
   const sig=Buffer.from(await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(id+'.'+ts+'.'+raw))).toString('base64');
   return new Headers({'svix-id':id,'svix-timestamp':String(ts),'svix-signature':'v1,'+sig});
 }
@@ -96,6 +96,16 @@ await test('verified Resend event yields bounded receipt metadata, not body or s
  const raw=JSON.stringify(webhookEvent);
  const result=await verifyResendEvent({rawBody:raw,headers:await webhookHeaders(raw),secret:webhookSecret,nowSeconds:webhookNow});
  assert.deepEqual(result,{eventId:'msg_synthetic_webhook',providerMessageId:resendTestId,type:'email.sent',from:'info@vishartattoo.com',to:['client@example.test'],rfcMessageId:'<provider-rfc@example.test>',createdAt:'2026-11-27T21:00:00.000Z'});
+});
+await test('Resend accepts documented Svix 24-byte signing keys, rejects short or mismatched keys',async()=>{
+ const raw=JSON.stringify({...webhookEvent,type:'email.delivered'});
+ const keyBytes=Buffer.alloc(24,19);
+ const secret='whsec_'+keyBytes.toString('base64');
+ const headers=await webhookHeaders(raw,webhookNow,'msg_synthetic_webhook',keyBytes);
+ assert.equal((await verifyResendEvent({rawBody:raw,headers,secret,nowSeconds:webhookNow})).type,'email.delivered');
+ await assert.rejects(verifyResendEvent({rawBody:raw,headers,secret:'whsec_'+Buffer.alloc(24,20).toString('base64'),nowSeconds:webhookNow}),/signature_invalid/);
+ const short=Buffer.alloc(23,19);
+ await assert.rejects(verifyResendEvent({rawBody:raw,headers:await webhookHeaders(raw,webhookNow,'msg_synthetic_webhook',short),secret:'whsec_'+short.toString('base64'),nowSeconds:webhookNow}),/webhook_invalid/);
 });
 await test('Resend webhook denies tampering, stale events and wrong signatures',async()=>{
  const raw=JSON.stringify(webhookEvent);

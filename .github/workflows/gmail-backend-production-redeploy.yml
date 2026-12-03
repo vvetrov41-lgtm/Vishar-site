@@ -178,6 +178,23 @@ jobs:
             ' >/dev/null
             git merge-base --is-ancestor '68228c7d5bd946dca5aefab4aaae26cfb8cf048b' "$GITHUB_SHA"
             pre_source='68228c7d5bd946dca5aefab4aaae26cfb8cf048b'
+          elif [ "$pre_version" = '48dbf32a-23e1-4ea4-838a-6cb14635bde2' ]; then
+            # Owner added only the Resend webhook signing secret on 2026-12-03.
+            # Exact audited v43 -> v44 dashboard transition; no general exception.
+            prior_id='384b4876-1d5c-4735-85db-210cc7619ff8'
+            prior_state="$(curl --fail --silent --show-error "${auth[@]}" "$api/workers/scripts/$GMAIL_WORKER_NAME/versions/$prior_id")"
+            jq -e '.success == true and .result.number == 43 and .result.annotations["workers/tag"] == "1fc136ced4592d61a3dd6692407bb373702298c2" and .result.resources.script.etag == "566e4a664610f77732054ca71962b6190b585b3381b305885afb4e723d2a83c8"' <<<"$prior_state" >/dev/null
+            jq -e '.result.number == 44 and .result.metadata.source == "dash" and .result.annotations["workers/message"] == "Add secret: RESEND_CORRESPONDENCE_WEBHOOK_SECRET" and .result.resources.script.etag == "449d00c7281927839320ac7af02d34643a89fddfc80212243184eab90a643fa3"' <<<"$pre_version_state" >/dev/null
+            jq -en --argjson old "$prior_state" --argjson new "$pre_version_state" '
+              $old.result as $o | $new.result as $n |
+              $o.metadata.author_id == $n.metadata.author_id and
+              $o.resources.script_runtime == $n.resources.script_runtime and
+              $o.resources.script.handlers == $n.resources.script.handlers and
+              ($n.resources.bindings | map(select(.name == "RESEND_CORRESPONDENCE_WEBHOOK_SECRET") | {name,type})) == [{"name":"RESEND_CORRESPONDENCE_WEBHOOK_SECRET","type":"secret_text"}] and
+              ($n.resources.bindings | map(select(.name != "RESEND_CORRESPONDENCE_WEBHOOK_SECRET"))) == $o.resources.bindings
+            ' >/dev/null
+            git merge-base --is-ancestor '1fc136ced4592d61a3dd6692407bb373702298c2' "$GITHUB_SHA"
+            pre_source='1fc136ced4592d61a3dd6692407bb373702298c2'
           elif [ "$pre_version" = '139682f0-c10b-4637-be2f-b17941ad0cba' ]; then
             # Previously inventoried legacy untagged version.
             :
