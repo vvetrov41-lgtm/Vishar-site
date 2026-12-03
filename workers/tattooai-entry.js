@@ -31,6 +31,7 @@ import {
 } from './routes/appointment-client-action.js';
 import { handleOutgoingMessageReview, isOutgoingMessageReviewPath } from './routes/outgoing-message-review.js';
 import { handleReplyDraft, isReplyDraftPath } from './routes/reply-draft.js';
+import { handleMessageTranslate, isMessageTranslatePath } from './routes/message-translate.js';
 import {
   handleAiRouterProbeRequest,
   isAiRouterProbePath,
@@ -282,6 +283,9 @@ export default {
     }
     if (isReplyDraftPath(request)) {
       return handleReplyDraft(request, env);
+    }
+    if (isMessageTranslatePath(request)) {
+      return handleMessageTranslate(request, env);
     }
     if (isEnquiryTranslationPath(request)) {
       return handleEnquiryTranslationRequest(request, env);

@@ -125,7 +125,7 @@ describe('email in the inbox list', () => {
     });
     await screen.findByText('Your deposit for the raven sleeve');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
 
     await waitFor(() => expect(screen.queryByText('Thanks, see you then')).not.toBeInTheDocument());
     // The unanswered Instagram thread and the unapproved draft, together.
@@ -139,7 +139,7 @@ describe('email in the inbox list', () => {
     renderWithSession(<App />, { role: 'owner', path: '/inbox', emailMessages: [email()] });
     await screen.findByText('Your deposit for the raven sleeve');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
 
     await waitFor(() => {
       expect(screen.queryByText('Your deposit for the raven sleeve')).not.toBeInTheDocument();
@@ -229,8 +229,9 @@ describe('an email conversation', () => {
         emailMessages: source === 'enquiry-linked' ? [email({ status: 'sent' })] : [] });
       expect(await screen.findByText('Happy to simplify the concept.')).toBeInTheDocument();
       expect(screen.queryByText('That email conversation is not here')).not.toBeInTheDocument();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/clients/${CLIENT_ID}/gmail/history`);
+      const gmailCalls = fetchMock.mock.calls.filter((call) => String(call[0]).includes('gmail.vishartattoo.com'));
+      expect(gmailCalls).toHaveLength(1);
+      expect(String(gmailCalls[0]?.[0])).toContain(`/clients/${CLIENT_ID}/gmail/history`);
       if (source === 'enquiry-linked') expect(screen.getAllByRole('link', { name: 'Open enquiry' })[0])
         .toHaveAttribute('href', `#/enquiries/${ENQUIRY_ID}`);
     } finally { vi.unstubAllGlobals(); }
@@ -242,8 +243,10 @@ describe('an email conversation', () => {
       emailMessages: [email({ created_by_kind: 'human' })],
     });
 
-    expect(await screen.findByRole('heading', { name: 'Your deposit for the raven sleeve' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open client' })).toHaveAttribute('href', `#/clients/${CLIENT_ID}`);
+    // The header names the person; the subject stays on the letter itself.
+    expect(await screen.findByRole('heading', { level: 2, name: 'Fixture Client' })).toBeInTheDocument();
+    expect(screen.getAllByText('Your deposit for the raven sleeve').length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('link', { name: 'Open client' })[0]).toHaveAttribute('href', `#/clients/${CLIENT_ID}`);
     expect(screen.getAllByRole('link', { name: 'Open enquiry' })[0]).toHaveAttribute('href', `#/enquiries/${ENQUIRY_ID}`);
     expect(screen.getByRole('link', { name: 'Open project' })).toHaveAttribute('href', `#/projects/${PROJECT_ID}`);
   });
@@ -255,7 +258,7 @@ describe('an email conversation', () => {
       emailMessages: [email()],
     });
 
-    expect(await screen.findByRole('heading', { name: 'Your deposit for the raven sleeve' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 2, name: 'Fixture Client' })).toBeInTheDocument();
     expect(screen.queryByText('Waiting for your approval')).not.toBeInTheDocument();
     expect(screen.queryByText('Hi Diana, here is the deposit link for your first session.')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Approve and send' })).not.toBeInTheDocument();
@@ -381,12 +384,17 @@ describe('an email conversation', () => {
         emailMessages: [email()],
       });
 
-      expect(await screen.findByText('Live Gmail conversation')).toBeInTheDocument();
-      expect(await screen.findByText('Thanks, I have received the deposit link.')).toBeInTheDocument();
-      expect(screen.getByText('Incoming')).toBeInTheDocument();
-      expect(screen.getByText('CRM delivery history')).toBeInTheDocument();
-      expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      // One chronological conversation: the client's mailbox reply sits in
+      // the same stream as the CRM's own letters.
+      const reply = await screen.findByText('Thanks, I have received the deposit link.');
+      expect(reply.closest('.chat-bubble-row')).toHaveClass('inbound');
+      // The only writing control saves a draft for the existing approval path;
+      // there is no direct-send button on this screen.
+      fireEvent.click(screen.getByRole('button', { name: 'Write a letter' }));
+      expect(screen.getByRole('button', { name: 'Save draft' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Send/ })).not.toBeInTheDocument();
+      expect(screen.getByText(/Sending goes only through draft approval/)).toBeInTheDocument();
+      expect(fetchMock.mock.calls.filter((call) => String((call as unknown[])[0]).includes('gmail.vishartattoo.com'))).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -406,7 +414,7 @@ describe('an email conversation', () => {
     const calls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      calls.push(url.pathname);
+      if (url.hostname === 'gmail.vishartattoo.com') calls.push(url.pathname);
       return Response.json({
         client_id: CLIENT_ID,
         threads: [{
@@ -449,7 +457,7 @@ describe('an email conversation', () => {
     const calls: string[] = [];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input));
-      calls.push(url.pathname);
+      if (url.hostname === 'gmail.vishartattoo.com') calls.push(url.pathname);
       return Response.json({
         client_id: CLIENT_ID,
         threads: [{
@@ -482,12 +490,39 @@ describe('an email conversation', () => {
       });
 
       expect(await screen.findByText('Only once, please')).toBeInTheDocument();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(calls).toHaveLength(1);
       expect(calls.some((path) => path.includes('/enquiries/'))).toBe(false);
       // One conversation, rendered once.
       expect(screen.getAllByText('Only once, please')).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe('writing an email from Messages', () => {
+  it('creates a human draft linked to the enquiry and sends nothing', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: `/inbox/email/enquiry-${ENQUIRY_ID}`,
+      emailMessages: [email({ status: 'sent', created_by_kind: 'human' })],
+      rpcCalls,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Write a letter' }));
+    expect(screen.getByLabelText('Subject')).toHaveValue('Re: Your deposit for the raven sleeve');
+    fireEvent.change(screen.getByPlaceholderText('Write a letter…'), { target: { value: 'See you on Friday.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+
+    await waitFor(() => expect(rpcCalls.find((call) => call.name === 'create_email_draft')).toBeDefined());
+    const call = rpcCalls.find((entry) => entry.name === 'create_email_draft')!;
+    expect(call.args).toMatchObject({
+      p_subject: 'Re: Your deposit for the raven sleeve',
+      p_body: 'See you on Friday.',
+      p_enquiry_id: ENQUIRY_ID,
+      p_created_by_kind: 'human',
+    });
+    // Saving is never approval: the existing review and confirm path sends.
+    expect(rpcCalls.find((entry) => entry.name === 'approve_email_draft')).toBeUndefined();
   });
 });

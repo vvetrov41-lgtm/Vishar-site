@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+import {
+  attachmentChips,
+  avatarInitials,
+  emailDisplayState,
+  emailStateLabel,
+  isEmailDeliveryProblem,
+  matchesSearch,
+  messageDelivery,
+  shortActivityTime,
+} from '../lib/messenger';
+import { buildEmailTimeline, isLongEmail, normalizeSubject } from '../lib/email-timeline';
+import { clearInboxCache, readInboxCache, recallInboxScroll, rememberInboxScroll, writeInboxCache } from '../lib/inbox-session';
+import type { EmailMessage } from '../lib/types';
+import type { LiveGmailMessage } from '../lib/email-api';
+
+const crm = (overrides: Partial<EmailMessage> = {}): EmailMessage => ({
+  id: 'e1', artist_id: 'a', status: 'sent', to_email: 'diana@example.com', subject: 'Your deposit',
+  created_by_kind: 'human', created_at: '2026-08-31T09:58:00Z', client_id: 'c', enquiry_id: 'q', project_id: null,
+  approved_at: '2026-08-31T09:59:00Z', sent_at: '2026-08-31T10:00:00Z', failed_at: null, error_code: null,
+  provider_delivery_status: null, provider: 'resend', provider_message_id: 'r-uuid', ...overrides,
+});
+const live = (overrides: Partial<LiveGmailMessage> = {}): LiveGmailMessage => ({
+  from: 'studio@example.test', to: 'Diana <diana@example.com>', subject: 'Your deposit',
+  timestamp: '2026-08-31T10:01:00Z', body: 'Here is the link.', direction: 'outbound', untrusted_content: true, ...overrides,
+});
+
+describe('delivery labels never claim more than the provider reported', () => {
+  it('shows sent as accepted, not delivered', () => {
+    expect(emailDisplayState(crm())).toBe('accepted');
+    expect(emailStateLabel('accepted', 'ru', 'resend')).toBe('Принято Resend');
+    expect(emailDisplayState(crm({ provider_delivery_status: 'delivered' }))).toBe('delivered');
+  });
+  it('lets a webhook event outrank the outbox status', () => {
+    expect(emailDisplayState(crm({ provider_delivery_status: 'bounced' }))).toBe('bounced');
+    expect(isEmailDeliveryProblem('bounced')).toBe(true);
+    expect(isEmailDeliveryProblem('delayed')).toBe(true);
+    expect(isEmailDeliveryProblem('accepted')).toBe(false);
+  });
+  it('separates a human draft awaiting approval from a machine draft', () => {
+    expect(emailDisplayState(crm({ status: 'draft', provider: null, sent_at: null }))).toBe('awaiting_approval');
+    expect(emailDisplayState(crm({ status: 'draft', created_by_kind: 'ai', provider: null, sent_at: null }))).toBe('draft');
+  });
+  it('gives inbound messages no delivery tick and read only when reported', () => {
+    expect(messageDelivery({ direction: 'inbound', status: 'received' })).toBeNull();
+    expect(messageDelivery({ direction: 'outbound', status: 'sent' })).toBe('sent');
+    expect(messageDelivery({ direction: 'outbound', status: 'read' })).toBe('read');
+  });
+});
+
+describe('list presentation', () => {
+  it('builds initials from names and handles', () => {
+    expect(avatarInitials('Diana Prince')).toBe('DP');
+    expect(avatarInitials('@raven.ink')).toBe('RI');
+    expect(avatarInitials('')).toBe('?');
+  });
+  it('matches phone numbers across formats and text without accents', () => {
+    expect(matchesSearch('07700 900123', ['+44 7700 900123'])).toBe(true);
+    expect(matchesSearch('ёлка', ['Елка'])).toBe(true);
+    expect(matchesSearch('friday', ['Can we move Friday?'])).toBe(true);
+    expect(matchesSearch('monday', ['Can we move Friday?'])).toBe(false);
+  });
+  it('labels attachments it cannot display', () => {
+    expect(attachmentChips({ message_type: 'image', attachments: [{ type: 'image' }, { type: 'image' }] }, 'ru')).toEqual(['Фото ×2']);
+    expect(attachmentChips({ message_type: 'audio', attachments: [] }, 'en')).toEqual(['Voice message']);
+    expect(attachmentChips({ message_type: 'text', attachments: [] }, 'en')).toEqual([]);
+  });
+  it('shows clock time today and a weekday within the week', () => {
+    const now = new Date('2026-09-03T15:00:00');
+    expect(shortActivityTime('2026-09-03T09:05:00', 'en', now)).toBe('09:05');
+    expect(shortActivityTime('2026-09-02T09:05:00', 'ru', now)).toBe('Вчера');
+  });
+});
+
+describe('email timeline', () => {
+  it('merges a Gmail-sent CRM letter with its mailbox copy by provider id only', () => {
+    const entries = buildEmailTimeline(
+      [live({ provider_message_id: 'g-1' }), live({ provider_message_id: 'g-2', direction: 'inbound', from: 'diana@example.com', to: 'studio@example.test', body: 'Thanks', timestamp: '2026-08-31T11:00:00Z' })],
+      [crm({ provider: 'google_gmail', provider_message_id: 'g-1' })],
+    );
+    expect(entries).toHaveLength(2);
+    expect(entries[0].crm?.id).toBe('e1');
+    expect(entries[0].body).toBe('Here is the link.');
+    expect(entries[1].direction).toBe('inbound');
+  });
+  it('merges a Resend letter only on one unambiguous mailbox match', () => {
+    const merged = buildEmailTimeline([live()], [crm()]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].crm?.id).toBe('e1');
+  });
+  it('keeps both entries when the match is ambiguous or outside the window', () => {
+    expect(buildEmailTimeline([live(), live({ timestamp: '2026-08-31T10:02:00Z' })], [crm()])).toHaveLength(3);
+    expect(buildEmailTimeline([live({ timestamp: '2026-08-31T12:00:00Z' })], [crm()])).toHaveLength(2);
+    expect(buildEmailTimeline([live({ to: 'someone@else.com' })], [crm()])).toHaveLength(2);
+    // Two CRM letters wanting the same mailbox copy: neither takes it.
+    expect(buildEmailTimeline([live()], [crm(), crm({ id: 'e2' })])).toHaveLength(3);
+  });
+  it('treats reply prefixes as the same subject', () => {
+    expect(normalizeSubject('Re: RE: Fwd: Your deposit')).toBe('your deposit');
+    expect(normalizeSubject('Ответ: Тема')).toBe('тема');
+  });
+  it('folds long letters', () => {
+    expect(isLongEmail('short')).toBe(false);
+    expect(isLongEmail('x'.repeat(800))).toBe(true);
+  });
+});
+
+describe('list memory', () => {
+  it('expires, clears and restores per scope', () => {
+    clearInboxCache();
+    writeInboxCache('k', { rows: 1 }, 1000);
+    expect(readInboxCache('k', 2000)).toEqual({ rows: 1 });
+    expect(readInboxCache('k', 1000 + 11 * 60 * 1000)).toBeNull();
+    rememberInboxScroll('scope', 420, 3);
+    expect(recallInboxScroll('scope')).toEqual({ key: 'scope', y: 420, pages: 3 });
+    expect(recallInboxScroll('other')).toBeNull();
+    clearInboxCache();
+    expect(recallInboxScroll('scope')).toBeNull();
+  });
+});

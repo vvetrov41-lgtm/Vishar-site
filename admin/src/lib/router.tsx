@@ -297,12 +297,14 @@ export function Link({
   children,
   className,
   ariaCurrent,
+  ariaLabel,
   style,
 }: {
   to: string;
   children: ReactNode;
   className?: string;
   ariaCurrent?: 'page' | undefined;
+  ariaLabel?: string;
   style?: CSSProperties;
 }) {
   const { navigate } = useRouter();
@@ -311,6 +313,7 @@ export function Link({
       href={`#${to}`}
       className={className}
       aria-current={ariaCurrent}
+      aria-label={ariaLabel}
       style={style}
       onClick={(event) => {
         // Let the browser handle modified clicks so "open in new tab" works.

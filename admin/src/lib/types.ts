@@ -345,6 +345,10 @@ export interface EmailMessage {
   provider_delivery_status?: 'sent' | 'delivered' | 'delayed' | 'bounced' | 'complained' | 'failed' | 'suppressed' | null;
   /** Set only on the retired automatic intake reply drafts. */
   ai_intake_job_id?: string | null;
+  /** google_gmail or resend once handed to a provider. */
+  provider?: string | null;
+  /** Gmail message id for Gmail sends; a Resend receipt UUID for Resend sends. */
+  provider_message_id?: string | null;
 }
 
 /** One stored email with its body. Read only when a thread is opened. */

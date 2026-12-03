@@ -15,7 +15,7 @@ import type { EmailMessage, EmailMessageDetail } from './types';
 
 const LIST_COLUMNS =
   'id, artist_id, status, to_email, subject, created_by_kind, created_at, '
-  + 'client_id, enquiry_id, project_id, approved_at, sent_at, failed_at, error_code, ai_intake_job_id, provider_delivery_status';
+  + 'client_id, enquiry_id, project_id, approved_at, sent_at, failed_at, error_code, ai_intake_job_id, provider_delivery_status, provider, provider_message_id';
 const GMAIL_OPERATOR_ORIGIN = 'https://gmail.vishartattoo.com';
 
 export interface EmailMessageFilter {
@@ -23,9 +23,13 @@ export interface EmailMessageFilter {
   clientId?: string;
   enquiryId?: string;
   limit?: number;
+  /** Read bodies too. Only a single opened thread asks for this. */
+  includeBody?: boolean;
 }
 
 export interface LiveGmailMessage {
+  /** Gmail message id, when the gateway includes it. Used only to recognise a CRM-sent copy. */
+  provider_message_id?: string;
   from: string;
   to: string;
   subject: string;
@@ -188,7 +192,7 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
     async listEmailMessages(filter: EmailMessageFilter = {}): Promise<EmailMessage[]> {
       let query = client
         .from('email_messages')
-        .select(LIST_COLUMNS)
+        .select(filter.includeBody ? `${LIST_COLUMNS}, body` : LIST_COLUMNS)
         .order('created_at', { ascending: false })
         .limit(filter.limit ?? 100);
       if (filter.artistId) query = query.eq('artist_id', filter.artistId);
@@ -363,6 +367,35 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
     },
 
     /** Release a draft towards the existing send pipeline. */
+    /**
+     * A new human draft, linked to the enquiry or project it answers. The
+     * database decides the artist from those links and always stores a draft:
+     * nothing is sent until the existing approval releases it.
+     */
+    async createEmailDraft(input: {
+      toEmail: string;
+      subject: string;
+      body: string;
+      clientId: string | null;
+      enquiryId: string | null;
+      projectId: string | null;
+    }): Promise<string> {
+      if (!input.enquiryId && !input.projectId) throw new Error('email_draft_needs_enquiry_or_project');
+      const result = await client.rpc('create_email_draft', {
+        p_to_email: input.toEmail,
+        p_subject: input.subject,
+        p_body: input.body,
+        p_client_id: input.clientId,
+        p_enquiry_id: input.enquiryId,
+        p_project_id: input.projectId,
+        p_created_by_kind: 'human',
+      });
+      if (result.error) {
+        throw new ApiError(friendlyMessage(result.error, 'save that email draft'), result.error);
+      }
+      return String(result.data);
+    },
+
     async approveEmailDraft(id: string): Promise<void> {
       const result = await client.rpc('approve_email_draft', { p_email_message_id: id });
       if (result.error) {

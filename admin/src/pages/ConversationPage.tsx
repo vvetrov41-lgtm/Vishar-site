@@ -12,14 +12,14 @@
 // resolve the rest.
 
 import { useBlockingLoad } from '../lib/detail-loading';
-import { BackButton } from '../components/DetailContext';
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
 import './Inbox.css';
+import { reveal, scrollWindowTo, useChatChrome } from '../lib/use-chat-chrome';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { formatDateTime } from '../lib/format';
-import { useLanguage } from '../lib/i18n';
+import { useLanguage, type Language } from '../lib/i18n';
 import { Link, useRouter } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
@@ -35,6 +35,20 @@ import {
   type LinkSuggestion,
 } from '../lib/communications-api';
 import type { Client } from '../lib/types';
+import {
+  Avatar, ChannelIcon, ChatBackLink, DeliveryIcon, DownIcon, MoreIcon, SendIcon, SparkIcon, TranslateIcon,
+} from '../components/MessengerIcons';
+import {
+  DELIVERY_LABEL,
+  EVENT_TYPES,
+  attachmentChips,
+  avatarHue,
+  avatarInitials,
+  clockTime,
+  dayKey,
+  dayLabel,
+  messageDelivery,
+} from '../lib/messenger';
 
 const COPY = {
   en: {
@@ -95,6 +109,7 @@ const COPY = {
     unarchive: 'Move back to the inbox',
     archivedNotice: 'This conversation is archived. Move it back to reply.',
     readOnlyNotice: 'You can read this conversation but not reply to it.',
+    windowShort: 'When replies can be delivered',
     windowNotice:
       'A reply is only delivered inside the provider messaging window. If the window has closed, the message is marked failed and no workaround is attempted.',
     queued: 'Queued',
@@ -102,6 +117,30 @@ const COPY = {
     attachment: 'Attachment',
     sentFromApp: 'Sent from the app',
     markRead: 'Mark as read',
+    moreActions: 'More actions',
+    clientCard: 'Client card',
+    loadEarlier: 'Load earlier messages',
+    loadingEarlier: 'Loading…',
+    newMessages: 'New messages',
+    jumpToLatest: 'Jump to the latest message',
+    translate: 'Translate',
+    translating: 'Translating…',
+    translationLabel: 'Machine translation',
+    hideTranslation: 'Hide',
+    translateFailed: 'Translation is unavailable right now. The original stays above.',
+    translateReply: 'To English',
+    translateReplyFull: 'Translate my reply to English',
+    restoreOriginal: 'Restore my text',
+    replyTranslated: 'Translated to English. Read it before sending: nothing is sent until you press Send.',
+    reviewFirstShort: 'Check',
+    sendShort: 'Send',
+    sendAnywayShort: 'Send anyway',
+    eventReaction: 'Reaction',
+    eventEdit: 'Edited a message',
+    eventRevoke: 'Deleted a message',
+    mediaNotStored: 'Media is not stored in the CRM. Open it in the provider app.',
+    deliveryError: 'Not delivered',
+    you: 'You',
   },
   ru: {
     back: 'К списку сообщений',
@@ -161,6 +200,7 @@ const COPY = {
     unarchive: 'Вернуть в список',
     archivedNotice: 'Диалог в архиве. Верните его в список, чтобы ответить.',
     readOnlyNotice: 'Вы можете читать этот диалог, но не отвечать в нём.',
+    windowShort: 'Когда ответ можно доставить',
     windowNotice:
       'Ответ доставляется только внутри окна сообщений провайдера. Если окно закрыто, сообщение будет помечено как неудачное — обход правил не выполняется.',
     queued: 'В очереди',
@@ -168,6 +208,30 @@ const COPY = {
     attachment: 'Вложение',
     sentFromApp: 'Отправлено из приложения',
     markRead: 'Отметить прочитанным',
+    moreActions: 'Ещё',
+    clientCard: 'Карточка клиента',
+    loadEarlier: 'Показать более ранние сообщения',
+    loadingEarlier: 'Загружаем…',
+    newMessages: 'Новые сообщения',
+    jumpToLatest: 'К последнему сообщению',
+    translate: 'Перевести',
+    translating: 'Переводим…',
+    translationLabel: 'Машинный перевод',
+    hideTranslation: 'Скрыть',
+    translateFailed: 'Перевод сейчас недоступен. Оригинал остаётся выше.',
+    translateReply: 'На английский',
+    translateReplyFull: 'Перевести мой ответ на английский',
+    restoreOriginal: 'Вернуть мой текст',
+    replyTranslated: 'Переведено на английский. Прочитай перед отправкой: ничего не уйдёт, пока ты не нажмёшь «Отправить».',
+    reviewFirstShort: 'Проверить',
+    sendShort: 'Отправить',
+    sendAnywayShort: 'Всё равно',
+    eventReaction: 'Реакция',
+    eventEdit: 'Сообщение изменено',
+    eventRevoke: 'Сообщение удалено',
+    mediaNotStored: 'Медиа не хранится в CRM. Открой его в приложении провайдера.',
+    deliveryError: 'Не доставлено',
+    you: 'Вы',
   },
 } as const;
 
@@ -190,9 +254,18 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   // review-then-send path, so a draft is never sent without the artist.
   const [drafting, setDrafting] = useState(false);
   const [draftState, setDraftState] = useState<{ target: string; outcome: 'filled' | ReplyDraftFailure } | null>(null);
+  // A translated reply replaces the composer text; the artist's own words are
+  // kept so one tap restores them.
+  const [replyOriginal, setReplyOriginal] = useState<string | null>(null);
+  const [replyTranslating, setReplyTranslating] = useState(false);
+  const [replyTranslateError, setReplyTranslateError] = useState(false);
   const { data: draftsAvailable } = useAsync<boolean>(
     () => (mayReply ? api.replyDraftsAvailable() : Promise.resolve(false)),
     [api, mayReply],
+  );
+  const { data: translationAvailable } = useAsync<boolean>(
+    () => api.messageTranslationAvailable(),
+    [api],
   );
   const { data: attention, reload: reloadAttention } = useAsync(
     () => (draftsAvailable ? api.getConversationAttention(conversationId) : Promise.resolve(null)),
@@ -214,12 +287,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     [api, conversationId, conversation?.link_state],
   );
 
-  const {
-    data: messages, loading: messagesLoading, reload: reloadMessages,
-  } = useAsync<ConversationMessage[]>(
-    () => api.listMessages(conversationId),
-    [api, conversationId],
-  );
+  useChatChrome();
+  const history = useMessageHistory(conversationId);
+  const messages = history.messages;
 
   // Opening a conversation is what marks it read. Doing it on render rather
   // than behind a button keeps the unread count honest without an extra tap.
@@ -230,14 +300,20 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     });
   }, [api, conversation, conversationId, mayReply]);
 
+  // The header names the client when one is linked; the read is the same
+  // RLS-scoped client read the context strip makes.
+  const { data: linkedClient } = useAsync(
+    () => (conversation?.client_id ? api.getClient(conversation.client_id).catch(() => null) : Promise.resolve(null)),
+    [api, conversation?.client_id],
+  );
   const label = useMemo(
     () => (conversation
       ? participantLabel(
-        { ...conversation, client_name: null },
+        { ...conversation, client_name: linkedClient?.full_name ?? null },
         copy.unknownSender,
       )
       : copy.unknownSender),
-    [conversation, copy.unknownSender],
+    [conversation, copy.unknownSender, linkedClient],
   );
 
   const run = useCallback(async (action: () => Promise<unknown>) => {
@@ -247,13 +323,30 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       await action();
       setPanel('none');
       reload();
-      reloadMessages();
+      history.refreshLatest();
     } catch (cause) {
       setActionError(cause instanceof Error ? cause.message : 'That did not work.');
     } finally {
       setBusy(false);
     }
-  }, [reload, reloadMessages]);
+  }, [reload, history]);
+
+  // The read boundary as it was when the conversation opened, before this
+  // visit marked it read: everything inbound after it is "new".
+  const unreadBoundary = useRef<{ id: string; at: string | null } | null>(null);
+  if (conversation && unreadBoundary.current?.id !== conversationId) {
+    const unread = conversation.last_inbound_at
+      && (!conversation.operator_read_at || conversation.operator_read_at < conversation.last_inbound_at);
+    unreadBoundary.current = { id: conversationId, at: unread ? (conversation.operator_read_at ?? '') : null };
+  }
+  const firstUnreadId = useMemo(() => {
+    const boundary = unreadBoundary.current?.at;
+    if (boundary === null || boundary === undefined) return null;
+    const first = messages.find((message) => message.direction === 'inbound'
+      && !EVENT_TYPES.has(message.message_type)
+      && (!boundary || message.created_at > boundary));
+    return first?.id ?? null;
+  }, [messages, conversation]);
 
   const blockingLoad = useBlockingLoad(loading, conversation != null, conversationId);
   if (blockingLoad) return <LoadingState label={copy.loading} />;
@@ -272,6 +365,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   // personal mark applies only while nothing is linked, as in the database.
   const canSuggest = canSend && draftsAvailable === true
     && attention != null && (attention.not_crm_at == null || linked);
+  const reviewed = review && review.target === conversationId && review.body === body.trim();
 
   async function suggest() {
     setDrafting(true);
@@ -280,6 +374,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       const draft = await api.suggestReply(conversationId);
       setBody(draft.slice(0, 1000));
       setReview(null);
+      setReplyOriginal(null);
       setDraftState({ target: conversationId, outcome: 'filled' });
     } catch (cause) {
       const reason: ReplyDraftFailure = cause instanceof ReplyDraftError ? cause.reason : 'unavailable';
@@ -297,6 +392,23 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       unavailable: copy.draftUnavailable,
     }[draftState.outcome]
     : null;
+
+  async function translateReply() {
+    const text = body.trim();
+    if (!text) return;
+    setReplyTranslating(true);
+    setReplyTranslateError(false);
+    try {
+      const translated = await api.translateMessage({ conversationId }, text, 'en');
+      setReplyOriginal(body);
+      setBody(translated.slice(0, 1000));
+      setReview(null);
+    } catch {
+      setReplyTranslateError(true);
+    } finally {
+      setReplyTranslating(false);
+    }
+  }
 
   async function send(event: FormEvent) {
     event.preventDefault();
@@ -329,7 +441,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       });
       setBody('');
       setReview(null);
-      reloadMessages();
+      setReplyOriginal(null);
+      setDraftState(null);
+      history.refreshLatest({ stickToBottom: true });
       reload();
     } catch (cause) {
       captureEvent('crm_conversation_reply_outcome', {
@@ -342,49 +456,67 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     }
   }
 
-  return (
-    <>
-      <div className="card conversation-header">
-        <BackButton to="/inbox" className="badge" fallbackLabel={copy.back} />
-        <h2 className="conversation-title">{label}</h2>
-        <div className="meta conversation-badges">
-          <span className={`badge channel-${conversation.channel}`}>
-            {conversation.channel === 'instagram' ? 'Instagram' : 'WhatsApp'}
-          </span>
-          {archived ? <span className="badge">{copy.archived}</span> : null}
-        </div>
+  const sendLabel = busy ? (review ? copy.sending : copy.reviewing)
+    : reviewed ? (review!.unavailable || review!.issues.length ? copy.sendAnyway : copy.send)
+      : copy.reviewFirst;
+  const sendShort = busy ? (review ? copy.sending : copy.reviewing)
+    : reviewed ? (review!.unavailable || review!.issues.length ? copy.sendAnywayShort : copy.sendShort)
+      : copy.reviewFirstShort;
 
-        {/* Replying without knowing whether they are booked or have paid meant
-            leaving the conversation to find out. The same facts the client
-            workspace leads with are carried here instead. */}
+  return (
+    <div className="chat">
+      <header className="chat-head">
+        <ChatBackLink to="/inbox" label={copy.back} />
+        <Avatar label={label} hue={avatarHue(label)} initials={avatarInitials(label)} />
+        <div className="chat-head-title">
+          <h2 className="chat-name">{label}</h2>
+          <span className="chat-sub">
+            <ChannelIcon channel={conversation.channel} />
+            {conversation.channel === 'instagram' ? 'Instagram' : 'WhatsApp'}
+            {archived ? <span className="msg-flag muted">{copy.archived}</span> : null}
+          </span>
+        </div>
         {conversation.client_id ? (
-          <>
-            <ClientContextStrip clientId={conversation.client_id} />
-            <div className="actions">
-              <Link to={`/clients/${conversation.client_id}`} className="badge">
-                {copy.openClient}
-              </Link>
+          <Link to={`/clients/${conversation.client_id}`} className="chat-icon-button" ariaLabel={copy.clientCard}>
+            <PersonIcon />
+          </Link>
+        ) : null}
+        {mayReply || conversation.enquiry_id ? (
+          <details className="chat-menu">
+            <summary className="chat-icon-button" aria-label={copy.moreActions}><MoreIcon /></summary>
+            <div className="chat-menu-sheet" role="menu">
+              {conversation.client_id ? (
+                <Link to={`/clients/${conversation.client_id}`} className="chat-menu-item">{copy.openClient}</Link>
+              ) : null}
               {conversation.enquiry_id ? (
-                <Link to={`/enquiries/${conversation.enquiry_id}`} className="badge">
-                  {copy.openEnquiry}
-                </Link>
+                <Link to={`/enquiries/${conversation.enquiry_id}`} className="chat-menu-item">{copy.openEnquiry}</Link>
+              ) : null}
+              {mayReply ? (
+                <button
+                  type="button"
+                  className="chat-menu-item"
+                  disabled={busy}
+                  onClick={(event) => {
+                    (event.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open');
+                    void run(() => api.setState(conversationId, archived ? 'open' : 'archived'));
+                  }}
+                >
+                  {archived ? copy.unarchive : copy.archive}
+                </button>
               ) : null}
             </div>
-          </>
+          </details>
         ) : null}
+      </header>
 
-        {mayReply ? (
-          <div className="actions">
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => { void run(() => api.setState(conversationId, archived ? 'open' : 'archived')); }}
-            >
-              {archived ? copy.unarchive : copy.archive}
-            </button>
-          </div>
-        ) : null}
-      </div>
+      {/* Replying without knowing whether they are booked or have paid meant
+          leaving the conversation to find out. The same facts the client
+          workspace leads with are carried here, in one compact strip. */}
+      {conversation.client_id ? (
+        <div className="chat-context">
+          <ClientContextStrip clientId={conversation.client_id} />
+        </div>
+      ) : null}
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 
@@ -398,7 +530,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       />
 
       {conversation.link_state === 'unmatched' && mayReply ? (
-        <section className="card">
+        <section className="card chat-decision">
           <h3>{copy.unmatchedTitle}</h3>
           <p className="notice">{copy.unmatchedHint}</p>
           {suggestion?.status === 'suggested' ? (
@@ -479,83 +611,384 @@ export function ConversationPage({ conversationId }: { conversationId: string })
         </section>
       ) : null}
 
-      <section className="card">
-        <h3>{copy.history}</h3>
-        {messagesLoading ? <LoadingState label={copy.loading} /> : null}
-        {!messagesLoading && (messages ?? []).length === 0 ? (
+      <section className="chat-stream" aria-label={copy.history}>
+        <h3 className="visually-hidden">{copy.history}</h3>
+        {history.hasEarlier ? (
+          <div className="chat-earlier">
+            <button type="button" disabled={history.loadingEarlier} onClick={() => { void history.loadEarlier(); }}>
+              {history.loadingEarlier ? copy.loadingEarlier : copy.loadEarlier}
+            </button>
+          </div>
+        ) : null}
+        {history.loading && messages.length === 0 ? <LoadingState label={copy.loading} /> : null}
+        {!history.loading && messages.length === 0 ? (
           <EmptyState title={copy.noMessages} compact />
         ) : null}
-        {!messagesLoading && (messages ?? []).length > 0 ? (
-          <ul className="timeline conversation-history">
-            {(messages ?? []).map((message) => (
-              <li
-                key={message.id}
-                className={message.direction === 'inbound' ? 'inbound' : 'outbound'}
-              >
-                <div className="conversation-body">
-                  {message.body ?? `[${copy.attachment}: ${message.message_type}]`}
-                </div>
-                <div className="when">
-                  {formatDateTime(message.created_at, language)}
-                  {' · '}
-                  {message.status === 'queued' ? copy.queued : null}
-                  {message.status === 'failed' ? copy.failed : null}
-                  {message.status !== 'queued' && message.status !== 'failed'
-                    ? message.status
-                    : null}
-                  {message.origin === 'provider_app' ? ` · ${copy.sentFromApp}` : null}
-                </div>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        <MessageStream
+          messages={messages}
+          firstUnreadId={firstUnreadId}
+          copy={copy}
+          language={language}
+          conversationId={conversationId}
+          translationAvailable={translationAvailable === true}
+          scrollKey={history.scrollKey}
+        />
       </section>
 
-      <section className="card conversation-composer">
-        <h3>{copy.reply}</h3>
+      <section className="chat-composer-wrap">
         {!mayReply ? <p className="notice">{copy.readOnlyNotice}</p> : null}
         {archived ? <p className="notice warn">{copy.archivedNotice}</p> : null}
         {canSend ? (
-          <form onSubmit={(event) => { void send(event); }}>
-            <label htmlFor="conversation-reply" className="visually-hidden">{copy.reply}</label>
-            <textarea
-              id="conversation-reply"
-              value={body}
-              maxLength={1000}
-              disabled={busy || drafting}
-              placeholder={copy.replyPlaceholder}
-              onChange={(event) => { setBody(event.target.value); setReview(null); }}
-            />
-            <p className="notice">{copy.windowNotice}</p>
+          <form className="chat-composer" onSubmit={(event) => { void send(event); }}>
             {draftMessage ? (
-              <p className={draftState?.outcome === 'filled' ? 'notice' : 'notice warn'} role="status">{draftMessage}</p>
+              <p className={draftState?.outcome === 'filled' ? 'chat-note' : 'chat-note warn'} role="status">{draftMessage}</p>
             ) : null}
-            {review && review.target === conversationId && review.body === body.trim() ? (
-              <div className={review.unavailable || review.issues.length ? 'notice warn' : 'notice'} role="status">
-                <p>{review.unavailable ? copy.reviewUnavailable
-                  : review.issues.length ? copy.reviewWarnings : copy.reviewClean}</p>
-                {review.issues.length > 0 ? (
-                  <ul>{review.issues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
+            {replyOriginal !== null ? (
+              <p className="chat-note" role="status">
+                {copy.replyTranslated}{' '}
+                <button type="button" className="link-button" onClick={() => { setBody(replyOriginal); setReplyOriginal(null); setReview(null); }}>
+                  {copy.restoreOriginal}
+                </button>
+              </p>
+            ) : null}
+            {replyTranslateError ? <p className="chat-note warn" role="status">{copy.translateFailed}</p> : null}
+            {reviewed ? (
+              <div className={review!.unavailable || review!.issues.length ? 'chat-note warn' : 'chat-note'} role="status">
+                <p>{review!.unavailable ? copy.reviewUnavailable
+                  : review!.issues.length ? copy.reviewWarnings : copy.reviewClean}</p>
+                {review!.issues.length > 0 ? (
+                  <ul>{review!.issues.map((issue, index) => <li key={index}>{issue.message}</li>)}</ul>
                 ) : null}
               </div>
             ) : null}
-            <div className="actions">
-              {canSuggest ? (
-                <button type="button" disabled={busy || drafting} onClick={() => { void suggest(); }}>
-                  {drafting ? copy.suggesting : copy.suggestReply}
-                </button>
-              ) : null}
-              <button type="submit" className="primary" disabled={busy || drafting || !body.trim()}>
-                {busy ? (review ? copy.sending : copy.reviewing)
-                  : review && review.body === body.trim() && review.target === conversationId
-                    ? (review.unavailable || review.issues.length ? copy.sendAnyway : copy.send)
-                    : copy.reviewFirst}
+            {(canSuggest || translationAvailable) ? (
+              <div className="chat-tools">
+                {canSuggest ? (
+                  <button type="button" className="chat-tool" disabled={busy || drafting} onClick={() => { void suggest(); }}>
+                    <SparkIcon /> {drafting ? copy.suggesting : copy.suggestReply}
+                  </button>
+                ) : null}
+                {translationAvailable ? (
+                  <button
+                    type="button"
+                    className="chat-tool"
+                    aria-label={copy.translateReplyFull}
+                    disabled={busy || drafting || replyTranslating || !body.trim()}
+                    onClick={() => { void translateReply(); }}
+                  >
+                    <TranslateIcon /> {replyTranslating ? copy.translating : copy.translateReply}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            <div className="chat-input-row">
+              <label htmlFor="conversation-reply" className="visually-hidden">{copy.reply}</label>
+              <textarea
+                id="conversation-reply"
+                rows={1}
+                value={body}
+                maxLength={1000}
+                disabled={busy || drafting}
+                placeholder={copy.replyPlaceholder}
+                onFocus={() => document.documentElement.classList.add('chat-composing')}
+                onBlur={() => document.documentElement.classList.remove('chat-composing')}
+                onChange={(event) => {
+                  setBody(event.target.value);
+                  setReview(null);
+                  autosize(event.target);
+                }}
+              />
+              <button
+                type="submit"
+                className={reviewed ? 'chat-send primary ready' : 'chat-send primary'}
+                aria-label={sendLabel}
+                disabled={busy || drafting || !body.trim()}
+              >
+                {reviewed ? <SendIcon /> : null}
+                <span>{sendShort}</span>
               </button>
             </div>
+            <details className="chat-window-note">
+              <summary>{copy.windowShort}</summary>
+              {copy.windowNotice}
+            </details>
           </form>
         ) : null}
       </section>
+    </div>
+  );
+}
+
+/** Grow the composer with its text, up to a third of the screen. */
+function autosize(node: HTMLTextAreaElement) {
+  node.style.height = 'auto';
+  const max = Math.max(120, Math.round(window.innerHeight / 3));
+  node.style.height = `${Math.min(node.scrollHeight, max)}px`;
+}
+
+function PersonIcon() {
+  return (
+    <svg width={22} height={22} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" aria-hidden="true">
+      <circle cx="12" cy="8" r="3.5" />
+      <path d="M5 20a7 7 0 0 1 14 0" />
+    </svg>
+  );
+}
+
+const PAGE = 60;
+const POLL_MS = 12_000;
+
+/**
+ * The conversation's messages: newest page first, older pages on request,
+ * and a quiet refresh of the newest page while the screen is visible so new
+ * messages and delivery ticks arrive without reopening.
+ */
+function useMessageHistory(conversationId: string) {
+  const api = useApi();
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [hasEarlier, setHasEarlier] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  // Tells the stream how to place the viewport after a change.
+  const [scrollKey, setScrollKey] = useState<ScrollIntent>({ kind: 'initial', n: 0 });
+  const current = useRef(conversationId);
+  current.current = conversationId;
+
+  useEffect(() => {
+    let cancelled = false;
+    setMessages([]);
+    setLoading(true);
+    setHasEarlier(false);
+    api.listMessages(conversationId, PAGE)
+      .then((rows) => {
+        if (cancelled) return;
+        setMessages(rows);
+        setHasEarlier(rows.length === PAGE);
+        setScrollKey((key) => ({ kind: 'initial', n: key.n + 1 }));
+      })
+      .catch(() => { if (!cancelled) setMessages([]); })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [api, conversationId]);
+
+  const refreshLatest = useCallback((options: { stickToBottom?: boolean } = {}) => {
+    const target = conversationId;
+    void api.listMessages(target, PAGE).then((rows) => {
+      if (current.current !== target) return;
+      setMessages((existing) => mergeMessages(existing, rows));
+      setScrollKey((key) => ({ kind: options.stickToBottom ? 'bottom' : 'latest', n: key.n + 1 }));
+    }).catch(() => undefined);
+  }, [api, conversationId]);
+
+  useEffect(() => {
+    const tick = () => { if (document.visibilityState === 'visible') refreshLatest(); };
+    const timer = window.setInterval(tick, POLL_MS);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [refreshLatest]);
+
+  const loadEarlier = useCallback(async () => {
+    const oldest = messages[0];
+    if (!oldest || loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      const rows = await api.listMessages(conversationId, PAGE, { created_at: oldest.created_at, id: oldest.id });
+      setMessages((existing) => mergeMessages(rows, existing));
+      setHasEarlier(rows.length === PAGE);
+      setScrollKey((key) => ({ kind: 'prepend', n: key.n + 1 }));
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }, [api, conversationId, loadingEarlier, messages]);
+
+  return { messages, loading, hasEarlier, loadingEarlier, loadEarlier, refreshLatest, scrollKey };
+}
+
+type ScrollIntent = { kind: 'initial' | 'latest' | 'bottom' | 'prepend'; n: number };
+
+/** Merge by id; a newer copy of a message (a fresh delivery state) wins. */
+function mergeMessages(first: ConversationMessage[], second: ConversationMessage[]): ConversationMessage[] {
+  const byId = new Map<string, ConversationMessage>();
+  for (const message of first) byId.set(message.id, message);
+  for (const message of second) byId.set(message.id, message);
+  return [...byId.values()].sort((a, b) => {
+    const delta = Date.parse(a.created_at) - Date.parse(b.created_at);
+    return delta !== 0 ? delta : a.id.localeCompare(b.id);
+  });
+}
+
+function MessageStream({
+  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey,
+}: {
+  messages: ConversationMessage[];
+  firstUnreadId: string | null;
+  copy: Copy;
+  language: Language;
+  conversationId: string;
+  translationAvailable: boolean;
+  scrollKey: ScrollIntent;
+}) {
+  const unreadRef = useRef<HTMLLIElement | null>(null);
+  const endRef = useRef<HTMLDivElement | null>(null);
+  const lastHeight = useRef(0);
+  const nearBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+  const seenCount = useRef(0);
+
+  useEffect(() => {
+    const onScroll = () => {
+      const distance = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      nearBottom.current = distance < 240;
+      if (nearBottom.current) setShowJump(false);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Before a prepend, remember the document height so the viewport can stay
+  // on the same message once older ones are inserted above it.
+  useLayoutEffect(() => {
+    const height = document.documentElement.scrollHeight;
+    if (scrollKey.kind === 'prepend' && lastHeight.current) {
+      scrollWindowTo(window.scrollY + (height - lastHeight.current));
+    } else if (scrollKey.kind === 'initial' && messages.length > 0) {
+      // Unread first: open on the first message the operator has not seen,
+      // otherwise on the newest one.
+      if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
+      else reveal(endRef.current, { block: 'end' });
+    } else if (scrollKey.kind === 'bottom') {
+      reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+    } else if (scrollKey.kind === 'latest' && messages.length > seenCount.current && seenCount.current > 0) {
+      if (nearBottom.current) reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+      else setShowJump(true);
+    }
+    seenCount.current = messages.length;
+    lastHeight.current = height;
+    // Only a new intent repositions the viewport.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scrollKey]);
+
+  let previousDay = '';
+  return (
+    <>
+      <ol className="chat-messages">
+        {messages.map((message) => {
+          const day = dayKey(message.created_at);
+          const separator = day !== previousDay ? dayLabel(message.created_at, language) : null;
+          previousDay = day;
+          return (
+            <Fragment key={message.id}>
+              {separator ? <li className="chat-day" role="separator"><span>{separator}</span></li> : null}
+              {message.id === firstUnreadId ? (
+                <li className="chat-unread-divider" ref={unreadRef} role="separator"><span>{copy.newMessages}</span></li>
+              ) : null}
+              <MessageBubble
+                message={message}
+                copy={copy}
+                language={language}
+                conversationId={conversationId}
+                translationAvailable={translationAvailable}
+              />
+            </Fragment>
+          );
+        })}
+      </ol>
+      <div ref={endRef} className="chat-end" />
+      {showJump ? (
+        <button
+          type="button"
+          className="chat-jump"
+          aria-label={copy.jumpToLatest}
+          onClick={() => { reveal(endRef.current, { block: 'end', behavior: 'smooth' }); setShowJump(false); }}
+        >
+          <DownIcon />
+        </button>
+      ) : null}
     </>
+  );
+}
+
+function MessageBubble({
+  message, copy, language, conversationId, translationAvailable,
+}: {
+  message: ConversationMessage;
+  copy: Copy;
+  language: Language;
+  conversationId: string;
+  translationAvailable: boolean;
+}) {
+  const api = useApi();
+  const [translation, setTranslation] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [translateFailed, setTranslateFailed] = useState(false);
+  const outbound = message.direction !== 'inbound';
+  const time = clockTime(message.created_at, language);
+
+  if (EVENT_TYPES.has(message.message_type)) {
+    const what = message.message_type === 'reaction' ? copy.eventReaction
+      : message.message_type === 'edit' ? copy.eventEdit : copy.eventRevoke;
+    return (
+      <li className={outbound ? 'chat-event outbound' : 'chat-event'}>
+        <span>{outbound ? `${copy.you} · ` : ''}{what}{message.body ? `: ${message.body}` : ''} · {time}</span>
+      </li>
+    );
+  }
+
+  const chips = attachmentChips(message, language);
+  const tone = messageDelivery(message);
+
+  async function translate() {
+    if (!message.body) return;
+    setTranslating(true);
+    setTranslateFailed(false);
+    try {
+      setTranslation(await api.translateMessage({ conversationId }, message.body, 'ru'));
+    } catch {
+      setTranslateFailed(true);
+    } finally {
+      setTranslating(false);
+    }
+  }
+
+  return (
+    <li className={outbound ? 'chat-bubble-row outbound' : 'chat-bubble-row inbound'}>
+      <div className={tone === 'failed' ? 'chat-bubble failed' : 'chat-bubble'}>
+        {chips.length > 0 ? (
+          <div className="chat-attachments" title={copy.mediaNotStored}>
+            {chips.map((chip, index) => <span key={index} className="chat-attachment">{chip}</span>)}
+          </div>
+        ) : null}
+        {message.body ? <div className="chat-text">{message.body}</div> : null}
+        {translation ? (
+          <div className="chat-translation">
+            <span className="chat-translation-label">{copy.translationLabel}</span>
+            <div className="chat-text">{translation}</div>
+          </div>
+        ) : null}
+        <div className="chat-meta">
+          {message.origin === 'provider_app' ? <span>{copy.sentFromApp} · </span> : null}
+          <time dateTime={message.created_at} title={formatDateTime(message.created_at, language)}>{time}</time>
+          {tone ? <DeliveryIcon tone={tone} label={DELIVERY_LABEL[language][tone]} /> : null}
+        </div>
+        {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
+      </div>
+      {!outbound && message.body && translationAvailable ? (
+        <div className="chat-bubble-actions">
+          {translation ? (
+            <button type="button" className="link-button" onClick={() => setTranslation(null)}>{copy.hideTranslation}</button>
+          ) : (
+            <button type="button" className="link-button" disabled={translating} onClick={() => { void translate(); }}>
+              {translating ? copy.translating : copy.translate}
+            </button>
+          )}
+          {translateFailed ? <span className="chat-note warn">{copy.translateFailed}</span> : null}
+        </div>
+      ) : null}
+    </li>
   );
 }
 

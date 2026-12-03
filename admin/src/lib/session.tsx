@@ -6,6 +6,7 @@
 // with `is_active = false`, is signed in and has nothing - which is exactly
 // what the database enforces too.
 
+import { clearInboxCache } from './inbox-session';
 import {
   createContext,
   useCallback,
@@ -39,6 +40,7 @@ import { createCommunicationsApi, type CommunicationsApi } from './communication
 import { createEmailApi, type EmailApi } from './email-api';
 import { createOutgoingReviewApi, type OutgoingReviewApi } from './outgoing-review-api';
 import { createReplyDraftApi, type ReplyDraftApi } from './reply-draft-api';
+import { createMessageTranslateApi, type MessageTranslateApi } from './message-translate-api';
 import { createGmailMetadataApi, type GmailMetadataApi } from './gmail-metadata-api';
 import { createAiIntakeApi, type AiIntakeApi } from './ai-intake-api';
 import { createAttentionApi, type AttentionApi } from './attention-api';
@@ -87,7 +89,7 @@ export type AccessState =
   | 'active'
   | 'unconfigured'; // the build has no Supabase URL or anon key
 
-export type CrmApi = Api & AccountApi & AppointmentApi & AvailabilityApi & CalendarConnectionsApi & OAuthConsentApi & ManualIntakeApi & PaymentApi & InvoiceApi & ProjectOperationsApi & RecordEditApi & WhatsAppConnectionsApi & CommunicationsApi & EmailApi & OutgoingReviewApi & ReplyDraftApi & GmailMetadataApi & SchedulingApi & InstagramConnectionsApi & PlatformApi & TelegramConnectionsApi & ControlPlaneApi & LifecycleApi & SignupApi & StatisticsApi & LeadMagnetsApi & AiIntakeApi & AttentionApi & TodayPulseApi & SessionPricingApi & VisitOutcomeApi & ReviewRequestsApi & CancelledSlotApi;
+export type CrmApi = Api & AccountApi & AppointmentApi & AvailabilityApi & CalendarConnectionsApi & OAuthConsentApi & ManualIntakeApi & PaymentApi & InvoiceApi & ProjectOperationsApi & RecordEditApi & WhatsAppConnectionsApi & CommunicationsApi & EmailApi & OutgoingReviewApi & ReplyDraftApi & MessageTranslateApi & GmailMetadataApi & SchedulingApi & InstagramConnectionsApi & PlatformApi & TelegramConnectionsApi & ControlPlaneApi & LifecycleApi & SignupApi & StatisticsApi & LeadMagnetsApi & AiIntakeApi & AttentionApi & TodayPulseApi & SessionPricingApi & VisitOutcomeApi & ReviewRequestsApi & CancelledSlotApi;
 
 type PasswordUpdateAuth = CrmClient['auth'] & {
   updateUser: (attributes: { password: string }) => Promise<{ data: unknown; error: unknown }>;
@@ -171,6 +173,7 @@ export function SessionProvider({
       createEmailApi(client),
       createOutgoingReviewApi(client),
       createReplyDraftApi(client),
+      createMessageTranslateApi(client),
       createGmailMetadataApi(client),
       createAiIntakeApi(client),
       createAttentionApi(client),
@@ -342,6 +345,7 @@ export function SessionProvider({
 
   const signOut = useCallback(async () => {
     clearTodayCache();
+    clearInboxCache();
     if (!client) return;
     await client.auth.signOut();
     if (inviteMode) {

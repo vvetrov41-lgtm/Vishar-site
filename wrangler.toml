@@ -70,6 +70,9 @@ OUTGOING_AI_REVIEW_ENABLED = "true"
 # "Suggest reply" drafts in the CRM composer (specs/reply-drafts), enabled by
 # the owner 2026-11-20. Drafts only: nothing is sent. "false" is the kill switch.
 REPLY_DRAFTS_ENABLED = "true"
+# On-request translation in CRM Messages (client text to Russian, the artist's
+# reply to English). Nothing is stored or sent. "false" is the kill switch.
+MESSAGE_TRANSLATION_ENABLED = "true"
 VISHAR_ENVIRONMENT = "production"
 # Explicit owner-only diagnostics release gates. Test context and dedicated
 # OAuth client binding must be provisioned by reviewed server configuration.

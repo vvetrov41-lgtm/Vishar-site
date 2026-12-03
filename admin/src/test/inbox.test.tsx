@@ -32,7 +32,7 @@ describe('inbox list', () => {
     expect(screen.getByText('Thanks, see you then')).toBeInTheDocument();
     expect(screen.getAllByText('Instagram').length).toBeGreaterThan(0);
     expect(screen.getAllByText('WhatsApp').length).toBeGreaterThan(0);
-    expect(screen.getByText('Unread')).toBeInTheDocument();
+    expect(screen.getAllByRole('img', { name: 'Unread' }).length).toBeGreaterThan(0);
 
     // The stranger who messaged the studio number is not in the working list,
     // and nothing here says the operator owes them anything.
@@ -45,9 +45,17 @@ describe('inbox list', () => {
     await screen.findByText('Can we move Friday?');
 
     // A page of 50 spent on unknown senders would push real conversations off
-    // the end of the list before any browser-side filter could see them.
+    // the end of the list before any browser-side filter could see them. The
+    // working list is always asked for linked rows; unknown senders are a
+    // separate, separately bounded request that only feeds their own view.
     const listed = rpcCalls.filter((call) => call.name === 'list_communication_conversations');
-    expect(listed.at(-1)?.args?.p_link_state).toBe('linked');
+    const working = listed.filter((call) => call.args?.p_link_state === 'linked');
+    expect(working.length).toBeGreaterThan(0);
+    expect(working.at(-1)?.args?.p_limit).toBe(50);
+    for (const call of listed) expect(['linked', 'unmatched']).toContain(call.args?.p_link_state);
+    for (const call of listed.filter((entry) => entry.args?.p_link_state === 'unmatched')) {
+      expect(call.args?.p_needs_reply).toBe(true);
+    }
   });
 
   it('filters by channel through the server, not in the browser', async () => {
@@ -61,7 +69,8 @@ describe('inbox list', () => {
     await waitFor(() => expect(screen.queryByText('Thanks, see you then')).not.toBeInTheDocument());
     expect(screen.getByText('Can we move Friday?')).toBeInTheDocument();
 
-    const listed = rpcCalls.filter((call) => call.name === 'list_communication_conversations');
+    const listed = rpcCalls.filter((call) => call.name === 'list_communication_conversations'
+      && call.args?.p_link_state === 'linked');
     expect(listed.at(-1)?.args?.p_channel).toBe('instagram');
     // A bounded page size is always requested, so a busy account cannot pull
     // an unbounded history into the inbox.
@@ -82,21 +91,21 @@ describe('inbox list', () => {
     ).toBe('whatsapp');
   });
 
-  it('has no view that brings unknown senders into the queue', async () => {
-    const { rpcCalls } = renderWithSession(<App />, {
-      role: 'booking_manager',
-      path: '/inbox',
-    });
+  it('keeps unknown senders in their own view, never in the working queue', async () => {
+    renderWithSession(<App />, { role: 'booking_manager', path: '/inbox' });
     await screen.findByText('Can we move Friday?');
 
-    // The link-state filters are gone. This screen is the studio's work queue,
-    // and there is no click that turns it into something else.
-    expect(screen.queryByRole('button', { name: 'Unknown senders' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Unmatched' })).not.toBeInTheDocument();
+    // The working list and Needs reply never contain a stranger.
     expect(screen.queryByText('Do you do cover ups?')).not.toBeInTheDocument();
-    expect(
-      rpcCalls.filter((call) => call.name === 'list_communication_conversations').at(-1)?.args?.p_link_state,
-    ).toBe('linked');
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
+    await waitFor(() => expect(screen.queryByText('Thanks, see you then')).not.toBeInTheDocument());
+    expect(screen.queryByText('Do you do cover ups?')).not.toBeInTheDocument();
+
+    // New senders is a separate decision queue: strangers only, no clients.
+    fireEvent.click(screen.getByRole('button', { name: /^New senders/ }));
+    expect(await screen.findByText('Do you do cover ups?')).toBeInTheDocument();
+    expect(screen.queryByText('Can we move Friday?')).not.toBeInTheDocument();
+    expect(screen.getByText(/Not clients yet, and not counted as enquiries/)).toBeInTheDocument();
   });
 
   it('offers email as a channel now that there is something behind it', async () => {
@@ -113,17 +122,23 @@ describe('inbox list', () => {
     renderWithSession(<App />, { role: 'booking_manager', path: '/inbox' });
     await screen.findByText('Can we move Friday?');
 
-    // The Instagram client wrote last; the WhatsApp thread was answered.
-    expect(screen.getAllByText('Needs reply')).toHaveLength(2); // the filter and the badge
-    expect(screen.getByText('You replied last')).toBeInTheDocument();
+    // The WhatsApp thread was answered: its preview is marked as the studio's.
+    expect(screen.getByText('Thanks, see you then').closest('.msg-preview')?.textContent).toMatch(/^You: /);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Needs reply' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Needs reply/ }));
 
     await waitFor(() => expect(screen.queryByText('Thanks, see you then')).not.toBeInTheDocument());
     expect(screen.getByText('Can we move Friday?')).toBeInTheDocument();
-    // Needs reply is a queue of work, so an unknown sender who happens to have
-    // written last does not enter it either.
     expect(screen.queryByText('Do you do cover ups?')).not.toBeInTheDocument();
+  });
+
+  it('searches loaded conversations by name and text', async () => {
+    renderWithSession(<App />, { role: 'booking_manager', path: '/inbox' });
+    await screen.findByText('Can we move Friday?');
+
+    fireEvent.change(screen.getByRole('searchbox', { name: /Search/ }), { target: { value: 'friday' } });
+    await waitFor(() => expect(screen.queryByText('Thanks, see you then')).not.toBeInTheDocument());
+    expect(screen.getByText('Can we move Friday?')).toBeInTheDocument();
   });
 });
 
