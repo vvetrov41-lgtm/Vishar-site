@@ -880,3 +880,22 @@ for (const bad of [
   assert.throws(()=>verifyTodayLineage(bad));
   assert.throws(()=>deferredTodayMigration(bad));
 }
+
+const bookingCardFastPathTransition = [
+  ' Local | Remote | Time',
+  ' 20261202235000 | 20261202235000 | t',
+  ' 20261202235900 | 20261202235900 | t',
+  ' 20261203003023 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(bookingCardFastPathTransition), '20261203003023');
+assert.equal(deferredTodayMigration(bookingCardFastPathTransition), null);
+for (const invalid of [
+  bookingCardFastPathTransition.replace('20261202235900 | 20261202235900','20261202235900 | '),
+  bookingCardFastPathTransition.replace('20261203003023 | |','20261203003024 | |'),
+  bookingCardFastPathTransition+'\n 20261203003024 | | t',
+  bookingCardFastPathTransition+'\n | 20261203000000 | t',
+  bookingCardFastPathTransition.replace('20261203003023 | |','20261203003023 | 20261203003023 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
