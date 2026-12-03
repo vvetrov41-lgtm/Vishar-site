@@ -369,6 +369,39 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/booking-card-fast-path/candidate-test.sql
 
+      # Generate review evidence only on the disposable CI stack. Never mutate a remote database.
+      - name: Generate reviewed booking-card migration and manifest evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase migration new --help
+          supabase migration new manual_deposit_booking_card_fast_path
+          migration="$(git ls-files --others --exclude-standard supabase/migrations)"
+          [[ "$migration" =~ ^supabase/migrations/[0-9]{14}_manual_deposit_booking_card_fast_path\.sql$ ]]
+          cp specs/booking-card-fast-path/candidate.sql "$migration"
+          printf 'GENERATED_MIGRATION=%s\n' "$migration"
+          sha256sum "$migration"
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
+            -X -q -A -t -v ON_ERROR_STOP=1 -f "$migration" -f scripts/function-manifest.sql \
+            > "$RUNNER_TEMP/booking-card-fast-path-manifest.tsv"
+          # Confirm that the complete manifest changes only the two intended functions.
+          python3 - "$RUNNER_TEMP/booking-card-fast-path-manifest.tsv" <<'PY'
+          import sys
+          from pathlib import Path
+          def read(path):
+              return dict(line.split("\t", 1) for line in Path(path).read_text().splitlines() if line)
+          old = read("supabase/function-manifest.tsv")
+          new = read(sys.argv[1])
+          changed = {k for k in old.keys() | new.keys() if old.get(k) != new.get(k)}
+          expected = {
+              "crm_private.delay_booking_card_outbox()",
+              "public.record_session_receipt(p_session_id uuid, p_request_id uuid, p_purpose text, p_amount numeric, p_method text, p_occurred_at timestamp with time zone)",
+          }
+          assert changed == expected, changed
+          for key in sorted(expected):
+              print(f"{key}\t{new[key]}")
+          PY
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
