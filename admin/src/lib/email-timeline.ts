@@ -116,8 +116,19 @@ export function buildEmailTimeline(
     else unmatched.push(row);
   });
 
+  // Keys follow the letter, not its position: the operator history carries no
+  // provider id and returns a capped tail, so an index can point at another
+  // letter after a refresh (and take that letter's translation with it).
+  const seen = new Map<string, number>();
+  const liveKey = (message: LiveGmailMessage) => {
+    if (message.provider_message_id) return `gmail-${message.provider_message_id}`;
+    const base = `gmail-${contentHash([message.direction, message.timestamp, message.from, message.to, message.subject, message.body ?? ''].join('\u0000'))}`;
+    const count = seen.get(base) ?? 0;
+    seen.set(base, count + 1);
+    return count === 0 ? base : `${base}-${count}`;
+  };
   const entries: TimelineEntry[] = live.map((message, index) => ({
-    key: `gmail-${message.provider_message_id ?? index}`,
+    key: liveKey(message),
     direction: message.direction,
     at: message.timestamp,
     subject: message.subject || message.thread_subject || '',
@@ -144,6 +155,16 @@ export function buildEmailTimeline(
     const delta = (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
     return delta !== 0 ? delta : a.key.localeCompare(b.key);
   });
+}
+
+/** A short, stable FNV-1a hash for render keys; not a security boundary. */
+function contentHash(text: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
 }
 
 /** Long letters start folded; quoted history is the usual bulk. */

@@ -799,6 +799,8 @@ function useMessageHistory(conversationId: string) {
         setMessages(rows);
         setHasEarlier(true);
       } else {
+        // The first load failed and this poll recovered it: paging starts here.
+        if (existing.length === 0) setHasEarlier(rows.length === PAGE);
         setMessages((previous) => mergeMessages(previous, rows));
       }
       setScrollKey((key) => ({ kind: options.stickToBottom ? 'bottom' : 'latest', n: key.n + 1 }));

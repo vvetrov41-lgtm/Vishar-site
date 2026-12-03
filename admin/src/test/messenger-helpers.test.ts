@@ -104,6 +104,13 @@ describe('email timeline', () => {
     // Two CRM letters wanting the same mailbox copy: neither takes it.
     expect(buildEmailTimeline([live()], [crm(), crm({ id: 'e2' })])).toHaveLength(3);
   });
+  it('keys a mailbox letter by its content, not its position', () => {
+    const letter = live({ direction: 'inbound', from: 'diana@example.com', body: 'Can we do Friday?', timestamp: '2026-08-31T11:00:00Z' });
+    const before = buildEmailTimeline([letter], []).find((entry) => entry.body === 'Can we do Friday?')!;
+    const after = buildEmailTimeline([live({ body: 'Earlier', timestamp: '2026-08-30T09:00:00Z' }), letter], [])
+      .find((entry) => entry.body === 'Can we do Friday?')!;
+    expect(after.key).toBe(before.key);
+  });
   it('treats reply prefixes as the same subject', () => {
     expect(normalizeSubject('Re: RE: Fwd: Your deposit')).toBe('your deposit');
     expect(normalizeSubject('Ответ: Тема')).toBe('тема');
