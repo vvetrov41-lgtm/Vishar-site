@@ -169,7 +169,7 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
   const openMessages = () => {
     setMobileTab('messages');
     window.requestAnimationFrame(() => {
-      document.querySelector('[data-client-tab="messages"]')?.scrollIntoView?.({ block: 'start' });
+      document.getElementById('client-email-history')?.scrollIntoView?.({ block: 'start' });
     });
   };
 
@@ -922,6 +922,7 @@ function GmailMessagesSection({ api, clientId }: { api: ReturnType<typeof useApi
 
   return (
     <Section
+      id="client-email-history"
       title={t('clientWorkspace.gmail')}
       action={<button type="button" className="badge" onClick={() => load(true)} disabled={loading}>{t('clientWorkspace.gmailRefresh')}</button>}
     >
