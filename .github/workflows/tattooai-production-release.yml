@@ -113,8 +113,8 @@ jobs:
       - name: Verify audited dashboard secret transition
         # Wrangler --strict refuses any deploy while the live Worker was last
         # deployed from the dashboard. The only tolerated case is the exact
-        # audited 2026-12-03 v197 -> v200 transition, where the owner added and
-        # then updated MARKETING_SPEND_KEYS in the dashboard and the marketing
+        # audited 2026-12-03 v197 -> v204 transition, where the owner added and
+        # then updated MARKETING_SPEND_KEYS, added CRM_MARKETING_SPEND_KEYS, and the marketing
         # release added MARKETING_SPEND_RECEIVE_ENABLED (pinned in wrangler.toml).
         # That same live version is re-promoted with Wrangler, unchanged, so the
         # strict deploy below runs with every check intact. No general exception.
@@ -133,18 +133,18 @@ jobs:
           jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) as $d
             | $d.source == "dash"
             and ($d.versions | length) == 1
-            and $d.versions[0].version_id == "52782e2b-e438-46f6-91ed-33892fd46ebb"
+            and $d.versions[0].version_id == "7e0d07af-30d9-42a5-85b3-918126989718"
             and $d.versions[0].percentage == 100' <<<"$deployments" >/dev/null || {
             echo "TattooAI live deployment ($origin) is not the audited dashboard secret transition." >&2
             exit 1
           }
           prior="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/versions/410d123c-bccf-40bc-a7ae-920f7048bea8")"
-          current="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/versions/52782e2b-e438-46f6-91ed-33892fd46ebb")"
+          current="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/versions/7e0d07af-30d9-42a5-85b3-918126989718")"
           jq -e '.success == true and .result.number == 197 and .result.metadata.source == "wrangler"
             and .result.annotations["workers/tag"] == "4dad5b31d40929553e138ad4ae2d710c4d15f23f"
             and .result.resources.script.etag == "e23ee5e689e5b4ea60a4a4801fd2d7cb94e566f3726be655284fbabca711f60b"' <<<"$prior" >/dev/null
-          jq -e '.success == true and .result.number == 200 and .result.metadata.source == "dash"
-            and .result.annotations["workers/message"] == "Updated secret: MARKETING_SPEND_KEYS"
+          jq -e '.success == true and .result.number == 204 and .result.metadata.source == "dash"
+            and .result.annotations["workers/message"] == "Add secret: CRM_MARKETING_SPEND_KEYS"
             and .result.resources.script.etag == "e23ee5e689e5b4ea60a4a4801fd2d7cb94e566f3726be655284fbabca711f60b"' <<<"$current" >/dev/null
           jq -en --argjson old "$prior" --argjson new "$current" '
             $old.result as $o | $new.result as $n |
@@ -152,19 +152,25 @@ jobs:
             $o.resources.script_runtime == $n.resources.script_runtime and
             $o.resources.script.handlers == $n.resources.script.handlers and
             ($n.resources.bindings | map(select(.name == "MARKETING_SPEND_KEYS") | {name,type})) == [{"name":"MARKETING_SPEND_KEYS","type":"secret_text"}] and
+            ($n.resources.bindings | map(select(.name == "CRM_MARKETING_SPEND_KEYS") | {name,type})) == [{"name":"CRM_MARKETING_SPEND_KEYS","type":"secret_text"}] and
             ($n.resources.bindings | map(select(.name == "MARKETING_SPEND_RECEIVE_ENABLED") | {name,type,text})) == [{"name":"MARKETING_SPEND_RECEIVE_ENABLED","type":"plain_text","text":"true"}] and
-            ($o.resources.bindings | map(select(.name == "MARKETING_SPEND_KEYS" or .name == "MARKETING_SPEND_RECEIVE_ENABLED")) | length) == 0 and
-            ($n.resources.bindings | map(select(.name != "MARKETING_SPEND_KEYS" and .name != "MARKETING_SPEND_RECEIVE_ENABLED")) | sort_by(.name)) == ($o.resources.bindings | sort_by(.name))
+            ($o.resources.bindings | map(select(.name == "MARKETING_SPEND_KEYS" or .name == "CRM_MARKETING_SPEND_KEYS" or .name == "MARKETING_SPEND_RECEIVE_ENABLED")) | length) == 0 and
+            ($n.resources.bindings | map(select(.name != "MARKETING_SPEND_KEYS" and .name != "CRM_MARKETING_SPEND_KEYS" and .name != "MARKETING_SPEND_RECEIVE_ENABLED")) | sort_by(.name)) == ($o.resources.bindings | sort_by(.name))
           ' >/dev/null
           git merge-base --is-ancestor '4dad5b31d40929553e138ad4ae2d710c4d15f23f' "$GITHUB_SHA"
           grep -Fxq 'MARKETING_SPEND_RECEIVE_ENABLED = "true"' wrangler.toml
-          npx --no-install wrangler versions deploy '52782e2b-e438-46f6-91ed-33892fd46ebb@100%' --name tattooai --yes \
-            --message 'Re-promote audited MARKETING_SPEND_KEYS dashboard version with Wrangler'
+          # Recheck immutable canonical source and exact live deployment immediately before mutation.
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          fresh_deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
+          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "567d750a-151f-4e62-8dbd-e318ee154a51" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$fresh_deployments" >/dev/null
+          npx --no-install wrangler versions deploy '7e0d07af-30d9-42a5-85b3-918126989718@100%' --name tattooai --yes \
+            --message 'Re-promote audited marketing secret dashboard version with Wrangler'
           service="$(curl -fsS "${auth[@]}" "$api/services/tattooai")"
           jq -e '.result.default_environment.script.last_deployed_from == "wrangler"' <<<"$service" >/dev/null
           deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end).versions == [{"version_id":"52782e2b-e438-46f6-91ed-33892fd46ebb","percentage":100}]' <<<"$deployments" >/dev/null
-          echo 'Audited v197 -> v200 MARKETING_SPEND_KEYS transition verified and re-promoted unchanged by Wrangler.'
+          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end).versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$deployments" >/dev/null
+          echo 'Audited v197 -> v204 marketing secret transition verified and re-promoted unchanged by Wrangler.'
       - name: Deploy exact code snapshot
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
