@@ -819,8 +819,11 @@ function useMessageHistory(conversationId: string) {
     const oldest = messages[0];
     if (!oldest || loadingEarlier) return;
     setLoadingEarlier(true);
+    const target = conversationId;
     try {
-      const rows = await api.listMessages(conversationId, PAGE, { created_at: oldest.created_at, id: oldest.id });
+      const rows = await api.listMessages(target, PAGE, { created_at: oldest.created_at, id: oldest.id });
+      // The operator opened another conversation meanwhile: this page is not its history.
+      if (current.current !== target) return;
       setMessages((existing) => mergeMessages(rows, existing));
       setHasEarlier(rows.length === PAGE);
       setScrollKey((key) => ({ kind: 'prepend', n: key.n + 1 }));
