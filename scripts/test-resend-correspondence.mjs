@@ -266,4 +266,29 @@ await test('Vladimir job on the Resend route never calls Gmail send and keeps re
  assert.equal((await worker.processEmailJob({...job,attempt_count:0},env,dbRetry,'local-worker',retryFetch)).outcome,'deduplicated');
  assert(!legacy.includes('service_reserve_resend_correspondence'));
 });
+
+const {handleResendCorrespondenceWebhook}=await import('../workers/lib/resend-correspondence-webhook-handler.mjs');
+await test('signed webhook route fails closed, bounds payload, and forwards only receipt metadata',async()=>{
+ const raw=JSON.stringify(webhookEvent);
+ const url='https://gmail.vishartattoo.com/v1/webhooks/resend-correspondence';
+ const signed=async(body=raw)=>new Request(url,{method:'POST',headers:await webhookHeaders(raw),body});
+ const env={RESEND_CORRESPONDENCE_WEBHOOK_SECRET:webhookSecret};
+ const calls=[];const rpc=async(name,args)=>{calls.push([name,args]);return 'recorded';};
+ assert.equal((await handleResendCorrespondenceWebhook(await signed(),{},rpc,webhookNow)).status,503);
+ assert.equal((await handleResendCorrespondenceWebhook(await signed(raw+' '),env,rpc,webhookNow)).status,401);
+ assert.equal((await handleResendCorrespondenceWebhook(await signed('x'.repeat(65537)),env,rpc,webhookNow)).status,413);
+ assert.equal(await handleResendCorrespondenceWebhook(new Request('https://other.example.test/v1/webhooks/resend-correspondence'),env,rpc,webhookNow),null);
+ assert.equal((await handleResendCorrespondenceWebhook(new Request(url),env,rpc,webhookNow)).status,405);
+ assert.equal(calls.length,0);
+ assert.equal((await handleResendCorrespondenceWebhook(await signed(),env,rpc,webhookNow)).status,200);
+ assert.equal(calls[0][0],'service_record_resend_delivery_event');
+ assert.equal(calls[0][1].p_provider_message_id,resendTestId);
+ assert(!JSON.stringify(calls).includes('Do not retain'));
+ for(const result of ['duplicate','ignored','retry','bad']){
+  const response=await handleResendCorrespondenceWebhook(await signed(),env,async()=>result,webhookNow);
+  assert.equal(response.status,['duplicate','ignored'].includes(result)?200:503);
+ }
+ assert.equal((await handleResendCorrespondenceWebhook(await signed(),env,async()=>{throw Error('offline');},webhookNow)).status,503);
+});
+
 console.log(`Resend correspondence tests passed: ${passes}`);

@@ -17,7 +17,8 @@ from unnest(array[
   'public.service_record_resend_correspondence(uuid,text,text,text,uuid)',
   'public.service_expire_resend_correspondence_reservations()',
   'public.service_list_resend_copy_checks()',
-  'public.service_record_resend_mailbox_copy(uuid,text,text,text)']) f;
+  'public.service_record_resend_mailbox_copy(uuid,text,text,text)',
+  'public.service_record_resend_delivery_event(text,uuid,text,text,text[],text,timestamptz)']) f;
 select ok(not bool_or(has_table_privilege(r,'crm_private.'||t,p)),
   'no API role can touch Resend ledger tables directly')
 from unnest(array['anon','authenticated','service_role']) r,
@@ -181,6 +182,25 @@ select is((select copy_gmail_message_id||'/'||rfc_message_id from crm_private.re
 -- Non-service callers are refused.
 select set_config('request.jwt.claims','{"role":"authenticated"}',true);
 select throws_ok($$select public.service_list_resend_copy_checks()$$,'42501',null,'browser JWT cannot list Resend checks');
+
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+select is(public.service_record_resend_delivery_event('msg_delivery_one','11111111-1111-4111-8111-111111111111','email.delivered','info@vishartattoo.com',array['resend-client@example.test'],'<copy3@resend.dev>',now()),'recorded','delivery is bound to exact receipt');
+select is(public.service_record_resend_delivery_event('msg_delivery_one','11111111-1111-4111-8111-111111111111','email.delivered','info@vishartattoo.com',array['resend-client@example.test'],'<copy3@resend.dev>',now()),'duplicate','signed replay is idempotent');
+select is(public.service_record_resend_delivery_event('msg_wrong_sender','11111111-1111-4111-8111-111111111111','email.bounced','stranger@example.test',array['resend-client@example.test'],null,now()),'ignored','wrong sender cannot change delivery');
+select is(public.service_record_resend_delivery_event('msg_wrong_rcpt','11111111-1111-4111-8111-111111111111','email.bounced','info@vishartattoo.com',array['resend-other@example.test'],null,now()),'ignored','wrong recipient cannot change delivery');
+select is(public.service_record_resend_delivery_event('msg_wrong_rfc','11111111-1111-4111-8111-111111111111','email.bounced','info@vishartattoo.com',array['resend-client@example.test'],'<wrong@resend.dev>',now()),'ignored','wrong RFC id cannot change delivery');
+select is(public.service_record_resend_delivery_event('msg_unrelated','99999999-9999-4999-8999-999999999999','email.delivered','info@vishartattoo.com',array['guide@example.test'],null,now()),'ignored','unrelated marketing receipt not retained');
+select is(public.service_record_resend_delivery_event('msg_old_sent','11111111-1111-4111-8111-111111111111','email.sent','info@vishartattoo.com',array['resend-client@example.test'],null,now()-interval '1 minute'),'recorded','late sent event is accepted');
+reset role;
+select is((select provider_delivery_status from public.email_messages where id=(select email_id from resend_fixture where name='test')),'delivered','late sent cannot regress delivery');
+set local role service_role;
+select is(public.service_record_resend_delivery_event('msg_bounced_one','11111111-1111-4111-8111-111111111111','email.bounced','info@vishartattoo.com',array['resend-client@example.test'],null,now()),'recorded','negative event retained');
+reset role;
+select is((select provider_delivery_status from public.email_messages where id=(select email_id from resend_fixture where name='test')),'bounced','negative event takes precedence');
+select is((select status::text from public.integration_outbox where id=(select outbox_id from resend_fixture where name='test')),'succeeded','webhook never requeues accepted send');
+select is((select count(*)::integer from crm_private.resend_correspondence_events),3,'only matching unique events retained');
+select ok(not has_function_privilege('authenticated','public.service_record_resend_delivery_event(text,uuid,text,text,text[],text,timestamptz)','EXECUTE') and not has_function_privilege('anon','public.service_record_resend_delivery_event(text,uuid,text,text,text[],text,timestamptz)','EXECUTE'),'browser and anon cannot write delivery events');
 
 select * from finish();
 rollback;
