@@ -278,6 +278,62 @@ describe('client workspace next action', () => {
     expect(snapshot.nextAction).toEqual({ kind: 'request_deposit', href: '/projects/project-1' });
   });
 
+  it('uses the deposit of the booked project, not a recently updated unrelated project', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ project_id: 'booked', client_response: 'attendance_confirmed', client_response_calendar_version: 0 })],
+      projects: [
+        project({ id: 'booked', deposit_status: 'paid' }),
+        project({ id: 'other', deposit_status: 'requested', updated_at: '2026-08-29T09:00:00Z' }),
+      ],
+    }));
+    expect(snapshot.depositProject?.id).toBe('booked');
+    expect(snapshot.nextAction.kind).toBe('none');
+  });
+
+  it('requests the actual booked project deposit even when another project was paid', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ project_id: 'booked' })],
+      projects: [
+        project({ id: 'booked', deposit_status: 'requested' }),
+        project({ id: 'other', deposit_status: 'paid', updated_at: '2026-08-29T09:00:00Z' }),
+      ],
+    }));
+    expect(snapshot.nextAction).toEqual({ kind: 'request_deposit', href: '/projects/booked' });
+  });
+
+  it('does not substitute an unrelated deposit for an appointment without a project', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ project_id: null })],
+      projects: [project({ deposit_status: 'requested' })],
+    }));
+    expect(snapshot.depositProject).toBeNull();
+    expect(snapshot.nextAction.kind).toBe('await_client_confirmation');
+  });
+
+  it('rejects archived, cancelled and mismatched artist/client deposit projects', () => {
+    for (const invalid of [
+      project({ archived_at: '2026-08-01T00:00:00Z' }),
+      project({ status: 'cancelled' }),
+      project({ artist_id: 'other-artist' }),
+      project({ client_id: 'other-client' }),
+    ]) {
+      const snapshot = summariseClientWorkspace(input({
+        appointments: [appointment()],
+        projects: [invalid],
+      }));
+      expect(snapshot.depositProject).toBeNull();
+      expect(snapshot.nextAction.kind).toBe('await_client_confirmation');
+    }
+  });
+
+  it('does not request a project deposit because a consultation is booked', () => {
+    const snapshot = summariseClientWorkspace(input({
+      appointments: [appointment({ appointment_type: 'video_consultation' })],
+      projects: [project({ deposit_status: 'requested' })],
+    }));
+    expect(snapshot.nextAction.kind).toBe('await_client_confirmation');
+  });
+
   it('does not raise a deposit that is paid or not required', () => {
     for (const depositStatus of ['paid', 'not_required'] as const) {
       const snapshot = summariseClientWorkspace(input({
