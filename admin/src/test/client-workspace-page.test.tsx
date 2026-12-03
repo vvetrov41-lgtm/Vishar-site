@@ -49,9 +49,34 @@ describe('client workspace', () => {
 
     // "When did we last speak?" — the client's own conversation, on whichever
     // channel it arrived.
-    const lastMessage = screen.getByText('Last message').closest('div') as HTMLElement;
+    const lastMessage = screen.getByText('Last WhatsApp / Instagram message').closest('div') as HTMLElement;
     expect(within(lastMessage).getByText('WhatsApp')).toBeInTheDocument();
     expect(within(lastMessage).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+  });
+
+  it('shows known email activity separately and opens the messages tab', async () => {
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`, queryCalls,
+      accessibleArtistIds: [VLADIMIR_ARTIST_ID],
+      gmailMetadataSnapshots: [{
+        artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID, subject: 'Test',
+        last_message_at: '2026-08-28T10:00:00Z', direction: 'inbound',
+        refreshed_at: '2026-08-28T10:05:00Z',
+      }],
+    });
+    const fact = (await screen.findByText(/Last known email · Vladimir Vishar/)).closest('div') as HTMLElement;
+    expect(await within(fact).findByText(/Incoming/)).toBeInTheDocument();
+    expect(within(fact).getByText(/Mailbox snapshot:/)).toBeInTheDocument();
+    expect(screen.getByText('Last WhatsApp / Instagram message')).toBeInTheDocument();
+    for (const table of ['gmail_client_metadata_snapshots', 'email_messages']) {
+      expect(queryCalls.some(call => call.table === table && call.method === 'eq'
+        && call.args[0] === 'client_id' && call.args[1] === CLIENT_ID)).toBe(true);
+      expect(queryCalls.some(call => call.table === table && call.method === 'eq'
+        && call.args[0] === 'artist_id' && call.args[1] === VLADIMIR_ARTIST_ID)).toBe(true);
+    }
+    fireEvent.click(within(fact).getByRole('button', { name: 'Open messages' }));
+    expect(screen.getByTestId('client-tab-messages')).toHaveAttribute('data-active', 'true');
   });
 
   it('recommends one next action rather than a row of equal options', async () => {
@@ -151,6 +176,8 @@ describe('client workspace', () => {
     expect(queryCalls.some((call) => call.table === 'sessions')).toBe(true);
     expect(queryCalls.some((call) => call.table === 'follow_ups')).toBe(true);
     expect(screen.queryByRole('heading', { name: 'Notes' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Last known email/)).not.toBeInTheDocument();
+    expect(queryCalls.some(call => call.table === 'gmail_client_metadata_snapshots')).toBe(false);
   });
 
   it('shows the artist a shared client belongs to on every piece of their work', async () => {
