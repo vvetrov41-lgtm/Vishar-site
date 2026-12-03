@@ -271,3 +271,21 @@ for (const domain of ['telegram.vishartattoo.com', 'telegram.vishartattoo.com/we
 }
 
 console.log('Telegram production preflight tests passed, including gated Meta CAPI enablement, required token and explicit rollback.');
+
+{
+  // TOML vars belong before service sections, so construct the actual shape.
+  const config = (flag,target='vishar-meta-analytics') => parseDeployConfig(GENERATED
+    .replace('META_ADS_DRAIN_ENABLED = "false"', 'META_ADS_DRAIN_ENABLED = "false"\nMARKETING_SPEND_SHARED_REFRESH_ENABLED = "'+flag+'"')
+    .replace('[triggers]', '[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "'+target+'"\n\n[triggers]'));
+  const enabled = config('true'), disabled=config('false');
+  assert.ok(evaluatePreflight({live:READY_LIVE,desired:enabled}).failures.some(f=>f.includes('--allow-marketing-spend')));
+  assert.equal(evaluatePreflight({live:READY_LIVE,desired:enabled,allowMarketingSpend:true}).ok,true);
+  assert.ok(evaluatePreflight({live:READY_LIVE,desired:config('true','wrong-worker'),allowMarketingSpend:true}).failures.some(f=>f.includes('wrong target')));
+  const liveSpend={...READY_LIVE,bindings:[...READY_LIVE.bindings,
+    {name:'MARKETING_SPEND_SHARED_REFRESH_ENABLED',type:'plain_text',text:'true'},
+    {name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'}]};
+  assert.equal(evaluatePreflight({live:liveSpend,desired:enabled,allowMarketingSpend:true}).ok,true);
+  assert.ok(evaluatePreflight({live:liveSpend,desired:disabled}).failures.some(f=>f.includes('--allow-marketing-spend-disable')));
+  assert.equal(evaluatePreflight({live:liveSpend,desired:disabled,allowMarketingSpendDisable:true}).ok,true);
+  assert.equal(evaluatePreflight({live:liveSpend,desired,allowMarketingSpendDisable:true}).ok,false);
+}
