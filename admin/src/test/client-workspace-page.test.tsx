@@ -6,7 +6,7 @@
 // scoped to the client server-side rather than being filtered in the browser.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
@@ -75,8 +75,13 @@ describe('client workspace', () => {
       expect(queryCalls.some(call => call.table === table && call.method === 'eq'
         && call.args[0] === 'artist_id' && call.args[1] === VLADIMIR_ARTIST_ID)).toBe(true);
     }
+    const emailHistory = document.getElementById('client-email-history')!;
+    expect(emailHistory.tagName).toBe('SECTION');
+    const scroll = vi.fn();
+    Object.defineProperty(emailHistory, 'scrollIntoView', { value: scroll, configurable: true });
     fireEvent.click(within(fact).getByRole('button', { name: 'Open messages' }));
     expect(screen.getByTestId('client-tab-messages')).toHaveAttribute('data-active', 'true');
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
   });
 
   it('recommends one next action rather than a row of equal options', async () => {
