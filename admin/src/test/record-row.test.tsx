@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import rowStyles from '../components/RecordRow.css?raw';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { RecordRow } from '../components/RecordRow';
 import { RouterProvider, useRouter } from '../lib/router';
 
@@ -11,6 +12,8 @@ function CurrentPath() {
 
 describe('shared CRM record row', () => {
   it('keeps grid layout more specific than the later global .row rule', () => {
+    // Vitest intentionally disables CSS transforms; inspect the real source.
+    const rowStyles = readFileSync(resolve(process.cwd(), 'src/components/RecordRow.css'), 'utf8');
     expect(rowStyles).toMatch(/\.row\.crm-record-row\s*\{[^}]*display:\s*grid\s*;/);
   });
 
