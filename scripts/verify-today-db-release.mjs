@@ -194,6 +194,8 @@ export function verifyTodayLineage(source) {
     ['20261129230000', '20261130100000'],
     // Sole read-only Today fact-conflict optimization after manual wake.
     ['20261130100000', '20261130201429'],
+    // Manual-deposit booking cards: only after the Resend delivery event migration is live.
+    ['20261202235900', '20261203003023'],
   ]);
   const expectedPending = approvedTransitions.get(remote.at(-1));
   if (!expectedPending) throw new Error('Production migration head changed');
