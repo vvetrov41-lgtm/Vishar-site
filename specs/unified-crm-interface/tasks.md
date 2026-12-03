@@ -44,3 +44,48 @@ Weights reflect the approved roadmap, not automatically earned completion. Mark 
 - [ ] T082 Verify Cloudflare active deployment, relevant Supabase migration head, real read-only client scenarios and automation health; do not create production test records [AC-007].
 
 Resume at T002/T003 then T010. Do not merge a planning-only PR as if the feature were complete. No production changes authorized merely by task completion.
+
+## Parallel execution policy (approved 2026-12-03)
+
+Task order is a dependency graph, not a global serial queue. Preserve all original task IDs and acceptance gates. T002/T003 are scoped preflight gates: perform the relevant revision, overlap, architecture and risk checks before each implementation slice; an unavailable production screenshot or unrelated integration does not prevent isolated source diagnostics or synthetic test preparation. No code change before applicable blocking analysis findings are resolved.
+
+### Workstreams and dependency graph
+
+| Lane | Work | Entry prerequisites | Write ownership / integration boundary |
+| --- | --- | --- | --- |
+| A | T010, appointment confirmation facts and regression | Scoped T002/T003, existing attendance contract | appointment/action derivation + synthetic tests; freeze shared interface contract before consumers |
+| B | T020, shared UI primitives and component tests | Scoped T002/T003, current tokens and component inventory | new shared components and scoped styles; avoid global CSS and existing booking/auth changes until coordinated |
+| C | T011, T050 message evidence and channel preview | Scoped T002/T003, email/inbox contract review | email/inbox adapters and tests; coordinate overlapping messaging PRs; no provider writes |
+| D | T040 project/brief/coverage/reference continuity | Scoped T002/T003, current calculator/conversion contract | project/reference components; coordinate open coverage PRs; use synthetic fixtures and read-only checks |
+| E | T012 finance reconciliation | Authorized read-only production access, effective migration/RPC review | read-only first; no balance or deposit correction based on message text; separate guarded patch if evidence warrants it |
+| F1 | T013 artist vs optional assignee; T031 list slice | Scoped T002/T003; B primitives only when needed | list pages/board; no assignment data mutation; independent bounded label fix can precede B |
+| F2 | T014, T030 shared next-action and detail consumers | A/C evidence contracts; B for presentation; E only for finance-dependent claims | integration slice for client/enquiry detail, resolve overlapping files before starting |
+| G | T021, T041, T051, T060, T061 common blocks and other sections | Relevant B primitive and A/C/D/E facts for each specific consumer | separate page-level slices; marketing/finance/provider changes excluded unless explicitly required and validated |
+| H | T070, T071 mobile/accessibility/regression | Test inventory immediately; each actual visual/interaction test needs corresponding build | test harness/fixtures can start early; acceptance requires final integrated revision |
+| I | T080-T082 convergence and release | Relevant slice dependencies + exact-head required checks + existing review/release authorization | serialize shared release target and migration changes; verify staging then production per existing gates |
+
+A, B, C, D and E source investigation/test design can proceed independently after local preflight. F1 and H preparation can run early. Do not interpret lane independence as permission to edit the same file, change shared contracts concurrently, or publish a dependent slice against an unverified base. Use isolated branches/PRs from freshly verified trunk or explicit stacked parent; keep PR #1429 as planning/integration anchor, not a substitute for release authorization. If multiple agents are active, claim scope in durable GitHub state, inspect branch/PR heads before each write, and do not overwrite another agent's changes. Shared files (including i18n, global styles, types, RPC manifests) require single-writer coordination or sequential integration. A branch under CI stays immutable until evidence is recorded; an independent patch uses a different branch, not another commit on the head being validated.
+
+### Execution loop for each available run
+
+1. Read this file and current GitHub PR/branch state; reconcile prior task evidence, dependencies, exact head SHA, required checks, existing release and external blockers. Use production readback where relevant, never stale evidence.
+2. Maintain a durable per-slice state: READY, IN_PROGRESS, WAITING_CI, WAITING_REVIEW, WAITING_DEPLOY, BLOCKED, VERIFIED, DONE. Record task IDs, branch/PR, exact head, dependency IDs, affected files, CI run links and blocker/next eligible task in the owning PR or execution ledger. DONE requires task-specific evidence, and production DONE requires acceptance.
+3. Pick highest-value READY work with satisfied prerequisites and unclaimed write scope. Implement/test/review a bounded increment, launch applicable checks, record immutable head and run IDs. Do not stop solely because checks are pending.
+4. Immediately switch to another eligible slice on an isolated branch, or a read-only audit/test-design/visual validation task with verified inputs. While one slice waits, other lanes progress. Never run overlapping release/migration mutations, use fake production clients, send test messages to real clients, or weaken security.
+5. Reconcile waiting slices at each natural checkpoint and at the start of the next execution. If CI passes for the exact head, review scope and advance to next authorized gate; if it fails, inspect logs, repair minimal cause and revalidate new SHA. If head/base drifts, invalidate stale evidence, check overlap and reconcile. Never treat older green CI as current acceptance.
+6. Repeat until all eligible work is exhausted for this execution. Stop only for a real time/tool limit, global safety constraint, no eligible work, or human-only blocker. Persist a precise handoff with ready queue and waiting gates. A blocker affects only its dependent tasks. No duplicate PRs, branches or scheduled tasks; resume existing work.
+7. Report substantive changes and verified progress, not repeated polling. A schedule or executor must actually be connected for future autonomous execution; this policy itself does not run code or grant permission. Never claim background execution merely because this document exists.
+
+### Examples of safe switching
+
+- A waiting on appointment CI: B component tests, C email contract analysis, D conversion tests or E read-only finance evidence.
+- B waiting on visual review: A/C derivation tests, F1 list label fix if non-overlapping, H test harness.
+- C blocked by another messaging PR: work on A/B/D/E; do not modify the active messaging branch.
+- E blocked by missing authoritative payment evidence: continue UI primitives and non-finance facts; do not claim a deposit is paid or due.
+- One release waiting on staging/approval: continue other isolated branches, synthetic tests and read-only checks; never bypass release gates.
+
+### Initial queue
+
+READY after scoped preflight: A/T010 confirmation fixture design, B/T020 component inventory, C/T011 email contract trace, D/T040 conversion/reference audit, E/T012 read-only reconciliation, F1/T013 assignment label analysis, H/T070-T071 test inventory.
+WAITING on evidence: F2 integration, dependent consumer rollout, final release acceptance.
+Prior planning PR head 0e05938e64bb25328768409bdc9fcf30496ddb1f had completed successful Static Validation (47079378901), Verified debugging skill integrity (47079378742), CRM and booking validation (47079378791); these results apply only to that head, not to this policy update or future application changes.
