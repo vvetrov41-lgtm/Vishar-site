@@ -28,6 +28,7 @@ import { visitOutcomeLabel } from '../components/VisitOutcomeCard';
 import type { ClientVisitOutcome } from '../lib/visit-outcome-api';
 import { DetailBackLink } from '../components/DetailContext';
 import { BookingDisclosure } from '../components/BookingDisclosure';
+import { SessionDepositFact } from '../components/SessionDepositFact';
 import { BookingPanel } from '../components/BookingPanel';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useArtistScope } from '../lib/artist-scope';
@@ -505,6 +506,8 @@ function ClientStatusHeader({
             )}
           </dd>
         </div>
+
+        {next ? <SessionDepositFact appointment={next} /> : null}
 
         <div>
           <dt>{t('clientWorkspace.lastMessage')}</dt>
