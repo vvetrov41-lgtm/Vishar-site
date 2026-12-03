@@ -14,6 +14,7 @@ import { clearInboxCache, readInboxCache, recallInboxScroll, rememberInboxScroll
 import type { EmailMessage } from '../lib/types';
 import { mergeInbox, type InboxItem } from '../lib/inbox-items';
 import { translationPieces } from '../lib/message-translate-api';
+import { compareMessages } from '../lib/communications-api';
 import type { LiveGmailMessage } from '../lib/email-api';
 
 const crm = (overrides: Partial<EmailMessage> = {}): EmailMessage => ({
@@ -161,5 +162,17 @@ describe('translation pieces', () => {
     expect(pieces!.join(' ').split(/\s+/).length).toBe(1200);
     expect(translationPieces('x'.repeat(17000), 4000)).toBeNull();
     expect(translationPieces('short')).toEqual(['short']);
+  });
+});
+
+describe('message order', () => {
+  it('orders by microseconds within one millisecond, then by id', () => {
+    const rows = [
+      { id: 'a', created_at: '2026-12-03T06:00:00.123999+00:00' },
+      { id: 'b', created_at: '2026-12-03T06:00:00.123001+00:00' },
+      { id: 'c', created_at: '2026-12-03T06:00:00.123001+00:00' },
+      { id: 'd', created_at: '2026-12-03T05:59:59.9+00:00' },
+    ];
+    expect([...rows].sort(compareMessages).map((row) => row.id)).toEqual(['d', 'b', 'c', 'a']);
   });
 });

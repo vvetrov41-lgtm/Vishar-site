@@ -284,10 +284,7 @@ export function createCommunicationsApi(client: CrmClient) {
       const result = await query;
       if (result.error) throw new ApiError(apiMessage('Could not load those messages.'), result.error);
       const rows = (result.data ?? []) as ConversationMessage[];
-      return [...rows].sort((a, b) => {
-        const delta = Date.parse(a.created_at) - Date.parse(b.created_at);
-        return delta !== 0 ? delta : a.id.localeCompare(b.id);
-      });
+      return [...rows].sort(compareMessages);
     },
 
     /**
@@ -467,3 +464,27 @@ export function createCommunicationsApi(client: CrmClient) {
 }
 
 export type CommunicationsApi = ReturnType<typeof createCommunicationsApi>;
+
+/**
+ * Chronological order of messages exactly as the server keys them: (created_at,
+ * id). Postgres keeps microseconds, which Date.parse drops, so the fraction is
+ * compared as digits; otherwise two messages in one millisecond would fall back
+ * to id order and the paging cursor (the oldest row) could stop moving.
+ */
+export function compareMessages(
+  a: { created_at: string; id: string },
+  b: { created_at: string; id: string },
+): number {
+  const [aSeconds, aFraction] = timeParts(a.created_at);
+  const [bSeconds, bFraction] = timeParts(b.created_at);
+  if (aSeconds !== bSeconds) return aSeconds - bSeconds;
+  if (aFraction !== bFraction) return aFraction < bFraction ? -1 : 1;
+  return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+}
+
+function timeParts(value: string): [number, string] {
+  const match = /^(.*?T\d{2}:\d{2}:\d{2})(?:\.(\d+))?(.*)$/.exec(value);
+  if (!match) return [Date.parse(value) || 0, ''];
+  const seconds = Date.parse(`${match[1]}${match[3] || 'Z'}`);
+  return [Number.isFinite(seconds) ? seconds : 0, (match[2] ?? '').padEnd(9, '0')];
+}

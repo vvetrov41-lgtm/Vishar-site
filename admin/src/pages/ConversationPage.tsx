@@ -29,6 +29,7 @@ import { ConversationOperatorState } from '../components/ConversationOperatorSta
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
 import {
+  compareMessages,
   participantLabel,
   type ConversationDetail,
   type ConversationMessage,
@@ -844,10 +845,7 @@ function mergeMessages(first: ConversationMessage[], second: ConversationMessage
   const byId = new Map<string, ConversationMessage>();
   for (const message of first) byId.set(message.id, message);
   for (const message of second) byId.set(message.id, message);
-  return [...byId.values()].sort((a, b) => {
-    const delta = Date.parse(a.created_at) - Date.parse(b.created_at);
-    return delta !== 0 ? delta : a.id.localeCompare(b.id);
-  });
+  return [...byId.values()].sort(compareMessages);
 }
 
 function MessageStream({
