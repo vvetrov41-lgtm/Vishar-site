@@ -111,13 +111,10 @@ jobs:
           # Only the exact previous values listed in PENDING_CHANGES pass here.
           node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json" --allow-legacy-deepseek --allow-pending-changes
       - name: Verify audited dashboard secret transition
-        # Wrangler --strict refuses any deploy while the live Worker was last
-        # deployed from the dashboard. The only tolerated case is the exact
-        # audited 2026-12-03 v197 -> v204 transition, where the owner added and
-        # then updated MARKETING_SPEND_KEYS, added CRM_MARKETING_SPEND_KEYS, and the marketing
-        # release added MARKETING_SPEND_RECEIVE_ENABLED (pinned in wrangler.toml).
-        # That same live version is re-promoted with Wrangler, unchanged, so the
-        # strict deploy below runs with every check intact. No general exception.
+        # Version promotion does not change the origin of a dashboard-uploaded
+        # script. Audit the exact v197 -> v204 transition and reconcile only
+        # the explicitly tracked preview setting. Keep Wrangler's strict
+        # comparison of the real remote configuration; do not fake provenance.
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +128,9 @@ jobs:
           fi
           deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
           jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) as $d
-            | $d.source == "dash"
+            | $d.source == "wrangler"
+            and $d.id == "e375346e-2498-4936-9365-e545a792706c"
+            and $d.annotations["workers/message"] == "Re-promote audited marketing secret dashboard version with Wrangler"
             and ($d.versions | length) == 1
             and $d.versions[0].version_id == "7e0d07af-30d9-42a5-85b3-918126989718"
             and $d.versions[0].percentage == 100' <<<"$deployments" >/dev/null || {
@@ -163,20 +162,27 @@ jobs:
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           fresh_deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "567d750a-151f-4e62-8dbd-e318ee154a51" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$fresh_deployments" >/dev/null
-          npx --no-install wrangler versions deploy '7e0d07af-30d9-42a5-85b3-918126989718@100%' --name tattooai --yes \
-            --message 'Re-promote audited marketing secret dashboard version with Wrangler'
-          service="$(curl -fsS "${auth[@]}" "$api/services/tattooai")"
-          jq -e '.result.default_environment.script.last_deployed_from == "wrangler"' <<<"$service" >/dev/null
+          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "e375346e-2498-4936-9365-e545a792706c" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$fresh_deployments" >/dev/null
+          grep -Fxq 'preview_urls = false' wrangler.toml
+          subdomain="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/subdomain")"
+          jq -e '.success == true and .result.enabled == true and (.result.previews_enabled | type) == "boolean"' <<<"$subdomain" >/dev/null
+          if jq -e '.result.previews_enabled == true' <<<"$subdomain" >/dev/null; then
+            # Disable version preview URLs to match tracked production policy.
+            # Keep the compatibility workers.dev URL enabled.
+            curl -fsS -X POST "${auth[@]}" -H 'Content-Type: application/json' "$api/scripts/tattooai/subdomain" --data '{"enabled":true,"previews_enabled":false}' | jq -e '.success == true' >/dev/null
+          fi
+          curl -fsS "${auth[@]}" "$api/scripts/tattooai/subdomain" | jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null
           deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end).versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$deployments" >/dev/null
-          echo 'Audited v197 -> v204 marketing secret transition verified and re-promoted unchanged by Wrangler.'
+          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "e375346e-2498-4936-9365-e545a792706c" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$deployments" >/dev/null
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          echo 'Audited v204 retained; tracked preview policy reconciled. Strict code deployment remains mandatory.'
       - name: Deploy exact code snapshot
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
           apiToken: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4.129.1"
+          wranglerVersion: "4.153.0"
           # All 39 plaintext vars are pinned in wrangler.toml and verified above.
           # Avoid --keep-vars so the one retired DeepSeek var is removed. Secrets
           # are preserved by Wrangler; the after-deploy inventory guard checks.
@@ -208,6 +214,7 @@ jobs:
             and any(.result.bindings[]?; .name == "AI_ROUTE_HIGH_QUALITY_REASONING" and .text == "qwen,workers_ai")
             and ([.result.bindings[]? | select((.name // "") | startswith("AI_ROUTE_")) | (.text // "") | contains("deepseek")] | any | not)' "$RUNNER_TEMP/tattooai-settings-after.json" >/dev/null
           jq -e '.success == true and ((if (.result|type)=="array" then .result else .result.schedules end) | length == 0)' "$RUNNER_TEMP/tattooai-schedules-after.json" >/dev/null
+          curl -fsS "${auth[@]}" "$api/subdomain" | jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null
           echo "TattooAI exact source $GITHUB_SHA is active with CRM AI enabled, no DeepSeek binding/routes and zero standalone schedules."
       - name: Read back live HTTP boundary without persistence
         shell: bash

@@ -23,6 +23,7 @@ expectExcludes('secrets.CLOUDFLARE_API_TOKEN', 'legacy low-privilege credential'
 expectExcludes('secrets.CLOUDFLARE_ACCOUNT_ID', 'legacy low-privilege account');
 expectIncludes("grep -Fxq 'name = \"tattooai\"' wrangler.toml", 'exact Worker target gate');
 expectIncludes('main = "workers/tattooai-entry.js"', 'exact Worker entrypoint');
+if (!/^preview_urls = false$/m.test(tattooConfig) || !/service = "vishar-gmail-production"\nenvironment = "production"/.test(tattooConfig)) throw new Error('tracked production preview and Gmail service environment must match the audited config');
 expectIncludes("! grep -Eq '^\\s*\\[triggers\\]\\s*$|^\\s*crons\\s*=' wrangler.toml", 'no standalone cron release gate');
 expectIncludes('command: deploy --config wrangler.toml --env="" --strict --tag ${{ github.sha }}', 'defensive tagged deploy');
 expectExcludes(' --strict --keep-vars --tag', 'forbidden untracked Worker variables');
@@ -30,10 +31,12 @@ expectExcludes(' --strict --keep-vars --tag', 'forbidden untracked Worker variab
 expectIncludes("$d.versions[0].version_id == \"7e0d07af-30d9-42a5-85b3-918126989718\"", 'audited dashboard version only');
 expectIncludes('versions/410d123c-bccf-40bc-a7ae-920f7048bea8', 'audited prior Wrangler version');
 expectIncludes('"workers/message"] == "Add secret: CRM_MARKETING_SPEND_KEYS"', 'audited dashboard change message');
-expectIncludes("versions deploy '7e0d07af-30d9-42a5-85b3-918126989718@100%'", 're-promotes only the audited version');
-expectIncludes('last_deployed_from == "wrangler"', 'provenance readback before strict deploy');
+expectExcludes('npx --no-install wrangler versions deploy', 'no provenance re-promotion');
+expectIncludes('wranglerVersion: "4.153.0"', 'use locked modern Wrangler with strict config normalization');
+expectIncludes('"enabled":true,"previews_enabled":false', 'only reconcile tracked preview policy');
+expectIncludes('.result.enabled == true and .result.previews_enabled == false', 'preview policy readback');
 expectIncludes('{"name":"CRM_MARKETING_SPEND_KEYS","type":"secret_text"}', 'preserve the audited additional secret binding');
-expectIncludes('.id == "567d750a-151f-4e62-8dbd-e318ee154a51"', 'exact live deployment recheck before mutation');
+expectIncludes('.id == "e375346e-2498-4936-9365-e545a792706c"', 'exact live deployment recheck before mutation');
 if ((workflow.match(/ --strict --tag/g) || []).length !== 1) throw new Error('the code deploy must stay the single --strict deploy');
 if (workflow.indexOf('Verify audited dashboard secret transition') > workflow.indexOf('Deploy exact code snapshot')
   || workflow.indexOf('Snapshot live state') > workflow.indexOf('Verify audited dashboard secret transition')) {
