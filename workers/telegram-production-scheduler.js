@@ -254,16 +254,43 @@ export function assertMarketingSpendRefresh(value) {
   return summary;
 }
 
+// Read only a bounded body, and never log the raw response or exception.
+async function readMarketingRefreshSummary(response) {
+  if (!response?.body) return null;
+  const reader=response.body.getReader();let size=0;const chunks=[];
+  try {
+    while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;
+      if(size>4096){await reader.cancel().catch(()=>{});return null;}chunks.push(value);}
+    const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+    return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  } catch {return null;} finally {reader.releaseLock();}
+}
+const MARKETING_FAILURE_STAGES=new Set(['configuration','quota','grant','collect','recheck','deliver']);
+const MARKETING_FAILURE_REASONS=new Set(['invalid_key_map','missing_account_key','invalid_receiver_url','unconfigured','rate_limited','failed']);
+export function marketingRefreshFailure(status,value) {
+  const safe={http_status:Number.isInteger(status)&&status>=100&&status<=599?status:0,result:['disabled','unconfigured','partial_failure'].includes(value?.status)?value.status:'unrecognized',accounts:[]};
+  if(Array.isArray(value?.accounts)&&value.accounts.length<=2){
+    for(const row of value.accounts){
+      if(MARKETING_ACCOUNTS.has(row?.account_id)&&row.status==='failed'&&MARKETING_FAILURE_STAGES.has(row.stage)){
+        safe.accounts.push({account_id:row.account_id,stage:row.stage,reason:MARKETING_FAILURE_REASONS.has(row.reason)?row.reason:'failed'});
+      }
+    }
+  }
+  return safe;
+}
+
 export async function runSharedMarketingSpendRefresh(env) {
   try {
     if (typeof env?.META_ANALYTICS_SERVICE?.fetch !== 'function') {
       throw failure('marketing_spend_binding_missing', 'marketing spend binding unavailable');
     }
     const response = await env.META_ANALYTICS_SERVICE.fetch(MARKETING_SPEND_REFRESH_URL, {method:'POST'});
-    if (!response?.ok) throw failure('marketing_spend_refresh_failed', 'marketing spend refresh failed');
-    const text = await response.text();
-    if (text.length > 4096) throw failure('marketing_spend_refresh_invalid', 'marketing spend summary too large');
-    const summary = assertMarketingSpendRefresh(JSON.parse(text));
+    const value = await readMarketingRefreshSummary(response);
+    if (!response.ok) {
+      console.error('marketing spend refresh diagnostics', JSON.stringify(marketingRefreshFailure(response.status,value)));
+      throw failure('marketing_spend_refresh_failed', 'marketing spend refresh failed');
+    }
+    const summary = assertMarketingSpendRefresh(value);
     if (summary.applied || summary.duplicate || summary.stale) console.log('marketing spend refresh',JSON.stringify(summary));
     return summary;
   } catch (error) {
