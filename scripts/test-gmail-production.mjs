@@ -291,6 +291,24 @@ await test('message normalization returns only the artist/client pair and marks 
   }), { mailboxEmail: 'vvetrov41@gmail.com', clientEmail: 'client@example.com' }), null);
 });
 
+await test('padded base64url bodies from Gmail are decoded, not blanked', () => {
+  // Gmail pads MessagePart.body.data with '=' when the length is not a
+  // multiple of three. Lengths 1 and 2 mod 3 used to come back empty.
+  const scope = { mailboxEmail: 'studio@example.com', clientEmail: 'client@example.com' };
+  for (const body of ['Hi there', 'Hi there!', 'Hi there!!']) {
+    const message = gmailMessage({ id: 'msg_padded', from: 'client@example.com', to: 'studio@example.com', body });
+    message.payload.body.data = Buffer.from(body).toString('base64').replace(/\+/g, '-').replace(/\//g, '_');
+    assert.equal(gmail.normalizeMessage(message, scope).body, body);
+  }
+  const multipart = { mimeType: 'multipart/alternative', parts: [
+    { mimeType: 'text/plain', body: { data: Buffer.from('Plain reply.\r\n').toString('base64') } },
+    { mimeType: 'text/html', body: { data: Buffer.from('<p>Html reply</p>').toString('base64') } },
+  ] };
+  assert.equal(gmail.findMimeBody(multipart), 'Plain reply.');
+  assert.equal(gmail.findMimeBody({ mimeType: 'text/plain', body: { data: 'SGk===' } }), '');
+  assert.equal(gmail.findMimeBody({ mimeType: 'text/plain', body: { data: 'SG=k' } }), '');
+});
+
 await test('large message bodies are bounded before returning to GPT', () => {
   const normalized = gmail.normalizeMessage(gmailMessage({
     id: 'msg_large', from: 'client@example.com', to: 'vvetrov41@gmail.com', body: 'x'.repeat(20000),
