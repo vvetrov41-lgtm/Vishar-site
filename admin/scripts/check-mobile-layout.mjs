@@ -14,16 +14,20 @@
 // a local Playwright Chromium is used when present (PLAYWRIGHT_BROWSERS_PATH),
 // otherwise the runner's installed Google Chrome.
 //
-// Usage: npm run check:mobile-layout [-- --screenshots <dir>]
+// Usage: npm run check:mobile-layout [-- --browser webkit] [--screenshots <dir>]
+// WebKit is a separate fixture-only check; the existing Chromium default is unchanged.
 
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const admin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const browserArg = process.argv.indexOf('--browser');
+const engine = browserArg >= 0 ? process.argv[browserArg + 1] : 'chromium';
+if (!['chromium', 'webkit'].includes(engine)) throw new Error('Unsupported layout browser');
 const shotsArg = process.argv.indexOf('--screenshots');
 const shots = shotsArg > 0 ? resolve(process.argv[shotsArg + 1]) : null;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -43,6 +47,8 @@ const LANGUAGES = [
 ];
 
 async function launch() {
+  // Do not silently fall back to Chromium when the WebKit check is requested.
+  if (engine === 'webkit') return webkit.launch();
   try {
     return await chromium.launch();
   } catch {
@@ -61,6 +67,7 @@ await server.listen();
 const url = server.resolvedUrls.local[0];
 
 const browser = await launch();
+console.log(`Layout browser: ${engine} ${browser.version()}`);
 const failures = [];
 try {
   for (const device of DEVICES) {
