@@ -198,6 +198,8 @@ export function verifyTodayLineage(source) {
     ['20261204105200', '20261204111400'],
     // Messages media: private photo bucket and media queue after the outage alerts.
     ['20261204111400', '20261204160000'],
+    // PR #1492: only historical attendance reply evidence after live communications media.
+    ['20261204160000', '20261204234500'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
