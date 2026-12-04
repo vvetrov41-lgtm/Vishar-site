@@ -43,6 +43,7 @@ import {
   DELIVERY_LABEL,
   EVENT_TYPES,
   attachmentChips,
+  attachmentLabel,
   avatarHue,
   avatarInitials,
   clockTime,
@@ -50,6 +51,7 @@ import {
   dayLabel,
   messageDelivery,
 } from '../lib/messenger';
+import { MessagePhoto } from '../components/MessagePhoto';
 
 const COPY = {
   en: {
@@ -141,6 +143,13 @@ const COPY = {
     eventEdit: 'Edited a message',
     eventRevoke: 'Deleted a message',
     mediaNotStored: 'Media is not stored in the CRM. Open it in the provider app.',
+    photoAlt: 'Photo from the conversation',
+    photoOpen: 'Open the photo',
+    photoLoading: 'Loading the photo',
+    photoFailed: 'The photo could not be loaded.',
+    photoPending: 'Photo is loading…',
+    photoClose: 'Close',
+    transcriptLabel: 'Transcript',
     deliveryError: 'Not delivered',
     you: 'You',
   },
@@ -233,6 +242,13 @@ const COPY = {
     eventEdit: 'Сообщение изменено',
     eventRevoke: 'Сообщение удалено',
     mediaNotStored: 'Медиа не хранится в CRM. Открой его в приложении провайдера.',
+    photoAlt: 'Фото из переписки',
+    photoOpen: 'Открыть фото',
+    photoLoading: 'Фото загружается',
+    photoFailed: 'Не получилось загрузить фото.',
+    photoPending: 'Фото загружается…',
+    photoClose: 'Закрыть',
+    transcriptLabel: 'Расшифровка',
     deliveryError: 'Не доставлено',
     you: 'Вы',
   },
@@ -1021,7 +1037,13 @@ function MessageBubble({
     );
   }
 
-  const chips = attachmentChips(message, language);
+  const photoPath = message.media_state === 'stored' && message.media_path ? message.media_path : null;
+  const photoPending = !photoPath && message.media_state === 'pending' && message.message_type === 'image';
+  const imageLabel = attachmentLabel('image', language);
+  // A stored or arriving photo replaces its "Photo" chip; other chips stay.
+  const chips = attachmentChips(message, language)
+    .filter((chip) => !((photoPath || photoPending) && chip.startsWith(imageLabel)));
+  const transcript = message.message_type === 'audio' && Boolean(message.body);
   const tone = messageDelivery(message);
 
   async function translate() {
@@ -1045,6 +1067,9 @@ function MessageBubble({
             {chips.map((chip, index) => <span key={index} className="chat-attachment">{chip}</span>)}
           </div>
         ) : null}
+        {photoPath ? <MessagePhoto path={photoPath} copy={copy} /> : null}
+        {photoPending ? <div className="chat-photo chat-photo-placeholder" role="status">{copy.photoPending}</div> : null}
+        {transcript ? <span className="chat-transcript-label">{copy.transcriptLabel}</span> : null}
         {message.body ? <div className="chat-text">{message.body}</div> : null}
         {translation ? (
           <div className="chat-translation">

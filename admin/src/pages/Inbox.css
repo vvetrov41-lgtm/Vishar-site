@@ -402,6 +402,32 @@
 }
 .chat-translation-label { color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 
+.chat-transcript-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* Client photos: a bounded thumbnail; the viewer shows the original. */
+.chat-photo {
+  display: block;
+  width: min(240px, 100%);
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: zoom-in;
+}
+.chat-photo img { display: block; width: 100%; height: auto; max-height: 320px; object-fit: cover; }
+.chat-photo-placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: default;
+}
+.chat-photo-note { margin-bottom: 4px; color: var(--muted); font-size: 0.8rem; }
+
 .chat-bubble-actions { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
 .chat-bubble-actions .link-button { font-size: 0.8rem; min-height: 32px; padding: 4px 0; }
 
