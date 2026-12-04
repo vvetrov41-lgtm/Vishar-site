@@ -1,0 +1,19 @@
+/* Shared visual tokens for educational guides; Aftercare is the reference. */
+:root {
+  --guide-bg:#000;
+  --guide-panel:#121212;
+  --guide-text:#f5f5f7;
+  --guide-muted:#a1a1a6;
+  --guide-accent:#9cc9ee;
+  --guide-accent-light:#b8d8f2;
+  --guide-accent-strong:#77acd6;
+  --guide-line:rgba(255,255,255,.1);
+  --guide-button-bg:#182129;
+  --guide-button-hover:#263744;
+  --guide-button-border:rgba(156,201,238,.5);
+  --guide-button-text:#e7f3fc;
+  --guide-button-radius:16px;
+  --guide-card-radius:20px;
+  --guide-mobile-gutter:24px;
+  --guide-hero-glow:radial-gradient(ellipse at 80% 15%,rgba(110,175,225,.07),transparent 52%);
+}

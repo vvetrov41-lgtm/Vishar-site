@@ -42,6 +42,7 @@ const PAGES = [
   { file: 'index.html', pageId: 'home', blocks: ['portfolio-grid', 'portfolio-collections'] },
   { file: 'about/index.html', pageId: 'about' },
   { file: 'aftercare/index.html', pageId: 'aftercare', footer: false },
+  { file: 'cover-up-guide/index.html', pageId: 'cover-up-guide', footer: false },
   { file: 'ai-tools/index.html', pageId: 'ai-tools' },
   { file: 'book/index.html', pageId: 'book' },
   { file: 'booking/index.html', pageId: 'booking' },

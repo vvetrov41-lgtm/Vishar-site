@@ -338,6 +338,7 @@ body.bento-ready #mobile-fallback{display:none!important;}
 </style></noscript>
 <link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/tailwind.css">
+<link rel="stylesheet" href="/assets/css/guide-theme.css?v=1">
 <script>window.PAGE_ID = 'aftercare';</script>
 <style id="aftercare-site-integration">
 /* Shared site chrome sits above the presentation without changing its artwork. */
@@ -699,10 +700,10 @@ html{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
 ::-webkit-scrollbar{width:6px;height:6px}
 ::-webkit-scrollbar-track{background:transparent}
 ::-webkit-scrollbar-thumb{background:rgba(255,255,255,.16);border-radius:10px}
-#mobile-fallback.mf{--purple:#9cc9ee;--purple2:#b8d8f2;--violet:#9cc9ee;--violet2:#77acd6}
-#mobile-fallback .mf-hero h1 span{color:#b8d8f2!important}
-#mobile-fallback .mf-route-label,#mobile-fallback .route-film .mf-step{color:#9cc9ee!important}
-#mobile-fallback .mf-hero{background:radial-gradient(ellipse at 80% 15%,rgba(110,175,225,.07),transparent 52%),#000}
+#mobile-fallback.mf{--purple:var(--guide-accent);--purple2:var(--guide-accent-light);--violet:var(--guide-accent);--violet2:var(--guide-accent-strong)}
+#mobile-fallback .mf-hero h1 span{color:var(--guide-accent-light)!important}
+#mobile-fallback .mf-route-label,#mobile-fallback .route-film .mf-step{color:var(--guide-accent)!important}
+#mobile-fallback .mf-hero{background:var(--guide-hero-glow),#000}
 #mobile-fallback.mf:before{background:radial-gradient(circle at var(--px) var(--py),rgba(110,175,225,.1),transparent 23%),radial-gradient(circle at 62% 45%,rgba(110,175,225,.035),transparent 50%)}
 #vv-route-film:checked ~ #mobile-fallback .vv-film-choice,#vv-route-nofilm:checked ~ #mobile-fallback .vv-nofilm-choice{background:rgba(100,165,215,.13)!important;color:#e7f3fc!important;border-color:rgba(156,201,238,.5)!important;box-shadow:0 8px 28px rgba(110,175,225,.07)!important}
 #mobile-fallback .route-film:before{background:radial-gradient(circle at 30% 28%,rgba(255,255,255,.07),rgba(110,175,225,.08) 34%,transparent 66%)}
