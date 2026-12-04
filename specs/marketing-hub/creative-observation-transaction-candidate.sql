@@ -1,7 +1,7 @@
 -- Candidate only: not a migration, no exposed RPC or grants.
 -- Caller must resolve expected registry epoch from trusted server state, not the producer body.
 create function crm_private.store_marketing_creative_observation_candidate(
- p_snapshot jsonb, p_expected_verified_at timestamptz
+ p_snapshot jsonb, p_expected_account_id text, p_expected_verified_at timestamptz
 ) returns text
 language plpgsql security definer set search_path=pg_catalog
 as $$
@@ -36,7 +36,8 @@ begin
     or jsonb_typeof(p_snapshot->'observed_at') is distinct from 'string'
     or coalesce(p_snapshot->>'observed_at','') !~ v_iso
     or jsonb_typeof(p_snapshot->'facts') is distinct from 'array'
-    or p_expected_verified_at is null then
+    or p_expected_verified_at is null
+    or p_snapshot->>'account_id' is distinct from p_expected_account_id then
    raise exception 'invalid observation envelope' using errcode='22023';
  end if;
  if jsonb_array_length(p_snapshot->'facts')>200 then
@@ -105,5 +106,5 @@ begin
  -- Empty reads do not erase history. Coverage/receipts remain a separate future contract.
  return 'accepted';
 end $$;
-revoke all on function crm_private.store_marketing_creative_observation_candidate(jsonb,timestamptz)
+revoke all on function crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz)
  from public,anon,authenticated,service_role;
