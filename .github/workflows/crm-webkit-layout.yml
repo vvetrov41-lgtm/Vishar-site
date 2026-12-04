@@ -1,0 +1,51 @@
+name: CRM WebKit layout validation
+
+on:
+  pull_request:
+    branches: [agent/platform-telegram-self-service]
+    paths:
+      - 'admin/src/**'
+      - 'admin/layout-check/**'
+      - 'admin/scripts/check-mobile-layout.mjs'
+      - 'admin/package*.json'
+      - '.github/workflows/crm-webkit-layout.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: crm-webkit-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  webkit:
+    name: Offline private CRM WebKit layout
+    ## Playwright 1.56.1 supports Ubuntu 24.04, not the ubuntu-latest 26.04 image.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - run: npm ci
+      - name: Install the locked Playwright WebKit browser
+        run: npx --no-install playwright-core install --with-deps webkit
+      - name: Check mobile and desktop layout with synthetic fixtures
+        run: npm run check:mobile-layout -- --browser webkit --screenshots ../webkit-layout-screenshots
+      - name: Retain synthetic layout evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: crm-webkit-layout
+          path: webkit-layout-screenshots/
+          if-no-files-found: ignore
+          retention-days: 7
