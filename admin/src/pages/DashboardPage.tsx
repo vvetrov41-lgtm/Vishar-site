@@ -10,6 +10,9 @@
 // the schedule is a counter, a form or an instruction.
 
 import { useEffect, useRef, useState } from 'react';
+import { RecordRow } from '../components/RecordRow';
+import { ArtistRelationship } from '../components/ArtistRelationship';
+import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { useTodayResource } from '../lib/today-resource';
 import { todayNavigationStart, todayRequest, todayTiming } from '../lib/today-performance';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
@@ -362,18 +365,17 @@ export function DashboardPage() {
         ) : (
           <div className="list">
             {snapshot.today.map((appointment) => (
-              <Link key={appointment.id} to={`/appointments/${appointment.id}`} className="row">
-                <div className="title">
-                  {data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                </div>
-                <div className="meta">
+              <RecordRow
+                key={appointment.id}
+                to={`/appointments/${appointment.id}`}
+                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
+                summary={<>
                   {formatDateTime(appointment.start_at, language)}{' · '}
                   <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
-                  <span className={appointment.status === 'confirmed' ? 'badge ok' : 'badge warn'}>
-                    {label('sessionStatus', appointment.status)}
-                  </span>
-                </div>
-              </Link>
+                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
+                </>}
+                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
+              />
             ))}
           </div>
         )}
@@ -408,15 +410,17 @@ export function DashboardPage() {
         ) : (
           <div className="list">
             {snapshot.ahead.map((appointment) => (
-              <Link key={appointment.id} to={`/appointments/${appointment.id}`} className="row">
-                <div className="title">
-                  {data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                </div>
-                <div className="meta">
+              <RecordRow
+                key={appointment.id}
+                to={`/appointments/${appointment.id}`}
+                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
+                summary={<>
                   {formatDateTime(appointment.start_at, language)}{' · '}
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>
-                </div>
-              </Link>
+                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
+                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
+                </>}
+                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
+              />
             ))}
           </div>
         )}
@@ -448,6 +452,21 @@ export function DashboardPage() {
       ) : null}
     </>
   );
+}
+
+/** A studio-confirmed booking is not proof of client attendance. */
+function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
+  appointment: Appointment;
+  language: Language;
+  lifecycleLabel: string;
+  now: number;
+}) {
+  const state = appointmentAttendanceState(appointment, now);
+  const tone = state === 'client_confirmed' ? 'badge ok'
+    : state === 'reschedule_requested' || state === 'outcome_pending' ? 'badge warn'
+    : 'badge';
+  // The ended-consultation label must use the same clock as Today's grouping.
+  return <span className={tone}>{appointmentDisplayStatus(appointment, language, lifecycleLabel)}</span>;
 }
 
 /**
