@@ -60,6 +60,8 @@ export const PENDING_CHANGES = Object.freeze(new Map([
   ['LEAD_MAGNET_OWNER_NURTURE_PILOT_ENABLED', null],
   ['LEAD_MAGNET_PUBLIC_ENABLED', null],
   ['LEAD_MAGNET_PDF_TRACKING_ENABLED', null],
+  // First reviewed incident receiver release, after the outage RPC is live.
+  ['MARKETING_SPEND_OUTAGE_ALERTS_ENABLED', null],
 ]));
 
 function bindingsFrom(snapshot) {

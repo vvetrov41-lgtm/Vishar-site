@@ -84,12 +84,14 @@ try {
   expectIncludes(enabledMeta, 'TELEGRAM_LINKING_ENABLED = "false"', 'Meta Ads opt-in must not change Telegram linking');
 
   expectIncludes(generated, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'default spend off');
+  expectIncludes(generated, 'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"', 'default outage off');
   expectExcludes(generated, 'binding = "META_ANALYTICS_SERVICE"', 'default spend unbound');
   for (const [option,flag] of [['--enable-marketing-spend','true'],['--disable-marketing-spend','false']]) {
     const run = spawnSync(process.execPath,[generator,generatedPath,option],{encoding:'utf8'});
     if (run.status !== 0) throw new Error(run.stderr || 'marketing config generation failed');
     const config = directivesOf(fs.readFileSync(generatedPath,'utf8'));
     expectIncludes(config, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "'+flag+'"', 'explicit marketing flag');
+    expectIncludes(config, 'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"', 'spend refresh alone cannot activate outage notifications');
     expectIncludes(config, 'binding = "META_ANALYTICS_SERVICE"', 'marketing service binding');
     expectIncludes(config, 'service = "vishar-meta-analytics"', 'marketing service target');
     expectIncludes(config, 'META_ADS_DRAIN_ENABLED = "false"', 'CAPI independent');
