@@ -60,25 +60,61 @@ function digest(cases, decide) {
   return { cases: cases.length, accepted: outcomes.filter((o) => 'ok' in o).length, outcomesSha256: sha(outcomes) };
 }
 
+// A ledger's decision depends on the table only through table.get(head).
+// For a head among the 89 legacy `from` versions that entry is pinned, so the
+// decision cannot change when later transitions are added. Only those cases
+// (and inputs rejected before the lookup) form the golden; the rest are
+// compared pairwise against the live gate below.
+const LEGACY_FROMS_FIELD = 'legacyFroms';
+const headOf = (c) => {
+  const remote = c.replaceAll('`', '').split('\n').map((l) => l.match(/^\s*(\d*)\s*\|\s*(\d*)\s*\|/)).filter(Boolean).map((r) => r[2]).filter(Boolean);
+  return remote.at(-1);
+};
+const stableCases = (cases, froms) => cases.filter((c) => { const h = headOf(c); return h === undefined || froms.has(h); });
+
 if (process.argv[2] === '--write-golden') {
   // Run once, on the unchanged legacy gate, before any gate switch.
   const pairs = [...legacyMap].sort();
-  const cases = frozenCases(legacyMap);
+  const froms = [...legacyMap.keys()].sort();
+  const cases = stableCases(frozenCases(new Map(froms.map((f) => [f, legacyMap.get(f)]))), new Set(froms));
   writeFileSync(goldenPath, JSON.stringify({ source: 'verifyTodayLineage Map literal @ f5ec5b3',
-    legacyPairs: pairs.length, legacyPairsSha256: sha(pairs), ...digest(cases, verifyTodayLineage) }, null, 2) + '\n');
+    legacyPairs: pairs.length, legacyPairsSha256: sha(pairs), [LEGACY_FROMS_FIELD]: froms,
+    ...digest(cases, verifyTodayLineage) }, null, 2) + '\n');
   console.log('Golden written'); process.exit(0);
 }
 const golden = JSON.parse(readFileSync(goldenPath, 'utf8'));
-// Legacy history is frozen: the registry must still contain all 89 pairs.
-const legacyFroms = [...legacyMap.keys()];
-const frozen = new Map(legacyFroms.map((f) => [f, registry.get(f)]));
-assert.equal(sha([...frozen].sort()), golden.legacyPairsSha256, 'legacy transitions were edited or removed');
-const cases = frozenCases(frozen);
-// Legacy gate (phase 1) and registry-driven decision both reproduce the golden.
-assert.deepEqual(digest(cases, verifyTodayLineage), { cases: golden.cases, accepted: golden.accepted, outcomesSha256: golden.outcomesSha256 });
-assert.deepEqual(digest(cases, (c) => verifyLineageWith(c, frozen)), { cases: golden.cases, accepted: golden.accepted, outcomesSha256: golden.outcomesSha256 });
-// Diagnostics: first differing case, if any, against the live registry.
-for (const c of cases) assert.deepEqual(outcome(() => verifyLineageWith(c, registry)), outcome(() => verifyTodayLineage(c)), `decision differs for:\n${c}`);
+const goldenDigest = { cases: golden.cases, accepted: golden.accepted, outcomesSha256: golden.outcomesSha256 };
+
+// Checks the registry (and a gate decision function) against the golden.
+// Pure function of its inputs, so it can also be exercised on simulated tables.
+function checkAgainstGolden(table, gate) {
+  const froms = golden[LEGACY_FROMS_FIELD];
+  assert.equal(froms.length, golden.legacyPairs);
+  const frozen = new Map(froms.map((f) => [f, table.get(f)]));
+  assert.equal(sha([...frozen].sort()), golden.legacyPairsSha256, 'legacy transitions were edited or removed');
+  const all = frozenCases(frozen);
+  const stable = stableCases(all, new Set(froms));
+  assert.deepEqual(digest(stable, gate), goldenDigest, 'gate no longer reproduces the golden');
+  assert.deepEqual(digest(stable, (c) => verifyLineageWith(c, table)), goldenDigest, 'registry no longer reproduces the golden');
+  // Every frozen case, stable or not, must get the same decision from both.
+  for (const c of all) assert.deepEqual(outcome(() => verifyLineageWith(c, table)), outcome(() => gate(c)), `decision differs for:\n${c}`);
+  return all.length;
+}
+const cases = checkAgainstGolden(registry, verifyTodayLineage);
+
+// Regression: a 90th transition added to both sources keeps the check green;
+// editing any legacy pair, or a gate/registry mismatch, turns it red.
+{
+  // A legacy target that no transition starts from yet: frozen cases cover it.
+  const head = golden[LEGACY_FROMS_FIELD].map((f) => registry.get(f)).filter((t) => !registry.has(t)).sort().at(-1);
+  assert.ok(head, 'no open legacy target to simulate a new transition from');
+  const plus = new Map([...registry, [head, bump(head, 1000)]]);
+  assert.doesNotThrow(() => checkAgainstGolden(plus, (c) => verifyLineageWith(c, plus)));
+  const edited = new Map(registry); const [f0, t0] = [...registry][0]; edited.set(f0, bump(t0, 1));
+  assert.throws(() => checkAgainstGolden(edited, (c) => verifyLineageWith(c, edited)), /legacy transitions/);
+  // Registry knows the new pair, gate does not: must be caught.
+  assert.throws(() => checkAgainstGolden(plus, (c) => verifyLineageWith(c, registry)), /decision differs/);
+}
 const accepted = golden.accepted;
 
 // 4. Loader is fail-closed.
@@ -108,4 +144,4 @@ try {
 const literal = new Map([...emitLiteral(registry).matchAll(/\['(\d{14})', '(\d{14})'\]/g)].map((m) => [m[1], m[2]]));
 assert.deepEqual(literal, registry);
 
-console.log(`Release transitions registry: ${registry.size} transitions; ${golden.cases} frozen decision cases (${accepted} accepted) match the golden from the legacy gate`);
+console.log(`Release transitions registry: ${registry.size} transitions; ${cases} frozen decision cases, ${golden.cases} pinned by the golden (${accepted} accepted), identical for gate and registry`);
