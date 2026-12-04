@@ -11,12 +11,17 @@
 // workflow does not support.
 
 import type { EnquiryStatus } from './types';
+import type { Appointment } from './appointment-api';
+import { appointmentAttendanceState } from './appointment-display-status';
 
 export type EnquiryNextAction =
   /** Intake is unfinished, so nothing can be booked from it yet. */
   | 'awaitIntake'
   /** A time is already agreed. Getting the client to confirm it is the work. */
   | 'awaitAppointment'
+  | 'confirmStudioBooking'
+  | 'rescheduleBooking'
+  | 'awaitVisit'
   /** The money is with the client. */
   | 'awaitDeposit'
   /** Nobody has answered this person yet. */
@@ -33,6 +38,9 @@ export interface EnquiryState {
   intakeComplete: boolean;
   /** A proposed or confirmed appointment on this enquiry, still ahead. */
   hasUpcomingAppointment: boolean;
+  /** Actual scoped upcoming appointment, when available. */
+  upcomingAppointment?: Appointment | null;
+  now?: number;
 }
 
 export function nextEnquiryAction(state: EnquiryState): EnquiryNextAction {
@@ -41,7 +49,16 @@ export function nextEnquiryAction(state: EnquiryState): EnquiryNextAction {
   // A booked time outranks the status. An enquiry that is still `new` because
   // nobody pressed a status button, but has a tattoo session on Tuesday, is
   // waiting for the client to confirm Tuesday - not for a first reply.
-  if (state.hasUpcomingAppointment) return 'awaitAppointment';
+  if (state.upcomingAppointment) {
+    const appointment = state.upcomingAppointment;
+    if (appointment.status === 'draft' || appointment.status === 'proposed') return 'confirmStudioBooking';
+    switch (appointmentAttendanceState(appointment, state.now)) {
+      case 'reschedule_requested': return 'rescheduleBooking';
+      case 'client_confirmed': return 'awaitVisit';
+      case 'awaiting_client': return 'awaitAppointment';
+      default: break;
+    }
+  } else if (state.hasUpcomingAppointment) return 'awaitAppointment';
 
   if (!state.intakeComplete) return 'awaitIntake';
   if (state.status === 'deposit_requested') return 'awaitDeposit';
