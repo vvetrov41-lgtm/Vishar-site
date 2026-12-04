@@ -5,7 +5,7 @@ import { CLIENT_ID, INVOICE_ID, PROJECT_ID, VLADIMIR_ARTIST_ID, renderWithSessio
 
 const invoice = {
   id: INVOICE_ID, artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID, project_id: PROJECT_ID,
-  invoice_number: 'INV-2026-00001', status: 'part_paid', currency: 'GBP',
+  invoice_number: 'INV-2026-00001', status: 'partially_paid', currency: 'GBP',
   issue_date: '2026-09-01', due_date: '2026-09-30', created_at: '2026-09-01T10:00:00Z',
   subtotal: 1000, discount_amount: 0, total: 1000, amount_paid: 200, amount_credited: 100,
   amount_outstanding: 700, is_overdue: false,
@@ -19,6 +19,7 @@ describe('shared invoice navigation row', () => {
     expect(row).toHaveClass('crm-record-row');
     expect(within(row).getByLabelText('Artist: Vladimir Vishar')).toBeInTheDocument();
     expect(within(row).getByText('Fixture Client')).toBeInTheDocument();
+    expect(within(row).getByText('Part paid', { exact: true })).toBeInTheDocument();
     expect(within(row).getByText(/^Total:.*1,000/)).toBeInTheDocument();
     expect(within(row).getByText(/^Paid:.*200/)).toBeInTheDocument();
     expect(within(row).getByText(/^Credited:.*100/)).toBeInTheDocument();
