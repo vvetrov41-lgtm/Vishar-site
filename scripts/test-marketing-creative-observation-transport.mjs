@@ -17,7 +17,7 @@ async function request({body=JSON.stringify(snapshot),signedBody=body,accountId=
 let resolves=0,stores=0;
 const deps={now:()=>now,resolveIdentity:async a=>{resolves++;assert.equal(a,account);return identity;},store:async(f,a,e)=>{stores++;assert.equal(a,account);assert.equal(e,epoch);assert.equal(f.facts.length,1);assert.equal(f.history_complete,false);assert.equal(f.facts[0].detail,'unrecognized');assert.ok(!Object.hasOwn(f,'spend_minor'));return 'accepted';}};
 const good=await receive(await request(),env,deps);
-assert.equal(good.status,200);assert.deepEqual(await good.json(),{status:'accepted',history_complete:false});
+assert.equal(good.status,200);assert.deepEqual(await good.json(),{status:'accepted',history_complete:false,account_id:account,verified_at:epoch,payload_sha256:hex(await crypto.subtle.digest('SHA-256',enc.encode(JSON.stringify(snapshot))))});
 assert.equal(stores,1);
 for(const patch of [{domain:'vishar-marketing-spend'},{secret:'wrong-secret-only-for-this-test-123456'},{signedBody:'{}'},{epochHeader:'2026-12-02T00:00:00.123456Z',signedEpoch:epoch},{timestamp:String(now/1000-301)},{accountId:'act_102'},{urlPath:path+'?x=1'},{method:'GET'},{contentType:'text/plain'},{body:'x'.repeat(131073)},{extra:{'content-length':'131073'}}]){
  const before=resolves;assert.equal((await receive(await request(patch),env,deps)).status,404);assert.equal(resolves,before);
