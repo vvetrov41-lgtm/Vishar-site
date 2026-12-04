@@ -48,6 +48,20 @@ describe('ad spend detail', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide ads' }));
     expect(screen.queryByRole('region', { name: 'Spend by ad' })).not.toBeInTheDocument();
   });
+  it('refreshes the open breakdown together with campaign spend', async () => {
+    render(<MarketingSpendPanel {...props} />);
+    expect(await screen.findByText('Fixture campaign')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    expect(await within(screen.getByRole('region', { name: 'Spend by ad' })).findByText('£55.01')).toBeInTheDocument();
+    api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, spend_minor: 6315, grain: 'ad',
+      ads: [{ ...ads.accounts[0].ads[0], spend_minor: 5601 }, ads.accounts[0].ads[1]] }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh spend' }));
+    const region = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(region).findByText('£56.01')).toBeInTheDocument();
+    expect(within(region).queryByText('£55.01')).not.toBeInTheDocument();
+    expect(api.loadMarketingSpend).toHaveBeenCalledTimes(2);
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledTimes(2);
+  });
   it('does not present missing data as zero', async () => {
     api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, grain: 'ad', status: 'incomplete', spend_minor: null, ads: [] }] });
     render(<MarketingSpendPanel {...props} />);
