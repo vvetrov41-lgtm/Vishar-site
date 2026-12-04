@@ -234,17 +234,19 @@ export function createCommunicationsApi(client: CrmClient) {
      * archive. Rows carry no message body — the preview is fetched per thread
      * only where one is actually rendered.
      */
-    async listConversationsForClient(clientId: string, limit = 10): Promise<ClientConversation[]> {
-      const result = await client
+    async listConversationsForClient(clientId: string, limit = 10, artistId?: string): Promise<ClientConversation[]> {
+      const query = client
         .from('communication_conversations')
         .select(
           'id, artist_id, channel, link_state, state, client_id, enquiry_id, '
           + 'external_username, external_display_label, last_message_at, '
           + 'last_inbound_at, last_outbound_at, operator_read_at',
         )
-        .eq('client_id', clientId)
-        .order('last_message_at', { ascending: false })
-        .limit(limit);
+        .eq('client_id', clientId);
+      // An enquiry is artist-owned even when a client is shared. Scope the
+      // query before limiting the rows so another artist cannot crowd it out.
+      if (artistId) query.eq('artist_id', artistId);
+      const result = await query.order('last_message_at', { ascending: false }).limit(limit);
       if (result.error) throw new ApiError(apiMessage('Could not load that client\'s conversations.'), result.error);
       return (result.data ?? []) as ClientConversation[];
     },
