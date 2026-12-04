@@ -102,12 +102,14 @@ export function EnquiriesPage() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualSuccess, setManualSuccess] = useState<string | null>(null);
 
-  const { data, loading, error, reload } = useAsync<{
+  const scopeKey = JSON.stringify([selectedArtistId, view, status, debouncedSearch, mayTransition]);
+  const { data: loaded, loading, error, reload } = useAsync<{
+    scopeKey: string;
     enquiries: Enquiry[];
     clientNames: Map<string, string>;
     transitions: StatusTransition[];
   }>(async () => {
-    const [enquiries, transitions] = await Promise.all([
+    const [rows, transitions] = await Promise.all([
       api.listEnquiries({
         status: view === 'list' && status !== 'active' && status !== 'all' ? status : undefined,
         statuses: view === 'board' || status === 'active' ? ENQUIRY_BOARD_STATUSES : undefined,
@@ -118,15 +120,19 @@ export function EnquiriesPage() {
     ]);
     // The queue used to identify an enquiry by its reference number alone, so
     // triaging cost one navigation per enquiry just to learn who it was from.
+    const enquiries = rows.filter((row) => !selectedArtistId || row.artist_id === selectedArtistId);
     const clients = await api.listClientsByIds(
       enquiries.map((enquiry) => enquiry.client_id)
     );
     return {
+      scopeKey,
       enquiries,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
       transitions,
     };
-  }, [api, status, debouncedSearch, selectedArtistId, view, mayTransition]);
+  }, [api, scopeKey]);
+  // Keep prior data for same-scope reloads only; never show stale board actions.
+  const data = loaded?.scopeKey === scopeKey ? loaded : null;
 
   function changeView(next: 'list' | 'board') {
     setView(next);
@@ -139,7 +145,9 @@ export function EnquiriesPage() {
   }
 
   async function moveEnquiry(enquiry: Enquiry, to: EnquiryStatus) {
-    if (movingEnquiryId) return;
+    if (movingEnquiryId || !mayTransition || !data ||
+      !data.enquiries.some((row) => row.id === enquiry.id) ||
+      (selectedArtistId && enquiry.artist_id !== selectedArtistId)) return;
     if (!(await confirmEnquiryTransition(to, language, data?.clientNames.get(enquiry.client_id)))) return;
     setMovingEnquiryId(enquiry.id);
     setMoveError(null);
@@ -399,7 +407,7 @@ export function EnquiriesPage() {
         ) : null}
       </div>
 
-      {loading && !data ? <LoadingState label={t('enquiries.loading')} /> : null}
+      {!error && !data && (loading || loaded !== null) ? <LoadingState label={t('enquiries.loading')} /> : null}
       {error ? <ErrorState message={error} onRetry={reload} /> : null}
       {moveError ? <p className="notice warn" role="alert">{moveError}</p> : null}
 
