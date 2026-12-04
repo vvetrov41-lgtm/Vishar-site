@@ -344,7 +344,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
         showActivity={can(role, 'viewActivity')}
       />
 
-      {project.enquiry_id ? <ProjectSourceEnquiry enquiryId={project.enquiry_id} role={role} /> : null}
+      {project.enquiry_id ? <ProjectSourceEnquiry enquiryId={project.enquiry_id} artistId={project.artist_id} clientId={project.client_id} role={role} /> : null}
 
       <Section title={copy.appointments} id="project-sessions">
         {mayManageFinance ? (
