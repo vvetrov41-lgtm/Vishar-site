@@ -17,8 +17,11 @@ import { EnquiryOwnership } from '../components/EnquiryOwnership';
 import { enquiryHeadline } from '../lib/enquiry-summary';
 import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
 
-const FILTERS: ('' | EnquiryStatus)[] = [
-  '',
+type ListStatusFilter = 'active' | 'all' | EnquiryStatus;
+
+const FILTERS: ListStatusFilter[] = [
+  'active',
+  'all',
   'new',
   'reviewing',
   'waiting_for_client',
@@ -71,7 +74,8 @@ export function EnquiriesPage() {
   // Filters live in the address so they survive opening an enquiry and
   // coming back, a reload, and a shared link.
   const [statusParam, setStatusParam] = useQueryState('status');
-  const status = statusParam as '' | EnquiryStatus;
+  const status: ListStatusFilter = FILTERS.includes(statusParam as ListStatusFilter)
+    ? statusParam as ListStatusFilter : 'active';
   const setStatus = setStatusParam;
   const [search, setSearch] = useQueryState('q');
   const [viewParam, setViewParam] = useQueryState('view');
@@ -105,8 +109,8 @@ export function EnquiriesPage() {
   }>(async () => {
     const [enquiries, transitions] = await Promise.all([
       api.listEnquiries({
-        status: view === 'list' ? status || undefined : undefined,
-        statuses: view === 'board' ? ENQUIRY_BOARD_STATUSES : undefined,
+        status: view === 'list' && status !== 'active' && status !== 'all' ? status : undefined,
+        statuses: view === 'board' || status === 'active' ? ENQUIRY_BOARD_STATUSES : undefined,
         search: debouncedSearch || undefined,
         artistId: selectedArtistId ?? undefined,
       }),
@@ -370,11 +374,11 @@ export function EnquiriesPage() {
               <label htmlFor="enquiry-status" className="visually-hidden">{t('enquiries.status')}</label>
               <select
                 id="enquiry-status" value={status}
-                onChange={(event) => setStatus(event.target.value as '' | EnquiryStatus)}
+                onChange={(event) => setStatus(event.target.value as ListStatusFilter)}
               >
                 {FILTERS.map((filter) => (
-                  <option key={filter || 'all'} value={filter}>
-                    {filter ? label('enquiryStatus', filter) : t('enquiries.all')}
+                  <option key={filter} value={filter}>
+                    {filter === 'active' ? (language === 'ru' ? 'Активные' : 'Active') : filter === 'all' ? t('enquiries.all') : label('enquiryStatus', filter)}
                   </option>
                 ))}
               </select>
