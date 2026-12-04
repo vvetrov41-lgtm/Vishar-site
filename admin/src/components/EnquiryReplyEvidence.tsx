@@ -22,24 +22,38 @@ export function EnquiryReplyEvidence({
   role,
   api,
   language,
+  onEvidenceChange,
 }: {
   enquiryId: string;
   role: CrmRole | null | undefined;
   api: ReplyApi;
   language: 'en' | 'ru';
+  onEvidenceChange?: (state: EnquiryReplyState | null) => void;
 }) {
   const [state, setState] = useState<EnquiryReplyState | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [channel, setChannel] = useState<ReplyOutsideCrmChannel>('instagram');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
+    setState(null);
+    setLoadFailed(false);
     api.getEnquiryReplyState(enquiryId)
-      .then((value) => { if (live) setState(value); })
-      .catch(() => { if (live) setState(null); });
+      .then((value) => {
+        if (!live) return;
+        const valid = value?.enquiry_id === enquiryId && typeof value.answered === 'boolean';
+        setState(valid ? value : null);
+        setLoadFailed(!valid);
+      })
+      .catch(() => { if (live) { setState(null); setLoadFailed(true); } });
     return () => { live = false; };
   }, [api, enquiryId]);
+
+  useEffect(() => {
+    onEvidenceChange?.(state?.enquiry_id === enquiryId ? state : null);
+  }, [state, enquiryId, onEvidenceChange]);
 
   const ru = language === 'ru';
   const channelLabel: Record<ReplyOutsideCrmChannel, string> = ru
@@ -49,7 +63,9 @@ export function EnquiryReplyEvidence({
     ? { communication_message: 'сообщение WhatsApp/Instagram', crm_email: 'письмо из CRM', gmail_mailbox: 'письмо в Gmail' }
     : { communication_message: 'WhatsApp/Instagram message', crm_email: 'email from the CRM', gmail_mailbox: 'email in Gmail' };
 
-  if (!state) return null;
+  if (!state || state.enquiry_id !== enquiryId) {
+    return loadFailed ? <p className="notice warn" role="status">{ru ? 'Не удалось проверить, был ли ответ клиенту.' : 'Could not verify whether the client was answered.'}</p> : null;
+  }
   const canRecord = can(role, 'transitionEnquiry');
 
   async function save(next: ReplyOutsideCrmChannel | null) {
@@ -57,8 +73,12 @@ export function EnquiryReplyEvidence({
     setError(null);
     try {
       await api.setEnquiryReplyOutsideCrm(enquiryId, next);
-      setState(await api.getEnquiryReplyState(enquiryId));
+      const refreshed = await api.getEnquiryReplyState(enquiryId);
+      if (refreshed?.enquiry_id !== enquiryId || typeof refreshed.answered !== 'boolean') throw new Error('Reply evidence unavailable');
+      setState(refreshed);
     } catch {
+      setState(null);
+      setLoadFailed(true);
       setError(ru ? 'Не удалось сохранить.' : 'Could not save that.');
     } finally {
       setBusy(false);
