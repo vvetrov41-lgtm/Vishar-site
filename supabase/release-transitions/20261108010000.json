@@ -1,0 +1,5 @@
+{
+  "from": "20261108010000",
+  "to": "20261108015000",
+  "reason": "Restore Kristina's consented booking flow: her 2026-11-03 notice is live in the Worker but missing from the SQL durable-intake version allowlist."
+}

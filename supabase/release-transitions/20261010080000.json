@@ -1,0 +1,5 @@
+{
+  "from": "20261010080000",
+  "to": "20261010170000",
+  "reason": "Legacy transition without a comment in the Map literal."
+}
