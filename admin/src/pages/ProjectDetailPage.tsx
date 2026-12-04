@@ -4,6 +4,7 @@ import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-r
 import { useApi, useSession } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
 import { ActivityFeed } from '../components/ActivityFeed';
+import { AppointmentAttendanceBadge } from '../components/AppointmentAttendanceBadge';
 import { DetailHeader } from '../components/DetailContext';
 import { BookingDisclosure } from '../components/BookingDisclosure';
 import { BookingPanel } from '../components/BookingPanel';
@@ -248,9 +249,12 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
               : ''}
           </span>
           {nextAppointment ? (
-            <span className="badge ok">
-              {copy.next}: {formatDateTime(nextAppointment.start_at, language)} · {durationValue(nextAppointment.duration_hours, language)}
-            </span>
+            <>
+              <span className="badge">
+                {copy.next}: {formatDateTime(nextAppointment.start_at, language)} · {durationValue(nextAppointment.duration_hours, language)}
+              </span>
+              <AppointmentAttendanceBadge appointment={nextAppointment} language={language} lifecycleLabel={label('sessionStatus', nextAppointment.status)} />
+            </>
           ) : null}
         </div>
 
@@ -365,9 +369,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
                 <div key={appointment.id} className="row" style={{ paddingBlock: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
                     <div className="title">{formatDateTime(appointment.start_at, language)}</div>
-                    <span className={appointment.status === 'confirmed' ? 'badge ok' : 'badge'}>
-                      {label('sessionStatus', appointment.status)}
-                    </span>
+                    <AppointmentAttendanceBadge appointment={appointment} language={language} lifecycleLabel={label('sessionStatus', appointment.status)} />
                   </div>
                   <div className="meta" style={{ marginTop: 4 }}>
                     {typeLabel(appointment.appointment_type, language)} · {durationValue(worked == null ? appointment.duration_hours : worked / 60, language)}
