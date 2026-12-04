@@ -134,7 +134,9 @@ export function buildEmailTimeline(
     subject: message.subject || message.thread_subject || '',
     from: message.from,
     to: message.to,
-    body: message.body,
+    // The mailbox copy is the fuller record, but when it comes back without
+    // text the CRM row that was merged into it still has what was sent.
+    body: message.body || claimed.get(index)?.body || null,
     crm: claimed.get(index) ?? null,
     live: true,
   }));

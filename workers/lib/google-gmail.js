@@ -224,7 +224,13 @@ function headerMap(headers) {
 
 function decodeBodyData(data) {
   if (typeof data !== 'string' || !data) return '';
-  try { return decoder.decode(b64urlDecode(data)); } catch { return ''; }
+  // Gmail sends MessagePart.body.data as base64url *with* '=' padding
+  // whenever the part length is not a multiple of three. The strict decoder
+  // (kept for key material) rejects '=', which silently blanked about half of
+  // all letters. Accept at most the two padding characters base64 allows.
+  const match = /^([A-Za-z0-9_-]*)={0,2}$/.exec(data);
+  if (!match) return '';
+  try { return decoder.decode(b64urlDecode(match[1])); } catch { return ''; }
 }
 
 function stripHtml(html) {

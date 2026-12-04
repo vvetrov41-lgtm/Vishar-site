@@ -94,6 +94,12 @@ describe('email timeline', () => {
     expect(merged[0].crm?.id).toBe('e1');
     expect(buildEmailTimeline([live(), live({ timestamp: '2026-08-31T10:02:00Z' })], [crm({ provider: 'google_gmail' })])).toHaveLength(3);
   });
+  it('keeps the sent text when the merged mailbox copy came back empty', () => {
+    const merged = buildEmailTimeline([live({ body: '' })], [{ ...crm(), body: 'What the CRM sent.' }]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].body).toBe('What the CRM sent.');
+    expect(buildEmailTimeline([live({ body: '', direction: 'inbound', from: 'diana@example.com', to: 'studio@example.test' })], [])[0].body).toBeNull();
+  });
   it('merges a Resend letter only on one unambiguous mailbox match', () => {
     const merged = buildEmailTimeline([live()], [crm()]);
     expect(merged).toHaveLength(1);
