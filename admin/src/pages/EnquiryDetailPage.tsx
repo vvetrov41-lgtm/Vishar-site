@@ -192,7 +192,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     intakeComplete: enquiry.intake_state === 'complete',
     hasUpcomingAppointment: nextAppointment !== null,
     upcomingAppointment: nextAppointment,
-    firstReply: replyEvidence?.enquiry_id === enquiry.id
+    firstReply: replyEvidence && replyEvidence.enquiry_id === enquiryId && enquiry.id === enquiryId
       ? (replyEvidence.answered ? 'answered' : 'unanswered') : 'unknown',
   });
 
