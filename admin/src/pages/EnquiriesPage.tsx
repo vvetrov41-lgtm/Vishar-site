@@ -429,7 +429,7 @@ export function EnquiriesPage() {
                 {enquiryHeadline(enquiry) ?? t('enquiries.projectTypeMissing')} · {formatDateTime(enquiry.last_action_at, language)}
               </>}
               context={<>
-                <EnquiryOwnership enquiry={enquiry} />{' · '}{enquiry.reference_number}
+                <EnquiryOwnership enquiry={enquiry} />{' · '}<span>{enquiry.reference_number}</span>
               </>}
             />
           ))}
