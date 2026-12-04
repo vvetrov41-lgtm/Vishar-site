@@ -17,6 +17,7 @@ import { useApi, useSession } from '../lib/session';
 import type { FollowUp } from '../lib/types';
 
 interface FollowUpsData {
+  artistId: string | null;
   followUps: FollowUp[];
   clientNames: Map<string, string>;
 }
@@ -57,18 +58,20 @@ export function FollowUpsPage() {
     const followUps = [
       ...open.filter((followUp) => followUp.status === 'open'),
       ...completed.filter((followUp) => followUp.status !== 'open'),
-    ];
+    ].filter((followUp) => !artistId || followUp.artist_id === artistId);
     const clients = await api.listClientsByIds(
       followUps.map((followUp) => followUp.client_id ?? '').filter(Boolean)
     );
     return {
+      artistId: selectedArtistId,
       followUps,
       clientNames: new Map(clients.map((client) => [client.id, client.full_name])),
     };
   }, [api, selectedArtistId]);
 
   async function complete(followUp: FollowUp) {
-    if (!mayComplete || busyId) return;
+    if (!mayComplete || busyId || data?.artistId !== selectedArtistId ||
+      (selectedArtistId && followUp.artist_id !== selectedArtistId)) return;
     setBusyId(followUp.id);
     setActionError(null);
     try {
@@ -84,6 +87,9 @@ export function FollowUpsPage() {
   if (loading && !data) return <LoadingState label={t('followUps.loading')} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return <EmptyState title={t('followUps.empty')} />;
+  // useAsync retains the last successful result while a new scope loads.
+  // Keep actions and rows hidden until that result belongs to this artist.
+  if (data.artistId !== selectedArtistId) return <LoadingState label={t('followUps.loading')} />;
 
   const groups = groupFollowUps(
     data.followUps,
@@ -128,7 +134,7 @@ export function FollowUpsPage() {
                       <button
                         type="button"
                         className="badge follow-up-done"
-                        disabled={busyId === followUp.id}
+                        disabled={busyId !== null}
                         onClick={() => { void complete(followUp); }}
                       >
                         {busyId === followUp.id ? t('followUps.completing') : t('followUps.done')}
