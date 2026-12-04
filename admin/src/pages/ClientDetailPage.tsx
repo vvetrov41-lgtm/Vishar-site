@@ -16,6 +16,7 @@ import { appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 import { useEffect, useState } from 'react';
 import { ArtistRelationship } from '../components/ArtistRelationship';
+import { ClientEmailFact } from '../components/ClientEmailFact';
 import { ClientEditPanel } from '../components/ClientEditPanel';
 import { ClientProjectCreatePanel } from '../components/ClientProjectCreatePanel';
 import {
@@ -79,7 +80,7 @@ const CHANNEL_LABELS: Record<'en' | 'ru', Record<ClientConversation['channel'], 
 };
 
 export function ClientDetailPage({ clientId }: { clientId: string }) {
-  const { selectedArtistId } = useArtistScope();
+  const { selectedArtistId, artists } = useArtistScope();
   const api = useApi();
   const { profile } = useSession();
   const { t, language } = useLanguage();
@@ -164,6 +165,14 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
   // or none, and the scope selector decides - the same control every other
   // artist-scoped screen uses.
   const bookingArtistId = artistIds.length === 1 ? artistIds[0] : selectedArtistId;
+  const emailArtists = artists.filter((artist) => artistIds.includes(artist.id)
+    && (!selectedArtistId || artist.id === selectedArtistId));
+  const openMessages = () => {
+    setMobileTab('messages');
+    window.requestAnimationFrame(() => {
+      document.getElementById('client-email-history')?.scrollIntoView?.({ block: 'start' });
+    });
+  };
 
   return (
     <>
@@ -173,6 +182,8 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
         client={client}
         snapshot={snapshot}
         artistIds={artistIds}
+        emailArtists={emailArtists}
+        onOpenMessages={openMessages}
       />
 
       <ClientMobileTabs active={mobileTab} onChange={setMobileTab} />
@@ -436,10 +447,14 @@ function ClientStatusHeader({
   client,
   snapshot,
   artistIds,
+  emailArtists,
+  onOpenMessages,
 }: {
   client: Client;
   snapshot: ClientWorkspaceSnapshot;
   artistIds: string[];
+  emailArtists: { id: string; display_name: string }[];
+  onOpenMessages: () => void;
 }) {
   const { t, label, language } = useLanguage();
   const phone = formatPhoneForDisplay(client.phone);
@@ -510,22 +525,27 @@ function ClientStatusHeader({
         {next ? <SessionDepositFact appointment={next} /> : null}
 
         <div>
-          <dt>{t('clientWorkspace.lastMessage')}</dt>
+          <dt>{language === 'ru' ? 'Последнее сообщение (WhatsApp / Instagram)' : 'Last WhatsApp / Instagram message'}</dt>
           <dd>
             {conversation ? (
               <Link to={`/inbox/${conversation.id}`} className="client-workspace-fact">
                 {formatDateTime(conversation.last_message_at, language)}
                 {' '}
                 <span className="badge">{CHANNEL_LABELS[language][conversation.channel]}</span>
-                {snapshot.awaitingReply ? (
+                {conversationAwaitsReply(conversation) ? (
                   <> <span className="badge warn">{t('clientWorkspace.awaitingReply')}</span></>
                 ) : null}
               </Link>
             ) : (
-              <span className="client-workspace-fact muted">{t('clientWorkspace.noMessages')}</span>
+              <span className="client-workspace-fact muted">{language === 'ru' ? 'Нет сообщений WhatsApp / Instagram' : 'No WhatsApp / Instagram messages'}</span>
             )}
           </dd>
         </div>
+
+        {emailArtists.map((artist) => (
+          <ClientEmailFact key={artist.id} artistId={artist.id} clientId={client.id}
+            artistName={artist.display_name} onOpenMessages={onOpenMessages} />
+        ))}
 
         <div>
           <dt>{t('clientWorkspace.followUps')}</dt>
@@ -905,6 +925,7 @@ function GmailMessagesSection({ api, clientId }: { api: ReturnType<typeof useApi
 
   return (
     <Section
+      id="client-email-history"
       title={t('clientWorkspace.gmail')}
       action={<button type="button" className="badge" onClick={() => load(true)} disabled={loading}>{t('clientWorkspace.gmailRefresh')}</button>}
     >
