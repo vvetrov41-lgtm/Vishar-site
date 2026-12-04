@@ -48,6 +48,7 @@ import { Link, useRouter } from '../lib/router';
 import { can } from '../lib/permissions';
 import { enquiryWorkflowActions } from '../lib/enquiryWorkflow';
 import { nextEnquiryAction, type EnquiryNextAction } from '../lib/enquiry-next-action';
+import { appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { formatDateTime, localiseKnownValue, localiseSystemSubject, relativeDue } from '../lib/format';
 import { formatPhoneForDisplay } from '../lib/phone';
 import { useLanguage } from '../lib/i18n';
@@ -183,6 +184,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     status: enquiry.status,
     intakeComplete: enquiry.intake_state === 'complete',
     hasUpcomingAppointment: nextAppointment !== null,
+    upcomingAppointment: nextAppointment,
   });
 
   const whatsappCount = conversations.filter((row) => row.channel === 'whatsapp').length;
@@ -269,7 +271,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               <dd>
                 {formatDateTime(nextAppointment.start_at, language)}
                 {' · '}
-                {label('sessionStatus', nextAppointment.status)}
+                {appointmentDisplayStatus(nextAppointment, language, label('sessionStatus', nextAppointment.status))}
               </dd>
             </>
           ) : null}
