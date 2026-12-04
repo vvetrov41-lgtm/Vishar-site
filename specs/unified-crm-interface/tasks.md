@@ -8,10 +8,10 @@ Weights reflect the approved roadmap, not automatically earned completion. Mark 
 - [ ] T003 Analyze spec/plan/tasks against current implementation and resolve blocking findings before application changes.
 
 ## Phase 1: data consistency (15%)
-- [ ] T010 Regression for operator vs client appointment confirmation; compare enquiry/client/Today behavior; use authoritative existing confirmation fields [FR-002, AC-001/002].
+- [x] T010 Regression for operator vs client appointment confirmation; compare enquiry/client/Today behavior; use authoritative existing confirmation fields [FR-002, AC-001/002].
 - [ ] T011 Regression for answered/pending email and native conversation, partial failure/permission denial; select channel-aware existing evidence [FR-002/005, AC-002/004].
-- [ ] T012 Read-only finance reconciliation, including actual payments vs project deposit state; verify scope and ordered migration/RPC contracts. Do not infer payment from messages [FR-003].
-- [ ] T013 Distinguish assigned staff vs owning artist in list/detail and tests [FR-003, AC-003].
+- [x] T012 Read-only finance reconciliation, including actual payments vs project deposit state; verify scope and ordered migration/RPC contracts. Do not infer payment from messages [FR-003].
+- [x] T013 Distinguish assigned staff vs owning artist in list/detail and tests [FR-003, AC-003].
 - [ ] T014 Implement shared next-action facts/adapters with explicit scope, preserve multi-project distinctions; run targeted regression.
 
 ## Phase 2: design system (15%)
@@ -89,3 +89,20 @@ A, B, C, D and E source investigation/test design can proceed independently afte
 READY after scoped preflight: A/T010 confirmation fixture design, B/T020 component inventory, C/T011 email contract trace, D/T040 conversion/reference audit, E/T012 read-only reconciliation, F1/T013 assignment label analysis, H/T070-T071 test inventory.
 WAITING on evidence: F2 integration, dependent consumer rollout, final release acceptance.
 Prior planning PR head 0e05938e64bb25328768409bdc9fcf30496ddb1f had completed successful Static Validation (47079378901), Verified debugging skill integrity (47079378742), CRM and booking validation (47079378791); these results apply only to that head, not to this policy update or future application changes.
+
+
+## Evidence checkpoint — 2026-12-04
+
+Scope: implementation through canonical 1ea50b12d950d6f210225137a8d63ac7ff906a31. This planning branch remains unmerged. The checklist is not a production release authorization.
+
+- T001: baseline and inventory complete.
+- T010: appointment-client-response-visibility, enquiry-attendance-action, client-workspace, today-attendance-row cover operator/client distinctions and calendar-version staleness.
+- T012: completed read-only finance reconciliation; keep existing ledger and server authority. See prior execution receipts on #1429. No corrective data writes.
+- T013: enquiry-record-row, enquiry-board-page, client-artist-context and related details distinguish artist ownership and staff assignment.
+- T031: active default/All/Closed/back accepted on both production surfaces at bea0d684 (#1474, runs 47351524848 and 47351566230); #1477 adds scope isolation on list/board, candidate CI 47357128890 and WebKit 47357129073 green. Global archived access remains restricted to client history; shared client list intentionally remains global. Do not expand RLS or change global archive semantics merely to tick this task.
+- T040: original calculator remains non-binding and separate from artist estimate. #1475 synthetic project route test passed and merged, existing signed reference/source identity tests retained. Read-only production audit found no active linked projects with original calculator data; do not invent records for acceptance.
+- T051/T060: #1476 Follow-ups scope protection and #1477 lists integrated into one release candidate, 194 test files/1385 tests on #1477 exact candidate. Notes unification and remaining shared presentation work are still open.
+- T070/T071: Chromium and WebKit checks passed on candidate; physical iPhone keyboard/focus/theme acceptance not fully covered.
+- T081/T082: nine sampled production releases completed; both current Pages deployments at bea0d684. Retained hosted staging recovery is auxiliary per owner; isolated validation candidate #1471 green, hosted data untouched. Tenth release includes #1476/#1477; exact integrated CI 47361914346 and 47361914308 pending at this checkpoint. No separate release for the test-only #1475.
+
+Remaining priority: converge current release, finish shared notes/history and next-action gaps against explicit acceptance criteria, then document actual remaining device and environment limitations. Do not turn unrelated improvements into mandatory scope. Keep final production acceptance separate from candidate tests. Conservative checklist score remains 4 complete / 19 partial (55.33% weighted under the existing full/half rubric); release-specific gates show actual incremental delivery.
