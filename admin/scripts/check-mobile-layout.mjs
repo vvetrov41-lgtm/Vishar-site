@@ -271,6 +271,66 @@ try {
       }
     }
   }
+
+  // Messages on a phone: the list fits the width with readable channel names,
+  // and a conversation opens with its newest message above the sticky
+  // composer, which sits just above the tab bar even when the chat is short.
+  // "conversation" also loads the new-sender panels after the messages.
+  for (const width of [360, 375, 390, 393, 430]) {
+    for (const { code: language } of LANGUAGES) {
+      for (const screen of ['inbox', 'conversation', 'short-conversation']) {
+        const label = `messages ${screen} ${width}px ${language}`;
+        const context = await browser.newContext({
+          viewport: { width, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
+        });
+        try {
+          await context.addInitScript(lang => localStorage.setItem('vishar-crm-language', lang), language);
+          const origin = new URL(url).origin;
+          await context.route('**/*', route =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+          const page = await context.newPage();
+          await page.goto(new URL(`?screen=${screen}`, url).href);
+          const problems = [];
+          if (screen === 'inbox') {
+            await page.locator('.msg-rows a, .msg-rows li').first().waitFor({ state: 'visible' });
+            const m = await page.evaluate(() => ({
+              width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+              cut: [...document.querySelectorAll('.msg-segment-label')]
+                .filter(el => el.offsetParent && el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
+            }));
+            if (m.scrollWidth > m.width + 1) problems.push(`page ${m.scrollWidth}px wider than ${m.width}px`);
+            if (m.cut.length) problems.push(`channel names cut: ${m.cut.join(', ')}`);
+          } else {
+            await page.locator('.chat-bubble').first().waitFor({ state: 'visible' });
+            if (screen === 'conversation') await page.locator('.chat-decision').first().waitFor({ state: 'visible' });
+            // Let late panels settle the opening position.
+            await page.waitForTimeout(600);
+            const m = await page.evaluate(() => {
+              const bubbles = document.querySelectorAll('.chat-bubble');
+              const last = bubbles[bubbles.length - 1].getBoundingClientRect();
+              const composer = document.querySelector('.chat-composer-wrap').getBoundingClientRect();
+              const tabbar = document.querySelector('.tabbar').getBoundingClientRect();
+              return {
+                width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+                lastTop: last.top, lastBottom: last.bottom, composerTop: composer.top,
+                composerBottom: composer.bottom, tabbarTop: tabbar.top,
+              };
+            });
+            if (m.scrollWidth > m.width + 1) problems.push(`page ${m.scrollWidth}px wider than ${m.width}px`);
+            if (m.lastBottom > m.composerTop + 1 || m.lastTop < 0) problems.push('newest message hidden behind the composer or off screen');
+            if (m.tabbarTop - m.composerBottom > 24) problems.push(`composer floats ${Math.round(m.tabbarTop - m.composerBottom)}px above the tab bar`);
+          }
+          if (shots) await page.screenshot({ path: join(shots, `messages-${screen}-${width}-${language}.png`) });
+          console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}`);
+          failures.push(...problems.map(problem => `${label}: ${problem}`));
+        } catch (error) {
+          failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
 } finally {
   await browser.close();
   await server.close();
@@ -280,4 +340,4 @@ if (failures.length > 0) {
   console.error(`\n${failures.length} mobile layout problem(s).`);
   process.exit(1);
 }
-console.log('\nStatistics, record navigation and Money/Settings/Invoices rows pass the checked viewports.');
+console.log('\nStatistics, record navigation, Money/Settings/Invoices rows and Messages pass the checked viewports.');
