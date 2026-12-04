@@ -1,0 +1,8 @@
+{
+  "source": "verifyTodayLineage Map literal @ f5ec5b3",
+  "legacyPairs": 89,
+  "legacyPairsSha256": "437f9aa0d3ecd23658923ac0c0063af511176ca11f3879d2408415865b344a88",
+  "cases": 20625,
+  "accepted": 338,
+  "outcomesSha256": "dc476a84c86d35b1062f8a1cdb4427040f1aff1a5fdd25fcf3df78adfe786403"
+}
