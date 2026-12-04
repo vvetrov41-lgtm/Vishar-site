@@ -194,6 +194,8 @@ export function verifyTodayLineage(source) {
     ['20261129230000', '20261130100000'],
     // Sole read-only Today fact-conflict optimization after manual wake.
     ['20261130100000', '20261130201429'],
+    // PR #1465: only after the ad report has been applied and read back.
+    ['20261204105200', '20261204111400'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
   ]);
