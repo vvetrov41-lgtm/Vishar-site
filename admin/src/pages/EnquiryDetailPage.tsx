@@ -27,6 +27,7 @@ import { confirmEnquiryTransition } from '../lib/enquiry-transition-confirm';
 import { useState } from 'react';
 import { useApi, useSession } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
+import { InternalNoteComposer, InternalNotesList } from '../components/InternalNotes';
 import { CollapsedSection } from '../components/CollapsedSection';
 import { DetailHeader } from '../components/DetailContext';
 import { EnquiryConsultationPanel } from '../components/EnquiryConsultationPanel';
@@ -96,7 +97,6 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
 
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [noteBody, setNoteBody] = useState('');
 
   const { data, loading, error, reload } = useAsync<DetailData>(async () => {
     const enquiry = await api.getEnquiry(enquiryId);
@@ -632,41 +632,23 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       {can(role, 'viewNotes') ? (
         <CollapsedSection title={t('enquiry.internalNotes')} count={notes.length}>
           {can(role, 'createNotes') ? (
-            <>
-              <label htmlFor="note-body">{t('enquiry.addNote')}</label>
-              <textarea
-                id="note-body" value={noteBody}
-                onChange={(event) => setNoteBody(event.target.value)}
-                placeholder={t('enquiry.notePlaceholder')}
-              />
-              <div className="actions">
-                <button
-                  type="button" disabled={busy || noteBody.trim().length === 0}
-                  onClick={() => {
-                    void run(async () => {
-                      await api.createNote(noteBody.trim(), { enquiryId: enquiry.id });
-                      setNoteBody('');
-                    });
-                  }}
-                >
-                  {t('enquiry.saveNote')}
-                </button>
-              </div>
-            </>
+            <InternalNoteComposer
+              key={enquiry.id}
+              id="note-body"
+              disabled={busy}
+              onSave={async (body) => {
+                setBusy(true);
+                setActionError(null);
+                try {
+                  await api.createNote(body, { enquiryId: enquiry.id });
+                  reload();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
           ) : null}
-
-          {notes.length === 0 ? (
-            <EmptyState title={t('enquiry.noNotes')} compact />
-          ) : (
-            <ul className="timeline" style={{ marginTop: 12 }}>
-              {notes.map((note) => (
-                <li key={note.id}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{note.body}</div>
-                  <div className="when">{formatDateTime(note.created_at, language)}</div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <InternalNotesList notes={notes} emptyTitle={t('enquiry.noNotes')} />
         </CollapsedSection>
       ) : null}
     </>
