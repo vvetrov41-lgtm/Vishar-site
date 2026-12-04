@@ -7,10 +7,10 @@
 import { useState } from 'react';
 import { useAsync } from './AsyncData';
 import { EmptyState } from './StateViews';
-import { formatDate, formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
-import { invoiceStatusLabel, type InvoiceSummary } from '../lib/invoice-api';
-import { Link, useRouter } from '../lib/router';
+import type { InvoiceSummary } from '../lib/invoice-api';
+import { InvoiceListRow } from '../pages/InvoicesPage';
+import { useRouter } from '../lib/router';
 import { useApi } from '../lib/session';
 import '../pages/InvoicesPage.css';
 
@@ -61,25 +61,7 @@ export function ProjectInvoicesPanel({
       {invoices.length > 0 ? (
         <div className="invoice-list">
           {invoices.map((invoice) => (
-            <div className="row" key={invoice.id}>
-              <div className="title">
-                <Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link>
-              </div>
-              <div className="meta">
-                <span className={invoice.is_overdue ? 'badge warn' : 'badge'}>
-                  {invoiceStatusLabel(invoice.status, invoice.is_overdue, language)}
-                </span>{' '}
-                <span className="badge">
-                  {copy.total}: {formatMoney(invoice.total, invoice.currency, language)}
-                </span>{' '}
-                <span className={invoice.amount_outstanding > 0 ? 'badge warn' : 'badge ok'}>
-                  {copy.outstanding}: {formatMoney(invoice.amount_outstanding, invoice.currency, language)}
-                </span>
-              </div>
-              <div className="meta">
-                {invoice.issue_date ? `${copy.issued} ${formatDate(invoice.issue_date, language)}` : copy.draft}
-              </div>
-            </div>
+            <InvoiceListRow key={invoice.id} invoice={invoice} clientName={null} language={language} />
           ))}
         </div>
       ) : null}
