@@ -469,7 +469,7 @@ describe('the invoice list', () => {
   it('lists invoices with what each still asks for', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/invoices', invoices: [ROW] });
 
-    expect(await screen.findByRole('link', { name: 'INV-2026-00001' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /^INV-2026-00001(?:\s|$)/ })).toBeInTheDocument();
     expect(screen.getByText('Outstanding across these invoices: £730.00')).toBeInTheDocument();
   });
 
@@ -478,7 +478,7 @@ describe('the invoice list', () => {
       role: 'owner', path: '/invoices', invoices: [ROW],
     });
 
-    await screen.findByRole('link', { name: 'INV-2026-00001' });
+    await screen.findByRole('link', { name: /^INV-2026-00001(?:\s|$)/ });
     fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'paid' } });
 
     await waitFor(() => {
@@ -506,7 +506,7 @@ describe('the invoice list', () => {
       ],
     });
 
-    await screen.findByRole('link', { name: 'INV-2026-00002' });
+    await screen.findByRole('link', { name: /^INV-2026-00002(?:\s|$)/ });
     // GBP730 plus USD100 is not GBP830, and saying so would be worse than
     // saying nothing.
     expect(screen.getByText('Outstanding across these invoices: £730.00')).toBeInTheDocument();
@@ -564,7 +564,7 @@ describe('invoices on the project screen', () => {
 
     const section = (await screen.findByRole('heading', { level: 2, name: 'Invoices' }))
       .closest('section') as HTMLElement;
-    expect(within(section).getByRole('link', { name: 'INV-2026-00001' })).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: /^INV-2026-00001(?:\s|$)/ })).toBeInTheDocument();
     fireEvent.click(within(section).getByRole('button', { name: 'New invoice' }));
 
     await waitFor(() => {
