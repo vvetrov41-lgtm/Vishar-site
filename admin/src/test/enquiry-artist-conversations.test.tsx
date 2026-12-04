@@ -47,7 +47,7 @@ describe('artist-scoped enquiry conversations', () => {
     renderWithSession(<App />, {
       role: 'owner', path: '/enquiries/' + ENQUIRY_ID, conversations: [otherArtist],
     });
-    await screen.findByText('Fixture Client', { selector: 'h1' });
+    await screen.findByRole('heading', { level: 2, name: 'Fixture Client' });
     expect(document.querySelector('a[href="#/inbox/other-artist"]')).toBeNull();
   });
 });
