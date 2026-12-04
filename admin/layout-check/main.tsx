@@ -1,4 +1,4 @@
-// Statistics rendered from the test fixtures, for scripts/check-mobile-layout.mjs.
+// Real CRM screens rendered from the test fixtures for check-mobile-layout.mjs.
 // Never built or deployed: it exists only for the layout check.
 import { createRoot } from 'react-dom/client';
 import { App } from '../src/App';
@@ -21,7 +21,7 @@ createRoot(document.getElementById('root')!).render(
   <LanguageProvider>
     <SurfaceProvider surface="internal">
       <SessionProvider client={client}>
-        <RouterProvider initialPath="/statistics">
+        <RouterProvider initialPath={new URLSearchParams(window.location.search).get('screen') === 'clients' ? '/clients?q=Fixture' : '/statistics'}>
           <App />
         </RouterProvider>
       </SessionProvider>
