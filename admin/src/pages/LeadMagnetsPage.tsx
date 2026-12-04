@@ -132,7 +132,7 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
   </section>;
 }
 
-function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: {
+export function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: {
   artistId: string | null; start: string; end: string; campaign: string | null; label: Labels; locale: string;
 }) {
   const api = useApi();
