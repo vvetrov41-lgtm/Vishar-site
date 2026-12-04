@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readMarketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
+import { readMarketingSpendReleaseState } from './marketing-spend-release-mode.mjs';
 
 const source = new URL('../wrangler.telegram-drain.production.toml', import.meta.url);
 const args = process.argv.slice(2);
@@ -18,10 +18,12 @@ for (const arg of args) {
   }
 }
 
+let preserveOutageValue='false';
 if (preserveMarketingSpend) {
-  const mode = await readMarketingSpendReleaseMode(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
-  enableMarketingSpend = mode === 'enabled';
-  disableMarketingSpend = mode === 'disabled-bound';
+  const state = await readMarketingSpendReleaseState(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
+  enableMarketingSpend = state.mode === 'enabled';
+  disableMarketingSpend = state.mode === 'disabled-bound';
+  preserveOutageValue=state.outage;
 }
 
 const output = path.resolve(outputArg);
@@ -58,6 +60,7 @@ const required = [
   'INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"',
   'META_ADS_DRAIN_ENABLED = "false"',
   'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"',
+  'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"',
   'CRM_AGENT_TELEGRAM_DIGEST_ENABLED = "false"',
   'CRM_TODAY_PULSE_ENABLED = "false"',
   'TELEGRAM_LINKING_ENABLED = "false"',
@@ -108,6 +111,9 @@ text = text.replace('WHATSAPP_SHARED_DRAIN_ENABLED = "false"', 'WHATSAPP_SHARED_
 text = text.replace('INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"', 'INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "true"');
 if (enableMarketingSpend) {
   text = text.replace('MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"');
+}
+if (preserveOutageValue==='true') {
+  text=text.replace('MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"','MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "true"');
 }
 if (enableMetaAds) {
   text = text.replace('META_ADS_DRAIN_ENABLED = "false"', 'META_ADS_DRAIN_ENABLED = "true"');

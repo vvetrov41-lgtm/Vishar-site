@@ -1,4 +1,4 @@
-import { marketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
+import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue } from './marketing-spend-release-mode.mjs';
 // Validation-only preflight for the production Telegram Worker.
 //
 // This exists because live Cloudflare state and the tracked configuration had
@@ -265,6 +265,17 @@ export function evaluatePreflight({
     if (!allowMarketingSpendDisable) failures.push('marketing spend rollback requires --allow-marketing-spend-disable');
     if (spendFlag !== 'false' || spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend rollback must retain the binding and explicit off flag');
   }
+
+  // The receiver can be enabled only by a reviewed receiver release. Scheduler
+  // activation is a separate guarded configuration action, not an ordinary deploy.
+  const desiredOutage=desired.vars.MARKETING_SPEND_OUTAGE_ALERTS_ENABLED??'false';
+  if(!['true','false'].includes(desiredOutage))failures.push('Invalid desired marketing outage flag');
+  try {
+    const liveOutage=marketingSpendOutageReleaseValue(live.bindings||[]);
+    const explicitSpendRollback=allowMarketingSpendDisable&&spendFlag==='false'&&desiredOutage==='false';
+    if(desiredOutage!==liveOutage&&!explicitSpendRollback)failures.push('Marketing outage state changed during release; refusing deploy');
+    if(desiredOutage==='true'&&desired.services.TATTOOAI_SERVICE!=='tattooai')failures.push('Marketing outage receiver target is invalid');
+  } catch { failures.push('Marketing outage live state invalid'); }
 
   if (desired.vars.TELEGRAM_DRAIN_ENABLED !== 'true') {
     failures.push('generated deploy config must enable the drain');
