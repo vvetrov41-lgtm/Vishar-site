@@ -19,13 +19,13 @@ Migration `communication_media`:
   7-day expiry and wipe-on-finish shape as `whatsapp_audio_transcription_jobs`.
 - Service RPCs (service_role only, `is_service_backend()` inside):
   `service_queue_communication_media(artist, channel, provider_message_id,
-  kind, media_id, media_url)` sets `media_state = 'pending'` for images;
+  kind, media_id, media_url, caption)` sets `media_state = 'pending'` for images;
   `service_claim_communication_media(worker, limit, lease)`;
   `service_complete_communication_media(job, worker, media_path, mime,
   transcript, error_code)` sets `stored` + path, writes a transcript into an
   empty body, or records the error (`unavailable` after the last attempt).
-- `record_whatsapp_inbound_message` already takes `p_body`; captions need no
-  schema change.
+- Captions: the intake RPCs refuse a body on non-text messages, so the queue
+  RPC takes `p_caption` for images and writes it into an empty body.
 - pgTAP: grants, policy positive/denial (other artist, forged path, anon),
   queue validation (host allow-list, kinds per channel), lease ownership,
   expiry wipe, state transitions.
