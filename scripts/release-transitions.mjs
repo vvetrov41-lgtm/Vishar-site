@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// PROTOTYPE (not wired into any release workflow).
+// SHADOW PHASE: not read by the production gate. verify-today-db-release.mjs
+// and its approvedTransitions literal remain the only release decision.
 // Approved production migration transitions, one file per transition:
 //   supabase/release-transitions/<from>.json = {"from","to","reason"[,"pr"]}
 // The file is named after `from`, so two PRs that both claim the same live

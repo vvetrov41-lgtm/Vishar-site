@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PROTOTYPE one-off: export the approvedTransitions Map literal from
+// Shadow phase: export the approvedTransitions Map literal from
 // verify-today-db-release.mjs into supabase/release-transitions/<from>.json.
 // Comment lines directly above a pair become its `reason`; "PR #N" -> `pr`.
 // Re-runnable: --check exits 1 if the directory differs from the literal.
@@ -39,7 +39,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const have = existsSync(TRANSITIONS_DIR) ? readdirSync(TRANSITIONS_DIR) : [];
     const diff = [...want].filter(([n, t]) => !have.includes(n) || readFileSync(join(TRANSITIONS_DIR, n), 'utf8') !== t)
       .map(([n]) => n).concat(have.filter((n) => !want.has(n)));
-    if (diff.length) { console.error('Directory differs from literal:', diff.join(', ')); process.exit(1); }
+    if (diff.length) { console.error('Shadow registry differs from the approvedTransitions literal:', diff.join(', '));
+      console.error('Add the same pair to both, then run: node scripts/migrate-release-transitions.mjs');
+      process.exit(1); }
     console.log(`Directory matches literal (${entries.length} transitions)`);
   } else {
     mkdirSync(TRANSITIONS_DIR, { recursive: true });

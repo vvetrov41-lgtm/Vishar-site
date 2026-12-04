@@ -1,4 +1,4 @@
-// PROTOTYPE tests: the per-file transition registry must give exactly the
+// Shadow-phase tests: the per-file transition registry must give exactly the
 // same release decision as the legacy approvedTransitions Map literal.
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync, readdirSync, readFileSync } from 'node:fs';
