@@ -273,14 +273,18 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
      * an enquiry. Replying still goes through the enquiry route, which has a
      * real enquiry to bind to, and through draft approval as before.
      *
-     * The browser sends only the client id. Artist, mailbox and the client's
-     * address are all re-derived server-side from the CRM's own records.
+     * The optional artist id narrows a known client relationship. The gateway
+     * independently verifies membership and the client's association before
+     * choosing a mailbox; unqualified ambiguous reads remain denied.
      */
     async listLiveGmailForClient(
       clientId: string,
-      options: LiveGmailOptions = {},
+      options: LiveGmailOptions & { artistId?: string } = {},
     ): Promise<LiveGmailClientHistory> {
       if (!/^[0-9a-f-]{36}$/i.test(clientId)) throw new Error('gmail_live_invalid_client');
+      if (options.artistId !== undefined && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(options.artistId)) {
+        throw new Error('gmail_live_invalid_artist');
+      }
       const threadLimit = boundedInteger(options.threadLimit, 4, 1, 8);
       const messageLimit = boundedInteger(options.messageLimit, 20, 1, 30);
       const sessionResult = await client.auth.getSession();
@@ -291,6 +295,7 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
       }
 
       const url = new URL(`/v1/operator/clients/${encodeURIComponent(clientId)}/gmail/history`, GMAIL_OPERATOR_ORIGIN);
+      if (options.artistId) url.searchParams.set('artist_id', options.artistId);
       url.searchParams.set('thread_limit', String(threadLimit));
       url.searchParams.set('message_limit', String(messageLimit));
       const response = await fetcher(url, {
