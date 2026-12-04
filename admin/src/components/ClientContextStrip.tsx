@@ -28,7 +28,11 @@ interface ContextData {
   followUps: FollowUp[];
 }
 
-export function ClientContextStrip({ clientId }: { clientId: string }) {
+export function ClientContextStrip({ clientId, artistId }: { clientId: string; artistId?: string }) {
+  return <ScopedClientContextStrip key={JSON.stringify([clientId, artistId ?? null])} clientId={clientId} artistId={artistId} />;
+}
+
+function ScopedClientContextStrip({ clientId, artistId }: { clientId: string; artistId?: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { t, label, language } = useLanguage();
@@ -39,14 +43,17 @@ export function ClientContextStrip({ clientId }: { clientId: string }) {
     if (!client) return { client: null, enquiries: [], projects: [], appointments: [], followUps: [] };
 
     const [enquiries, projects, appointments, followUps] = await Promise.all([
-      can(role, 'viewEnquiries') ? api.listEnquiries({ clientId }) : Promise.resolve([]),
-      can(role, 'viewProjects') ? api.listProjects(clientId) : Promise.resolve([]),
-      can(role, 'viewSessions') ? api.listAppointments({ clientId }) : Promise.resolve([]),
-      can(role, 'viewFollowUps') ? api.listFollowUps({ clientId }) : Promise.resolve([]),
+      can(role, 'viewEnquiries') ? api.listEnquiries({ clientId, artistId }) : Promise.resolve([]),
+      can(role, 'viewProjects') ? api.listProjects(clientId, artistId) : Promise.resolve([]),
+      can(role, 'viewSessions') ? api.listAppointments({ clientId, artistId }) : Promise.resolve([]),
+      can(role, 'viewFollowUps') ? api.listFollowUps({ clientId, artistId }) : Promise.resolve([]),
     ]);
 
-    return { client, enquiries, projects, appointments, followUps };
-  }, [api, clientId, role]);
+    const inScope = (row: { client_id: string | null; artist_id: string }) =>
+      row.client_id === clientId && (!artistId || row.artist_id === artistId);
+    return { client, enquiries: enquiries.filter(inScope), projects: projects.filter(inScope),
+      appointments: appointments.filter(inScope), followUps: followUps.filter(inScope) };
+  }, [api, clientId, artistId, role]);
 
   if (loading) return <p className="meta client-context-strip" role="status">{t('common.loading')}</p>;
   if (error) return <p className="meta client-context-strip" role="status">{t('clientContext.unavailable')}</p>;

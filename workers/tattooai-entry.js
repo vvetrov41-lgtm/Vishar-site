@@ -23,6 +23,8 @@ import { handleHostedBookingRequest, isHostedBookingPath } from './routes/hosted
 import { handlePublicBookingRequest, isPublicBookingPath } from './routes/public-booking.js';
 import { handleMetaFunnelRequest, isMetaFunnelPath } from './routes/meta-funnel.js';
 import { handleMarketingSpendRequest, isMarketingSpendPath } from './routes/marketing-spend.mjs';
+import { handleMarketingSpendIncident, isMarketingSpendIncidentPath } from './lib/marketing-spend-incident.mjs';
+import { createSupabaseClient } from './lib/supabase.js';
 import { handleMetaDiagnosticRequest, isMetaDiagnosticPath } from './routes/meta-booking-diagnostics.js';
 import { handleMetaDiagnosticMcpRequest, isMetaDiagnosticMcpPath } from './lib/meta-diagnostic-mcp-gateway.js';
 import {
@@ -244,6 +246,10 @@ async function handleInternalCrmAgentDrain(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    if (isMarketingSpendIncidentPath(request)) {
+      return handleMarketingSpendIncident(request, env, account =>
+        createSupabaseClient(env).rpc('service_notify_marketing_spend_outage', { p_account_id: account }));
+    }
     // Diagnostic requests never fall through to ordinary intake or AI routes.
     if (isMetaDiagnosticMcpPath(request)) return handleMetaDiagnosticMcpRequest(request, env);
     if (isMetaDiagnosticPath(request)) return handleMetaDiagnosticRequest(request, env);

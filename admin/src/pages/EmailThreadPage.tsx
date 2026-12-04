@@ -38,7 +38,7 @@ type LiveGmailMessageGroup = {
 };
 
 interface ThreadView {
-  thread: (Omit<EmailThread, 'artist_id'> & { client_name?: string | null }) | null;
+  thread: (Omit<EmailThread, 'artist_id'> & { artist_id?: string; client_name?: string | null }) | null;
   actionable: EmailMessageDetail | null;
   liveGmail: LiveGmailMessageGroup[] | null;
   liveGmailError: string | null;
@@ -91,7 +91,7 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
         // Resolve the client under RLS before requesting provider history.
         const client = await api.getClient(id);
         if (client) thread = {
-          key: threadKey, client_id: client.id, enquiry_id: null, project_id: null,
+          key: threadKey, artist_id: artistId, client_id: client.id, enquiry_id: null, project_id: null,
           to_email: client.email ?? '', subject: client.full_name,
           last_activity_at: client.updated_at, state: 'closed',
           actionable_message_id: null, messages: [],
@@ -239,7 +239,7 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
       </header>
 
       {thread.client_id ? (
-        <div className="chat-context"><ClientContextStrip clientId={thread.client_id} /></div>
+        thread.artist_id ? <div className="chat-context"><ClientContextStrip clientId={thread.client_id} artistId={thread.artist_id} /></div> : null
       ) : <p className="chat-note">{copy.noClient}</p>}
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
