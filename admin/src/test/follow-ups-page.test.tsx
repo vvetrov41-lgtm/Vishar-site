@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { ENQUIRY_ID, renderWithSession } from './fixtures';
 
@@ -29,6 +29,12 @@ describe('follow-up workspace', () => {
       'href',
       `#/enquiries/${ENQUIRY_ID}`,
     );
+
+    const rowLink = screen.getByRole('link', { name: /Fixture Client/ });
+    expect(rowLink).toHaveClass('row', 'crm-record-row');
+    expect(within(rowLink).getByLabelText('Artist: Vladimir Vishar')).toBeInTheDocument();
+    expect(within(rowLink).queryByRole('button')).not.toBeInTheDocument();
+    expect(rowLink.parentElement).toBe(screen.getByRole('button', { name: 'Done' }).parentElement);
 
     const statusReads = queryCalls
       .filter((call) => call.table === 'follow_ups' && call.method === 'in' && call.args[0] === 'status')
