@@ -1,7 +1,7 @@
 import type { GmailClientMetadataSnapshot } from './gmail-metadata-api';
 import type { EmailMessage } from './types';
 import { emailDisplayState } from './messenger';
-import { groupEmailThreads, threadNeedsOperator } from './email-threads';
+import { emailThreadRouteKey, groupEmailThreads, threadNeedsOperator } from './email-threads';
 
 export interface ClientEmailEvidence {
   /** Latest known direction, not a claim that the mailbox is up to date. */
@@ -55,7 +55,7 @@ export function summariseClientEmailEvidence(
     latestAt: latest.at,
     lastSnapshotRefreshAt: snapshot?.refreshed_at ?? null,
     incomplete: snapshots === null || messages === null,
-    operatorThreadKey: operatorThread?.key ?? null,
+    operatorThreadKey: operatorThread ? emailThreadRouteKey(operatorThread) : null,
     operatorReason: operatorThread?.state === 'send_failed' ? 'send_failed'
       : operatorThread?.state === 'awaiting_approval' ? 'awaiting_approval' : null,
   };

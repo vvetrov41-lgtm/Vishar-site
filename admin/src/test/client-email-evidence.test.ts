@@ -63,6 +63,14 @@ describe('client email evidence', () => {
     expect(facts.operatorReason).toBe('send_failed');
     expect(facts.operatorThreadKey).toBe('enquiry-enquiry-1');
   });
+  it('builds an artist-scoped route for client-level failed mail, even when another artist has a newer failure', () => {
+    const facts = summariseClientEmailEvidence(scope, [], [
+      message({ enquiry_id: null, status: 'failed', sent_at: null }),
+      message({ enquiry_id: null, artist_id: 'other-artist', status: 'failed', sent_at: null, created_at: '2026-12-02T10:00:00Z' }),
+    ]);
+    expect(facts.operatorThreadKey).toBe('client-client-a-artist-artist-a');
+    expect(facts.operatorReason).toBe('send_failed');
+  });
   it('does not infer an inbound message from an undated snapshot', () => {
     expect(summariseClientEmailEvidence(scope, [snapshot({ last_message_at: null })], []).latestDirection).toBeNull();
   });
