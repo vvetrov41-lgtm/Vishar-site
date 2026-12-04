@@ -15,17 +15,32 @@ export interface ActivityFeedFilter {
   artistId?: string;
 }
 
-export function ActivityFeed({
-  filter = {},
-  emptyTitle,
-  pageSize = 20,
-  initiallyCollapsed = false,
-}: {
+interface ActivityFeedProps {
   filter?: ActivityFeedFilter;
   emptyTitle?: string;
   pageSize?: number;
   initiallyCollapsed?: boolean;
-}) {
+}
+
+function scopeKey(filter: ActivityFeedFilter) {
+  return JSON.stringify([
+    filter.enquiryId ?? '', filter.clientId ?? '', filter.projectId ?? '',
+    filter.sessionId ?? '', filter.eventType ?? '', filter.artistId ?? '',
+  ]);
+}
+
+export function ActivityFeed(props: ActivityFeedProps) {
+  // A new filter must never render a previous record's history, even for
+  // one paint. Remount pagination state at the scope boundary.
+  return <ActivityFeedContent key={scopeKey(props.filter ?? {})} {...props} />;
+}
+
+function ActivityFeedContent({
+  filter = {},
+  emptyTitle,
+  pageSize = 20,
+  initiallyCollapsed = false,
+}: ActivityFeedProps) {
   const api = useApi();
   const { t, label, language } = useLanguage();
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
@@ -37,19 +52,17 @@ export function ActivityFeed({
   const [expanded, setExpanded] = useState(!initiallyCollapsed);
   const [reloadKey, setReloadKey] = useState(0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const generation = useRef(0);
+  const inFlight = useRef(false);
 
   const safePageSize = Math.max(1, Math.min(Math.floor(pageSize), 50));
-  const filterKey = [
-    filter.enquiryId ?? '',
-    filter.clientId ?? '',
-    filter.projectId ?? '',
-    filter.sessionId ?? '',
-    filter.eventType ?? '',
-    filter.artistId ?? '',
-  ].join('|');
+  const filterKey = scopeKey(filter);
 
   useEffect(() => {
     let cancelled = false;
+    generation.current += 1;
+    inFlight.current = false;
+    setLoadingMore(false);
     setLoading(true);
     setError(false);
     setEntries([]);
@@ -72,13 +85,15 @@ export function ActivityFeed({
       if (!cancelled) setLoading(false);
     });
 
-    return () => { cancelled = true; };
+    return () => { cancelled = true; generation.current += 1; inFlight.current = false; };
     // filterKey is the stable identity of the primitive filter fields.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, filterKey, safePageSize, reloadKey, initiallyCollapsed]);
 
   async function loadMore() {
-    if (loading || loadingMore || !hasMore) return;
+    if (loading || loadingMore || inFlight.current || !hasMore) return;
+    const requestGeneration = generation.current;
+    inFlight.current = true;
     setLoadingMore(true);
     setError(false);
     try {
@@ -87,6 +102,7 @@ export function ActivityFeed({
         limit: safePageSize,
         offset: nextOffset,
       });
+      if (generation.current !== requestGeneration) return;
       setEntries((current) => {
         const seen = new Set(current.map((entry) => entry.id));
         return [...current, ...page.filter((entry) => !seen.has(entry.id))];
@@ -94,14 +110,17 @@ export function ActivityFeed({
       setNextOffset((current) => current + page.length);
       setHasMore(page.length === safePageSize);
     } catch {
-      setError(true);
+      if (generation.current === requestGeneration) setError(true);
     } finally {
-      setLoadingMore(false);
+      if (generation.current === requestGeneration) {
+        inFlight.current = false;
+        setLoadingMore(false);
+      }
     }
   }
 
   useEffect(() => {
-    if (!expanded || !hasMore || loading || loadingMore) return;
+    if (!expanded || !hasMore || loading || loadingMore || error) return;
     if (typeof window === 'undefined' || !window.matchMedia?.('(max-width: 639px)').matches) return;
     if (typeof IntersectionObserver === 'undefined' || !sentinelRef.current) return;
 
