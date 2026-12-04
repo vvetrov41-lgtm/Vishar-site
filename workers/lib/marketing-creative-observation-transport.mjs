@@ -6,6 +6,7 @@ import {normalizeCreativeObservationFacts} from './marketing-creative-observatio
 export const CREATIVE_OBSERVATION_PATH='/internal/marketing-creative-observations/v1';
 export const CREATIVE_OBSERVATION_PURPOSE='vishar-marketing-creative-observations';
 const MAX_BYTES=131072, SKEW_SECONDS=300, enc=new TextEncoder();
+const artistRe=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const accountRe=/^act_[1-9][0-9]{1,24}$/;
 const epochRe=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 const hex=bytes=>Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
@@ -57,11 +58,11 @@ export async function receiveCreativeObservation(request,env,{resolveIdentity,st
  const nowMs=now(),envelope=await verifyCreativeObservationEnvelope(request,env,nowMs);
  if(!envelope)return denied();
  let identity;try{identity=await resolveIdentity(envelope.account);}catch{return reply(503,{error:'identity_unavailable'});}
- if(!identity||identity.account_id!==envelope.account||identity.verified_at!==envelope.epoch)return denied();
+ if(!identity||identity.account_id!==envelope.account||identity.verified_at!==envelope.epoch||typeof identity.artist_id!=='string'||!artistRe.test(identity.artist_id))return denied();
  let facts;
  try{facts=normalizeCreativeObservationFacts(envelope.snapshot,identity,nowMs);}catch{return reply(400,{error:'invalid_snapshot'});}
  try{
-  const status=await store(facts,envelope.account,envelope.epoch);
+  const status=await store(facts,envelope.account,envelope.epoch,identity.artist_id);
   if(status!=='accepted')return reply(503,{error:'storage_unavailable'});
   return reply(200,{status:'accepted',history_complete:false,account_id:envelope.account,verified_at:envelope.epoch,payload_sha256:envelope.digest});
  }catch{return reply(503,{error:'storage_unavailable'});}
