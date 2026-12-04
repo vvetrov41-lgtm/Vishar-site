@@ -138,7 +138,8 @@ create or replace function public.service_queue_communication_media(
   p_provider_message_id text,
   p_kind text,
   p_media_id text default null,
-  p_media_url text default null
+  p_media_url text default null,
+  p_caption text default null
 ) returns jsonb
 language plpgsql security definer
 set search_path = pg_catalog, public, crm_private
@@ -147,6 +148,7 @@ declare
   v_message public.communication_messages%rowtype;
   v_media_id text := nullif(btrim(coalesce(p_media_id, '')), '');
   v_media_url text := nullif(btrim(coalesce(p_media_url, '')), '');
+  v_caption text := nullif(btrim(coalesce(p_caption, '')), '');
 begin
   if not crm_private.is_service_backend() then
     raise exception 'backend only' using errcode = '42501';
@@ -160,6 +162,11 @@ begin
   if (p_channel = 'whatsapp' and (v_media_id is null or v_media_url is not null))
      or (p_channel = 'instagram' and (v_media_url is null or v_media_id is not null)) then
     raise exception 'media source does not match channel' using errcode = '22023';
+  end if;
+  -- A photo caption is the sender's own text; the intake RPCs keep non-text
+  -- messages bodiless, so the caption arrives here with the media source.
+  if v_caption is not null and (p_kind <> 'image' or char_length(v_caption) > 4096) then
+    raise exception 'invalid caption' using errcode = '22023';
   end if;
 
   select m.* into v_message
@@ -202,6 +209,11 @@ begin
     update public.communication_messages
     set media_state = 'pending', updated_at = now()
     where id = v_message.id and media_state = 'not_ingested';
+    if v_caption is not null then
+      update public.communication_messages
+      set body = v_caption, updated_at = now()
+      where id = v_message.id and (body is null or body = '');
+    end if;
   end if;
 
   return jsonb_build_object('queued', true);
@@ -363,12 +375,12 @@ begin
 end;
 $function$;
 
-revoke all on function public.service_queue_communication_media(uuid, text, text, text, text, text, text)
+revoke all on function public.service_queue_communication_media(uuid, text, text, text, text, text, text, text)
   from public, anon, authenticated;
 revoke all on function public.service_claim_communication_media(text, integer, integer)
   from public, anon, authenticated;
 revoke all on function public.service_complete_communication_media(uuid, text, text, text, text, boolean)
   from public, anon, authenticated;
-grant execute on function public.service_queue_communication_media(uuid, text, text, text, text, text, text) to service_role;
+grant execute on function public.service_queue_communication_media(uuid, text, text, text, text, text, text, text) to service_role;
 grant execute on function public.service_claim_communication_media(text, integer, integer) to service_role;
 grant execute on function public.service_complete_communication_media(uuid, text, text, text, text, boolean) to service_role;

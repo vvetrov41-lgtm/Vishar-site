@@ -9,7 +9,7 @@ select ok(not has_table_privilege('authenticated', 'crm_private.communication_me
 select ok(not has_table_privilege('service_role', 'crm_private.communication_media_jobs', 'SELECT'),
   'even the service role goes through the bounded RPCs');
 select ok(not has_function_privilege('authenticated',
-  'public.service_queue_communication_media(uuid,text,text,text,text,text,text)', 'EXECUTE'),
+  'public.service_queue_communication_media(uuid,text,text,text,text,text,text,text)', 'EXECUTE'),
   'browsers cannot queue media');
 select ok(not has_function_privilege('anon',
   'public.service_claim_communication_media(text,integer,integer)', 'EXECUTE'),
@@ -85,6 +85,16 @@ select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111
   true, 'a WhatsApp image is queued with its media id');
 select is((select media_state from public.communication_messages where id = 'e4040000-0000-4000-8000-000000000001'),
   'pending', 'a queued image is pending');
+select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111',
+  'whatsapp', 'vladimir-production', 'wamid.SYNTHETIC404IMAGE01', 'image', '1234567890', null,
+  '  Forearm, about this size  ')->>'queued')::boolean, true, 'a retry may carry the caption');
+select is((select body from public.communication_messages where id = 'e4040000-0000-4000-8000-000000000001'),
+  'Forearm, about this size', 'the photo caption becomes the body');
+select throws_ok($$
+  select public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111',
+    'instagram', 'vladimir-instagram', 'aWdfZAG404SYNTHETICAUDIO01', 'audio', null,
+    'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=404', 'not a caption')$$,
+  '22023', null, 'only a photo carries a caption');
 select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111',
   'whatsapp', 'vladimir-production', 'wamid.SYNTHETIC404IMAGE01', 'image', '1234567890', null)->>'queued')::boolean,
   true, 'a webhook retry is idempotent');
