@@ -881,6 +881,26 @@ for (const bad of [
   assert.throws(()=>deferredTodayMigration(bad));
 }
 
+// The outage notification function must follow the already-live ad report.
+const marketingOutageTransition=[
+  ' Local | Remote | Time',
+  ' 20261203110500 | 20261203110500 | t',
+  ' 20261204105200 | 20261204105200 | t',
+  ' 20261204111400 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(marketingOutageTransition),'20261204111400');
+assert.equal(deferredTodayMigration(marketingOutageTransition),null);
+for(const invalid of [
+  marketingOutageTransition.replace('20261204105200 | 20261204105200','20261204105200 | '),
+  marketingOutageTransition.replace('20261204111400 | |','20261204111401 | |'),
+  marketingOutageTransition+'\n 20261204111500 | | t',
+  marketingOutageTransition+'\n | 20261204105300 | t',
+  marketingOutageTransition.replace('20261204111400 | |','20261204111400 | 20261204111400 |'),
+]){
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
 const bookingCardFastPathTransition = [
   ' Local | Remote | Time',
   ' 20261202235000 | 20261202235000 | t',
