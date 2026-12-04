@@ -1,9 +1,34 @@
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { App } from '../App';
-import { PROJECT_ID, renderWithSession } from './fixtures';
+import { ENQUIRY, PROJECT_ID, renderWithSession } from './fixtures';
 
 describe('project keeps the original request', () => {
+  it('keeps the original client calculator separate from the artist project estimate', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: `/projects/${PROJECT_ID}`,
+      tableRows: { enquiries: [{ ...ENQUIRY, project_details: {
+        schema: 'enquiry-v2', areas: [{ region: 'Arm', placements: ['Full sleeve'], work: ['New tattoo'] }],
+        styles: ['Colour realism'],
+        calculator_estimate: {
+          schema: 'tattoo-estimate-v1', rules_version: '2026-11-25.1', non_binding: true, currency: 'GBP',
+          project: { styles: ['colour'], areas: [{ region: 'arm', placements: ['full_sleeve'], work: ['new'] }] },
+          result: { numeric: true, price: '£7,840–£9,800', time: '56–70 hours', visits: '8–10 sessions',
+            hours: [56,70], sessions: [8,10], cost_gbp: [7840,9800], open: false, provisional: true, cover_up: false },
+        },
+      } }] },
+    });
+    const source = await screen.findByTestId('project-source-enquiry');
+    expect(source).toHaveTextContent('Client calculator estimate');
+    expect(source).toHaveTextContent('£7,840–£9,800');
+    expect(source).toHaveTextContent('Indicative only, not an agreed price.');
+    const estimate = document.getElementById('project-money')!;
+    expect(estimate).not.toBeNull();
+    expect(estimate).toHaveTextContent('Estimated total');
+    expect(estimate).toHaveTextContent(/£2,520/);
+    expect(estimate).not.toHaveTextContent('£7,840–£9,800');
+  });
+
   it('shows the client words and enquiry facts on the project page after conversion', async () => {
     renderWithSession(<App />, { role: 'owner', path: `/projects/${PROJECT_ID}` });
     const source = await screen.findByTestId('project-source-enquiry');
