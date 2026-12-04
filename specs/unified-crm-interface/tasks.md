@@ -135,3 +135,20 @@ Prioritize completion of #1480; then address the bounded unavailable channel-his
 - T051: #1484 merged and included in live RC1482; sampled real project empty notes state and no editor verified. Populated project notes and unified cross-entity chronology remain open. Public/internal release readback jobs 47399613652 and 47399619564 green.
 - T040/T041 candidate #1487 exact ff05b608d968f50339feec909ca28a85eaecc8a4: all four CI workflows green, independent Codex review unavailable due to quota, not merged/deployed. No finance writes. T070/T071 candidate #1488 exact a7fd54d62a22fad66ce3aab846b0c8f805cafdd2: offline 440px and composer focus/blur regression, pending full CI and independent review; physical iPhone keyboard still open. Do not bypass review or count preview failures as production failure.
 - Conservative weighted score 56.83% (5 complete / 18 partial): previous 55.33% + 1.5 percentage points for T011 (one of five equally weighted tasks in the 15% phase, upgraded from half to full). All other task weights unchanged. Planning evidence only, not release authorization.
+
+
+## Operator parity checkpoint — canonical f5ec5b364c4be53abb7d825b578ec68c0b147ae4
+
+T061 / AC-008: inspected current parity inventory, generated MCP operation projection, actual connected tool argument schemas and the CRM read paths. Do not equate an operation name or green RPC-literal coverage test with end-to-end operator parity. Scope is changed interface actions, not an expansion to all unrelated legacy tools.
+
+| Changed surface | Existing mapping | Residual |
+| --- | --- | --- |
+| Scoped internal notes (#1478/#1484) | `notes.list` / `notes.create`, connected list/create tools have client/enquiry/project IDs; CRM direct table read and create_internal_note retained. | CRM reads up to 100; connector list max 50. Preserve existing role and server scope; project editor is intentionally absent, not a missing UI action. |
+| Scoped activity (#1467) | `activity.list`, connected crm_list_activity | CRM supports client/enquiry/project/session/event/artist filters and offset; connected tool exposes from/to/limit only (max 50), no entity or pagination arguments. Record as a contract gap, not full parity. |
+| First reply evidence (#1480/#1483) | Inventory classifies get_enquiry_reply_state and set_enquiry_reply_outside_crm together; stage2 excludes setEnquiryReplyOutsideCrm from the current 13-schema projection. | No dedicated matching connected reply-state/attestation tool observed. Do not substitute first-reply history with live inbound state or add a write proxy. |
+| Client email navigation (#1490 candidate) | email.messages.list and email.client_history.search; existing Inbox route. | Connected list email messages requires enquiry_id and max 50; client history accepts client_id and thread/message limits but is a separate read. CRM scoped client outbox metadata and snapshot read are not identical. No new send action. |
+| Estimate (#1487 candidate) | finance.project.update_estimate, existing CRM RPC and connected update tool | Connected schema is broad; exact server permission and argument semantics need verification before any claim of parity. Candidate changes only UI arithmetic, not server contract. |
+
+Evidence: `docs/gpt-actions/operator-parity.current.mjs`, `docs/plugin-mcp/operation-parity.json`, `scripts/test-gpt-operator-parity.mjs`, `admin/src/lib/api.ts`, `admin/src/components/ClientEmailFact.tsx`. No connected write or live client data needed for this audit. T061 remains partial; targeted safe read contracts and actual authority tests are next, with no broadening of production grants.
+
+#1487, #1488, #1490 each have 4/4 exact-head candidate workflows green (12/12), but each has failed-to-run Codex review due to quota. No findings resolution or independent approval can be inferred. #1490 CRM run 47447394696 and WebKit 47447394637 passed. #1492 is a separate attendance evidence migration lane: do not modify its SQL or move the shared release base without coordinating. No new candidate runtime PR or release in this audit. Whole roadmap remains 56.83% under the existing rubric.
