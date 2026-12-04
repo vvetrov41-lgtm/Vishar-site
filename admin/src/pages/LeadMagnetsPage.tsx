@@ -96,6 +96,42 @@ function ContactHistory({ filters, label, locale }: { filters: MarketingFilters;
   </>;
 }
 
+function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
+  artistId: string | null; start: string; end: string; campaign: string | null; label: Labels; locale: string;
+}) {
+  const api = useApi();
+  const { data, loading, error, reload } = useAsync(
+    () => api.loadMarketingAdSpend(artistId, start || null, end || null, campaign),
+    [api, artistId, start, end, campaign],
+  );
+  const money = (minor: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(minor / 100);
+  return <section aria-label={label('Расходы по объявлениям', 'Spend by ad')}>
+    <h4>{label('Расходы по объявлениям', 'Spend by ad')}</h4>
+    <p>{label('Расходы по ID объявления. История смены креативов и записи клиентов на этом уровне пока не подтверждены.', 'Spend by ad ID. Creative changes and linked bookings are not yet verified at this level.')}</p>
+    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.accounts.length
+      ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} />
+      : data.accounts.map(account => <div key={account.account_id} className="marketing-spend-account">
+        <h4>{account.artist_name}</h4>
+        <p>{account.since} – {account.until} · {account.timezone}</p>
+        <p>{account.status === 'complete' ? label('Полный период', 'Complete period')
+          : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
+          : account.status === 'stale' ? label('Данные устарели', 'Data is stale')
+          : label('Детализация недоступна', 'Breakdown unavailable')} · {account.covered_days}/{account.expected_days} {label('дней', 'days')}</p>
+        {account.spend_minor === null ? <p>{label('Недостаточно данных для расчёта расходов.', 'Insufficient data to calculate spend.')}</p>
+          : <>
+            <p>{label('Всего', 'Total')}: <strong>{money(account.spend_minor)}</strong></p>
+            {account.ads.length ? <ul className="marketing-list">
+              {account.ads.map(row => <li key={row.ad_id}>
+                <strong>{money(row.spend_minor)}</strong>
+                <span>{label('Объявление', 'Ad')} {row.ad_id}</span>
+                <span>{label('Кампания', 'Campaign')} {row.campaign_id}</span>
+              </li>)}
+            </ul> : <p>{label('Нет расходов по объявлениям за этот период.', 'No ad spend in this period.')}</p>}
+          </>}
+      </div>)}
+  </section>;
+}
+
 function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: {
   artistId: string | null; start: string; end: string; campaign: string | null; label: Labels; locale: string;
 }) {
@@ -106,6 +142,7 @@ function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: 
     [api, artistId, start, end, selectedCampaign],
   );
   const [campaignInput, setCampaignInput] = useState(selectedCampaign);
+  const [showAdBreakdown, setShowAdBreakdown] = useState(false);
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
   return <div className="marketing-spend-panel">
     <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
@@ -144,6 +181,11 @@ function MarketingSpendPanel({ artistId, start, end, campaign, label, locale }: 
         </ul>}
       </div>;
     })}
+    <button type="button" aria-expanded={showAdBreakdown} onClick={() => setShowAdBreakdown(value => !value)}>
+      {showAdBreakdown ? label('Скрыть объявления', 'Hide ads') : label('Показать расходы по объявлениям', 'Show spend by ad')}
+    </button>
+    {showAdBreakdown && <AdSpendBreakdown key={JSON.stringify([artistId, start, end, selectedCampaign])}
+      artistId={artistId} start={start} end={end} campaign={selectedCampaign || null} label={label} locale={locale} />}
   </div>;
 }
 
