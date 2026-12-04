@@ -22,24 +22,40 @@ export function EnquiryReplyEvidence({
   role,
   api,
   language,
+  onEvidenceChange,
 }: {
   enquiryId: string;
   role: CrmRole | null | undefined;
   api: ReplyApi;
   language: 'en' | 'ru';
+  onEvidenceChange?: (state: EnquiryReplyState | null) => void;
 }) {
   const [state, setState] = useState<EnquiryReplyState | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retryVersion, setRetryVersion] = useState(0);
   const [channel, setChannel] = useState<ReplyOutsideCrmChannel>('instagram');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
+    setState(null);
+    setLoadFailed(false);
+    setError(null);
     api.getEnquiryReplyState(enquiryId)
-      .then((value) => { if (live) setState(value); })
-      .catch(() => { if (live) setState(null); });
+      .then((value) => {
+        if (!live) return;
+        const valid = value != null && value.enquiry_id === enquiryId && typeof value.answered === 'boolean';
+        setState(valid ? value : null);
+        setLoadFailed(!valid);
+      })
+      .catch(() => { if (live) { setState(null); setLoadFailed(true); } });
     return () => { live = false; };
-  }, [api, enquiryId]);
+  }, [api, enquiryId, retryVersion]);
+
+  useEffect(() => {
+    onEvidenceChange?.(state?.enquiry_id === enquiryId ? state : null);
+  }, [state, enquiryId, onEvidenceChange]);
 
   const ru = language === 'ru';
   const channelLabel: Record<ReplyOutsideCrmChannel, string> = ru
@@ -49,17 +65,32 @@ export function EnquiryReplyEvidence({
     ? { communication_message: 'сообщение WhatsApp/Instagram', crm_email: 'письмо из CRM', gmail_mailbox: 'письмо в Gmail' }
     : { communication_message: 'WhatsApp/Instagram message', crm_email: 'email from the CRM', gmail_mailbox: 'email in Gmail' };
 
-  if (!state) return null;
+  if (!state || state.enquiry_id !== enquiryId) {
+    return loadFailed ? (
+      <div className="enquiry-reply-evidence" style={{ marginTop: 16 }}>
+        <p className="notice warn" role="status">{ru ? 'Не удалось проверить, был ли ответ клиенту.' : 'Could not verify whether the client was answered.'}</p>
+        {error ? <p className="notice error" role="alert">{error}</p> : null}
+        <button type="button" disabled={busy} onClick={() => setRetryVersion(value => value + 1)}>
+          {ru ? 'Повторить проверку' : 'Retry verification'}
+        </button>
+      </div>
+    ) : null;
+  }
   const canRecord = can(role, 'transitionEnquiry');
 
   async function save(next: ReplyOutsideCrmChannel | null) {
+    if (busy || !canRecord) return;
     setBusy(true);
     setError(null);
     try {
       await api.setEnquiryReplyOutsideCrm(enquiryId, next);
-      setState(await api.getEnquiryReplyState(enquiryId));
+      const refreshed = await api.getEnquiryReplyState(enquiryId);
+      if (!refreshed || refreshed.enquiry_id !== enquiryId || typeof refreshed.answered !== 'boolean') throw new Error('Reply evidence unavailable');
+      setState(refreshed);
     } catch {
-      setError(ru ? 'Не удалось сохранить.' : 'Could not save that.');
+      setState(null);
+      setLoadFailed(true);
+      setError(ru ? 'Результат сохранения не подтверждён. Повтори проверку перед новым изменением.' : 'Save outcome could not be confirmed. Retry verification before changing it again.');
     } finally {
       setBusy(false);
     }

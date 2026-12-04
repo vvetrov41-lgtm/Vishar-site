@@ -37,6 +37,7 @@ import { EnquiryReferenceActions } from '../components/EnquiryReferenceActions';
 import { BookingPanel } from '../components/BookingPanel';
 import { EnquiryWhatsAppPanel } from '../components/EnquiryWhatsAppPanel';
 import { EnquiryReplyEvidence } from '../components/EnquiryReplyEvidence';
+import type { EnquiryReplyState } from '../lib/api';
 import { EnquiryTranslation } from '../components/EnquiryTranslation';
 import { ClientBrief } from '../components/ClientBrief';
 import { EnquiryProjectDetails, isStructuredProjectDetails } from '../components/EnquiryProjectDetails';
@@ -95,6 +96,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
   const { t, label, language } = useLanguage();
   const role = profile?.role;
 
+  const [replyEvidence, setReplyEvidence] = useState<EnquiryReplyState | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -190,6 +192,8 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     intakeComplete: enquiry.intake_state === 'complete',
     hasUpcomingAppointment: nextAppointment !== null,
     upcomingAppointment: nextAppointment,
+    firstReply: replyEvidence && replyEvidence.enquiry_id === enquiryId && enquiry.id === enquiryId
+      ? (replyEvidence.answered ? 'answered' : 'unanswered') : 'unknown',
   });
 
   const whatsappCount = conversations.filter((row) => row.channel === 'whatsapp').length;
@@ -340,7 +344,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
           </details>
         ) : null}
 
-        <EnquiryReplyEvidence enquiryId={enquiry.id} role={role} api={api} language={language} />
+        <EnquiryReplyEvidence key={enquiry.id} enquiryId={enquiry.id} role={role} api={api} language={language} onEvidenceChange={setReplyEvidence} />
 
         {hasAdminActions ? (
           <details className="enquiry-admin">

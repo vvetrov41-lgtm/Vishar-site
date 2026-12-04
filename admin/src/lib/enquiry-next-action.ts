@@ -26,6 +26,10 @@ export type EnquiryNextAction =
   | 'awaitDeposit'
   /** Nobody has answered this person yet. */
   | 'reply'
+  /** A reply exists; inspect the current conversation before deciding what is next. */
+  | 'reviewReply'
+  /** The first-reply evidence is not available yet. */
+  | 'checkReply'
   /** The client owes an answer and has for a while. */
   | 'chase'
   /** The talking is done. Put it in the diary. */
@@ -41,6 +45,8 @@ export interface EnquiryState {
   /** Actual scoped upcoming appointment, when available. */
   upcomingAppointment?: Appointment | null;
   now?: number;
+  /** Optional for legacy pure callers; the detail page supplies explicit evidence. */
+  firstReply?: 'answered' | 'unanswered' | 'unknown';
 }
 
 export function nextEnquiryAction(state: EnquiryState): EnquiryNextAction {
@@ -63,6 +69,10 @@ export function nextEnquiryAction(state: EnquiryState): EnquiryNextAction {
   if (!state.intakeComplete) return 'awaitIntake';
   if (state.status === 'deposit_requested') return 'awaitDeposit';
   if (state.status === 'waiting_for_client') return 'chase';
-  if (state.status === 'new' || state.status === 'reviewing') return 'reply';
+  if (state.status === 'new' || state.status === 'reviewing') {
+    if (state.firstReply === 'answered') return 'reviewReply';
+    if (state.firstReply === 'unknown') return 'checkReply';
+    return 'reply';
+  }
   return 'bookSession';
 }
