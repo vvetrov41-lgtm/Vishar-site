@@ -94,6 +94,24 @@ export interface MarketingSpendReport {
   accounts: MarketingSpendAccount[];
 }
 
+export interface MarketingAdSpendRow {
+  campaign_id: string;
+  adset_id: string;
+  ad_id: string;
+  spend_minor: number;
+}
+export interface MarketingAdSpendAccount extends Omit<MarketingSpendAccount, 'campaigns' | 'cohort' | 'status'> {
+  grain: 'ad';
+  status: MarketingSpendAccount['status'] | 'breakdown_unavailable';
+  ads: MarketingAdSpendRow[];
+}
+export interface MarketingAdSpendReport {
+  date_basis: 'meta_account_local';
+  grain: 'ad';
+  campaign_id: string | null;
+  accounts: MarketingAdSpendAccount[];
+}
+
 export function createLeadMagnetsApi(client: CrmClient) {
   return {
     async loadMarketingSpend(artistId: string | null, since: string | null, until: string | null, campaign: string | null): Promise<MarketingSpendReport> {
@@ -104,6 +122,15 @@ export function createLeadMagnetsApi(client: CrmClient) {
         throw new Error(currentLanguage() === 'ru' ? 'Расходы недоступны для выбранного периода или уровня доступа.' : 'Spend is unavailable for this period or access level.');
       }
       return data as MarketingSpendReport;
+    },
+    async loadMarketingAdSpend(artistId: string | null, since: string | null, until: string | null, campaign: string | null): Promise<MarketingAdSpendReport> {
+      const { data, error } = await client.rpc('get_marketing_ad_spend_report', {
+        p_artist_id: artistId, p_since: since, p_until: until, p_campaign: campaign,
+      });
+      if (error || data?.grain !== 'ad' || data?.date_basis !== 'meta_account_local' || !Array.isArray(data?.accounts)) {
+        throw new Error(currentLanguage() === 'ru' ? 'Детализация расходов недоступна.' : 'Ad spend breakdown is unavailable.');
+      }
+      return data as MarketingAdSpendReport;
     },
     async loadMarketingHub(filters: MarketingFilters): Promise<MarketingReport> {
       const { data, error } = await client.rpc('get_marketing_hub', {
