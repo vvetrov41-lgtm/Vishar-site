@@ -8,7 +8,7 @@
 import { EmptyState, Section } from '../components/StateViews';
 import { HUB_PATHS, NAV_KEYS, navGroupFor, useNavItems } from '../components/AppShell';
 import { useLanguage, type Language } from '../lib/i18n';
-import { Link } from '../lib/router';
+import { RecordRow } from '../components/RecordRow';
 
 type HubGroup = keyof typeof HUB_PATHS;
 
@@ -57,10 +57,7 @@ export function HubPage({ group }: { group: HubGroup }) {
             : t(NAV_KEYS[item.path] ?? item.label);
           const hint = HINTS[language][item.path];
           return (
-            <Link key={item.path} to={item.path} className="row">
-              <div className="title">{name}</div>
-              {hint ? <div className="meta">{hint}</div> : null}
-            </Link>
+            <RecordRow key={item.path} to={item.path} title={name} summary={hint} />
           );
         })}
       </div>
