@@ -466,7 +466,7 @@ function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
     : state === 'reschedule_requested' || state === 'outcome_pending' ? 'badge warn'
     : 'badge';
   // The ended-consultation label must use the same clock as Today's grouping.
-  return <span className={tone}>{appointmentDisplayStatus(appointment, language, lifecycleLabel)}</span>;
+  return <span className={tone}>{appointmentDisplayStatus(appointment, language, lifecycleLabel, now)}</span>;
 }
 
 /**
