@@ -2,13 +2,40 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
-import { ENQUIRY_ID, renderWithSession } from './fixtures';
+import { ENQUIRY, ENQUIRY_ID, renderWithSession } from './fixtures';
 
 beforeEach(() => {
   window.localStorage.removeItem('vishar-crm-enquiries-view');
 });
 
 describe('enquiry board page', () => {
+  it('defaults to active stages and allows explicit All and closed history', async () => {
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    const closedId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    renderWithSession(<App />, {
+      role: 'owner', path: '/enquiries?view=list', queryCalls,
+      tableRows: { enquiries: [
+        { ...ENQUIRY, status: 'new', reference_number: 'ENQ-ACTIVE-TEST' },
+        { ...ENQUIRY, id: closedId, status: 'closed', reference_number: 'ENQ-CLOSED-TEST' },
+      ] },
+    });
+    const filter = await screen.findByRole('combobox', { name: 'Status' });
+    expect(filter).toHaveValue('active');
+    await waitFor(() => {
+      expect(screen.getByText(/ENQ-ACTIVE-TEST/)).toBeInTheDocument();
+      expect(screen.queryByText(/ENQ-CLOSED-TEST/)).not.toBeInTheDocument();
+    });
+    expect(queryCalls.some(call => call.table === 'enquiries' && call.method === 'in' &&
+      call.args[0] === 'status' && JSON.stringify(call.args[1]) === JSON.stringify(ENQUIRY_BOARD_STATUSES))).toBe(true);
+    fireEvent.change(filter, { target: { value: 'all' } });
+    expect(await screen.findByText(/ENQ-CLOSED-TEST/)).toBeInTheDocument();
+    fireEvent.change(filter, { target: { value: 'closed' } });
+    await waitFor(() => {
+      expect(screen.getByText(/ENQ-CLOSED-TEST/)).toBeInTheDocument();
+      expect(screen.queryByText(/ENQ-ACTIVE-TEST/)).not.toBeInTheDocument();
+    });
+  });
+
   it('distinguishes the enquiry artist from an unassigned staff member', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/enquiries?view=board' });
     const card = (await screen.findByText('No staff assignee')).closest('article') as HTMLElement;

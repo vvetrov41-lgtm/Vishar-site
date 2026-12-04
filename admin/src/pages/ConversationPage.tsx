@@ -534,7 +534,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           workspace leads with are carried here, in one compact strip. */}
       {conversation.client_id ? (
         <div className="chat-context">
-          <ClientContextStrip clientId={conversation.client_id} />
+          <ClientContextStrip clientId={conversation.client_id} artistId={conversation.artist_id} />
         </div>
       ) : null}
 
