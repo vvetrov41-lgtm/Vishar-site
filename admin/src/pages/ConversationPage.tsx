@@ -15,7 +15,7 @@ import { useBlockingLoad } from '../lib/detail-loading';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
 import './Inbox.css';
-import { reveal, scrollWindowTo, useChatChrome } from '../lib/use-chat-chrome';
+import { reveal, scrollWindowTo, scrollWindowToEnd, useChatChrome } from '../lib/use-chat-chrome';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { formatDateTime } from '../lib/format';
@@ -898,6 +898,26 @@ function MessageStream({
     return () => window.removeEventListener('scroll', onScroll);
   }, [reachLatest]);
 
+  // The client strip, operator state and new-sender panels load on their own
+  // after the messages and push them down. Until the operator touches the
+  // screen (or a few seconds pass), keep re-applying the opening position so
+  // the conversation still opens on the first unread or the newest message.
+  const settle = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const stop = () => { settle.current = null; };
+    const observer = new ResizeObserver(() => settle.current?.());
+    observer.observe(document.body);
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const name of events) window.addEventListener(name, stop, { passive: true });
+    const timer = window.setTimeout(stop, 4000);
+    return () => {
+      observer.disconnect();
+      for (const name of events) window.removeEventListener(name, stop);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   // Before a prepend, remember the document height so the viewport can stay
   // on the same message once older ones are inserted above it.
   useLayoutEffect(() => {
@@ -907,19 +927,22 @@ function MessageStream({
     } else if (scrollKey.kind === 'initial' && messages.length > 0) {
       // Unread first: open on the first message the operator has not seen,
       // otherwise on the newest one.
-      if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
-      else reveal(endRef.current, { block: 'end' });
+      settle.current = () => {
+        if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
+        else scrollWindowToEnd();
+      };
+      settle.current();
     } else if (scrollKey.kind === 'bottom' || scrollKey.kind === 'latest') {
       const fresh = seenIds.current.size > 0
         ? messages.filter((message) => !seenIds.current.has(message.id))
         : [];
       if (fresh.some((message) => message.direction === 'inbound')) unseenInbound.current = true;
       if (scrollKey.kind === 'bottom') {
-        reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+        scrollWindowToEnd('smooth');
         reachLatest();
       } else if (fresh.length > 0) {
         if (nearBottom.current) {
-          reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+          scrollWindowToEnd('smooth');
           reachLatest();
         } else {
           setShowJump(true);
@@ -963,7 +986,7 @@ function MessageStream({
           type="button"
           className="chat-jump"
           aria-label={copy.jumpToLatest}
-          onClick={() => { reveal(endRef.current, { block: 'end', behavior: 'smooth' }); setShowJump(false); reachLatest(); }}
+          onClick={() => { scrollWindowToEnd('smooth'); setShowJump(false); reachLatest(); }}
         >
           <DownIcon />
         </button>

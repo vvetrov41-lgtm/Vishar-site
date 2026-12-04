@@ -23,7 +23,17 @@ export function reveal(node: Element | null, options: ScrollIntoViewOptions): vo
 }
 
 /** window.scrollTo, skipped in test DOMs that only log "not implemented". */
-export function scrollWindowTo(top: number): void {
+export function scrollWindowTo(top: number, behavior: ScrollBehavior = 'auto'): void {
   if (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent)) return;
-  window.scrollTo({ top, left: 0, behavior: 'auto' });
+  window.scrollTo({ top, left: 0, behavior });
+}
+
+/**
+ * Scroll to the very bottom of the page. The composer and the tab bar are
+ * sticky siblings below the messages, so aligning the last message with the
+ * viewport edge (scrollIntoView) would leave it hidden behind them; only the
+ * true end of the document puts the newest message just above the composer.
+ */
+export function scrollWindowToEnd(behavior: ScrollBehavior = 'auto'): void {
+  scrollWindowTo(document.documentElement.scrollHeight, behavior);
 }
