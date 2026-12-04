@@ -125,5 +125,57 @@ select ok(
   and not has_function_privilege('authenticated', 'crm_private.inbound_message_handled_by_booking(uuid)', 'execute'),
   'the helper stays unavailable to API roles');
 
+
+-- A consumed attendance token is durable evidence even after the session's
+-- mutable response is cleared by its completion or calendar revision.
+create function pg_temp.consume_action(p_n int, p_action text, p_at timestamptz) returns void language sql as $
+  insert into crm_private.appointment_client_action_tokens
+    (session_id, action, token_hash, session_calendar_version, expires_at, consumed_at, created_at)
+  select s.id, p_action::public.appointment_client_action,
+         lpad(to_hex(p_n), 64, '0'), s.calendar_version,
+         now() + interval '1 day', p_at, now() - interval '1 day'
+  from public.sessions s
+  where s.id = format('f3750000-0000-4000-8000-%s', lpad(p_n::text, 12, '0'))::uuid;
+$;
+
+-- Reproduce the historical button returning to the inbox after completion.
+select pg_temp.conv(6);
+select pg_temp.respond(6, 'attendance_confirmed');
+insert into msg_375 select 6, pg_temp.inbound('d3750000-0000-4000-8000-000000000006', 'button', now());
+select pg_temp.consume_action(6, 'confirm_attendance', now());
+update public.sessions set status = 'completed'
+where id = 'f3750000-0000-4000-8000-000000000006';
+select is((select client_response::text from public.sessions where id = 'f3750000-0000-4000-8000-000000000006'),
+  null::text, 'completion clears the mutable client response');
+select is(crm_private.inbound_message_handled_by_booking((select id from msg_375 where n = 6)),
+  now(), 'completed appointment still handles its confirmed attendance button');
+select is(crm_private.conversation_awaiting_reply_since('d3750000-0000-4000-8000-000000000006'),
+  null::timestamptz, 'historical attendance button does not reappear as a reply owed');
+-- A later genuine message must remain actionable.
+insert into msg_375 select 7, pg_temp.inbound('d3750000-0000-4000-8000-000000000006', 'text', now() + interval '1 minute');
+select is(crm_private.conversation_awaiting_reply_since('d3750000-0000-4000-8000-000000000006'),
+  now() + interval '58 seconds', 'new genuine message after completion still needs a reply');
+
+-- Reschedule and unrelated button events must not use this evidence.
+select pg_temp.conv(8);
+insert into msg_375 select 8, pg_temp.inbound('d3750000-0000-4000-8000-000000000008', 'button', now());
+select pg_temp.consume_action(8, 'request_reschedule', now());
+select is(crm_private.inbound_message_handled_by_booking((select id from msg_375 where n = 8)),
+  null::timestamptz, 'consumed reschedule token does not suppress the request');
+select pg_temp.conv(9);
+insert into msg_375 select 9, pg_temp.inbound('d3750000-0000-4000-8000-000000000009', 'button', now());
+select pg_temp.consume_action(9, 'confirm_attendance', now() - interval '1 minute');
+select is(crm_private.inbound_message_handled_by_booking((select id from msg_375 where n = 9)),
+  null::timestamptz, 'confirmation at another instant cannot suppress a button');
+select pg_temp.conv(10);
+insert into msg_375 select 10, pg_temp.inbound('d3750000-0000-4000-8000-000000000010', 'text', now());
+select pg_temp.consume_action(10, 'confirm_attendance', now());
+select is(crm_private.inbound_message_handled_by_booking((select id from msg_375 where n = 10)),
+  null::timestamptz, 'same-time confirmation cannot suppress ordinary text');
+select pg_temp.conv(11);
+insert into msg_375 select 11, pg_temp.inbound('d3750000-0000-4000-8000-000000000011', 'button', now());
+select is(crm_private.inbound_message_handled_by_booking((select id from msg_375 where n = 11)),
+  null::timestamptz, 'another client confirmation cannot suppress an unrelated button');
+
 select * from finish(true);
 rollback;
