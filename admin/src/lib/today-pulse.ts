@@ -9,6 +9,7 @@
 // Until then, or if the read fails, Today keeps computing its list locally.
 
 import { apiMessage, ApiError, friendlyMessage, type CrmClient } from './api';
+import { clientEmailThreadKey } from './email-threads';
 import type { AttentionAcknowledgementKind, AttentionItemRef } from './attention-api';
 import type { SilenceContext, TodayItem, TodayItemKind } from './today-workspace';
 
@@ -87,12 +88,17 @@ export function pulseToTodayItems(pulse: TodayPulse): TodayItem[] {
         observedAt: item.acknowledgement.observed_at,
       }
       : null;
+    // The server groups rows per artist but legacy keys can repeat across artists.
+    // Keep the visit key intact: the visit outcome card extracts its session id.
+    const key = item.kind === 'visit_outcome' ? item.key : `${item.artist_id}:${item.key}`;
+    const href = item.client_id && item.href === `/inbox/email/client-${item.client_id}`
+      ? `/inbox/email/${clientEmailThreadKey(item.client_id, item.artist_id)}` : item.href;
     items.push({
-      key: item.key,
+      key,
       kind: item.kind,
       artistId: item.artist_id,
       clientId: item.client_id,
-      href: item.href,
+      href,
       subject: item.subject,
       at: item.at,
       detail: item.detail,
