@@ -17,11 +17,15 @@ statistics.from = '2026-10-05T23:00:00Z';
 statistics.artists[0].current.consultations_awaiting_outcome = 2;
 
 const client = createFakeClient({ role: 'owner', statistics } as never);
+const screen = new URLSearchParams(window.location.search).get('screen');
+const initialPath = screen === 'clients' ? '/clients?q=Fixture'
+  : screen === 'enquiries' ? '/enquiries?view=list&q=ENQ-2026-0001'
+  : '/statistics';
 createRoot(document.getElementById('root')!).render(
   <LanguageProvider>
     <SurfaceProvider surface="internal">
       <SessionProvider client={client}>
-        <RouterProvider initialPath={new URLSearchParams(window.location.search).get('screen') === 'clients' ? '/clients?q=Fixture' : '/statistics'}>
+        <RouterProvider initialPath={initialPath}>
           <App />
         </RouterProvider>
       </SessionProvider>
