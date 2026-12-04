@@ -244,3 +244,6 @@ begin
 end $$;
 reset role;
 rollback;
+
+-- Run the isolated candidate in a new rollback-only transaction.
+\ir ad-spend-report-candidate-test.sql
