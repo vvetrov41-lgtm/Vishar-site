@@ -21,6 +21,7 @@ const required = [
   'WHATSAPP_BOOKING_TEMPLATE_MAINTENANCE_ENABLED = "false"',
   'WHATSAPP_LIFECYCLE_TEMPLATE_MAINTENANCE_ENABLED = "false"',
   'WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = "false"',
+  'COMMUNICATION_MEDIA_ENABLED = "false"',
   'WHATSAPP_TEMPLATE_SMOKE_ENABLED = "false"',
 ];
 for (const needle of required) {
@@ -63,6 +64,11 @@ text = text.replace(
   'WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = "false"',
   'WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = "true"',
 );
+// Client photos and the remaining voice notes (specs/messages-media).
+text = text.replace(
+  'COMMUNICATION_MEDIA_ENABLED = "false"',
+  'COMMUNICATION_MEDIA_ENABLED = "true"',
+);
 text = text.replace(
   'WHATSAPP_TEMPLATE_SMOKE_ENABLED = "false"',
   'WHATSAPP_TEMPLATE_SMOKE_ENABLED = "true"',
@@ -71,6 +77,7 @@ if (!text.includes('WHATSAPP_DRAIN_ENABLED = "true"')
     || !text.includes('WHATSAPP_BOOKING_TEMPLATE_MAINTENANCE_ENABLED = "true"')
     || !text.includes('WHATSAPP_LIFECYCLE_TEMPLATE_MAINTENANCE_ENABLED = "true"')
     || !text.includes('WHATSAPP_AUDIO_TRANSCRIPTION_ENABLED = "true"')
+    || !text.includes('COMMUNICATION_MEDIA_ENABLED = "true"')
     || !text.includes('WHATSAPP_TEMPLATE_SMOKE_ENABLED = "true"')) {
   throw new Error('failed to enable the production drain/template maintenance in generated config');
 }

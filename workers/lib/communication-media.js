@@ -1,0 +1,288 @@
+// Client photos and voice transcripts for Messages (specs/messages-media).
+//
+// Webhooks only queue a provider source; this drain, run by the shared
+// WhatsApp drain Worker, fetches it later. A photo is copied into the private
+// `communication-media` bucket at the one path the database accepts for its
+// message; a voice note is transcribed in memory and never stored. Nothing
+// here sends a message, and a failure never touches an outbound send.
+//
+// Provider sources are never logged. WhatsApp media is read through the Graph
+// media endpoint with the artist's own binding; Instagram media only from
+// https Meta CDN hosts, with every redirect re-checked.
+import { createSupabaseClient } from './supabase.js';
+import { GRAPH_API_VERSION } from './whatsapp.js';
+import { bufferToBase64, isWhatsappMediaUrl, resolveWhatsappMediaBinding } from './whatsapp-audio.js';
+
+export const MEDIA_BUCKET = 'communication-media';
+export const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
+const MODEL = '@cf/openai/whisper-large-v3-turbo';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const MEDIA_ID = /^[0-9]{5,32}$/;
+const INTEGRATION_KEY = /^[a-z][a-z0-9_-]{2,79}$/;
+const AUDIO_MIME = new Set([
+  'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/aac', 'audio/amr', 'audio/wav', 'audio/x-wav',
+  'audio/x-m4a', 'audio/m4a', 'video/mp4',
+]);
+const MAX_REDIRECTS = 3;
+
+// Codes the drain must not retry: the same source will fail the same way.
+const FINAL_CODES = new Set([
+  'media_job_invalid', 'media_source_invalid', 'media_too_large', 'media_type_invalid',
+  'media_transcript_invalid',
+]);
+
+export class CommunicationMediaError extends Error {
+  constructor(code) {
+    super('Communication media failed');
+    this.name = 'CommunicationMediaError';
+    this.code = code;
+  }
+}
+
+function failure(code) {
+  throw new CommunicationMediaError(code);
+}
+
+function safeCode(error) {
+  if (error instanceof CommunicationMediaError) return error.code;
+  if (error?.name === 'WhatsappAudioError') return 'media_binding_unavailable';
+  return 'media_unavailable';
+}
+
+/** Instagram attachment URLs: https on a Meta CDN host, nothing else. */
+export function isInstagramMediaUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port
+      && (url.hostname === 'lookaside.fbsbx.com'
+        || url.hostname.endsWith('.fbcdn.net')
+        || url.hostname.endsWith('.cdninstagram.com'));
+  } catch {
+    return false;
+  }
+}
+
+export function validateJob(job) {
+  const ok = UUID.test(job?.job_id ?? '') && UUID.test(job?.message_id ?? '')
+    && UUID.test(job?.artist_id ?? '') && INTEGRATION_KEY.test(job?.integration_key ?? '')
+    && (job?.kind === 'image' || job?.kind === 'audio')
+    && ((job?.channel === 'whatsapp' && MEDIA_ID.test(job?.media_id ?? '') && !job?.media_url)
+      || (job?.channel === 'instagram' && isInstagramMediaUrl(job?.media_url) && !job?.media_id));
+  if (!ok) failure('media_job_invalid');
+  return job;
+}
+
+/** The image type from its first bytes; the provider's declared type is not trusted. */
+export function sniffImage(buffer) {
+  const b = new Uint8Array(buffer, 0, Math.min(12, buffer.byteLength));
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return { mime: 'image/jpeg', ext: 'jpg' };
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
+      && b[4] === 0x0d && b[5] === 0x0a && b[6] === 0x1a && b[7] === 0x0a) return { mime: 'image/png', ext: 'png' };
+  if (b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46
+      && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return { mime: 'image/webp', ext: 'webp' };
+  return null;
+}
+
+export function mediaPath(job, ext) {
+  return `artists/${job.artist_id}/messages/${job.message_id}.${ext}`;
+}
+
+async function readBounded(response) {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_MEDIA_BYTES) failure('media_too_large');
+  let buffer;
+  try {
+    buffer = await response.arrayBuffer();
+  } catch {
+    failure('media_download_failed');
+  }
+  if (buffer.byteLength < 1) failure('media_download_failed');
+  if (buffer.byteLength > MAX_MEDIA_BYTES) failure('media_too_large');
+  return buffer;
+}
+
+function mimeOf(response) {
+  return (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase();
+}
+
+async function downloadWhatsapp(env, job, fetchImpl) {
+  const binding = resolveWhatsappMediaBinding(env, job);
+  const headers = { Authorization: 'Bearer ' + binding.accessToken };
+  let meta;
+  try {
+    meta = await fetchImpl(
+      'https://graph.facebook.com/' + GRAPH_API_VERSION + '/' + job.media_id
+        + '?phone_number_id=' + encodeURIComponent(binding.phoneNumberId),
+      { method: 'GET', headers, redirect: 'manual' },
+    );
+  } catch {
+    failure('media_meta_unreachable');
+  }
+  if (!meta.ok) failure(meta.status === 404 ? 'media_source_invalid' : 'media_meta_error');
+  let descriptor;
+  try {
+    descriptor = await meta.json();
+  } catch {
+    failure('media_meta_error');
+  }
+  if (!isWhatsappMediaUrl(descriptor?.url)) failure('media_source_invalid');
+  if (Number(descriptor?.file_size) > MAX_MEDIA_BYTES) failure('media_too_large');
+  let media;
+  try {
+    media = await fetchImpl(descriptor.url, { method: 'GET', headers, redirect: 'manual' });
+  } catch {
+    failure('media_download_unreachable');
+  }
+  if (!media.ok) failure('media_download_failed');
+  const mime = typeof descriptor?.mime_type === 'string'
+    ? descriptor.mime_type.split(';', 1)[0].trim().toLowerCase()
+    : mimeOf(media);
+  return { buffer: await readBounded(media), mime };
+}
+
+async function downloadInstagram(job, fetchImpl) {
+  let url = job.media_url;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+    if (!isInstagramMediaUrl(url)) failure('media_source_invalid');
+    let response;
+    try {
+      response = await fetchImpl(url, { method: 'GET', redirect: 'manual' });
+    } catch {
+      failure('media_download_unreachable');
+    }
+    if (response.status >= 300 && response.status < 400) {
+      const next = response.headers.get('location');
+      if (!next) failure('media_download_failed');
+      url = new URL(next, url).href;
+      continue;
+    }
+    if (response.status === 403 || response.status === 404 || response.status === 410) {
+      failure('media_source_expired');
+    }
+    if (!response.ok) failure('media_download_failed');
+    return { buffer: await readBounded(response), mime: mimeOf(response) };
+  }
+  failure('media_source_invalid');
+}
+
+async function uploadImage(supabase, path, buffer, mime, fetchImpl) {
+  if (!/^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(path)) {
+    failure('media_job_invalid');
+  }
+  let response;
+  try {
+    response = await fetchImpl(`${supabase.url}/storage/v1/object/${MEDIA_BUCKET}/${path}`, {
+      method: 'POST',
+      headers: {
+        ...supabase.authHeaders,
+        'Content-Type': mime,
+        'Cache-Control': 'private, max-age=0, no-store',
+        'x-upsert': 'true',
+      },
+      body: buffer,
+      redirect: 'manual',
+    });
+  } catch {
+    failure('media_storage_unreachable');
+  }
+  if (!response.ok) failure('media_storage_failed');
+}
+
+/** One job: returns { media_path } or { transcript }; throws a coded error. */
+export async function processMediaJob(env, supabase, raw, fetchImpl = fetch) {
+  const job = validateJob(raw);
+  const { buffer, mime } = job.channel === 'whatsapp'
+    ? await downloadWhatsapp(env, job, fetchImpl)
+    : await downloadInstagram(job, fetchImpl);
+
+  if (job.kind === 'image') {
+    const image = sniffImage(buffer);
+    if (!image) failure('media_type_invalid');
+    const path = mediaPath(job, image.ext);
+    await uploadImage(supabase, path, buffer, image.mime, fetchImpl);
+    return { media_path: path };
+  }
+
+  if (mime && !AUDIO_MIME.has(mime)) failure('media_type_invalid');
+  if (!env?.AI || typeof env.AI.run !== 'function') failure('media_ai_missing');
+  let result;
+  try {
+    result = await env.AI.run(MODEL, { audio: bufferToBase64(buffer), task: 'transcribe' });
+  } catch {
+    failure('media_inference_failed');
+  }
+  const transcript = typeof result?.text === 'string' ? result.text.trim() : '';
+  if (!transcript || transcript.length > 4096) failure('media_transcript_invalid');
+  return { transcript };
+}
+
+export async function drainCommunicationMedia(env, {
+  supabase = null,
+  fetchImpl = fetch,
+  workerId = 'media-' + crypto.randomUUID().replace(/-/g, ''),
+} = {}) {
+  if (env?.COMMUNICATION_MEDIA_ENABLED !== 'true') {
+    return { skipped: true, claimed: 0, stored: 0, transcribed: 0, failed: 0, unrecorded: 0 };
+  }
+  if (env?.VISHAR_ENVIRONMENT !== 'production') failure('media_environment_invalid');
+  const db = supabase || createSupabaseClient(env);
+  const rows = await db.rpc('service_claim_communication_media', {
+    p_worker_id: workerId, p_limit: 3, p_lease_seconds: 180,
+  });
+  if (!Array.isArray(rows) || rows.length > 3) failure('media_claim_invalid');
+
+  const outcome = { skipped: false, claimed: rows.length, stored: 0, transcribed: 0, failed: 0, unrecorded: 0 };
+  for (const raw of rows) {
+    let result = null;
+    let errorCode = null;
+    try {
+      result = await processMediaJob(env, db, raw, fetchImpl);
+    } catch (error) {
+      errorCode = safeCode(error);
+    }
+    try {
+      await db.rpc('service_complete_communication_media', {
+        p_job_id: raw?.job_id,
+        p_worker_id: workerId,
+        p_media_path: result?.media_path ?? null,
+        p_transcript: result?.transcript ?? null,
+        p_error_code: errorCode,
+        p_retry: errorCode ? !FINAL_CODES.has(errorCode) : true,
+      });
+      if (result?.media_path) outcome.stored += 1;
+      else if (result?.transcript) outcome.transcribed += 1;
+      else outcome.failed += 1;
+    } catch {
+      outcome.unrecorded += 1;
+    }
+  }
+  return outcome;
+}
+
+/**
+ * Webhook side: queue a source after the message is recorded. Media is best
+ * effort, so a refusal (for example an echo the CRM chose not to record) never
+ * fails the provider delivery. The source itself is never logged.
+ */
+export async function queueCommunicationMedia(supabase, args) {
+  try {
+    await supabase.rpc('service_queue_communication_media', {
+      p_artist_id: args.artistId,
+      p_channel: args.channel,
+      p_integration_key: args.integrationKey,
+      p_provider_message_id: args.providerMessageId,
+      p_kind: args.kind,
+      p_media_id: args.mediaId ?? null,
+      p_media_url: args.mediaUrl ?? null,
+      p_caption: args.caption ?? null,
+    });
+    return true;
+  } catch (error) {
+    console.warn('communication media not queued', JSON.stringify({
+      channel: args.channel, kind: args.kind, code: error?.code || 'media_queue_failed',
+    }));
+    return false;
+  }
+}
+
+export const __testing = { FINAL_CODES, MODEL, safeCode, downloadInstagram, readBounded };
