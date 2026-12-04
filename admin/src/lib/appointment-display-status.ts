@@ -36,7 +36,7 @@ const ATTENDANCE_LABELS: Record<Language, Record<AppointmentAttendanceState, str
 };
 
 /** Attendance is distinct from booking lifecycle. Never display a stale reply. */
-export function appointmentDisplayStatus(appointment: Appointment, language: Language, lifecycleLabel: string): string {
-  const state = appointmentAttendanceState(appointment);
+export function appointmentDisplayStatus(appointment: Appointment, language: Language, lifecycleLabel: string, now: number = Date.now()): string {
+  const state = appointmentAttendanceState(appointment, now);
   return state ? ATTENDANCE_LABELS[language][state] : lifecycleLabel;
 }
