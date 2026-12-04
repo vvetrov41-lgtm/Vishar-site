@@ -1,3 +1,4 @@
+import { observedDeliveryOutages, MARKETING_SPEND_INCIDENT_URL } from './lib/marketing-spend-incident.mjs';
 import telegramWorker from './telegram-drain-worker.js';
 import { drainMetaConversionOutbox } from './lib/meta-ads.js';
 
@@ -288,6 +289,24 @@ export async function runSharedMarketingSpendRefresh(env) {
     const value = await readMarketingRefreshSummary(response);
     if (!response.ok) {
       console.error('marketing spend refresh diagnostics', JSON.stringify(marketingRefreshFailure(response.status,value)));
+      // Only an authenticated producer's post-grant delivery failure may
+      // trigger the existing receiver. Never suppress the original failure.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MARKETING_SPEND_SHARED_REFRESH_ENABLED === 'true'
+          && env?.MARKETING_SPEND_OUTAGE_ALERTS_ENABLED === 'true') {
+        const accounts=observedDeliveryOutages(response.status,value);
+        if(accounts.length){
+          try{
+            const incident=await env.TATTOOAI_SERVICE.fetch(MARKETING_SPEND_INCIDENT_URL,{
+              method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({accounts})
+            });
+            const receipt=await readMarketingRefreshSummary(incident);
+            if(!incident.ok||!Number.isSafeInteger(receipt?.created)||receipt.created<0||receipt.created>50)
+              throw Error('marketing_spend_incident_unavailable');
+            console.log('marketing spend incident alerts',JSON.stringify({created:receipt.created}));
+          }catch{console.error('marketing spend incident unavailable');}
+        }
+      }
       throw failure('marketing_spend_refresh_failed', 'marketing spend refresh failed');
     }
     const summary = assertMarketingSpendRefresh(value);
