@@ -14,6 +14,11 @@
   function showSuccess(url, message) {
     const link = document.querySelector('#download'); link.href = url;
     document.querySelector('#success-text').textContent = message;
+    const fallback = document.querySelector('#pdf-fallback');
+    if (fallback && !preview) {
+      document.querySelector('#download-direct').href = expectedDownload;
+      fallback.hidden = false;
+    }
     success.hidden = false; submit.hidden = true; setStatus('');
     success.scrollIntoView({block:'nearest'}); link.focus();
   }
