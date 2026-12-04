@@ -214,6 +214,56 @@ try {
       }
     }
   }
+
+  // The fourth interface package also uses RecordRow in finance and settings.
+  // Measure real CSS at the same viewports, rather than assuming the old list
+  // results cover these new consumers. All records are synthetic.
+  for (const width of [375, 390, 430, 440, 1280]) {
+    for (const { code: language } of LANGUAGES) {
+      for (const screen of ['money', 'settings', 'invoices']) {
+        const label = `${screen} rows ${width}px ${language}`;
+        const context = await browser.newContext({
+          viewport: { width, height: width < 600 ? 844 : 900 },
+          deviceScaleFactor: 1, isMobile: width < 600, hasTouch: width < 600,
+        });
+        try {
+          await context.addInitScript(lang => localStorage.setItem('vishar-crm-language', lang), language);
+          const origin = new URL(url).origin;
+          await context.route('**/*', route =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+          const page = await context.newPage();
+          await page.goto(new URL(`?screen=${screen}`, url).href);
+          const rows = page.locator('main a.row.crm-record-row');
+          await rows.first().waitFor({ state: 'visible' });
+          if (screen === 'invoices') await rows.first().getByText('INV-2026-00001', { exact: true }).waitFor({ state: 'visible' });
+          const metrics = await rows.evaluateAll(elements => ({
+            width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+            rows: elements.map(el => {
+              const box = el.getBoundingClientRect();
+              return { height: box.height, left: box.left, right: box.right,
+                interactiveChildren: el.querySelectorAll('button,a,input,select,textarea').length };
+            }),
+          }));
+          const problems = [];
+          if (metrics.rows.length < (screen === 'money' ? 2 : screen === 'settings' ? 3 : 1)) problems.push('missing expected rows');
+          if (metrics.scrollWidth > metrics.width + 1) problems.push('page overflows viewport');
+          if (metrics.rows.some(row => row.height < 44 || row.left < -1 || row.right > metrics.width + 1)) problems.push('row overflows or tap target below 44px');
+          if (metrics.rows.some(row => row.interactiveChildren)) problems.push('nested interactive control');
+          if (shots) await page.screenshot({ path: join(shots, `${screen}-${width}-${language}.png`) });
+          if (screen === 'money') {
+            await page.locator('main a.crm-record-row[href="#/invoices"]').click();
+            await page.locator('main a.crm-record-row').filter({ hasText: 'INV-2026-00001' }).waitFor({ state: 'visible' });
+          }
+          console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${metrics.rows.length} rows, min height ${Math.round(Math.min(...metrics.rows.map(row => row.height)))}px`);
+          failures.push(...problems.map(problem => `${label}: ${problem}`));
+        } catch (error) {
+          failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
 } finally {
   await browser.close();
   await server.close();
@@ -223,4 +273,4 @@ if (failures.length > 0) {
   console.error(`\n${failures.length} mobile layout problem(s).`);
   process.exit(1);
 }
-console.log('\nStatistics first screen and client/enquiry row navigation pass the checked viewports.');
+console.log('\nStatistics, record navigation and Money/Settings/Invoices rows pass the checked viewports.');
