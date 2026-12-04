@@ -5,13 +5,15 @@ import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { EnquiryBoard } from '../components/EnquiryBoard';
 import { BodyZonePicker } from '../components/BodyZonePicker';
-import { Link, useQueryState } from '../lib/router';
+import { useQueryState } from '../lib/router';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can } from '../lib/permissions';
 import type { Enquiry, EnquiryStatus, StatusTransition } from '../lib/types';
 import { useArtistScope } from '../lib/artist-scope';
 import { useDebouncedValue } from '../lib/use-debounced-value';
+import { RecordRow } from '../components/RecordRow';
+import { EnquiryOwnership } from '../components/EnquiryOwnership';
 import { enquiryHeadline } from '../lib/enquiry-summary';
 import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
 
@@ -418,17 +420,18 @@ export function EnquiriesPage() {
       {!error && data && data.enquiries.length > 0 && view === 'list' ? (
         <div className="list">
           {data.enquiries.map((enquiry) => (
-            <Link key={enquiry.id} to={`/enquiries/${enquiry.id}`} className="row">
-              <div className="title">
-                {data.clientNames.get(enquiry.client_id) ?? enquiry.reference_number}
-              </div>
-              <div className="meta">
+            <RecordRow
+              key={enquiry.id}
+              to={`/enquiries/${enquiry.id}`}
+              title={data.clientNames.get(enquiry.client_id) ?? enquiry.reference_number}
+              summary={<>
                 <span className="badge">{label('enquiryStatus', enquiry.status)}</span>{' '}
-                {enquiry.assigned_to ? null : <span className="badge warn">{t('common.unassigned')}</span>}{' '}
                 {enquiryHeadline(enquiry) ?? t('enquiries.projectTypeMissing')} · {formatDateTime(enquiry.last_action_at, language)}
-              </div>
-              <div className="meta">{enquiry.reference_number}</div>
-            </Link>
+              </>}
+              context={<>
+                <EnquiryOwnership enquiry={enquiry} />{' · '}{enquiry.reference_number}
+              </>}
+            />
           ))}
         </div>
       ) : null}
