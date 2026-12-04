@@ -24,6 +24,14 @@
     for(const key of ['utm_source','utm_medium','utm_campaign','utm_term','utm_content']) {
       const v=params.get(key);if(v&&v.length<=160&&/^[A-Za-z0-9_.-]+$/.test(v))tags[key]=v;
     }
+    if(!Object.keys(tags).some(k=>k.startsWith('utm_')) && document.referrer) {
+      try {
+        const host=new URL(document.referrer).hostname.toLowerCase();
+        const source=['www.google.com','www.google.co.uk','google.com','google.co.uk'].includes(host)?'google':['www.bing.com','bing.com'].includes(host)?'bing':['duckduckgo.com','www.duckduckgo.com'].includes(host)?'duckduckgo':null;
+        if(source){tags.utm_source=source;tags.utm_medium='organic';}
+        else if(host==='vishartattoo.com'||host==='www.vishartattoo.com'){tags.utm_source='website';tags.utm_medium='internal';}
+      } catch { /* unknown origin remains unclassified */ }
+    }
     return tags;
   }
   // Separate from first-party attribution and email consent. Only after confirmed delivery.

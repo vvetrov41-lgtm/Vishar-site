@@ -31,7 +31,6 @@
   Referrer-Policy: no-referrer
 
 /cover-up-guide/*
-  X-Robots-Tag: noindex, nofollow, noarchive
   Referrer-Policy: strict-origin
   Cache-Control: no-cache, must-revalidate
 

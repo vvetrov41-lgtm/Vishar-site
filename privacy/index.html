@@ -105,7 +105,15 @@ body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
               <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
               <a href="/about/" class="hover:text-white transition-colors">About</a>
               <a href="/book/" class="hover:text-white transition-colors">The Book</a>
-              <a href="/aftercare/" class="hover:text-white transition-colors">Aftercare</a>
+              <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
+                <summary class="portfolio-desktop-trigger">Guides
+                  <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </summary>
+                <div class="portfolio-desktop-menu">
+              <a href="/aftercare/">Aftercare</a>
+              <a href="/cover-up-guide/">Cover-up Guide</a>
+                </div>
+              </details>
               <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
               <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
             </div>
@@ -143,7 +151,15 @@ body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
             <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
             <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
             <a href="/book/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">The Book</a>
-            <a href="/aftercare/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Aftercare</a>
+            <details id="mobile-guides-menu" class="mobile-portfolio">
+              <summary class="mobile-portfolio-toggle">Guides
+                <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </summary>
+              <div class="mobile-portfolio-links">
+              <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
+              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              </div>
+            </details>
             <a href="/faq/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">FAQ</a>
             <a href="/ai-tools/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Studio Tools</a>
             <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
@@ -295,6 +311,7 @@ body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
               <a href="/about/" class="hover:text-white transition-colors">About</a>
               <a href="/book/" class="hover:text-white transition-colors">The Book</a>
               <a href="/aftercare/" class="hover:text-white transition-colors">Aftercare</a>
+              <a href="/cover-up-guide/" class="hover:text-white transition-colors">Cover-up Guide</a>
               <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
               <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
             </div>
