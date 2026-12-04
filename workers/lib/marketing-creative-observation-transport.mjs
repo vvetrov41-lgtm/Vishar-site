@@ -50,7 +50,7 @@ export async function verifyCreativeObservationEnvelope(request,env,nowMs=Date.n
   const key=await crypto.subtle.importKey('raw',enc.encode(secret),{name:'HMAC',hash:'SHA-256'},false,['verify']);
   const mac=Uint8Array.from(signature.match(/../g),s=>parseInt(s,16));
   if(!await crypto.subtle.verify('HMAC',key,mac,enc.encode(input)))return null;
-  return {account,epoch,snapshot:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};
+  return {account,epoch,digest,snapshot:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};
  }catch{return null;}
 }
 export async function receiveCreativeObservation(request,env,{resolveIdentity,store,now=Date.now}={}){
@@ -63,6 +63,6 @@ export async function receiveCreativeObservation(request,env,{resolveIdentity,st
  try{
   const status=await store(facts,envelope.account,envelope.epoch);
   if(status!=='accepted')return reply(503,{error:'storage_unavailable'});
-  return reply(200,{status:'accepted',history_complete:false});
+  return reply(200,{status:'accepted',history_complete:false,account_id:envelope.account,verified_at:envelope.epoch,payload_sha256:envelope.digest});
  }catch{return reply(503,{error:'storage_unavailable'});}
 }
