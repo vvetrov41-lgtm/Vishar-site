@@ -130,6 +130,7 @@ export function renderCoverUpPairs() {
                 <a href="/tattoo-price-calculator/" class="px-6 py-3 border border-white/20 rounded-full font-medium hover:bg-white/10 transition-colors">Estimate your budget</a>
                 <a href="/booking/" class="px-6 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-colors">Get a free photo assessment</a>
             </div>
+            <p class="mt-6 text-sm text-white/60">Planning a cover-up? <a href="/cover-up-guide/" class="text-white underline underline-offset-4">Get my free illustrated tattoo cover-up guide</a> before you book.</p>
         </div>
     </section>`);
     if (index === 8) cards.push(`    <section id="cover-up-options" class="md:col-span-2 py-6 px-0">

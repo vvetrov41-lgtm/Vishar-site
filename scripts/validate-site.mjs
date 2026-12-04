@@ -64,7 +64,7 @@ const VENDOR_FONT_FILES = [
   { rel: 'assets/vendor/fonts/ibm-plex-mono/5.2.7/LICENSE', sha256: '23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f' },
 ];
 // Unlisted appointment guidance is intentionally excluded from indexable site navigation/SEO checks.
-const UNLISTED_STANDALONE_PAGES = new Set(['arrival/7f2bc57edcd447adbe549e36a5a1830f/index.html','cover-up-guide/index.html']);
+const UNLISTED_STANDALONE_PAGES = new Set(['arrival/7f2bc57edcd447adbe549e36a5a1830f/index.html']);
 const isIndexableHtmlPage = (file) => rel(file) !== NOT_FOUND_FILE_REL && !UNLISTED_STANDALONE_PAGES.has(rel(file));
 
 const FONTS_STYLESHEET_REFERENCE = '/assets/css/fonts.css';
@@ -1448,7 +1448,13 @@ async function checkRawHtmlSharedContent(htmlFiles) {
 
   for (const file of htmlFiles) {
     const fileRel = rel(file);
-    if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Direct-link-only page has no public nav/footer.
+    if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Direct-link-only appointment page.
+    if (fileRel === 'cover-up-guide/index.html') {
+      const guide = await readFile(file, 'utf8');
+      for (const href of ['/cover-up-tattoo-london/', '/aftercare/']) if (!guide.includes(`href="${href}"`)) fail(`Guide is missing ${href}`);
+      if (!guide.includes('aria-label="Main"') || !guide.includes('id="guide-form"')) fail('Public guide navigation or form missing.');
+      continue; // Dedicated landing layout, separately checked for indexability, links and form.
+    }
     const contents = await readFile(file, 'utf8');
 
     if (!/<nav\b[^>]*aria-label="Main"/i.test(contents)) {

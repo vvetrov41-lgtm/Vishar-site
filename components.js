@@ -64,8 +64,7 @@ if (overlay && overlay.parentElement !== document.body) {
 }
 
 function initPortfolioNavigation() {
-  const desktopPortfolio = document.getElementById('desktop-portfolio-menu');
-  if (desktopPortfolio) {
+  for (const desktopPortfolio of document.querySelectorAll('#desktop-portfolio-menu, #desktop-guides-menu')) {
     document.addEventListener('click', function (event) {
       if (desktopPortfolio.open && !desktopPortfolio.contains(event.target)) {
         desktopPortfolio.removeAttribute('open');
@@ -651,8 +650,7 @@ if (isOpen) {
   const firstLink = overlay.querySelector('a');
   if (firstLink) firstLink.focus();
 } else {
-  const portfolioMenu = document.getElementById('mobile-portfolio-menu');
-  if (portfolioMenu) portfolioMenu.removeAttribute('open');
+  document.querySelectorAll('#mobile-portfolio-menu, #mobile-guides-menu').forEach(menu => menu.removeAttribute('open'));
   if (toggle) toggle.focus();
 }
 
