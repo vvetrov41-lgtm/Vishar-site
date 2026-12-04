@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { InternalNoteComposer } from '../components/InternalNotes';
-import { CLIENT_ID, ENQUIRY_ID, renderWithSession } from './fixtures';
+import { CLIENT_ID, ENQUIRY_ID, PROJECT_ID, renderWithSession } from './fixtures';
 
 describe('shared internal notes', () => {
   it.each([
@@ -54,5 +54,32 @@ describe('shared internal notes', () => {
     rerender(<InternalNoteComposer key="record-b" id="test-note" onSave={onSave} />);
     expect(screen.getByLabelText('Add a note')).toHaveValue('');
     expect(onSave).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('shared project note history', () => {
+  it('shows only the existing read-only project note history', async () => {
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    const { rpcCalls } = renderWithSession(<App />, {
+      role: 'owner', path: `/projects/${PROJECT_ID}`, queryCalls,
+    });
+    await screen.findByText('Internal note');
+    expect(document.querySelector('#project-notes')).toHaveTextContent('Internal note');
+    expect(screen.queryByLabelText('Add a note')).not.toBeInTheDocument();
+    expect(queryCalls).toContainEqual({
+      table: 'internal_notes', method: 'eq', args: ['project_id', PROJECT_ID],
+    });
+    expect(rpcCalls.some(call => call.name === 'create_internal_note')).toBe(false);
+  });
+
+  it('does not request project notes without view permission', async () => {
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    renderWithSession(<App />, {
+      role: 'read_only', path: `/projects/${PROJECT_ID}`, queryCalls,
+    });
+    await screen.findByRole('heading', { name: 'Raven sleeve' });
+    expect(document.querySelector('#project-notes')).toBeNull();
+    expect(queryCalls.some(call => call.table === 'internal_notes')).toBe(false);
   });
 });
