@@ -162,6 +162,9 @@ jobs:
       - name: Test lead magnet API, delivery and opt-out
         run: node --test workers/lib/lead-magnets/*.test.mjs
 
+      - name: Test marketing spend outage eligibility
+        run: node --test specs/marketing-hub/spend-alert-scope.test.mjs
+
       - name: Scan repository for committed secrets
         run: npm run scan:secrets
 
@@ -361,6 +364,14 @@ jobs:
           set -euo pipefail
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/spend-cache-candidate-test.sql
+
+      - name: Exercise marketing spend staleness fixture on disposable database
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
+            -X -A -t -v ON_ERROR_STOP=1 -f specs/marketing-hub/spend-staleness-candidate-test.sql)
+          test "$result" = t
 
       - name: Exercise canonical manual-deposit booking-card migration on disposable database
         shell: bash

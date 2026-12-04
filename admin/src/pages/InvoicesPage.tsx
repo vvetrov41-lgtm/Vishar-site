@@ -12,7 +12,8 @@ import {
   type InvoiceStatus,
   type InvoiceSummary,
 } from '../lib/invoice-api';
-import { Link } from '../lib/router';
+import { RecordRow } from '../components/RecordRow';
+import { ArtistRelationship } from '../components/ArtistRelationship';
 import { useApi } from '../lib/session';
 import type { Client } from '../lib/types';
 import './InvoicesPage.css';
@@ -114,11 +115,10 @@ export function InvoiceListRow({
 }) {
   const copy = COPY[language];
   return (
-    <div className="row invoice-row">
-      <div className="title">
-        <Link to={`/invoices/${invoice.id}`}>{invoice.invoice_number}</Link>
-      </div>
-      <div className="meta">
+    <RecordRow
+      to={`/invoices/${invoice.id}`}
+      title={invoice.invoice_number}
+      summary={<>
         <span className={badgeClass(invoice)}>
           {invoiceStatusLabel(invoice.status, invoice.is_overdue, language)}
         </span>{' '}
@@ -131,12 +131,13 @@ export function InvoiceListRow({
         <span className={invoice.amount_outstanding > 0 ? 'badge warn' : 'badge ok'}>
           {copy.outstanding}: {formatMoney(invoice.amount_outstanding, invoice.currency, language)}
         </span>
-      </div>
-      <div className="meta">
-        {invoice.issue_date ? `${copy.issued} ${formatDate(invoice.issue_date, language)}` : copy.notIssued}
-        {invoice.due_date ? ` · ${copy.due} ${formatDate(invoice.due_date, language)}` : ''}
-      </div>
-    </div>
+      </>}
+      context={<>
+        <span>{invoice.issue_date ? `${copy.issued} ${formatDate(invoice.issue_date, language)}` : copy.notIssued}
+        {invoice.due_date ? ` · ${copy.due} ${formatDate(invoice.due_date, language)}` : ''}</span>{' '}
+        <ArtistRelationship artistIds={[invoice.artist_id]} showEmpty />
+      </>}
+    />
   );
 }
 

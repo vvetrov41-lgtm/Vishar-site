@@ -153,58 +153,64 @@ try {
   // real App, not jsdom. No real records, provider requests or writes.
   for (const width of [375, 390, 430, 440, 1280]) {
     for (const { code: language } of LANGUAGES) {
-      const label = `Client rows ${width}px ${language}`;
-      const context = await browser.newContext({
-        viewport: { width, height: width < 600 ? 844 : 900 },
-        deviceScaleFactor: 1, isMobile: width < 600, hasTouch: width < 600,
-      });
-      try {
-        await context.addInitScript((lang) => {
-          window.localStorage.setItem('vishar-crm-language', lang);
-        }, language);
-        // Fixture does not need a live mailbox or any external provider.
-        const origin = new URL(url).origin;
-        await context.route('**/*', (route) =>
-          new URL(route.request().url()).origin === origin
-            ? route.continue() : route.abort());
-        const page = await context.newPage();
-        await page.goto(new URL('?screen=clients', url).href);
-        const row = page.locator('a.row.crm-record-row').first();
-        await row.waitFor({ state: 'visible' });
-        const m = await row.evaluate((el) => {
-          const style = getComputedStyle(el);
-          const box = el.getBoundingClientRect();
-          return {
-            display: style.display, columns: style.gridTemplateColumns,
-            height: box.height, scrollWidth: document.documentElement.scrollWidth,
-            innerWidth: window.innerWidth, right: box.right, left: box.left,
-          };
+      for (const screen of ['clients', 'enquiries']) {
+        const label = `${screen} rows ${width}px ${language}`;
+        const context = await browser.newContext({
+          viewport: { width, height: width < 600 ? 844 : 900 },
+          deviceScaleFactor: 1, isMobile: width < 600, hasTouch: width < 600,
         });
-        const problems = [];
-        if (m.display !== 'grid' || m.columns.split(/\s+/).length !== 3) {
-          problems.push(`expected three-column grid, got ${m.display} ${m.columns}`);
+        try {
+          await context.addInitScript((lang) => {
+            window.localStorage.setItem('vishar-crm-language', lang);
+          }, language);
+          // Fixture does not need a live mailbox or any external provider.
+          const origin = new URL(url).origin;
+          await context.route('**/*', (route) =>
+            new URL(route.request().url()).origin === origin
+              ? route.continue() : route.abort());
+          const page = await context.newPage();
+          await page.goto(new URL(`?screen=${screen}`, url).href);
+          const row = page.locator('a.row.crm-record-row').first();
+          await row.waitFor({ state: 'visible' });
+          if (screen === 'enquiries') {
+            await row.getByText('ENQ-2026-0001', { exact: true }).waitFor({ state: 'visible' });
+            await row.getByText(language === 'ru' ? 'Без ответственного сотрудника' : 'No staff assignee', { exact: true }).waitFor({ state: 'visible' });
+          }
+          const m = await row.evaluate((el) => {
+            const style = getComputedStyle(el);
+            const box = el.getBoundingClientRect();
+            return {
+              display: style.display, columns: style.gridTemplateColumns,
+              height: box.height, scrollWidth: document.documentElement.scrollWidth,
+              innerWidth: window.innerWidth, right: box.right, left: box.left,
+            };
+          });
+          const problems = [];
+          if (m.display !== 'grid' || m.columns.split(/\s+/).length !== 3) {
+            problems.push(`expected three-column grid, got ${m.display} ${m.columns}`);
+          }
+          if (m.height < 44) problems.push(`tap target height ${m.height}px < 44px`);
+          if (m.scrollWidth > m.innerWidth + 1 || m.left < -1 || m.right > m.innerWidth + 1) {
+            problems.push('row/page overflows viewport');
+          }
+          if (shots) await page.screenshot({ path: join(shots, `${screen}-${width}-${language}.png`) });
+          await row.click();
+          await page.locator(screen === 'clients' ? '.client-workspace-header' : '.enquiry-summary').waitFor({ state: 'visible' });
+          if (shots) await page.screenshot({ path: join(shots, `${screen}-detail-${width}-${language}.png`) });
+          await page.getByRole('navigation', {
+            name: language === 'ru' ? 'Навигация по записи' : 'Record navigation',
+          }).getByRole('link').first().click();
+          await page.locator('a.row.crm-record-row').first().waitFor({ state: 'visible' });
+          if (await page.locator(screen === 'clients' ? '#client-search' : '#enquiry-search').inputValue() !== (screen === 'clients' ? 'Fixture' : 'ENQ-2026-0001')) {
+            problems.push('search not restored after Back');
+          }
+          console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${m.display}, ${m.columns}, ${Math.round(m.height)}px tap height`);
+          failures.push(...problems.map(problem => `${label}: ${problem}`));
+        } catch (error) {
+          failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          await context.close();
         }
-        if (m.height < 44) problems.push(`tap target height ${m.height}px < 44px`);
-        if (m.scrollWidth > m.innerWidth + 1 || m.left < -1 || m.right > m.innerWidth + 1) {
-          problems.push('row/page overflows viewport');
-        }
-        if (shots) await page.screenshot({ path: join(shots, `clients-${width}-${language}.png`) });
-        await row.click();
-        await page.locator('.client-workspace-header').waitFor({ state: 'visible' });
-        if (shots) await page.screenshot({ path: join(shots, `client-detail-${width}-${language}.png`) });
-        await page.getByRole('navigation', {
-          name: language === 'ru' ? 'Навигация по записи' : 'Record navigation',
-        }).getByRole('link').first().click();
-        await page.locator('a.row.crm-record-row').first().waitFor({ state: 'visible' });
-        if (await page.locator('#client-search').inputValue() !== 'Fixture') {
-          problems.push('client search not restored after Back');
-        }
-        console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${m.display}, ${m.columns}, ${Math.round(m.height)}px tap height`);
-        failures.push(...problems.map(problem => `${label}: ${problem}`));
-      } catch (error) {
-        failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
-      } finally {
-        await context.close();
       }
     }
   }
@@ -217,4 +223,4 @@ if (failures.length > 0) {
   console.error(`\n${failures.length} mobile layout problem(s).`);
   process.exit(1);
 }
-console.log('\nStatistics first screen and client row navigation pass the checked viewports.');
+console.log('\nStatistics first screen and client/enquiry row navigation pass the checked viewports.');

@@ -48,6 +48,7 @@ import { Link, useRouter } from '../lib/router';
 import { can } from '../lib/permissions';
 import { enquiryWorkflowActions } from '../lib/enquiryWorkflow';
 import { nextEnquiryAction, type EnquiryNextAction } from '../lib/enquiry-next-action';
+import { appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { formatDateTime, localiseKnownValue, localiseSystemSubject, relativeDue } from '../lib/format';
 import { formatPhoneForDisplay } from '../lib/phone';
 import { useLanguage } from '../lib/i18n';
@@ -124,7 +125,9 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       await api.listEmailMessages({ enquiryId, limit: 50 }).catch(() => []),
     )[0] ?? null;
     const conversations = can(role, 'viewEnquiries')
-      ? await api.listConversationsForClient(enquiry.client_id).catch(() => [] as ClientConversation[])
+      ? (await api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id)
+        .catch(() => [] as ClientConversation[]))
+        .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked')
       : [];
 
     return {
@@ -172,7 +175,9 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     ? suggestedBodyZones(enquiry.project_details)
     : [];
   const nextAppointment = upcoming(appointments, new Date());
-  const conversation = conversations[0] ?? null;
+  // Prefer the thread explicitly attached to this enquiry. Otherwise use the
+  // client's most recent linked thread within the same artist's account.
+  const conversation = conversations.find((row) => row.enquiry_id === enquiry.id) ?? conversations[0] ?? null;
   // With no thread yet, an empty Inbox would be a dead end; the reply options
   // below start the conversation on the client's own channel instead.
   const replyHref = conversation
@@ -183,6 +188,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     status: enquiry.status,
     intakeComplete: enquiry.intake_state === 'complete',
     hasUpcomingAppointment: nextAppointment !== null,
+    upcomingAppointment: nextAppointment,
   });
 
   const whatsappCount = conversations.filter((row) => row.channel === 'whatsapp').length;
@@ -269,7 +275,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               <dd>
                 {formatDateTime(nextAppointment.start_at, language)}
                 {' · '}
-                {label('sessionStatus', nextAppointment.status)}
+                {appointmentDisplayStatus(nextAppointment, language, label('sessionStatus', nextAppointment.status))}
               </dd>
             </>
           ) : null}
