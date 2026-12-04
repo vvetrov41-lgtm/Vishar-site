@@ -12,7 +12,7 @@
 
 import { conversationNeedsReply, type ConversationSummary } from './communications-api';
 import type { GmailInboxClient } from './email-api';
-import { threadNeedsOperator, type EmailThread } from './email-threads';
+import { clientEmailThreadKey, emailThreadRouteKey, threadNeedsOperator, type EmailThread } from './email-threads';
 import {
   emailDisplayState,
   isEmailDeliveryProblem,
@@ -154,8 +154,8 @@ export function gmailDiscoveryItem(
   artistId: string,
 ): InboxItem {
   return {
-    href: `#/inbox/email/client-${client.client_id}`,
-    key: `email-client-${client.client_id}`,
+    href: `#/inbox/email/${clientEmailThreadKey(client.client_id, artistId)}`,
+    key: `email-${clientEmailThreadKey(client.client_id, artistId)}`,
     channel: 'email',
     artist_id: artistId,
     client_id: client.client_id,
@@ -174,8 +174,8 @@ export function gmailDiscoveryItem(
 
 export function emailItem(thread: EmailThread, title: string): InboxItem {
   return {
-    href: `#/inbox/email/${thread.key}`,
-    key: `email-${thread.key}`,
+    href: `#/inbox/email/${emailThreadRouteKey(thread)}`,
+    key: `email-${thread.artist_id}-${thread.key}`,
     channel: 'email',
     artist_id: thread.artist_id,
     client_id: thread.client_id,
@@ -253,7 +253,7 @@ export function mergeInbox(items: InboxItem[]): InboxItem[] {
 /**
  * What makes two rows the same conversation.
  *
- * For email it is the CLIENT, not the row's own key. The same person reaches
+ * For email it is the ARTIST and CLIENT, not the row's own key. The same person reaches
  * this list from two places - a stored CRM email, which may be keyed by
  * enquiry, and mailbox discovery, which knows only the client - and showing
  * them twice would be exactly the duplication the client-scoped design exists
@@ -264,7 +264,7 @@ export function mergeInbox(items: InboxItem[]): InboxItem[] {
  */
 function inboxIdentity(item: InboxItem): string {
   return item.channel === 'email' && item.client_id
-    ? `email-client-${item.client_id}`
+    ? `email-${clientEmailThreadKey(item.client_id, item.artist_id)}`
     : item.key;
 }
 

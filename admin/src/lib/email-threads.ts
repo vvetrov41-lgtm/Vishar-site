@@ -60,6 +60,16 @@ export function threadKeyFor(message: Pick<EmailMessage, 'enquiry_id' | 'client_
   return `message-${message.id}`;
 }
 
+/** A mailbox belongs to the artist as well as the client. */
+export function clientEmailThreadKey(clientId: string, artistId: string): string {
+  return `client-${clientId}-artist-${artistId}`;
+}
+
+export function emailThreadRouteKey(thread: EmailThread): string {
+  return thread.client_id && thread.key === `client-${thread.client_id}`
+    ? clientEmailThreadKey(thread.client_id, thread.artist_id) : thread.key;
+}
+
 export function stateFor(status: EmailStatus): EmailThreadState {
   if (status === 'failed') return 'send_failed';
   if (status === 'draft') return 'awaiting_approval';
@@ -107,14 +117,14 @@ export function groupEmailThreads(messages: EmailMessage[]): EmailThread[] {
   const threads = new Map<string, EmailMessage[]>();
   for (const message of messages) {
     if (isDiscardedMachineDraft(message)) continue;
-    const key = threadKeyFor(message);
+    const key = JSON.stringify([message.artist_id, threadKeyFor(message)]);
     const bucket = threads.get(key) ?? [];
     bucket.push(message);
     threads.set(key, bucket);
   }
 
   const built: EmailThread[] = [];
-  for (const [key, bucket] of threads) {
+  for (const bucket of threads.values()) {
     const ordered = [...bucket].sort(
       (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
     );
@@ -122,7 +132,7 @@ export function groupEmailThreads(messages: EmailMessage[]): EmailThread[] {
     const state = mostUrgentState(ordered);
     const actionable = ordered.find((message) => stateForMessage(message) === state) ?? null;
     built.push({
-      key,
+      key: threadKeyFor(newest),
       artist_id: newest.artist_id,
       client_id: newest.client_id ?? null,
       enquiry_id: newest.enquiry_id ?? null,

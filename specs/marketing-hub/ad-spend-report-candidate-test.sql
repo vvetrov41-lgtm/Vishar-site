@@ -1,7 +1,6 @@
 \set ON_ERROR_STOP on
--- Disposable database only. Install candidate in same transaction, roll back.
+-- Disposable database only. Exercise installed canonical migration; roll back fixtures.
 begin;
-\ir ad-spend-report-candidate.sql
 do $$
 begin
  if has_function_privilege('anon','public.get_marketing_ad_spend_report(uuid,date,date,text)','EXECUTE')

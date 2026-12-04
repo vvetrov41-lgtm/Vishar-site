@@ -1,0 +1,82 @@
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MarketingSpendPanel } from '../pages/LeadMagnetsPage';
+
+const api = vi.hoisted(() => ({ loadMarketingSpend: vi.fn(), loadMarketingAdSpend: vi.fn() }));
+vi.mock('../lib/session', async importOriginal => ({
+  ...await importOriginal<typeof import('../lib/session')>(),
+  useApi: () => api,
+}));
+
+const account = {
+  artist_id: 'artist-a', artist_name: 'Fixture artist', account_id: 'act_1001',
+  currency: 'GBP', timezone: 'Europe/London', since: '2026-11-27', until: '2026-12-03',
+  status: 'complete', covered_days: 7, expected_days: 7,
+  oldest_extracted_at: '2026-12-04T10:00:00Z', spend_minor: 6215,
+};
+const props = {
+  artistId: 'artist-a', start: account.since, end: account.until, campaign: '3001',
+  label: (_ru: string, en: string) => en, locale: 'en-GB',
+};
+const ads = {
+  date_basis: 'meta_account_local', grain: 'ad', campaign_id: '3001',
+  accounts: [{ ...account, grain: 'ad', ads: [
+    { campaign_id: '3001', adset_id: '2001', ad_id: '1002', spend_minor: 5501 },
+    { campaign_id: '3001', adset_id: '2001', ad_id: '1001', spend_minor: 714 },
+  ] }],
+};
+
+beforeEach(() => {
+  vi.resetAllMocks();
+  api.loadMarketingSpend.mockResolvedValue({ date_basis: 'meta_account_local', campaign_id: '3001', accounts: [
+    { ...account, campaigns: [{ campaign_id: '3001', campaign_name: 'Fixture campaign', spend_minor: 6215 }], cohort: null },
+  ] });
+  api.loadMarketingAdSpend.mockResolvedValue(ads);
+});
+
+describe('ad spend detail', () => {
+  it('loads only on request, keeps filters and preserves separate ad IDs', async () => {
+    render(<MarketingSpendPanel {...props} />);
+    expect(await screen.findByText('Fixture campaign')).toBeInTheDocument();
+    expect(api.loadMarketingAdSpend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    const section = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(section).findByText('£55.01')).toBeInTheDocument();
+    expect(within(section).getByText('Ad 1002')).toBeInTheDocument();
+    expect(within(section).getByText('£7.14')).toBeInTheDocument();
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledWith('artist-a', account.since, account.until, '3001');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide ads' }));
+    expect(screen.queryByRole('region', { name: 'Spend by ad' })).not.toBeInTheDocument();
+  });
+  it('refreshes the open breakdown together with campaign spend', async () => {
+    render(<MarketingSpendPanel {...props} />);
+    expect(await screen.findByText('Fixture campaign')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    expect(await within(screen.getByRole('region', { name: 'Spend by ad' })).findByText('£55.01')).toBeInTheDocument();
+    api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, spend_minor: 6315, grain: 'ad',
+      ads: [{ ...ads.accounts[0].ads[0], spend_minor: 5601 }, ads.accounts[0].ads[1]] }] });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh spend' }));
+    const region = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(region).findByText('£56.01')).toBeInTheDocument();
+    expect(within(region).queryByText('£55.01')).not.toBeInTheDocument();
+    expect(api.loadMarketingSpend).toHaveBeenCalledTimes(2);
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledTimes(2);
+  });
+  it('does not present missing data as zero', async () => {
+    api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, grain: 'ad', status: 'incomplete', spend_minor: null, ads: [] }] });
+    render(<MarketingSpendPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    const section = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(section).findByText('Insufficient data to calculate spend.')).toBeInTheDocument();
+    expect(within(section).queryByText('£0.00')).not.toBeInTheDocument();
+  });
+  it('keeps the campaign panel available when the ad RPC is not deployed', async () => {
+    api.loadMarketingAdSpend.mockRejectedValue(new Error('Ad spend breakdown is unavailable.'));
+    render(<MarketingSpendPanel {...props} />);
+    expect(await screen.findByText('Fixture campaign')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    const section = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(section).findByText('Ad spend breakdown is unavailable.')).toBeInTheDocument();
+    expect(screen.getByText('Fixture campaign')).toBeInTheDocument();
+  });
+});

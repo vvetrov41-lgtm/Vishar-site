@@ -1,5 +1,5 @@
 import type { ConversationSummary } from './communications-api';
-import type { EmailThread } from './email-threads';
+import { emailThreadRouteKey, type EmailThread } from './email-threads';
 import type { TodayItem } from './today-workspace';
 import type { Enquiry } from './types';
 
@@ -16,8 +16,9 @@ export function enquiryTargetsForToday(
   return items.map((item) => {
     if (!['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)) return item;
     if (!item.artistId || !item.clientId) return item;
-    const conversation = conversations.find((row) => item.href === `/inbox/${row.id}`);
-    const email = emailThreads.find((row) => item.href === `/inbox/email/${row.key}`);
+    const conversation = conversations.find((row) => row.artist_id === item.artistId && item.href === `/inbox/${row.id}`);
+    const email = emailThreads.find((row) => row.artist_id === item.artistId
+      && (item.href === `/inbox/email/${emailThreadRouteKey(row)}` || item.href === `/inbox/email/${row.key}`));
     const linkedId = item.enquiryId ?? conversation?.enquiry_id ?? email?.enquiry_id;
     const scoped = enquiries.filter((row) => row.artist_id === item.artistId
       && row.client_id === item.clientId && row.intake_state === 'complete' && !row.archived_at);

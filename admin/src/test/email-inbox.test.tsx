@@ -388,12 +388,12 @@ describe('an email conversation', () => {
       // the same stream as the CRM's own letters.
       const reply = await screen.findByText('Thanks, I have received the deposit link.');
       expect(reply.closest('.chat-bubble-row')).toHaveClass('inbound');
-      // The only writing control saves a draft for the existing approval path;
-      // there is no direct-send button on this screen.
-      fireEvent.click(screen.getByRole('button', { name: 'Write a letter' }));
-      expect(screen.getByRole('button', { name: 'Save draft' })).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: /^Send/ })).not.toBeInTheDocument();
-      expect(screen.getByText(/Sending goes only through draft approval/)).toBeInTheDocument();
+      // The reply field is open under the conversation, and for the owner
+      // "Send" queues the letter through the protected outbox.
+      expect(screen.getByPlaceholderText('Write a letter…')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Send' })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Write a letter' })).not.toBeInTheDocument();
+      expect(screen.getByText(/Send queues your letter through the protected CRM outbox/)).toBeInTheDocument();
       expect(fetchMock.mock.calls.filter((call) => String((call as unknown[])[0]).includes('gmail.vishartattoo.com'))).toHaveLength(1);
     } finally {
       vi.unstubAllGlobals();
@@ -501,28 +501,64 @@ describe('an email conversation', () => {
 });
 
 describe('writing an email from Messages', () => {
-  it('creates a human draft linked to the enquiry and sends nothing', async () => {
+  const DRAFT_ID = 'd1d1d1d1-0000-4000-8000-000000000001';
+
+  it('sends the owner\'s letter at once through draft creation and approval', async () => {
     const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
     renderWithSession(<App />, {
       role: 'owner',
       path: `/inbox/email/enquiry-${ENQUIRY_ID}`,
       emailMessages: [email({ status: 'sent', created_by_kind: 'human' })],
       rpcCalls,
+      rpcHandlers: { create_email_draft: () => ({ data: DRAFT_ID, error: null }), approve_email_draft: () => ({ data: {}, error: null }) },
     });
-    fireEvent.click(await screen.findByRole('button', { name: 'Write a letter' }));
-    expect(screen.getByLabelText('Subject')).toHaveValue('Re: Your deposit for the raven sleeve');
+    expect(await screen.findByLabelText('Subject')).toHaveValue('Re: Your deposit for the raven sleeve');
     fireEvent.change(screen.getByPlaceholderText('Write a letter…'), { target: { value: 'See you on Friday.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
-    await waitFor(() => expect(rpcCalls.find((call) => call.name === 'create_email_draft')).toBeDefined());
-    const call = rpcCalls.find((entry) => entry.name === 'create_email_draft')!;
-    expect(call.args).toMatchObject({
+    await waitFor(() => expect(rpcCalls.find((call) => call.name === 'approve_email_draft')).toBeDefined());
+    const create = rpcCalls.findIndex((entry) => entry.name === 'create_email_draft');
+    const approve = rpcCalls.findIndex((entry) => entry.name === 'approve_email_draft');
+    expect(create).toBeGreaterThanOrEqual(0);
+    expect(approve).toBeGreaterThan(create);
+    expect(rpcCalls[create].args).toMatchObject({
       p_subject: 'Re: Your deposit for the raven sleeve',
       p_body: 'See you on Friday.',
       p_enquiry_id: ENQUIRY_ID,
       p_created_by_kind: 'human',
     });
-    // Saving is never approval: the existing review and confirm path sends.
+    expect(rpcCalls[approve].args).toEqual({ p_email_message_id: DRAFT_ID });
+    expect(await screen.findByText('Letter queued for sending.')).toBeInTheDocument();
+  });
+
+  it('keeps the letter as a draft and says so when sending is refused', async () => {
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: `/inbox/email/enquiry-${ENQUIRY_ID}`,
+      emailMessages: [email({ status: 'sent', created_by_kind: 'human' })],
+      rpcHandlers: {
+        create_email_draft: () => ({ data: DRAFT_ID, error: null }),
+        approve_email_draft: () => ({ data: null, error: { code: '42501', message: 'denied' } }),
+      },
+    });
+    fireEvent.change(await screen.findByPlaceholderText('Write a letter…'), { target: { value: 'See you on Friday.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText(/saved as a draft but not sent/)).toBeInTheDocument();
+  });
+
+  it('lets a booking manager only save a draft for the owner to approve', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, {
+      role: 'booking_manager',
+      path: `/inbox/email/enquiry-${ENQUIRY_ID}`,
+      emailMessages: [email({ status: 'sent', created_by_kind: 'human' })],
+      rpcCalls,
+    });
+    fireEvent.change(await screen.findByPlaceholderText('Write a letter…'), { target: { value: 'See you on Friday.' } });
+    expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+    await waitFor(() => expect(rpcCalls.find((call) => call.name === 'create_email_draft')).toBeDefined());
     expect(rpcCalls.find((entry) => entry.name === 'approve_email_draft')).toBeUndefined();
+    expect(screen.getByText(/Sending goes only through draft approval/)).toBeInTheDocument();
   });
 });
