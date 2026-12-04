@@ -33,7 +33,7 @@ Migration `communication_media`:
 ## PR B: Worker
 
 - `whatsapp-webhook.js`: images (inbound and echoes) queue `image` with the
-  media id; captions go to `p_body`; outbound echo audio queues `audio`.
+  media id and caption; outbound echo audio queues `audio`.
 - `instagram-webhook.js`: image and audio attachments (inbound and echoes)
   queue with `payload.url`.
 - `lib/communication-media.js` in the drain worker: claim, download (Graph for
