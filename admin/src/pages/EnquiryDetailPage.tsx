@@ -74,6 +74,8 @@ interface DetailData {
   colleagues: Pick<Profile, 'id' | 'display_name' | 'role'>[];
   /** Newest email thread on this enquiry, or null when there is none. */
   emailThread: EmailThread | null;
+  emailHistoryUnavailable: boolean;
+  nativeHistoryUnavailable: boolean;
   /** Appointments booked against this enquiry, soonest first. */
   appointments: Appointment[];
   /** Where a reply would actually go. Newest conversation first. */
@@ -106,6 +108,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       return {
         enquiry: null, client: null, files: [], notes: [], followUps: [],
         transitions: [], colleagues: [], emailThread: null, appointments: [], conversations: [],
+        emailHistoryUnavailable: false, nativeHistoryUnavailable: false,
       };
     }
 
@@ -123,20 +126,22 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
 
     // Additive, like everywhere else email and messaging appear: a Gmail or
     // inbox problem must not stop the enquiry from rendering.
+    const [emailRows, nativeRows] = await Promise.all([
+      api.listEmailMessages({ enquiryId, artistId: enquiry.artist_id, limit: 50 }).catch(() => null),
+      can(role, 'viewEnquiries')
+        ? api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const emailThread = groupEmailThreads(
-      (await api.listEmailMessages({ enquiryId, artistId: enquiry.artist_id, limit: 50 }).catch(() => []))
-        .filter(row => row.artist_id === enquiry.artist_id && row.enquiry_id === enquiry.id && row.client_id === enquiry.client_id),
+      (emailRows ?? []).filter(row => row.artist_id === enquiry.artist_id && row.enquiry_id === enquiry.id && row.client_id === enquiry.client_id),
     )[0] ?? null;
-    const conversations = can(role, 'viewEnquiries')
-      ? (await api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id)
-        .catch(() => [] as ClientConversation[]))
-        .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked')
-      : [];
+    const conversations = (nativeRows ?? [])
+      .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked');
 
     return {
       enquiry, client, files, notes, followUps, transitions, colleagues, emailThread,
       appointments: clientAppointments.filter((appointment) => appointment.enquiry_id === enquiryId),
-      conversations,
+      conversations, emailHistoryUnavailable: emailRows === null, nativeHistoryUnavailable: nativeRows === null,
     };
   }, [api, enquiryId, role]);
 
@@ -164,7 +169,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
 
   const {
     enquiry, client, files, notes, followUps, transitions, colleagues,
-    emailThread, appointments, conversations,
+    emailThread, appointments, conversations, emailHistoryUnavailable, nativeHistoryUnavailable,
   } = data;
   const { transitionOptions, canConvert } = enquiryWorkflowActions(transitions, enquiry.status, role);
   const canAssign = can(role, 'assignEnquiry');
@@ -305,6 +310,13 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
         <p className="meta" style={{ margin: '0 0 10px' }}>
           {t('enquiry.nextActionIs', { action: t(`enquiry.next.${recommended}`) })}
         </p>
+        {emailHistoryUnavailable || nativeHistoryUnavailable ? (
+          <div className="notice warn" role="status">
+            {emailHistoryUnavailable ? <p>{t('enquiry.emailHistoryUnavailable')}</p> : null}
+            {nativeHistoryUnavailable ? <p>{t('enquiry.nativeHistoryUnavailable')}</p> : null}
+            <button type="button" disabled={busy || loading} onClick={reload}>{t('enquiry.retryHistory')}</button>
+          </div>
+        ) : null}
         {replyHref ? (
           <div className="actions" style={{ marginTop: 0 }}>
             <Link
@@ -556,7 +568,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               <details id="enquiry-whatsapp" className="enquiry-channel disclosure">
                 <summary>
                   <span className="enquiry-channel-name">WhatsApp</span>
-                  <span className="collapsed-section-count">{whatsappCount}</span>
+                  <span className="collapsed-section-count">{nativeHistoryUnavailable ? '?' : whatsappCount}</span>
                 </summary>
                 <div style={{ marginTop: 10 }}>
                   <EnquiryWhatsAppPanel
