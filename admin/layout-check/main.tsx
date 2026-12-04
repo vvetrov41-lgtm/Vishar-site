@@ -6,7 +6,7 @@ import { LanguageProvider } from '../src/lib/i18n';
 import { RouterProvider } from '../src/lib/router';
 import { SessionProvider } from '../src/lib/session';
 import { SurfaceProvider } from '../src/lib/surface';
-import { createFakeClient, statisticsResult, INVOICE_ID, VLADIMIR_ARTIST_ID, CLIENT_ID, PROJECT_ID } from '../src/test/fixtures';
+import { CONVERSATION_ID, UNANSWERED_CONVERSATION_ID, createFakeClient, statisticsResult, INVOICE_ID, VLADIMIR_ARTIST_ID, CLIENT_ID, PROJECT_ID } from '../src/test/fixtures';
 import '../src/styles.css';
 import '../src/booking-controls.css';
 import '../src/mobile-overflow.css';
@@ -27,6 +27,11 @@ const screen = new URLSearchParams(window.location.search).get('screen');
 const initialPath = screen === 'clients' ? '/clients?q=Fixture'
   : screen === 'enquiries' ? '/enquiries?view=list&q=ENQ-2026-0001'
   : screen === 'money' || screen === 'settings' || screen === 'invoices' ? `/${screen}`
+  : screen === 'inbox' ? '/inbox'
+  // An unknown sender: the decision panels load after the messages.
+  : screen === 'conversation' ? `/inbox/${CONVERSATION_ID}`
+  // One message: the composer must still sit above the tab bar.
+  : screen === 'short-conversation' ? `/inbox/${UNANSWERED_CONVERSATION_ID}`
   : '/statistics';
 createRoot(document.getElementById('root')!).render(
   <LanguageProvider>
