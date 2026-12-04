@@ -10,7 +10,9 @@ import {
 } from '../lib/follow-up-groups';
 import { formatDateTime } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
-import { Link } from '../lib/router';
+import { RecordRow } from '../components/RecordRow';
+import { ArtistRelationship } from '../components/ArtistRelationship';
+import './FollowUpsPage.css';
 import { useApi, useSession } from '../lib/session';
 import type { FollowUp } from '../lib/types';
 
@@ -109,15 +111,19 @@ export function FollowUpsPage() {
                   : null;
                 return (
                   <div className="row follow-up-workspace-row" key={followUp.id}>
-                    <Link to={followUpHref(followUp)} className="follow-up-workspace-main">
-                      <div className="title">{clientName ?? followUp.subject}</div>
-                      <div className="meta">
+                    <RecordRow
+                      to={followUpHref(followUp)}
+                      title={clientName ?? followUp.subject}
+                      summary={<>
                         {clientName ? <><span>{followUp.subject}</span>{' · '}</> : null}
                         <span className="badge">{label('followUpStatus', followUp.status)}</span>{' '}
                         {formatDateTime(followUp.due_at, language)}
-                      </div>
-                      {followUp.details ? <div className="meta">{followUp.details}</div> : null}
-                    </Link>
+                      </>}
+                      context={<>
+                        {followUp.details ? <span>{followUp.details}</span> : null}
+                        {' '}<ArtistRelationship artistIds={[followUp.artist_id]} showEmpty />
+                      </>}
+                    />
                     {followUp.status === 'open' && mayComplete ? (
                       <button
                         type="button"
