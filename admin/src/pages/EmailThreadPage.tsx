@@ -194,6 +194,7 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
 
   const { thread, actionable, liveGmail, liveGmailError } = data;
   const mayDraft = can(role, 'createEmailDraft');
+  const maySend = mayDraft && can(role, 'approveEmail');
   const timeline = buildEmailTimeline(
     (liveGmail ?? []).flatMap((group) => group.messages.map((message) => ({ ...message, thread_subject: group.subject }))),
     thread.messages.filter((message) => message.id !== actionable?.id
@@ -330,12 +331,14 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
           defaultSubject={replySubject(lastSubject)}
           clientId={thread.client_id}
           busy={busy}
-          onCreate={async (subject, body) => {
+          sends={maySend}
+          onSubmit={async (subject, body) => {
             setActionError(null);
             setNotice(null);
             setBusy(true);
+            let draftId: string | null = null;
             try {
-              await api.createEmailDraft({
+              draftId = await api.createEmailDraft({
                 toEmail: thread.to_email,
                 subject,
                 body,
@@ -343,22 +346,39 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
                 enquiryId: thread.enquiry_id,
                 projectId: thread.project_id,
               });
+            } catch (cause) {
+              setBusy(false);
+              setActionError(cause instanceof Error ? cause.message : copy.draftFailed);
+              return false;
+            }
+            if (!maySend) {
+              setBusy(false);
               setNotice(copy.draftCreated);
               reload();
               return true;
+            }
+            // Vladimir's decision (2026-12-04): a letter written here is sent
+            // on "Send", with no separate approval step. It still goes only
+            // through the database approval and the protected outbox; if that
+            // step fails the letter stays as a draft above, never half-sent.
+            try {
+              if (!/^[0-9a-f-]{36}$/i.test(draftId)) throw new Error(copy.sendFailed);
+              await api.approveEmailDraft(draftId);
+              setNotice(copy.sent);
             } catch (cause) {
-              setActionError(cause instanceof Error ? cause.message : copy.draftFailed);
-              return false;
+              setActionError(cause instanceof Error && cause.message ? `${copy.sendFailed} ${cause.message}` : copy.sendFailed);
             } finally {
               setBusy(false);
+              reload();
             }
+            return true;
           }}
         />
       ) : mayDraft && !actionable && !composeTarget ? (
         <p className="chat-note">{copy.composeNeedsEnquiry}</p>
       ) : null}
 
-      <p className="chat-window-note">{copy.sendBoundary}</p>
+      <p className="chat-window-note">{maySend ? copy.sendBoundary : copy.draftBoundary}</p>
     </div>
   );
 }
@@ -487,17 +507,18 @@ function EmailBubble({ entry, language, clientId }: { entry: TimelineEntry; lang
   );
 }
 
-function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
+function EmailComposer({ language, defaultSubject, clientId, busy, sends, onSubmit }: {
   language: Language;
   defaultSubject: string;
   clientId: string | null;
   busy: boolean;
-  onCreate: (subject: string, body: string) => Promise<boolean>;
+  /** True when this operator may send: the letter is queued at once. */
+  sends: boolean;
+  onSubmit: (subject: string, body: string) => Promise<boolean>;
 }) {
   const api = useApi();
   const copy = COPY[language];
   const { data: translationAvailable } = useAsync<boolean>(() => api.messageTranslationAvailable(), [api]);
-  const [open, setOpen] = useState(false);
   const [subject, setSubject] = useState(defaultSubject);
   const [body, setBody] = useState('');
   // What the composer holds now, for answers that arrive after an edit.
@@ -524,24 +545,14 @@ function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
     }
   }
 
-  if (!open) {
-    return (
-      <div className="chat-composer chat-composer-email collapsed">
-        <button type="button" className="chat-send primary chat-compose-open" onClick={() => setOpen(true)}>
-          {copy.writeLetter}
-        </button>
-      </div>
-    );
-  }
-
   return (
     <form
       className="chat-composer chat-composer-email"
       onSubmit={(event) => {
         event.preventDefault();
         if (!subject.trim() || !body.trim()) return;
-        void onCreate(subject.trim(), body.trim()).then((ok) => {
-          if (ok) { setBody(''); setOriginal(null); setOpen(false); }
+        void onSubmit(subject.trim(), body.trim()).then((ok) => {
+          if (ok) { setBody(''); setOriginal(null); }
         });
       }}
     >
@@ -589,13 +600,12 @@ function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
           }}
         />
         <div className="chat-compose-actions">
-          <button type="button" onClick={() => { setOpen(false); setOriginal(null); }} disabled={busy}>{copy.cancel}</button>
           <button type="submit" className="chat-send primary" disabled={busy || !subject.trim() || !body.trim()}>
-            <span>{copy.createDraft}</span>
+            <span>{sends ? copy.send : copy.createDraft}</span>
           </button>
         </div>
       </div>
-      <p className="chat-window-note">{copy.draftHint}</p>
+      {sends ? null : <p className="chat-window-note">{copy.draftHint}</p>}
     </form>
   );
 }
@@ -629,7 +639,9 @@ const COPY = {
     reply: 'Reply',
     replyPlaceholder: 'Write a letter…',
     createDraft: 'Save draft',
-    writeLetter: 'Write a letter',
+    send: 'Send',
+    sent: 'Letter queued for sending.',
+    sendFailed: 'The letter was saved as a draft but not sent.',
     cancel: 'Cancel',
     draftHint: 'This saves a draft. It is checked and approved above before anything is sent.',
     draftCreated: 'Draft saved. Check and approve it to send.',
@@ -683,7 +695,8 @@ const COPY = {
     noHistory: 'Nothing sent yet',
     noHistoryHint: 'Approved emails appear here once they leave.',
     deliveryProblem: 'delivery problem',
-    sendBoundary: 'Mailbox letters are read-only here. Sending goes only through draft approval and the protected CRM outbox.',
+    sendBoundary: 'Letters from the mailbox are read-only here. Send queues your letter through the protected CRM outbox.',
+    draftBoundary: 'Mailbox letters are read-only here. Sending goes only through draft approval and the protected CRM outbox.',
     state: {
       send_failed: 'Send failed',
       awaiting_approval: 'Draft to approve',
@@ -723,7 +736,9 @@ const COPY = {
     reply: 'Ответ',
     replyPlaceholder: 'Напиши письмо…',
     createDraft: 'Сохранить черновик',
-    writeLetter: 'Написать письмо',
+    send: 'Отправить',
+    sent: 'Письмо поставлено в очередь отправки.',
+    sendFailed: 'Письмо сохранено черновиком, но не отправлено.',
     cancel: 'Отмена',
     draftHint: 'Сохраняется черновик. Перед отправкой его нужно проверить и утвердить выше.',
     draftCreated: 'Черновик сохранён. Проверь и утверди его для отправки.',
@@ -777,7 +792,8 @@ const COPY = {
     noHistory: 'Пока ничего не отправлено',
     noHistoryHint: 'Утверждённые письма появятся здесь после отправки.',
     deliveryProblem: 'проблема с доставкой',
-    sendBoundary: 'Письма из почты здесь только читаются. Отправка идёт только через утверждение черновика и защищённую очередь CRM.',
+    sendBoundary: 'Письма из почты здесь только читаются. «Отправить» ставит твоё письмо в защищённую очередь CRM.',
+    draftBoundary: 'Письма из почты здесь только читаются. Отправка идёт только через утверждение черновика и защищённую очередь CRM.',
     state: {
       send_failed: 'Не отправлено',
       awaiting_approval: 'На утверждение',
