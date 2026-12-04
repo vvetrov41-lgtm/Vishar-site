@@ -1,3 +1,5 @@
+import { RecordRow } from '../components/RecordRow';
+import { ArtistRelationship } from '../components/ArtistRelationship';
 import { useApi } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
@@ -87,19 +89,22 @@ export function ProjectsPage() {
       ) : null}
       <div className="list">
         {matchingProjects.map((project) => (
-          <Link key={project.id} to={`/projects/${project.id}`} className="row">
-            <div className="title">
-              {data.clientNames.get(project.client_id) ?? project.title}
-            </div>
-            <div className="meta">
+          <RecordRow
+            key={project.id}
+            to={`/projects/${project.id}`}
+            title={data.clientNames.get(project.client_id) ?? project.title}
+            summary={<>
               <span className="badge">{label('projectStatus', project.status)}</span>{' '}
               <span className="badge">
                 {t('common.deposit')}: {label('depositStatus', project.deposit_status)}
               </span>{' '}
               {t('common.updated', { date: formatDateTime(project.updated_at, language) })}
-            </div>
-            <div className="meta">{project.title}</div>
-          </Link>
+            </>}
+            context={<>
+              <span>{project.title}</span>{' '}
+              <ArtistRelationship artistIds={[project.artist_id]} showEmpty />
+            </>}
+          />
         ))}
       </div>
     </>
