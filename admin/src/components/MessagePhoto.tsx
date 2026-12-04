@@ -5,7 +5,7 @@
 // mints a fresh URL and opens the full-screen viewer inside the CRM, so it
 // also works in in-app browsers where a new tab cannot be relied on.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useApi } from '../lib/session';
 import { ReferenceViewer } from './SignedImage';
 
@@ -22,9 +22,13 @@ export function MessagePhoto({ path, copy }: { path: string; copy: MessagePhotoC
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [viewerUrl, setViewerUrl] = useState<string | null>(null);
+  // A lazy image far up the chat may first load after its URL expired: sign
+  // once more before calling the photo unavailable.
+  const resigned = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
+    resigned.current = false;
     setUrl(null);
     setFailed(false);
     api.messageMediaUrl(path)
@@ -32,6 +36,17 @@ export function MessagePhoto({ path, copy }: { path: string; copy: MessagePhotoC
       .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
   }, [api, path]);
+
+  async function reload() {
+    if (resigned.current) { setFailed(true); return; }
+    resigned.current = true;
+    try {
+      const fresh = await api.messageMediaUrl(path, true);
+      if (fresh) setUrl(fresh); else setFailed(true);
+    } catch {
+      setFailed(true);
+    }
+  }
 
   async function open() {
     try {
@@ -56,7 +71,7 @@ export function MessagePhoto({ path, copy }: { path: string; copy: MessagePhotoC
         title={copy.photoOpen}
         onClick={() => { void open(); }}
       >
-        <img src={url} alt={copy.photoAlt} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img src={url} alt={copy.photoAlt} loading="lazy" decoding="async" onError={() => { void reload(); }} />
       </button>
       {viewerUrl ? (
         <ReferenceViewer url={viewerUrl} alt={copy.photoAlt} closeLabel={copy.photoClose} onClose={() => setViewerUrl(null)} />

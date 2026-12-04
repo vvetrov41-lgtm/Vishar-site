@@ -68,6 +68,21 @@ describe('conversation media', () => {
   });
 });
 
+describe('expired photo URL', () => {
+  it('signs once more when the image fails to load, then gives up', async () => {
+    add([{ id: PHOTO_ID, message_type: 'image', body: null, attachments: [{ type: 'image' }],
+      media_state: 'stored', media_path: PHOTO_PATH, created_at: '2026-08-18T09:06:00Z' }]);
+    renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
+    const photo = await screen.findByRole('img', { name: 'Photo from the conversation' });
+    fireEvent.error(photo);
+    // Re-signed: the photo is still there, not replaced by the failure note.
+    expect(await screen.findByRole('img', { name: 'Photo from the conversation' })).toBeInTheDocument();
+    expect(screen.queryByText('The photo could not be loaded.')).not.toBeInTheDocument();
+    fireEvent.error(screen.getByRole('img', { name: 'Photo from the conversation' }));
+    expect(await screen.findByText('The photo could not be loaded.')).toBeInTheDocument();
+  });
+});
+
 describe('messageMediaUrl', () => {
   function client(signed: string | null) {
     const calls: { bucket: string; path: string; seconds: number }[] = [];
