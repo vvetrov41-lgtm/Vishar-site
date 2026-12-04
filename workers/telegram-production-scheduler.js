@@ -266,7 +266,7 @@ async function readMarketingRefreshSummary(response) {
   } catch {return null;} finally {reader.releaseLock();}
 }
 const MARKETING_FAILURE_STAGES=new Set(['configuration','quota','grant','collect','recheck','deliver']);
-const MARKETING_FAILURE_REASONS=new Set(['invalid_key_map','missing_account_key','invalid_receiver_url','unconfigured','rate_limited','failed']);
+const MARKETING_FAILURE_REASONS=new Set(['invalid_key_map','missing_account_key','invalid_receiver_url','unconfigured','rate_limited','failed','delivery_network','delivery_invalid_snapshot','delivery_access_denied','delivery_not_found','delivery_rate_limited','delivery_unavailable','delivery_redirect','delivery_upstream_error','delivery_rejected']);
 export function marketingRefreshFailure(status,value) {
   const safe={http_status:Number.isInteger(status)&&status>=100&&status<=599?status:0,result:['disabled','unconfigured','partial_failure'].includes(value?.status)?value.status:'unrecognized',accounts:[]};
   if(Array.isArray(value?.accounts)&&value.accounts.length<=2){
