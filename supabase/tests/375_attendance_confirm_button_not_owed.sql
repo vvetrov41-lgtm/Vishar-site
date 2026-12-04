@@ -128,7 +128,7 @@ select ok(
 
 -- A consumed attendance token is durable evidence even after the session's
 -- mutable response is cleared by its completion or calendar revision.
-create function pg_temp.consume_action(p_n int, p_action text, p_at timestamptz) returns void language sql as $
+create function pg_temp.consume_action(p_n int, p_action text, p_at timestamptz) returns void language sql as $consume_action$
   insert into crm_private.appointment_client_action_tokens
     (session_id, action, token_hash, session_calendar_version, expires_at, consumed_at, created_at)
   select s.id, p_action::public.appointment_client_action,
@@ -136,7 +136,7 @@ create function pg_temp.consume_action(p_n int, p_action text, p_at timestamptz)
          now() + interval '1 day', p_at, now() - interval '1 day'
   from public.sessions s
   where s.id = format('f3750000-0000-4000-8000-%s', lpad(p_n::text, 12, '0'))::uuid;
-$;
+$consume_action$;
 
 -- Reproduce the historical button returning to the inbox after completion.
 select pg_temp.conv(6);
