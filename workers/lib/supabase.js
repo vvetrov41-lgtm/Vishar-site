@@ -67,7 +67,7 @@ export const ALLOWED_RPCS = new Set([
 export const META_FUNNEL_RPCS = new Set(['service_meta_crm_funnel']);
 
 /** Authenticated server-to-server marketing spend cache, never public intake. */
-export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity', 'service_store_marketing_spend_snapshot']);
+export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity', 'service_store_marketing_spend_snapshot', 'service_notify_marketing_spend_outage']);
 
 /** Consent-gated attribution stays outside the pinned intake allow-list. */
 export const TOUCH_ATTRIBUTION_RPCS = new Set(['service_record_enquiry_touch_attribution']);
