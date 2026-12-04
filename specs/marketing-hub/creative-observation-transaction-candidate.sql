@@ -1,7 +1,7 @@
 -- Candidate only: not a migration, no exposed RPC or grants.
 -- Caller must resolve expected registry epoch from trusted server state, not the producer body.
 create function crm_private.store_marketing_creative_observation_candidate(
- p_snapshot jsonb, p_expected_account_id text, p_expected_verified_at timestamptz
+ p_snapshot jsonb, p_expected_account_id text, p_expected_verified_at timestamptz, p_expected_artist_id uuid
 ) returns text
 language plpgsql security definer set search_path=pg_catalog
 as $$
@@ -36,7 +36,7 @@ begin
     or jsonb_typeof(p_snapshot->'observed_at') is distinct from 'string'
     or coalesce(p_snapshot->>'observed_at','') !~ v_iso
     or jsonb_typeof(p_snapshot->'facts') is distinct from 'array'
-    or p_expected_verified_at is null
+    or p_expected_verified_at is null or p_expected_artist_id is null
     or p_snapshot->>'account_id' is distinct from p_expected_account_id then
    raise exception 'invalid observation envelope' using errcode='22023';
  end if;
@@ -56,7 +56,7 @@ begin
  -- Exclusive lock serializes writers and registry changes for this account.
  select artist_id,timezone_name,verified_at into v_artist,v_zone,v_epoch
  from crm_private.meta_ad_account_identity where ad_account_id=v_account for update;
- if not found or v_zone is distinct from p_snapshot->>'timezone'
+ if not found or v_artist is distinct from p_expected_artist_id or v_zone is distinct from p_snapshot->>'timezone'
     or v_epoch is distinct from p_expected_verified_at or v_observed<v_epoch then
    raise exception 'unverified or changed observation identity' using errcode='22023';
  end if;
@@ -106,5 +106,5 @@ begin
  -- Empty reads do not erase history. Coverage/receipts remain a separate future contract.
  return 'accepted';
 end $$;
-revoke all on function crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz)
+revoke all on function crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz,uuid)
  from public,anon,authenticated,service_role;
