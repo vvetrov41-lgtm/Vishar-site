@@ -161,12 +161,12 @@ export function renderNav(pageId) {
     const link = `        <a href="${l.href}"${cls('hover:text-white transition-colors ' + (l.id === pageId ? 'text-white' : ''))}>${esc(l.label)}</a>`;
     if (l.id === 'cover-up-guide') return '';
     if (l.id === 'aftercare') return `        <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-          <summary${cls('portfolio-desktop-trigger ' + (pageId === 'aftercare' ? 'text-white' : ''))}>Guides
+          <summary${cls('portfolio-desktop-trigger ' + (['aftercare','cover-up-guide'].includes(pageId) ? 'text-white' : ''))}>Guides
             <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
           </summary>
           <div class="portfolio-desktop-menu">
         <a href="/aftercare/"${cls(pageId === 'aftercare' ? 'is-active' : '')}>Aftercare</a>
-        <a href="/cover-up-guide/">Cover-up Guide</a>
+        <a href="/cover-up-guide/"${cls(pageId === 'cover-up-guide' ? 'is-active' : '')}>Cover-up Guide</a>
           </div>
         </details>`;
     if (l.id !== 'home') return link;
@@ -184,13 +184,13 @@ ${desktopPortfolioLinks}
   const mobileLinks = NAV_LINKS.map((l) => {
     const link = `      <a href="${l.href}" onclick="toggleMenu()"${cls('transition-colors ' + (l.id === pageId ? 'text-apple-blue' : 'hover:text-white/80'))}>${esc(l.label)}</a>`;
     if (l.id === 'cover-up-guide') return '';
-    if (l.id === 'aftercare') return `      <details id="mobile-guides-menu"${cls('mobile-portfolio ' + (pageId === 'aftercare' ? 'is-active' : ''))}>
+    if (l.id === 'aftercare') return `      <details id="mobile-guides-menu"${cls('mobile-portfolio ' + (['aftercare','cover-up-guide'].includes(pageId) ? 'is-active' : ''))}>
         <summary class="mobile-portfolio-toggle">Guides
           <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </summary>
         <div class="mobile-portfolio-links">
         <a href="/aftercare/" onclick="toggleMenu()"${cls(pageId === 'aftercare' ? 'text-apple-blue' : '')}>Aftercare</a>
-        <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+        <a href="/cover-up-guide/" onclick="toggleMenu()"${cls(pageId === 'cover-up-guide' ? 'text-apple-blue' : '')}>Cover-up Guide</a>
         </div>
       </details>`;
     if (l.id !== 'home') return link;

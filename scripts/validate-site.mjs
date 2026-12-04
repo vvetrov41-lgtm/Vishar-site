@@ -1449,13 +1449,8 @@ async function checkRawHtmlSharedContent(htmlFiles) {
   for (const file of htmlFiles) {
     const fileRel = rel(file);
     if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Direct-link-only appointment page.
-    if (fileRel === 'cover-up-guide/index.html') {
-      const guide = await readFile(file, 'utf8');
-      for (const href of ['/cover-up-tattoo-london/', '/aftercare/']) if (!guide.includes(`href="${href}"`)) fail(`Guide is missing ${href}`);
-      if (!guide.includes('aria-label="Main"') || !guide.includes('id="guide-form"')) fail('Public guide navigation or form missing.');
-      continue; // Dedicated landing layout, separately checked for indexability, links and form.
-    }
     const contents = await readFile(file, 'utf8');
+    if (fileRel === 'cover-up-guide/index.html' && (!contents.includes('id="guide-form"') || !contents.includes('data-guide-nav-only="true"'))) fail('Public guide form or navigation-only boundary missing.');
 
     if (!/<nav\b[^>]*aria-label="Main"/i.test(contents)) {
       fail(`${fileRel} has no <nav aria-label="Main"> in its raw HTML.`);

@@ -951,6 +951,13 @@ els.forEach(function (el) { observer.observe(el); });
 document.addEventListener('DOMContentLoaded', function () {
 enhanceNav();
 initPortfolioNavigation();
+if (document.body.dataset.guideNavOnly === 'true') {
+  // Guide requests keep their separate, explicit consent and measurement flow.
+  // Reuse menu behaviour only: no cookie banner, analytics load, sticky CTA or reveal effects.
+  injectMotionStyles();
+  initMobileMenuA11y();
+  return;
+}
 refreshFooterYear();
 setupBookingCircleVideo();
 setupAiIdeaLeadCapture();
