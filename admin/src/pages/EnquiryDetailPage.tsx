@@ -122,7 +122,8 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     // Additive, like everywhere else email and messaging appear: a Gmail or
     // inbox problem must not stop the enquiry from rendering.
     const emailThread = groupEmailThreads(
-      await api.listEmailMessages({ enquiryId, limit: 50 }).catch(() => []),
+      (await api.listEmailMessages({ enquiryId, artistId: enquiry.artist_id, limit: 50 }).catch(() => []))
+        .filter(row => row.artist_id === enquiry.artist_id && row.enquiry_id === enquiry.id && row.client_id === enquiry.client_id),
     )[0] ?? null;
     const conversations = can(role, 'viewEnquiries')
       ? (await api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id)
@@ -523,7 +524,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               <div className="enquiry-channel">
                 <div className="enquiry-channel-head">
                   <span className="enquiry-channel-name">{t('enquiry.email')}</span>
-                  <Link to={`/inbox/email/${emailThread?.key ?? `client-${enquiry.client_id}`}`} className="badge">
+                  <Link to={`/inbox/email/${emailThread?.key ?? `client-${enquiry.client_id}-artist-${enquiry.artist_id}`}`} className="badge">
                     {t('enquiry.openEmailConversation')}
                   </Link>
                 </div>

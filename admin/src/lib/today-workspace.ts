@@ -15,7 +15,7 @@
 import type { Appointment } from './appointment-api';
 import type { AttentionAcknowledgement, AttentionItemRef } from './attention-api';
 import { conversationNeedsReply, type ConversationSummary } from './communications-api';
-import { threadNeedsOperator, type EmailThread } from './email-threads';
+import { clientEmailThreadKey, emailThreadRouteKey, threadNeedsOperator, type EmailThread } from './email-threads';
 import { isActionableConversation } from './inbox-items';
 import type { MonzoReconciliationCandidate } from './payment-api';
 import { enquiryHeadline } from './enquiry-summary';
@@ -241,11 +241,11 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
   for (const waiting of input.gmailAwaitingReply) {
     if (waiting.direction !== 'inbound') continue;
     items.push({
-      key: `gmail-${waiting.client_id}`,
+      key: `gmail-${waiting.artist_id}-${waiting.client_id}`,
       kind: 'reply',
       artistId: waiting.artist_id,
       clientId: waiting.client_id,
-      href: `/inbox/email/client-${waiting.client_id}`,
+      href: `/inbox/email/${clientEmailThreadKey(waiting.client_id, waiting.artist_id)}`,
       subject: waiting.client_name ?? input.clientName(waiting.client_id),
       at: waiting.last_message_at,
       detail: waiting.subject,
@@ -266,12 +266,12 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
     if (!isActionableConversation(thread)) continue;
     if (!threadNeedsOperator(thread)) continue;
     items.push({
-      key: `email-${thread.key}`,
+      key: `email-${thread.artist_id}-${thread.key}`,
       kind: thread.state === 'send_failed' ? 'email_send_failed' : 'email_draft_to_approve',
       artistId: thread.artist_id,
       clientId: thread.client_id,
       enquiryId: thread.enquiry_id,
-      href: `/inbox/email/${thread.key}`,
+      href: `/inbox/email/${emailThreadRouteKey(thread)}`,
       subject: (thread.client_id ? input.clientName(thread.client_id) : null) ?? thread.to_email,
       at: thread.last_activity_at,
       detail: thread.subject,
@@ -437,14 +437,16 @@ function enquiryAlreadyEngaged(enquiry: Enquiry, input: TodayInput): boolean {
   if (input.projects.some((project) => project.enquiry_id === enquiry.id)) return true;
   if (input.appointments.some((appointment) => appointment.enquiry_id === enquiry.id)) return true;
   if (input.conversations.some((conversation) => (
-    (conversation.enquiry_id === enquiry.id || conversation.client_id === enquiry.client_id)
+    conversation.artist_id === enquiry.artist_id
+      && (conversation.enquiry_id === enquiry.id || conversation.client_id === enquiry.client_id)
       && atOrAfter(conversation.last_message_at, enquiry.created_at)
   ))) return true;
   if (input.gmailAwaitingReply.some((message) => (
-    message.client_id === enquiry.client_id && atOrAfter(message.last_message_at, enquiry.created_at)
+    message.artist_id === enquiry.artist_id && message.client_id === enquiry.client_id && atOrAfter(message.last_message_at, enquiry.created_at)
   ))) return true;
   return input.emailThreads.some((thread) => (
-    (thread.enquiry_id === enquiry.id || thread.client_id === enquiry.client_id)
+    thread.artist_id === enquiry.artist_id
+      && (thread.enquiry_id === enquiry.id || thread.client_id === enquiry.client_id)
       && atOrAfter(thread.last_activity_at, enquiry.created_at)
       && thread.messages.some((message) => (
         message.created_by_kind === 'human'

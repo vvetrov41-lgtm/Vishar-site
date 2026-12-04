@@ -11,6 +11,7 @@ import { App } from '../App';
 import {
   CLIENT_ID,
   ENQUIRY_ID,
+  KRISTINA_ARTIST_ID,
   PROJECT_ID,
   VLADIMIR_ARTIST_ID,
   renderWithSession,
@@ -84,7 +85,22 @@ describe('CRM-owned Gmail metadata snapshot', () => {
     });
 
     const row = (await screen.findByText('Is Friday still free?')).closest('a');
-    expect(row).toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}`);
+    expect(row).toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}-artist-${VLADIMIR_ARTIST_ID}`);
+  });
+
+  it('does not merge the same client across two artists', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: '/inbox',
+      emailMessages: [],
+      gmailMetadataSnapshots: [
+        snapshot({ subject: 'Vladimir mailbox' }),
+        snapshot({ artist_id: KRISTINA_ARTIST_ID, subject: 'Kristina mailbox' }),
+      ],
+    });
+    expect((await screen.findByText('Vladimir mailbox')).closest('a'))
+      .toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}-artist-${VLADIMIR_ARTIST_ID}`);
+    expect((await screen.findByText('Kristina mailbox')).closest('a'))
+      .toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}-artist-${KRISTINA_ARTIST_ID}`);
   });
 
   it('counts inbound snapshot metadata as needing a reply', async () => {

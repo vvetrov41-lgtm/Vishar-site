@@ -343,6 +343,23 @@ describe('needs you now', () => {
     expect(snapshot.needsYou.map((item) => item.kind)).toEqual(['reply']);
   });
 
+  it('keeps a different artist’s new enquiry visible and routes each mailbox separately', () => {
+    const otherArtist = 'a2222222-2222-4222-8222-222222222222';
+    const gmail = (artist_id: string) => ({
+      artist_id, client_id: CLIENT_ID, client_name: 'Fixture Client',
+      subject: 'Your tattoo', last_message_at: '2026-08-30T09:00:00Z', direction: 'inbound' as const,
+    });
+    const one = summariseToday(input({ enquiries: [enquiry()], gmailAwaitingReply: [gmail(otherArtist)] }));
+    expect(one.needsYou.some(item => item.kind === 'new_enquiry')).toBe(true);
+    const both = summariseToday(input({ gmailAwaitingReply: [gmail(ARTIST_ID), gmail(otherArtist)] }));
+    const replies = both.needsYou.filter(item => item.kind === 'reply');
+    expect(new Set(replies.map(item => item.key)).size).toBe(2);
+    expect(replies.map(item => item.href)).toEqual(expect.arrayContaining([
+      `/inbox/email/client-${CLIENT_ID}-artist-${ARTIST_ID}`,
+      `/inbox/email/client-${CLIENT_ID}-artist-${otherArtist}`,
+    ]));
+  });
+
   it('keeps a new enquiry visible when its only email is a paused machine draft', () => {
     const snapshot = summariseToday(input({
       enquiries: [enquiry()],

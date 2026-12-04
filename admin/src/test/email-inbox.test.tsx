@@ -204,7 +204,7 @@ describe('an email conversation', () => {
   it('offers mailbox history from an enquiry without a stored outbound email', async () => {
     renderWithSession(<App />, { role: 'owner', path: `/enquiries/${ENQUIRY_ID}`, emailMessages: [] });
     expect(await screen.findByRole('link', { name: 'Open email conversation' }))
-      .toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}`);
+      .toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}-artist-${VLADIMIR_ARTIST_ID}`);
   });
   it('does not request provider history for an inaccessible client', async () => {
     const fetchMock = vi.fn();

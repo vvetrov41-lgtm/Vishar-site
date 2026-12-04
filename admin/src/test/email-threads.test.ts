@@ -42,6 +42,16 @@ describe('thread identity', () => {
     expect(threadKeyFor(message({ enquiry_id: null }))).toBe('client-client-1');
   });
 
+  it('keeps each artist’s stored email and delivery state separate for a shared client', () => {
+    const threads = groupEmailThreads([
+      message({ id: 'v', artist_id: 'artist-1', enquiry_id: null, status: 'sent' }),
+      message({ id: 'k', artist_id: 'artist-2', enquiry_id: null, status: 'failed' }),
+    ]);
+    expect(threads).toHaveLength(2);
+    expect(threads.find(thread => thread.artist_id === 'artist-1')).toMatchObject({ state: 'sent', actionable_message_id: null, messages: [{ id: 'v' }] });
+    expect(threads.find(thread => thread.artist_id === 'artist-2')).toMatchObject({ state: 'send_failed', actionable_message_id: 'k', messages: [{ id: 'k' }] });
+  });
+
   it('keeps a message with no links rather than dropping it', () => {
     // A lifecycle email that lost its enquiry is still work; it just has
     // nothing to group with.
