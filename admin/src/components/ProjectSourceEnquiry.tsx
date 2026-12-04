@@ -26,14 +26,16 @@ const COPY = {
   ru: { title: 'Исходная заявка', unavailable: 'Не удалось загрузить исходную заявку.', clientWords: 'Описание клиента', photos: 'Фото из заявки', none: 'Нет фото', loading: 'Загрузка исходной заявки…', photosLoading: 'Загрузка фото…', photosUnavailable: 'Не удалось загрузить фото.' },
 } as const;
 
-export function ProjectSourceEnquiry({ enquiryId, role }: { enquiryId: string; role: CrmRole | null | undefined }) {
+interface SourceScope { enquiryId: string; artistId: string; clientId: string }
+
+export function ProjectSourceEnquiry({ enquiryId, artistId, clientId, role }: SourceScope & { role: CrmRole | null | undefined }) {
   // Unmount old record state immediately when identity or role changes.
   // Never fetch a source enquiry when the current role cannot view it.
   if (!can(role, 'viewEnquiries')) return null;
-  return <ProjectSourceEnquiryContent key={`${enquiryId}:${role}`} enquiryId={enquiryId} mayViewFiles={can(role, 'viewEnquiryFiles')} />;
+  return <ProjectSourceEnquiryContent key={`${enquiryId}:${artistId}:${clientId}:${role}`} enquiryId={enquiryId} artistId={artistId} clientId={clientId} mayViewFiles={can(role, 'viewEnquiryFiles')} />;
 }
 
-function ProjectSourceEnquiryContent({ enquiryId, mayViewFiles }: { enquiryId: string; mayViewFiles: boolean }) {
+function ProjectSourceEnquiryContent({ enquiryId, artistId, clientId, mayViewFiles }: SourceScope & { mayViewFiles: boolean }) {
   const api = useApi();
   const { t, language } = useLanguage();
   const copy = COPY[language] ?? COPY.en;
@@ -52,24 +54,40 @@ function ProjectSourceEnquiryContent({ enquiryId, mayViewFiles }: { enquiryId: s
     setFiles([]);
     setFilesLoading(mayViewFiles);
     setFilesFailed(false);
+    // The source must belong to this project, not merely to an enquiry the
+    // operator can read. Verify the relationship before requesting references.
     api.getEnquiry(enquiryId)
       .then((loaded) => {
         if (cancelled) return;
+        if (!loaded || loaded.id !== enquiryId || loaded.artist_id !== artistId || loaded.client_id !== clientId) {
+          setFailed(true);
+          setFilesLoading(false);
+          return;
+        }
         setEnquiry(loaded);
-        if (!loaded) setFailed(true);
+        if (mayViewFiles) {
+          api.listEnquiryFiles(enquiryId)
+            .then((rows) => {
+              if (cancelled) return;
+              if (rows.some((file) => file.enquiry_id !== enquiryId)) {
+                setFilesFailed(true);
+                return;
+              }
+              setFiles(rows.filter((file) => file.upload_state === 'ready'));
+            })
+            .catch(() => { if (!cancelled) setFilesFailed(true); })
+            .finally(() => { if (!cancelled) setFilesLoading(false); });
+        }
       })
-      .catch(() => { if (!cancelled) setFailed(true); })
+      .catch(() => {
+        if (!cancelled) {
+          setFailed(true);
+          setFilesLoading(false);
+        }
+      })
       .finally(() => { if (!cancelled) setLoading(false); });
-    if (mayViewFiles) {
-      api.listEnquiryFiles(enquiryId)
-        .then((loaded) => {
-          if (!cancelled) setFiles(loaded.filter((file) => file.upload_state === 'ready'));
-        })
-        .catch(() => { if (!cancelled) setFilesFailed(true); })
-        .finally(() => { if (!cancelled) setFilesLoading(false); });
-    }
     return () => { cancelled = true; };
-  }, [api, enquiryId, mayViewFiles]);
+  }, [api, enquiryId, artistId, clientId, mayViewFiles]);
 
   return (
     <Section title={copy.title} id="project-source-enquiry">
