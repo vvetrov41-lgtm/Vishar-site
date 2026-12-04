@@ -61,22 +61,25 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
 
   const { data, loading, error, reload } = useAsync<ThreadView>(
     async () => {
-      const [kind, id] = splitKey(threadKey);
+      const [kind, id, artistId] = splitKey(threadKey);
       const messages = kind === 'enquiry'
         ? await api.listEmailMessages({ enquiryId: id, limit: 100, includeBody: true })
         : kind === 'client'
-          ? await api.listEmailMessages({ clientId: id, limit: 100, includeBody: true })
+          ? await api.listEmailMessages({ clientId: id, artistId, limit: 100, includeBody: true })
           : (await api.listEmailMessages({ limit: 200 })).filter((message) => message.id === id);
 
       // Inbox and Today use client keys, while stored drafts normally carry an
       // enquiry key. Aggregate the client's visible history without changing
       // the underlying records or binding Gmail to an arbitrary enquiry.
-      const singleArtist = new Set(messages.map((message) => message.artist_id)).size <= 1;
+      const scoped = artistId
+        ? messages.filter(message => message.artist_id === artistId && message.client_id === id)
+        : messages;
+      const singleArtist = new Set(scoped.map((message) => message.artist_id)).size <= 1;
       const grouped = kind === 'client' && !singleArtist ? [] : groupEmailThreads(kind === 'client'
-        ? messages.map((message) => ({ ...message, enquiry_id: null })) : messages);
-      let thread: ThreadView['thread'] = grouped.find((candidate) => candidate.key === threadKey) ?? null;
+        ? scoped.map((message) => ({ ...message, enquiry_id: null })) : scoped);
+      let thread: ThreadView['thread'] = grouped.find((candidate) => candidate.key === (kind === 'client' ? `client-${id}` : threadKey)) ?? null;
       if (thread && kind === 'client') {
-        const original = messages.filter((message) => thread?.messages.some((row) => row.id === message.id));
+        const original = scoped.filter((message) => thread?.messages.some((row) => row.id === message.id));
         const enquiryIds = [...new Set(original.map((message) => message.enquiry_id).filter(Boolean))];
         const projectIds = [...new Set(original.map((message) => message.project_id).filter(Boolean))];
         thread = { ...thread, messages: original,
@@ -108,7 +111,7 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
       let liveGmailError: string | null = null;
       try {
         if (kind === 'client' && thread?.client_id) {
-          liveGmail = (await api.listLiveGmailForClient(thread.client_id)).threads;
+          liveGmail = (await api.listLiveGmailForClient(thread.client_id, { artistId })).threads;
         } else if (thread?.enquiry_id) {
           liveGmail = (await api.listLiveGmailHistory(thread.enquiry_id)).threads;
         } else if (thread?.client_id) {
@@ -600,7 +603,9 @@ function EmailComposer({ language, defaultSubject, clientId, busy, onCreate }: {
   );
 }
 
-function splitKey(key: string): ['enquiry' | 'client' | 'message', string] {
+function splitKey(key: string): ['enquiry' | 'client' | 'message', string, string?] {
+  const scoped = /^client-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})-artist-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(key);
+  if (scoped) return ['client', scoped[1], scoped[2]];
   if (key.startsWith('enquiry-')) return ['enquiry', key.slice('enquiry-'.length)];
   if (key.startsWith('client-')) return ['client', key.slice('client-'.length)];
   return ['message', key.replace(/^message-/, '')];
