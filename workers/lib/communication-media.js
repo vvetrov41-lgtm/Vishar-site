@@ -90,15 +90,36 @@ export function mediaPath(job, ext) {
 async function readBounded(response) {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_MEDIA_BYTES) failure('media_too_large');
-  let buffer;
-  try {
-    buffer = await response.arrayBuffer();
-  } catch {
-    failure('media_download_failed');
+  // Stream the body and stop at the cap: a missing or understated length
+  // must not let an oversized file fill the shared drain Worker's memory.
+  const reader = response.body?.getReader?.();
+  if (!reader) failure('media_download_failed');
+  const chunks = [];
+  let total = 0;
+  for (;;) {
+    let step;
+    try {
+      step = await reader.read();
+    } catch {
+      failure('media_download_failed');
+    }
+    if (step.done) break;
+    const chunk = step.value instanceof Uint8Array ? step.value : new Uint8Array(step.value);
+    total += chunk.byteLength;
+    if (total > MAX_MEDIA_BYTES) {
+      try { await reader.cancel(); } catch { /* the cap already decided */ }
+      failure('media_too_large');
+    }
+    chunks.push(chunk);
   }
-  if (buffer.byteLength < 1) failure('media_download_failed');
-  if (buffer.byteLength > MAX_MEDIA_BYTES) failure('media_too_large');
-  return buffer;
+  if (total < 1) failure('media_download_failed');
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes.buffer;
 }
 
 function mimeOf(response) {

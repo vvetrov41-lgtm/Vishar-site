@@ -203,3 +203,23 @@ assert.ok(!warned.join('').includes('lookaside'), 'the source is never logged');
 assert.ok(__testing.FINAL_CODES.has('media_too_large'));
 
 console.log('Communication media tests passed: Meta-only sources, artist-pinned WhatsApp binding, sniffed image types, private paths, bounded size, transcripts, no retries for final errors, nothing logged or sent.');
+
+// A body with no Content-Length is cut off at the cap while streaming, and the
+// reader is cancelled rather than drained.
+{
+  let pulled = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(1024 * 1024);
+  const endless = new ReadableStream({
+    pull(controller) { pulled += 1; controller.enqueue(chunk); if (pulled > 64) controller.close(); },
+    cancel() { cancelled = true; },
+  });
+  await assert.rejects(__testing.readBounded(new Response(endless)), (error) => error.code === 'media_too_large');
+  assert.ok(pulled <= 10, `read ${pulled} MB before stopping`);
+  assert.equal(cancelled, true);
+
+  const small = await __testing.readBounded(new Response(new Uint8Array([0xff, 0xd8, 0xff, 0x00])));
+  assert.equal(small.byteLength, 4);
+  await assert.rejects(__testing.readBounded(new Response(new Uint8Array(0))), (error) => error.code === 'media_download_failed');
+}
+console.log('streamed size cap ok');
