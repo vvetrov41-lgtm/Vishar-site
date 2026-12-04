@@ -4,6 +4,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EnquiryReplyEvidence } from '../components/EnquiryReplyEvidence';
+import { App } from '../App';
+import { ENQUIRY, ENQUIRY_ID, renderWithSession } from './fixtures';
 import type { EnquiryReplyState } from '../lib/api';
 
 const ENQUIRY = '7683e435-fcc2-4e25-b29b-d9b1f53b9a5b';
@@ -62,5 +64,34 @@ describe('EnquiryReplyEvidence', () => {
     render(<EnquiryReplyEvidence enquiryId={ENQUIRY} role="read_only" api={api} language="en" />);
     expect(await screen.findByText('No reply to the client is visible on any channel.')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'I already replied outside the CRM' })).toBeNull();
+  });
+});
+
+
+describe('reply evidence drives the current enquiry recommendation', () => {
+  it.each([
+    [true, 'a review of the conversation before deciding the next step'],
+    [false, 'your first reply'],
+  ] as const)('uses known first-reply evidence answered=%s', async (answered, expected) => {
+    const { rpcCalls } = renderWithSession(<App />, {
+      role: 'owner', path: `/enquiries/${ENQUIRY_ID}`,
+      tableRows: { enquiries: [{ ...ENQUIRY, status: 'reviewing', intake_state: 'complete' }], sessions: [] },
+      rpcHandlers: { get_enquiry_reply_state: () => ({
+        data: state({ enquiry_id: ENQUIRY_ID, answered }), error: null,
+      }) },
+    });
+    await waitFor(() => expect(screen.getByText(new RegExp(expected))).toBeInTheDocument());
+    expect(rpcCalls.filter(call => call.name === 'get_enquiry_reply_state')).toHaveLength(1);
+  });
+
+  it('does not recommend a first reply when verification is unavailable', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: `/enquiries/${ENQUIRY_ID}`,
+      tableRows: { enquiries: [{ ...ENQUIRY, status: 'reviewing', intake_state: 'complete' }], sessions: [] },
+      rpcHandlers: { get_enquiry_reply_state: () => ({ data: null, error: { message: 'Synthetic denial' } }) },
+    });
+    expect(await screen.findByText('Could not verify whether the client was answered.')).toBeInTheDocument();
+    expect(screen.getByText(/verification of the reply history/)).toBeInTheDocument();
+    expect(screen.queryByText(/your first reply/)).not.toBeInTheDocument();
   });
 });
