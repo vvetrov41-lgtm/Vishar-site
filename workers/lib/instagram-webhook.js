@@ -26,6 +26,8 @@
 //
 // Fields subscribed: messages, message_reactions, messaging_seen.
 
+import { isInstagramMediaUrl, queueCommunicationMedia } from './communication-media.js';
+
 export const INSTAGRAM_WEBHOOK_PATH = '/webhook';
 const BOOKING_ACTION_PAYLOAD = /^booking_action:[0-9a-f]{64}$/;
 export const MAX_WEBHOOK_BYTES = 256 * 1024;
@@ -140,7 +142,13 @@ export function normaliseMessage(message) {
   const body = messageType === 'text' ? text.slice(0, 4096) : null;
   if (messageType === 'text' && !body.trim()) return null;
 
-  return { mid, messageType, body, attachments, isEcho: message.is_echo === true };
+  // The CDN URL of a photo or voice note goes only to the private media queue,
+  // never into the stored attachment list.
+  const first = Array.isArray(message.attachments) ? message.attachments[0] : null;
+  const mediaUrl = (messageType === 'image' || messageType === 'audio')
+    && isInstagramMediaUrl(first?.payload?.url) ? first.payload.url : null;
+
+  return { mid, messageType, body, attachments, mediaUrl, isEcho: message.is_echo === true };
 }
 
 /**
@@ -328,6 +336,12 @@ async function ingestEvent(event, entryAccountId, route, supabase, counters, rou
       p_body: normalised.body,
       p_attachments: normalised.attachments,
     });
+    if (normalised.mediaUrl) {
+      await queueCommunicationMedia(supabase, {
+        artistId: route.artist_id, channel: 'instagram', integrationKey: route.integration_key,
+        providerMessageId: normalised.mid, kind: normalised.messageType, mediaUrl: normalised.mediaUrl,
+      });
+    }
     counters.echoes += 1;
     return;
   }
@@ -372,6 +386,12 @@ async function ingestEvent(event, entryAccountId, route, supabase, counters, rou
     p_attachments: normalised.attachments,
     p_provider_referral: normaliseReferral(event.message.referral ?? event.referral),
   });
+  if (normalised.mediaUrl) {
+    await queueCommunicationMedia(supabase, {
+      artistId: route.artist_id, channel: 'instagram', integrationKey: route.integration_key,
+      providerMessageId: normalised.mid, kind: normalised.messageType, mediaUrl: normalised.mediaUrl,
+    });
+  }
   counters.inbound += 1;
 }
 
