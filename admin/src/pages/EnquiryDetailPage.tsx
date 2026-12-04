@@ -125,7 +125,9 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       await api.listEmailMessages({ enquiryId, limit: 50 }).catch(() => []),
     )[0] ?? null;
     const conversations = can(role, 'viewEnquiries')
-      ? await api.listConversationsForClient(enquiry.client_id).catch(() => [] as ClientConversation[])
+      ? (await api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id)
+        .catch(() => [] as ClientConversation[]))
+        .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked')
       : [];
 
     return {
@@ -173,7 +175,9 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     ? suggestedBodyZones(enquiry.project_details)
     : [];
   const nextAppointment = upcoming(appointments, new Date());
-  const conversation = conversations[0] ?? null;
+  // Prefer the thread explicitly attached to this enquiry. Otherwise use the
+  // client's most recent linked thread within the same artist's account.
+  const conversation = conversations.find((row) => row.enquiry_id === enquiry.id) ?? conversations[0] ?? null;
   // With no thread yet, an empty Inbox would be a dead end; the reply options
   // below start the conversation on the client's own channel instead.
   const replyHref = conversation
