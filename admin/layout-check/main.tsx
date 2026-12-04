@@ -6,7 +6,7 @@ import { LanguageProvider } from '../src/lib/i18n';
 import { RouterProvider } from '../src/lib/router';
 import { SessionProvider } from '../src/lib/session';
 import { SurfaceProvider } from '../src/lib/surface';
-import { createFakeClient, statisticsResult } from '../src/test/fixtures';
+import { createFakeClient, statisticsResult, INVOICE_ID, VLADIMIR_ARTIST_ID, CLIENT_ID, PROJECT_ID } from '../src/test/fixtures';
 import '../src/styles.css';
 import '../src/booking-controls.css';
 import '../src/mobile-overflow.css';
@@ -16,10 +16,17 @@ const statistics = statisticsResult(true) as any;
 statistics.from = '2026-10-05T23:00:00Z';
 statistics.artists[0].current.consultations_awaiting_outcome = 2;
 
-const client = createFakeClient({ role: 'owner', statistics } as never);
+const client = createFakeClient({ role: 'owner', statistics, invoices: [{
+  id: INVOICE_ID, artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID, project_id: PROJECT_ID,
+  invoice_number: 'INV-2026-00001', status: 'partially_paid', currency: 'GBP',
+  issue_date: '2026-09-01', due_date: '2026-09-30', created_at: '2026-09-01T10:00:00Z',
+  subtotal: 1000, discount_amount: 0, total: 1000, amount_paid: 200, amount_credited: 100,
+  amount_outstanding: 700, is_overdue: false,
+}] } as never);
 const screen = new URLSearchParams(window.location.search).get('screen');
 const initialPath = screen === 'clients' ? '/clients?q=Fixture'
   : screen === 'enquiries' ? '/enquiries?view=list&q=ENQ-2026-0001'
+  : screen === 'money' || screen === 'settings' || screen === 'invoices' ? `/${screen}`
   : '/statistics';
 createRoot(document.getElementById('root')!).render(
   <LanguageProvider>
