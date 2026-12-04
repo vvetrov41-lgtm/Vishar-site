@@ -899,3 +899,21 @@ for (const invalid of [
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
 }
+
+const marketingAdReportTransition=[
+  ' Local | Remote | Time',
+  ' 20261203110500 | 20261203110500 | t',
+  ' 20261204105200 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(marketingAdReportTransition),'20261204105200');
+assert.equal(deferredTodayMigration(marketingAdReportTransition),null);
+for (const invalid of [
+  marketingAdReportTransition.replaceAll('20261203110500','20261203110400'),
+  marketingAdReportTransition.replace('20261204105200 | |','20261204105201 | |'),
+  marketingAdReportTransition+'\n 20261204111400 | | t',
+  marketingAdReportTransition+'\n | 20261203120000 | t',
+  marketingAdReportTransition.replace('20261204105200 | |','20261204105200 | 20261204105200 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
