@@ -143,6 +143,8 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
   );
   const [campaignInput, setCampaignInput] = useState(selectedCampaign);
   const [showAdBreakdown, setShowAdBreakdown] = useState(false);
+  const [adRefreshEpoch, setAdRefreshEpoch] = useState(0);
+  const refreshSpend = () => { reload(); setAdRefreshEpoch(value => value + 1); };
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
   return <div className="marketing-spend-panel">
     <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
@@ -151,7 +153,7 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
       <label>{label('ID кампании Meta', 'Meta campaign ID')}<input value={campaignInput} inputMode="numeric" pattern="[1-9][0-9]{1,24}" onChange={event => setCampaignInput(event.target.value)} /></label>
       <button type="submit">{label('Показать', 'Apply')}</button>
       {selectedCampaign && <button type="button" onClick={() => { setSelectedCampaign(''); setCampaignInput(''); }}>{label('Все кампании', 'All campaigns')}</button>}
-      <button type="button" onClick={reload}>{label('Обновить расходы', 'Refresh spend')}</button>
+      <button type="button" onClick={refreshSpend}>{label('Обновить расходы', 'Refresh spend')}</button>
     </form>
     {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.accounts.length
       ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} /> : data.accounts.map(account => {
@@ -184,7 +186,7 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
     <button type="button" aria-expanded={showAdBreakdown} onClick={() => setShowAdBreakdown(value => !value)}>
       {showAdBreakdown ? label('Скрыть объявления', 'Hide ads') : label('Показать расходы по объявлениям', 'Show spend by ad')}
     </button>
-    {showAdBreakdown && <AdSpendBreakdown key={JSON.stringify([artistId, start, end, selectedCampaign])}
+    {showAdBreakdown && <AdSpendBreakdown key={JSON.stringify([artistId, start, end, selectedCampaign, adRefreshEpoch])}
       artistId={artistId} start={start} end={end} campaign={selectedCampaign || null} label={label} locale={locale} />}
   </div>;
 }
