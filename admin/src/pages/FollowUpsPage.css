@@ -1,0 +1,14 @@
+/* One outer surface. Navigation and completion remain independent controls.
+ * Scope the inner RecordRow overrides so other CRM lists are unaffected. */
+.follow-up-workspace-row > .row.crm-record-row {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: var(--tap);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+.follow-up-workspace-row > .follow-up-done {
+  min-height: var(--tap);
+}
