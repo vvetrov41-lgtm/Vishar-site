@@ -78,7 +78,8 @@ describe('shared project note history', () => {
     renderWithSession(<App />, {
       role: 'read_only', path: `/projects/${PROJECT_ID}`, queryCalls,
     });
-    await screen.findByRole('heading', { name: 'Raven sleeve' });
+    await screen.findByRole('heading', { name: 'Fixture Client' });
+    expect(screen.getByText('Raven sleeve')).toBeInTheDocument();
     expect(document.querySelector('#project-notes')).toBeNull();
     expect(queryCalls.some(call => call.table === 'internal_notes')).toBe(false);
   });
