@@ -821,6 +821,7 @@ insert into expected_function_acl values
   ('public.service_store_marketing_spend_snapshot(jsonb)', false, false, true),
   ('public.service_marketing_spend_identity(text)', false, false, true),
   ('public.get_marketing_spend_report(uuid,date,date,text)', false, true, false),
+  ('public.get_marketing_ad_spend_report(uuid,date,date,text)', false, true, false),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.

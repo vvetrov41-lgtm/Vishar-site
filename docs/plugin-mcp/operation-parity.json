@@ -9407,7 +9407,7 @@
     {
       "operationId": "getLeadMagnetSummary",
       "status": "excluded_initial_release",
-      "reason": "CRM marketing reads and the native read-only MCP surface share an artist-scoped projection. Legacy GPT Action exposure remains pending. Not in the current 13 OpenAPI schemas."
+      "reason": "CRM marketing reads and the native read-only MCP surface share an artist-scoped projection. Ad-grain spend is a finance-scoped CRM read; its GPT wrapper and legacy GPT Action exposure remain pending. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "setEnquiryFileClassification",
