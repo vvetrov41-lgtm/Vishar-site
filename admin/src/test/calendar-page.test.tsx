@@ -14,8 +14,10 @@ const DAY_OFF = {
   block_id: 'b1111111-1111-4111-8111-111111111111',
   artist_id: VLADIMIR_ARTIST_ID,
   block_kind: 'holiday',
-  start_at: '2026-09-03T00:00:00Z',
-  end_at: '2026-09-05T00:00:00Z',
+  // Month view groups days in the operator's local zone. Use local
+  // midnights, not UTC instants that can spill onto a third calendar day.
+  start_at: new Date(2026, 8, 3).toISOString(),
+  end_at: new Date(2026, 8, 5).toISOString(),
   is_all_day: true,
   note: 'Away',
   cancelled_at: null,
