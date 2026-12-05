@@ -277,7 +277,9 @@ export function createCommunicationsApi(client: CrmClient) {
       // An enquiry is artist-owned even when a client is shared. Scope the
       // query before limiting the rows so another artist cannot crowd it out.
       if (artistId) query.eq('artist_id', artistId);
-      const result = await query.order('last_message_at', { ascending: false }).limit(limit);
+      // DESC defaults to nulls first in PostgreSQL. Empty threads must not
+      // fill a bounded page ahead of conversations with actual activity.
+      const result = await query.order('last_message_at', { ascending: false, nullsFirst: false }).limit(limit);
       if (result.error) throw new ApiError(apiMessage('Could not load that client\'s conversations.'), result.error);
       return (result.data ?? []) as ClientConversation[];
     },
