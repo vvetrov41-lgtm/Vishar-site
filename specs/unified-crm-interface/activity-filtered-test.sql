@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 \ir activity-filtered-candidate.sql
-select plan(41);
+select plan(43);
 select ok(has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'authenticated grant');
 select ok(not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'anon denied');
 select ok(not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'service role denied');
@@ -90,5 +90,12 @@ select is((select activity_id from page_one limit 1),'f9400000-0000-4000-8000-00
 select ok(not exists(select 1 from page_one where activity_id='f9500000-0000-4000-8000-000000000001') and not exists(select 1 from page_two where activity_id='f9500000-0000-4000-8000-000000000001'),'other artist excluded');
 select ok(not (select to_jsonb(page_one) ? 'metadata' from page_one limit 1),'raw metadata absent');
 select lives_ok($$select * from public.gpt_list_activity('2026-09-01','2026-09-02',10)$$,'legacy RPC callable');
+-- Recheck caller authority with the actual canonical context function, not a mocked role.
+select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-activity-candidate-unknown"}');
+select throws_ok($$select * from public.gpt_list_activity_filtered()$$,'42501',null,'unregistered OAuth client denied');
+select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated"}');
+select public.configure_gpt_full_management('vishar-unified-gpt',false,true,false);
+select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-activity-candidate"}');
+select throws_ok($$select * from public.gpt_list_activity_filtered()$$,'42501',null,'finance-only client cannot read CRM activity');
 select * from finish();
 rollback;
