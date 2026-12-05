@@ -37,7 +37,7 @@ import './AppointmentsPage.css';
 
 export { AppointmentRow, clientResponseLabel, typeLabel } from '../components/AppointmentRow';
 
-type PageData = { appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; };
+type PageData = { artistId: string | null; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; };
 type TypeFilter = AppointmentType | 'all';
 type CalendarView = 'month' | 'week' | 'day';
 const TYPES: AppointmentType[] = ['tattoo_session', 'in_person_consultation', 'video_consultation', 'touch_up'];
@@ -82,7 +82,7 @@ export function AppointmentsPage() {
   const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
 
   const { data, loading, error, reload } = useAsync<PageData>(async () => {
-    const [appointments, projects, enquiries] = await Promise.all([
+    const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
       api.listAppointments({
         artistId: selectedArtistId ?? undefined,
         from: readFrom ?? undefined,
@@ -91,6 +91,9 @@ export function AppointmentsPage() {
       api.listProjects(undefined, selectedArtistId ?? undefined),
       api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
     ]);
+    const appointments = appointmentRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+    const projects = projectRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+    const enquiries = enquiryRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
     const clients = await api.listClientsByIds([
       ...appointments.map((appointment) => appointment.client_id),
       ...projects.map((project) => project.client_id),
@@ -104,7 +107,8 @@ export function AppointmentsPage() {
     const timeOff = (await Promise.all(
       calendarArtistIds.map((id) => api.listAvailabilityBlocks({ artistId: id, from, to }).catch(() => [])),
     )).flat();
-    return { appointments, projects, enquiries, clients, timeOff };
+    return { artistId: selectedArtistId, appointments, projects, enquiries, clients,
+      timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId) };
   }, [api, selectedArtistId, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
 
   useAppointmentResponseRefresh(reload);
@@ -130,6 +134,9 @@ export function AppointmentsPage() {
   if (loading && !data) return <LoadingState label={copy.loading} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return <EmptyState title={copy.none} />;
+  // useAsync retains the last successful snapshot during a reload. Never
+  // render the previous artist's appointment controls in a new scope.
+  if (data.artistId !== selectedArtistId) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff });
