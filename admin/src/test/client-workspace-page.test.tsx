@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
+  CONVERSATIONS,
   LINKED_CONVERSATION_ID,
   PROJECT_ID,
   renderWithSession,
@@ -52,6 +53,24 @@ describe('client workspace', () => {
     const lastMessage = screen.getByText('Last WhatsApp / Instagram message').closest('div') as HTMLElement;
     expect(within(lastMessage).getByText('WhatsApp')).toBeInTheDocument();
     expect(within(lastMessage).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+  });
+
+  it('shows the older unanswered native thread separately from the latest message', async () => {
+    const answered = CONVERSATIONS.find(row => row.id === LINKED_CONVERSATION_ID)!;
+    const waitingId = '77777777-7777-4777-8777-777777777777';
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`,
+      conversations: [answered, {
+        ...answered, id: waitingId, channel: 'instagram', last_message_at: '2026-08-17T09:00:00Z',
+        last_inbound_at: '2026-08-17T09:00:00Z', last_outbound_at: null,
+        operator_read_at: '2026-08-17T09:01:00Z', latest_direction: 'inbound',
+      }],
+    });
+    const latest = (await screen.findByText('Last WhatsApp / Instagram message')).closest('div')!;
+    expect(within(latest).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+    const waiting = document.querySelector('.client-workspace-state')!;
+    const reply = Array.from(waiting.querySelectorAll('a')).find(a => a.getAttribute('href') === `#/inbox/${waitingId}`);
+    expect(reply).toHaveTextContent('Instagram');
   });
 
   it('shows known email activity separately and opens the messages tab', async () => {

@@ -1,9 +1,10 @@
 // The schedule, as an operator reads it in the month calendar.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
-import { SESSION, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
+import { SESSION, VLADIMIR_ARTIST_ID, KRISTINA_ARTIST_ID, renderWithSession } from './fixtures';
+import { ARTIST_SCOPE_STORAGE_KEY } from '../lib/artist-scope';
 
 // The morning of the fixture booking, so the calendar is deterministic and the
 // fixture session falls on today.
@@ -31,6 +32,35 @@ afterEach(() => {
 });
 
 describe('the schedule as a month calendar', () => {
+  it('hides previous artist appointments and actions while switching artist scope', async () => {
+    window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    const tableBarrier: Record<string, Promise<void>> = {};
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    renderWithSession(<App />, {
+      role: 'owner', path: '/appointments', tableBarrier, queryCalls,
+      accessibleArtistIds: [VLADIMIR_ARTIST_ID, KRISTINA_ARTIST_ID],
+    });
+    const selector = await screen.findByLabelText('Artist');
+    await screen.findByRole('option', { name: 'Kristina Vishar' });
+    expect(await screen.findByRole('button', { name: /^Confirm:/ })).toBeEnabled();
+    let finish!: () => void;
+    tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      fireEvent.change(selector, { target: { value: KRISTINA_ARTIST_ID } });
+      expect(screen.queryByRole('button', { name: /^Confirm:/ })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Client: Fixture Client/ })).not.toBeInTheDocument();
+      await waitFor(() => expect(queryCalls).toContainEqual({
+        table: 'sessions', method: 'eq', args: ['artist_id', KRISTINA_ARTIST_ID],
+      }));
+    } finally {
+      delete tableBarrier.sessions;
+      await act(async () => finish());
+      window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    }
+    expect(await screen.findByRole('grid', { name: 'September 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Confirm:/ })).not.toBeInTheDocument();
+  });
+
   it('renders a conventional six-week month grid and marks today', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: '/appointments' });
 
@@ -54,6 +84,25 @@ describe('the schedule as a month calendar', () => {
     expect(screen.getByRole('link', { name: /Client: Fixture Client/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Confirm:/ })).toBeInTheDocument();
     expect(SESSION.start_at).toBe('2026-09-01T10:00:00Z');
+  });
+
+  it('keeps known bookings visible and marks unavailable time off with a retry', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, {
+      role: 'booking_manager', path: '/appointments',
+      failRpc: 'list_artist_availability_blocks', rpcCalls,
+    });
+    expect(await screen.findByText('Some time off could not be loaded. Empty dates do not confirm availability.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Client: Fixture Client/ })).toBeInTheDocument();
+    const before = rpcCalls.filter(call => call.name === 'list_artist_availability_blocks').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry calendar availability' }));
+    await waitFor(() => expect(rpcCalls.filter(call => call.name === 'list_artist_availability_blocks').length).toBeGreaterThan(before));
+  });
+
+  it('does not warn when the availability read succeeds with no time off', async () => {
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', availabilityBlocks: [] });
+    expect(await screen.findByRole('grid', { name: 'September 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry calendar availability' })).not.toBeInTheDocument();
   });
 
   it('shows multi-day time off in the month and its detail when selected', async () => {

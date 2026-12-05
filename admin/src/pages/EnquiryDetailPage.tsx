@@ -55,7 +55,7 @@ import { formatDateTime, localiseKnownValue, localiseSystemSubject, relativeDue 
 import { formatPhoneForDisplay } from '../lib/phone';
 import { useLanguage } from '../lib/i18n';
 import type { Appointment } from '../lib/appointment-api';
-import type { ClientConversation } from '../lib/communications-api';
+import { clientConversationNeedsReply, type ClientConversation } from '../lib/communications-api';
 import { enquiryHeadline } from '../lib/enquiry-summary';
 import { imageGroups } from '../lib/enquiry-images';
 import { EnquiryFileClassification } from '../components/EnquiryFileClassification';
@@ -183,9 +183,12 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     ? suggestedBodyZones(enquiry.project_details)
     : [];
   const nextAppointment = upcoming(appointments, new Date());
-  // Prefer the thread explicitly attached to this enquiry. Otherwise use the
-  // client's most recent linked thread within the same artist's account.
-  const conversation = conversations.find((row) => row.enquiry_id === enquiry.id) ?? conversations[0] ?? null;
+  // Prefer an outstanding reply explicitly attached to this enquiry. A newer
+  // answered thread must not hide it. Never assign another enquiry's reply
+  // obligation to this one; the existing same-artist fallback is navigation only.
+  const enquiryConversations = conversations.filter((row) => row.enquiry_id === enquiry.id);
+  const waitingConversation = enquiryConversations.find(clientConversationNeedsReply) ?? null;
+  const conversation = waitingConversation ?? enquiryConversations[0] ?? conversations[0] ?? null;
   // With no thread yet, an empty Inbox would be a dead end; the reply options
   // below start the conversation on the client's own channel instead.
   const replyHref = conversation
@@ -316,6 +319,11 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
             {nativeHistoryUnavailable ? <p>{t('enquiry.nativeHistoryUnavailable')}</p> : null}
             <button type="button" disabled={busy || loading} onClick={reload}>{t('enquiry.retryHistory')}</button>
           </div>
+        ) : null}
+        {waitingConversation ? (
+          <p className="meta" role="status">
+            {language === 'ru' ? 'В переписке по этой заявке клиент ждёт ответа.' : 'A message on this enquiry is awaiting a reply.'}
+          </p>
         ) : null}
         {replyHref ? (
           <div className="actions" style={{ marginTop: 0 }}>
