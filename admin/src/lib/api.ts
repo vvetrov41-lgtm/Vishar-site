@@ -836,7 +836,10 @@ export function createApi(client: CrmClient, options: ApiOptions = {}) {
       let query = client
         .from('activity_log')
         .select('id, artist_id, occurred_at, event_type, actor_kind, actor_profile_id, client_id, enquiry_id, project_id, session_id, metadata')
-        .order('occurred_at', { ascending: false });
+        .order('occurred_at', { ascending: false })
+        // One transaction can write several events at the same timestamp.
+        // Give offset pages a total order for a fixed set of rows.
+        .order('id', { ascending: false });
       if (filter.enquiryId) query = query.eq('enquiry_id', filter.enquiryId);
       if (filter.clientId) query = query.eq('client_id', filter.clientId);
       if (filter.projectId) query = query.eq('project_id', filter.projectId);
