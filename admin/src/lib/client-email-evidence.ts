@@ -49,7 +49,11 @@ export function summariseClientEmailEvidence(
     : Number.isFinite(snapshotAt)
       ? { direction: snapshot.direction, at: snapshot.last_message_at }
       : { direction: null, at: null };
-  const operatorThread = groupEmailThreads(scopedMessages).find(threadNeedsOperator);
+  // Match the client/artist mailbox destination: it aggregates enquiry-linked
+  // and client-only outbound records before selecting actionable work.
+  const operatorThread = groupEmailThreads(scopedMessages.map(message => ({
+    ...message, enquiry_id: null,
+  }))).find(threadNeedsOperator);
   return {
     latestDirection: latest.direction,
     latestAt: latest.at,

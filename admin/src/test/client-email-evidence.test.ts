@@ -61,7 +61,7 @@ describe('client email evidence', () => {
     ]);
     expect(facts.latestDirection).toBe('inbound');
     expect(facts.operatorReason).toBe('send_failed');
-    expect(facts.operatorThreadKey).toBe('enquiry-enquiry-1');
+    expect(facts.operatorThreadKey).toBe('client-client-a-artist-artist-a');
   });
   it('builds an artist-scoped route for client-level failed mail, even when another artist has a newer failure', () => {
     const facts = summariseClientEmailEvidence(scope, [], [
@@ -70,6 +70,14 @@ describe('client email evidence', () => {
     ]);
     expect(facts.operatorThreadKey).toBe('client-client-a-artist-artist-a');
     expect(facts.operatorReason).toBe('send_failed');
+  });
+  it('matches the aggregate mailbox when a newer client draft coexists with an older enquiry failure', () => {
+    const facts = summariseClientEmailEvidence(scope, [], [
+      message({ id: 'new-draft', enquiry_id: null, status: 'draft', sent_at: null, created_at: '2026-12-02T10:00:00Z' }),
+      message({ id: 'old-failure', status: 'failed', sent_at: null }),
+    ]);
+    expect(facts.operatorReason).toBe('send_failed');
+    expect(facts.operatorThreadKey).toBe('client-client-a-artist-artist-a');
   });
   it('does not infer an inbound message from an undated snapshot', () => {
     expect(summariseClientEmailEvidence(scope, [snapshot({ last_message_at: null })], []).latestDirection).toBeNull();
