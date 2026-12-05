@@ -26,5 +26,6 @@ create table crm_private.marketing_creative_observation_facts (
 );
 create index marketing_creative_observation_scope_idx on crm_private.marketing_creative_observation_facts
  (artist_id,ad_account_id,verified_at,ad_id,observed_event_at desc);
+create index marketing_creative_observation_account_idx on crm_private.marketing_creative_observation_facts(ad_account_id);
 alter table crm_private.marketing_creative_observation_facts enable row level security;
 revoke all on crm_private.marketing_creative_observation_facts from public,anon,authenticated,service_role;

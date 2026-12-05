@@ -152,5 +152,31 @@ do $$ begin
  if (select count(*) from crm_private.marketing_creative_observation_facts)<>5000 then
    raise exception 'quota rollback failed'; end if;
 end $$;
+-- Rebinding must not reset the total account quota.
+-- Populate 5000 prior-epoch facts; then move one current fact to an older
+-- epoch so a new fact can pass the epoch cap but not the account cap.
+insert into crm_private.marketing_creative_observation_facts
+ select artist_id,ad_account_id,verified_at-interval '1 day',timezone_name,ad_id,source,event_type,
+ observed_event_at,attempt_started_at,detail,old_creative_id,new_creative_id,first_observed_at,last_observed_at
+ from crm_private.marketing_creative_observation_facts;
+update crm_private.marketing_creative_observation_facts
+ set verified_at=verified_at-interval '2 days'
+ where ad_id='201' and verified_at=(select epoch from observation_payload);
+set local role service_role;
+do $$ declare f record; begin
+ select * into f from observation_payload;
+ begin
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
+   raise exception 'cross-epoch account quota bypassed';
+ exception when invalid_parameter_value then
+   if sqlerrm<>'observation account storage quota exceeded' then raise; end if;
+ end;
+end $$;
+reset role;
+do $$ begin
+ if (select count(*) from crm_private.marketing_creative_observation_facts where ad_account_id='101')<>10000
+ or (select count(*) from crm_private.marketing_creative_observation_facts where ad_account_id='101' and verified_at=(select epoch from observation_payload))<>4999 then
+   raise exception 'cross-epoch quota rejection altered data'; end if;
+end $$;
 rollback;
 \echo Creative observation transaction candidate checks passed

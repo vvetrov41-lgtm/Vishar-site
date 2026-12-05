@@ -104,6 +104,12 @@ begin
      where artist_id=v_artist and ad_account_id=v_account and verified_at=v_epoch)>5000 then
    raise exception 'observation storage quota exceeded' using errcode='22023';
  end if;
+ -- Include every previous epoch and artist for this account. Rebinding must
+ -- not reset the total storage cap; do not delete existing facts to fit a batch.
+ if (select count(*) from crm_private.marketing_creative_observation_facts
+     where ad_account_id=v_account)>10000 then
+   raise exception 'observation account storage quota exceeded' using errcode='22023';
+ end if;
  -- Empty reads do not erase history. Coverage/receipts remain a separate future contract.
  return 'accepted';
 end $$;
