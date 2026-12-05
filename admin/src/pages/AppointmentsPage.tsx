@@ -15,7 +15,7 @@ import {
 } from '../components/WeekCalendarView';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useArtistScope } from '../lib/artist-scope';
-import { buildMonthCalendar, calendarMonthWindow, startOfLocalDay, startOfLocalMonth } from '../lib/calendar-month';
+import { buildMonthCalendar, calendarMonthWindow, monthTimeOffReadWindow, startOfLocalDay, startOfLocalMonth } from '../lib/calendar-month';
 import {
   DEFAULT_TIMEZONE,
   addZonedDays,
@@ -57,6 +57,9 @@ export function AppointmentsPage() {
   const [visibleMonth, setVisibleMonth] = useState(() => startOfLocalMonth(new Date()));
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const monthWindow = useMemo(() => calendarMonthWindow(visibleMonth), [visibleMonth]);
+  const artistTimeZones = useMemo(() => new Map(
+    artists.map((artist) => [artist.id, artist.timezone || DEFAULT_TIMEZONE] as const)
+  ), [artists]);
 
   // The diary is the artist's, so its day boundaries are theirs. With no artist
   // chosen the installation's own zone is the honest default; the database has
@@ -102,18 +105,25 @@ export function AppointmentsPage() {
     const calendarArtistIds = selectedArtistId
       ? [selectedArtistId]
       : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
-    const from = new Date(view === 'month' ? monthWindow.start : gridWindow.start).toISOString();
-    const to = new Date(view === 'month' ? monthWindow.end : gridWindow.end).toISOString();
     // Keep available calendars readable, but do not confuse an unavailable
     // time-off read with an authoritative empty list of blocked dates.
     const timeOffResults = await Promise.all(
-      calendarArtistIds.map((id) => api.listAvailabilityBlocks({ artistId: id, from, to }).catch(() => null)),
+      calendarArtistIds.map(async (id) => {
+        try {
+          const window = view === 'month'
+            ? monthTimeOffReadWindow(monthWindow, artistTimeZones.get(id) || DEFAULT_TIMEZONE)
+            : gridWindow;
+          return await api.listAvailabilityBlocks({
+            artistId: id, from: new Date(window.start).toISOString(), to: new Date(window.end).toISOString(),
+          });
+        } catch { return null; }
+      }),
     );
     const timeOff = timeOffResults.flatMap(rows => rows ?? []);
     return { artistId: selectedArtistId, appointments, projects, enquiries, clients,
       timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId),
       timeOffUnavailable: timeOffResults.some(rows => rows === null) };
-  }, [api, selectedArtistId, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
+  }, [api, selectedArtistId, artistTimeZones, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
 
   useAppointmentResponseRefresh(reload);
 
@@ -143,7 +153,7 @@ export function AppointmentsPage() {
   if (data.artistId !== selectedArtistId) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
-  const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff });
+  const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones });
   const today = startOfLocalDay(nowDate);
   const defaultSelectedDay = month.days.find((day) => day.date === today && day.entries.length > 0)?.date
     ?? month.days.find((day) => day.date >= today && day.entries.length > 0)?.date
