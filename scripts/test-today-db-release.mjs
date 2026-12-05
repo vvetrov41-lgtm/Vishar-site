@@ -997,3 +997,23 @@ for (const invalid of [
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
 }
+
+// PR #1509: exactly one read-only filtered activity function, no deferred bypass.
+const filteredActivityTransition = [
+  ' Local | Remote | Time',
+  ' 20261204234500 | 20261204234500 | t',
+  ' 20261205013000 | 20261205013000 | t',
+  ' 20261205230516 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(filteredActivityTransition), '20261205230516');
+assert.equal(deferredTodayMigration(filteredActivityTransition), null);
+for (const invalid of [
+  filteredActivityTransition.replace('20261205013000 | 20261205013000','20261205013000 | '),
+  filteredActivityTransition.replace('20261205230516 | |','20261205230517 | |'),
+  filteredActivityTransition+'\n 20261205230517 | | t',
+  filteredActivityTransition+'\n | 20261205013001 | t',
+  filteredActivityTransition.replace('20261205230516 | |','20261205230516 | 20261205230516 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
