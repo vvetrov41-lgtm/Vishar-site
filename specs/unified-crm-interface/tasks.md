@@ -160,3 +160,38 @@ Evidence: `docs/gpt-actions/operator-parity.current.mjs`, `docs/plugin-mcp/opera
 - Authenticated production project editor acceptance: existing 2 sessions, 10 hours, £140 rate and £1400 estimate. Temporarily clear rate in unsaved editor and select Use planned appointments; total remains £1400. Closed only own browser task, no Save and no database write. Full synthetic click/save coverage in #1487. Mixed actionable email route validated by #1490 exact CI; no matching live failed/draft fixture at preflight, so do not claim live click-through. #1488 synthetic 440px and focus/blur covered; physical iPhone keyboard still unverified.
 - Parallel next-action work: #1496 `2e60128fa6e7009bd5193dac2b177bad44add4cb`, separate older unanswered native conversation link in client header, preserving latest message and the existing reply priority/scope. No new reads/writes. Static and skill CI green; CRM/WebKit pending at observation. Do not merge before candidate validation and review. No changes to parallel Marketing Hub, attendance or preview build lanes.
 - RC1490 release/available acceptance evidence complete; explicit synthetic-only/physical-device limitations remain. Whole-roadmap weighted score still 56.83% (5 complete, 18 partial), because T040/T041/T050/T070/T071 broader criteria are not yet fully satisfied. No invented completion points. Next candidate #1496 plus remaining equal-scope/authority convergence.
+
+
+## Granular progress rubric — 2026-12-05
+
+Owner requested a more informative estimate than the historical binary/half-complete score of 56.83%. Preserve every original phase weight, divide each phase equally among its existing tasks, and divide each task equally among the explicit checkpoints listed below. Score = sum(task weight × demonstrated checkpoints / total checkpoints). This is a project-management estimate based on accumulated verified execution evidence, not a measured fraction of source code or a production acceptance certificate. Completed checkbox criteria stay unchanged; do not infer independent approval or live acceptance from synthetic tests. Count bounded merged implementation/tests separately from final production acceptance. Keep this checkpoint denominator stable unless an explicit scope decision is documented. Do not count new PRs merely for being created; update only demonstrated checkpoint evidence. 100% requires all original acceptance criteria, including final release/readback.
+
+Baseline: canonical `68a39dc9bef7e18c976021156b1addfee8dd3ec5`; live public/internal both `b23df50db5e37bf41928bcb86717167facd333e0` (RC1490, direct Cloudflare readback successful). #1496 protected-merged, exact candidate CI 4/4, integrated CI 6/7 at observation; #1498 head `3fceb811f7136929843af88ad1c31e9365d6016b`, candidate 2/4, not merged or counted as completed. Evidence: previous checkpoints, PR #1429 comments 7375359473, 7409992309, 7410796796, 7414144588, 7416401174, 7428878837, baseline-to-canonical compare and current deploy/run readback. No fresh exhaustive re-execution of all historic checks in this scoring pass.
+
+| Task | Checkpoints | Demonstrated | Remaining |
+| --- | --- | --- | --- |
+| T001 | 1/1 | baseline/inventory | none |
+| T002 | 4/5 | fresh heads/overlaps; deployed SHA; scoped sources/migrations; browser evidence | final integrated scope recheck |
+| T003 | 3/4 | spec/plan review; scoped dependency/authority analysis; bounded findings resolved | remaining cross-surface discrepancies |
+| T010 | 1/1 | appointment regression and shared attendance semantics | none for bounded task |
+| T011 | 1/1 | first reply, partial/denied channel evidence and regression | none for bounded task |
+| T012 | 1/1 | finance reconciliation and authority audit | none for bounded task |
+| T013 | 1/1 | artist vs assignee regression | none |
+| T014 | 3/5 | attendance facts; booked-project deposit scope; native reply classifier/target and #1496 merged | equal-scope enquiry/client/Today integration incl #1498; authoritative mixed-channel reply facts |
+| T020 | 4/5 | existing tokens/StateViews; RecordRow; DetailContext and status/attendance primitives; shared hub navigation/row tests | complete common action/header/status pattern across consumers |
+| T021 | 4/6 | collapsed sections; shared internal notes; original reference/source controls; scoped chat context | fully shared search/filter presentation; shared channel-aware message preview |
+| T030 | 4/5 | identity and artist context; shared notes and preserved permissions; booking/edit controls; scoped reply navigation | full detail hierarchy/action consistency |
+| T031 | 5/7 | record rows; artist/workflow filters; active/all/closed; board; back navigation | complete batched/no-N+1 proof; global archive contract resolution |
+| T040 | 4/5 | source identity/original brief and placement; signed reference access; calculator separate from artist estimate; RC1490 unknown-rate acceptance | end-to-end agreed-price distinction and live converted calculator/reference scenario where available |
+| T041 | 3/4 | project vs session deposit evidence; finance capability preservation; manual estimate validation | complete project progress/payment summary convergence |
+| T050 | 4/5 | native artist scope; email artist-client routes; partial/denied history states; existing previews and separate latest/activity evidence | final mixed-channel action/preview consistency, #1498 CI and live acceptance as available |
+| T051 | 3/4 | activity scope and pagination; shared client/enquiry/project note presentation; follow-up scope | cross-entity chronological history/technical separation |
+| T060 | 4/6 | Today scope; Follow-ups; Money shared rows; Settings shared navigation | Calendar full-page primitive convergence; Marketing scope integration with its owner |
+| T061 | 2/5 | direct API/capability comparison; indirect operator contract inventory and gaps | activity entity/paging contract; first reply contract; email/finance/action-level authority parity |
+| T070 | 4/6 | offline responsive matrix/screenshots; focus/blur and composer layout synthetic; back/scroll scenarios; EN/RU | physical-device keyboard/safe areas; supported themes contrast and target coverage |
+| T071 | 5/6 | Vitest; typecheck; build; mobile/WebKit; pgTAP/security checks on verified slices | final integrated exact-head regression suite |
+| T080 | 3/4 | spec/plan/task baseline; durable PR/release checkpoints; explicit residual acceptance list | final complete evidence convergence |
+| T081 | 4/5 | exact immutable release lineage; protected gates; rollback IDs; environment separation/CRM-only releases | final integrated release including applicable staging validation |
+| T082 | 3/5 | Cloudflare active readback; DB migration ledger; existing-record authenticated smoke | final scheduler/automation health; final whole-feature acceptance |
+
+Weighted estimate: **76.11%**. Historical 56.83% is retained as the coarse full/half checklist score; the new estimate supersedes it for user-facing progress. This method change is not a new delivery. Planning only, no runtime, production, or release gate change.
