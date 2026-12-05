@@ -740,6 +740,7 @@ public.gpt_ignore_monzo_reconciliation_candidate(p_candidate_id uuid)	b0fa06fc3f
 public.gpt_issue_invoice(p_invoice_id uuid, p_issue_date date)	e7a73ee4077d89ec1c1d9533adeab629369d8e4f7d5f6704b4d467654557ee0a
 public.gpt_link_communication_conversation_client(p_conversation_id uuid, p_client_id uuid)	7f4b676024eb0594d8f4476c89b0c70794be88f8e670b4a23035dc13c3974995
 public.gpt_list_activity(p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer)	8ce00e2a0253712e12bf1487e5c9e57b760f0dd471960a31c70ce168ac61772a
+public.gpt_list_activity_filtered(p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer, p_client_id uuid, p_enquiry_id uuid, p_project_id uuid, p_session_id uuid, p_event_type text, p_before_at timestamp with time zone, p_before_id uuid)	4a6a165db6c90e5333c815dd16cf13ad623b854260ba2086823ea19e5420d1e4
 public.gpt_list_appointment_conflicts(p_start_at timestamp with time zone, p_end_at timestamp with time zone, p_exclude_appointment_id uuid)	4db010a5c49b26e5603c17afbd847e412975162d3f6f406cdf8b850a6ac57d40
 public.gpt_list_appointments(p_from timestamp with time zone, p_to timestamp with time zone, p_limit integer)	6a9dade0670d86b95e106904de286962aa8210194aa67dc42f9a10d31edeb694
 public.gpt_list_artist_memberships()	339d0a39fa60161cb50aa8834e1eca708aa61e932d98bd81dcc33bf26033fed5
