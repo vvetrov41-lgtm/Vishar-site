@@ -240,6 +240,12 @@ export function evaluatePreflight({
 
   // Spend refresh has its own activation and rollback boundary, independent
   // of the existing Meta CAPI drain. Keep the binding on rollback.
+  // Dormant code release only. A future activation must explicitly preserve
+  // the history flag and verify the consumer and producer together.
+  const historyFlag=desired.vars.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED;
+  const liveHistory=(live.bindings||[]).find(b=>b.name==='MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED');
+  if(historyFlag!==undefined&&historyFlag!=='false')failures.push('creative observation activation requires a separate protected release');
+  if(liveHistory&&liveHistory.text!=='false')failures.push('creative observation live state requires explicit reconciliation');
   const spendFlag = desired.vars.MARKETING_SPEND_SHARED_REFRESH_ENABLED;
   const spendTarget = desired.services.META_ANALYTICS_SERVICE;
   const liveSpend = (live.bindings || []).find(b => b.name === 'MARKETING_SPEND_SHARED_REFRESH_ENABLED');
