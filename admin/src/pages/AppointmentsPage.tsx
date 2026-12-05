@@ -37,7 +37,7 @@ import './AppointmentsPage.css';
 
 export { AppointmentRow, clientResponseLabel, typeLabel } from '../components/AppointmentRow';
 
-type PageData = { appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; };
+type PageData = { artistId: string | null; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; timeOffUnavailable: boolean; };
 type TypeFilter = AppointmentType | 'all';
 type CalendarView = 'month' | 'week' | 'day';
 const TYPES: AppointmentType[] = ['tattoo_session', 'in_person_consultation', 'video_consultation', 'touch_up'];
@@ -82,7 +82,7 @@ export function AppointmentsPage() {
   const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
 
   const { data, loading, error, reload } = useAsync<PageData>(async () => {
-    const [appointments, projects, enquiries] = await Promise.all([
+    const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
       api.listAppointments({
         artistId: selectedArtistId ?? undefined,
         from: readFrom ?? undefined,
@@ -91,6 +91,9 @@ export function AppointmentsPage() {
       api.listProjects(undefined, selectedArtistId ?? undefined),
       api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
     ]);
+    const appointments = appointmentRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+    const projects = projectRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+    const enquiries = enquiryRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
     const clients = await api.listClientsByIds([
       ...appointments.map((appointment) => appointment.client_id),
       ...projects.map((project) => project.client_id),
@@ -101,10 +104,15 @@ export function AppointmentsPage() {
       : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
     const from = new Date(view === 'month' ? monthWindow.start : gridWindow.start).toISOString();
     const to = new Date(view === 'month' ? monthWindow.end : gridWindow.end).toISOString();
-    const timeOff = (await Promise.all(
-      calendarArtistIds.map((id) => api.listAvailabilityBlocks({ artistId: id, from, to }).catch(() => [])),
-    )).flat();
-    return { appointments, projects, enquiries, clients, timeOff };
+    // Keep available calendars readable, but do not confuse an unavailable
+    // time-off read with an authoritative empty list of blocked dates.
+    const timeOffResults = await Promise.all(
+      calendarArtistIds.map((id) => api.listAvailabilityBlocks({ artistId: id, from, to }).catch(() => null)),
+    );
+    const timeOff = timeOffResults.flatMap(rows => rows ?? []);
+    return { artistId: selectedArtistId, appointments, projects, enquiries, clients,
+      timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId),
+      timeOffUnavailable: timeOffResults.some(rows => rows === null) };
   }, [api, selectedArtistId, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
 
   useAppointmentResponseRefresh(reload);
@@ -130,6 +138,9 @@ export function AppointmentsPage() {
   if (loading && !data) return <LoadingState label={copy.loading} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return <EmptyState title={copy.none} />;
+  // useAsync retains the last successful snapshot during a reload. Never
+  // render the previous artist's appointment controls in a new scope.
+  if (data.artistId !== selectedArtistId) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff });
@@ -286,6 +297,12 @@ export function AppointmentsPage() {
   return (
     <>
       {statusError ? <p className="notice warn" role="alert">{statusError}</p> : null}
+      {data.timeOffUnavailable ? (
+        <div className="notice warn" role="status">
+          <p>{copy.timeOffUnavailable}</p>
+          <button type="button" disabled={loading} onClick={reload}>{copy.retryTimeOff}</button>
+        </div>
+      ) : null}
       <ConsultationOutcomes artistId={selectedArtistId ?? null} mayManage={mayManage} onChanged={reload} />
       {view === 'month' ? (
         <>
@@ -342,4 +359,4 @@ function conflictMessage(
   return template.replace('{window}', window);
 }
 function appointmentTypeLabel(type: AppointmentType, language: Language): string { const labels: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } }; return labels[language][type]; }
-const COPY: Record<Language, Record<string, string>> = { en: { title:'Calendar', loading:'Loading appointments…', none:'No appointments yet', filterType:'Filter by type', allTypes:'All appointment types', viewLabel:'Calendar view', view_month:'Month', view_week:'Week', view_day:'Day', monthView:'Month', weekView:'Week', dayView:'Day', dayFree:'Nothing booked', allDay:'All day', findTime:'Find a time', chooseArtistFirst:'Choose an artist above to search for free times.', whoFor:'Who is this for?', thisClient:'this client', statusFailed:'Could not change that appointment.', rescheduleFailed:'Could not reschedule that appointment.', resizeFailed:'Could not change that appointment duration.', conflict:'That time is already taken ({window}). The appointment has not moved.', resizeConflict:'That duration overlaps another appointment ({window}). The duration has not changed.', timeZoneNote:'Times are shown in {zone}.' }, ru: { title:'Календарь', loading:'Загрузка записей…', none:'Записей пока нет', filterType:'Фильтр по типу', allTypes:'Все типы записей', viewLabel:'Вид календаря', view_month:'Месяц', view_week:'Неделя', view_day:'День', monthView:'Месяц', weekView:'Неделя', dayView:'День', dayFree:'Записей нет', allDay:'Весь день', findTime:'Подобрать время', chooseArtistFirst:'Выберите мастера выше, чтобы искать свободное время.', whoFor:'Для кого?', thisClient:'этот клиент', statusFailed:'Не удалось изменить статус записи.', rescheduleFailed:'Не удалось перенести запись.', resizeFailed:'Не удалось изменить длительность записи.', conflict:'Это время уже занято ({window}). Запись осталась на месте.', resizeConflict:'Новая длительность пересекается с другой записью ({window}). Длительность не изменена.', timeZoneNote:'Время показано в зоне {zone}.' } };
+const COPY: Record<Language, Record<string, string>> = { en: { title:'Calendar', loading:'Loading appointments…', none:'No appointments yet', filterType:'Filter by type', allTypes:'All appointment types', viewLabel:'Calendar view', view_month:'Month', view_week:'Week', view_day:'Day', monthView:'Month', weekView:'Week', dayView:'Day', dayFree:'Nothing booked', timeOffUnavailable:'Some time off could not be loaded. Empty dates do not confirm availability.', retryTimeOff:'Retry calendar availability', allDay:'All day', findTime:'Find a time', chooseArtistFirst:'Choose an artist above to search for free times.', whoFor:'Who is this for?', thisClient:'this client', statusFailed:'Could not change that appointment.', rescheduleFailed:'Could not reschedule that appointment.', resizeFailed:'Could not change that appointment duration.', conflict:'That time is already taken ({window}). The appointment has not moved.', resizeConflict:'That duration overlaps another appointment ({window}). The duration has not changed.', timeZoneNote:'Times are shown in {zone}.' }, ru: { title:'Календарь', loading:'Загрузка записей…', none:'Записей пока нет', filterType:'Фильтр по типу', allTypes:'Все типы записей', viewLabel:'Вид календаря', view_month:'Месяц', view_week:'Неделя', view_day:'День', monthView:'Месяц', weekView:'Неделя', dayView:'День', dayFree:'Записей нет', timeOffUnavailable:'Не удалось загрузить часть выходных и отпусков. Пустые даты не означают, что время свободно.', retryTimeOff:'Повторить загрузку доступности', allDay:'Весь день', findTime:'Подобрать время', chooseArtistFirst:'Выберите мастера выше, чтобы искать свободное время.', whoFor:'Для кого?', thisClient:'этот клиент', statusFailed:'Не удалось изменить статус записи.', rescheduleFailed:'Не удалось перенести запись.', resizeFailed:'Не удалось изменить длительность записи.', conflict:'Это время уже занято ({window}). Запись осталась на месте.', resizeConflict:'Новая длительность пересекается с другой записью ({window}). Длительность не изменена.', timeZoneNote:'Время показано в зоне {zone}.' } };
