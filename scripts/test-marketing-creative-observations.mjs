@@ -22,3 +22,5 @@ assert.deepEqual(check(empty),empty);assert.equal(check(empty).history_complete,
 const bounded={...snapshot,meta:{...snapshot.meta,pages:3,terminal_page:false},operation_readbacks:{status:'truncated',observations:Array(50).fill(receipt),history_complete:false}};
 assert.deepEqual(check(bounded),bounded);
 console.log('Marketing creative observations: bounded validation passed');
+
+await import('./test-marketing-creative-observation-facts.mjs');
