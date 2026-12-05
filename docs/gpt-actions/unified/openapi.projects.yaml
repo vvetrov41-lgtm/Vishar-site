@@ -143,6 +143,31 @@ paths:
         - {name: to, in: query, required: false, schema: {type: string, format: date-time}}
         - {name: limit, in: query, required: false, schema: {type: integer, minimum: 1, maximum: 50, default: 30}}
       responses: {'200': {description: Activity summaries}}
+  /v1/activity/filtered:
+    get:
+      operationId: listFilteredActivity
+      summary: "Read filtered artist-scoped CRM activity"
+      x-openai-isConsequential: false
+      description: "All supplied entity and event filters intersect within the server-owned active artist. Read up to 50 summaries without raw metadata. For the next page, pass both before_at and before_id from the last returned row unchanged, including the original fractional timestamp and offset. A new event newer than the cursor does not displace older rows; this is not a historical snapshot."
+      parameters:
+        - {name: "from", in: "query", required: false, schema: {type: "string", format: "date-time", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$", description: "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value."}}
+        - {name: "to", in: "query", required: false, schema: {type: "string", format: "date-time", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$", description: "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value."}}
+        - {name: "limit", in: "query", required: false, schema: {type: "integer", minimum: 1, maximum: 50, default: 30}}
+        - {name: "client_id", in: "query", required: false, schema: {type: "string", format: "uuid"}}
+        - {name: "enquiry_id", in: "query", required: false, schema: {type: "string", format: "uuid"}}
+        - {name: "project_id", in: "query", required: false, schema: {type: "string", format: "uuid"}}
+        - {name: "session_id", in: "query", required: false, schema: {type: "string", format: "uuid"}}
+        - {name: "event_type", in: "query", required: false, schema: {type: "string", maxLength: 128, pattern: "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"}}
+        - {name: "before_at", in: "query", required: false, schema: {type: "string", format: "date-time", pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$", description: "Exact occurred_at of the final row on the previous page. Use with before_id; never round or reserialize."}}
+        - {name: "before_id", in: "query", required: false, schema: {type: "string", format: "uuid", description: "Exact activity_id of the final row on the previous page. Use with before_at."}}
+      responses:
+        '200':
+          description: "CRM data"
+          content:
+            application/json:
+              schema: {type: "array", maxItems: 50, items: {type: "object", additionalProperties: false, required: ["activity_id", "occurred_at", "event_type", "actor_kind", "actor_name", "client_id", "enquiry_id", "project_id", "session_id"], properties: {activity_id: {type: "string", format: "uuid"}, occurred_at: {type: "string", format: "date-time"}, event_type: {type: "string"}, actor_kind: {type: "string"}, actor_name: {type: ["string", "null"]}, client_id: {type: ["string", "null"], format: "uuid"}, enquiry_id: {type: ["string", "null"], format: "uuid"}, project_id: {type: ["string", "null"], format: "uuid"}, session_id: {type: ["string", "null"], format: "uuid"}}}}
+        '400': {description: 'Invalid request'}
+        '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}
   /v1/appointments/{appointment_id}/visit-outcome:
     get:
       operationId: getVisitOutcomeContext

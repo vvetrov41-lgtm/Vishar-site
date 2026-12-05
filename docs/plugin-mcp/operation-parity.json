@@ -1,11 +1,11 @@
 {
   "source": "13 current Unified GPT OpenAPI schemas and operator-parity.current.mjs",
   "summary": {
-    "currentGptOperations": 211,
-    "mcpTools": 211,
-    "semanticParityThroughAdapter": 211,
+    "currentGptOperations": 212,
+    "mcpTools": 212,
+    "semanticParityThroughAdapter": 212,
     "directHandlerWithoutAdapter": 0,
-    "requiringActionAdapter": 211,
+    "requiringActionAdapter": 212,
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
@@ -4499,6 +4499,153 @@
       "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
       "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
       "sourceSchema": "openapi.crm-core.yaml"
+    },
+    {
+      "operationId": "listFilteredActivity",
+      "mcpTool": "crm_list_filtered_activity",
+      "domain": "Projects",
+      "description": "All supplied entity and event filters intersect within the server-owned active artist. Read up to 50 summaries without raw metadata. For the next page, pass both before_at and before_id from the last returned row unchanged, including the original fractional timestamp and offset. A new event newer than the cursor does not displace older rows; this is not a historical snapshot.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "from": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value."
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "default": 30
+          },
+          "client_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "enquiry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "project_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "session_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "event_type": {
+            "type": "string",
+            "maxLength": 128,
+            "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$"
+          },
+          "before_at": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$",
+            "description": "Exact occurred_at of the final row on the previous page. Use with before_id; never round or reserialize."
+          },
+          "before_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Exact activity_id of the final row on the previous page. Use with before_at."
+          }
+        }
+      },
+      "outputShape": {
+        "type": "array",
+        "maxItems": 50,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "activity_id",
+            "occurred_at",
+            "event_type",
+            "actor_kind",
+            "actor_name",
+            "client_id",
+            "enquiry_id",
+            "project_id",
+            "session_id"
+          ],
+          "properties": {
+            "activity_id": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "occurred_at": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "event_type": {
+              "type": "string"
+            },
+            "actor_kind": {
+              "type": "string"
+            },
+            "actor_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "client_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "enquiry_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "project_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "session_id": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            }
+          }
+        }
+      },
+      "outputNote": null,
+      "method": "GET",
+      "path": "/v1/activity/filtered",
+      "readWrite": "read",
+      "destructive": false,
+      "permission": "view_crm",
+      "scopes": [
+        "email"
+      ],
+      "handler": [
+        "public.gpt_list_activity_filtered"
+      ],
+      "compatibility": "existing_action_adapter",
+      "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
+      "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
+      "sourceSchema": "openapi.projects.yaml"
     },
     {
       "operationId": "listFollowUps",

@@ -100,6 +100,23 @@ async function assertAuthChallenge(response, expectedMessage = null) {
 
 const tools = buildPluginTools();
 assert(tools.length > 100, `expected a broad unified tool surface, got ${tools.length}`);
+{
+  const filtered = tools.find(tool => tool.operationId === 'listFilteredActivity');
+  assert.ok(filtered);
+  assert.equal(filtered.name, 'crm_list_filtered_activity');
+  assert.equal(filtered.domain, 'Projects');
+  assert.equal(filtered.method, 'GET');
+  assert.equal(filtered.path, '/v1/activity/filtered');
+  assert.equal(filtered.definition.annotations.readOnlyHint, true);
+  assert.equal(filtered.definition.annotations.destructiveHint, false);
+  assert.deepEqual(Object.keys(filtered.definition.inputSchema.properties), ["from","to","limit","client_id","enquiry_id","project_id","session_id","event_type","before_at","before_id"]);
+  assert.equal(filtered.definition.inputSchema.additionalProperties, false);
+  assert.equal(filtered.definition.inputSchema.properties.limit.maximum, 50);
+  assert.equal(filtered.definition.inputSchema.properties.before_at.format, 'date-time');
+  assert.equal(filtered.definition.inputSchema.properties.before_at.pattern, "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$");
+  const legacy = tools.find(tool => tool.operationId === 'listActivity');
+  assert.deepEqual(Object.keys(legacy.definition.inputSchema.properties), ['from','to','limit']);
+}
 assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length, 'MCP tool names are unique');
 assert.equal(new Set(tools.map((tool) => tool.operationId)).size, tools.length, 'operation IDs are unique');
 assert.equal(new Set(tools.map((tool) => tool.domain)).size, 13, 'all 13 Unified domains are represented');
