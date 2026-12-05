@@ -62,6 +62,8 @@ export const PENDING_CHANGES = Object.freeze(new Map([
   ['LEAD_MAGNET_PDF_TRACKING_ENABLED', null],
   // First reviewed incident receiver release, after the outage RPC is live.
   ['MARKETING_SPEND_OUTAGE_ALERTS_ENABLED', null],
+  // First deliberate history receiver activation. No other prior value is admitted.
+  ['MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED', null],
 ]));
 
 function bindingsFrom(snapshot) {
@@ -87,6 +89,13 @@ export function verifySnapshot(snapshot, tracked, {
   if (tracked.get('MARKETING_SPEND_RECEIVE_ENABLED') === 'true'
       && !bindings.some(item => item.name === 'MARKETING_SPEND_KEYS' && item.type === 'secret_text')) {
     throw new Error('Marketing spend receiver requires its dedicated secret');
+  }
+  if (tracked.get('MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED') === 'true' &&
+      !bindings.some(item => item.name === 'MARKETING_CREATIVE_OBSERVATION_BINDINGS' && item.type === 'secret_text')) {
+    throw new Error('Creative observation receiver requires its dedicated secret');
+  }
+  if (tracked.has('MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED') && !['true','false'].includes(tracked.get('MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED'))) {
+    throw new Error('Invalid creative observation receiver flag');
   }
   const remote = new Map(bindings.filter(item => item.type === 'plain_text')
     .map(item => [item.name, item.text]));
@@ -120,12 +129,26 @@ function selfTest() {
     { name: 'AI', type: 'ai' },
     { name: 'SERVICE_KEY', type: 'secret_text' },
     { name: 'MARKETING_SPEND_KEYS', type: 'secret_text' },
+    { name: 'MARKETING_CREATIVE_OBSERVATION_BINDINGS', type: 'secret_text' },
     ...[...vars].map(([name, text]) => ({ name, text, type: 'plain_text' })),
   ] } };
   assert.equal(verifySnapshot(base, vars).legacyVariablePresent, false);
   const receiverSecretMissing = structuredClone(base);
   receiverSecretMissing.result.bindings = receiverSecretMissing.result.bindings.filter(item => item.name !== 'MARKETING_SPEND_KEYS');
   assert.throws(() => verifySnapshot(receiverSecretMissing, vars), /dedicated secret/);
+  const historySecretMissing = structuredClone(base);
+  historySecretMissing.result.bindings = historySecretMissing.result.bindings.filter(item => item.name !== 'MARKETING_CREATIVE_OBSERVATION_BINDINGS');
+  assert.throws(() => verifySnapshot(historySecretMissing, vars, { pendingChanges: PENDING_CHANGES }), /Creative observation receiver requires/);
+  const historyAbsent = structuredClone(base);
+  historyAbsent.result.bindings = historyAbsent.result.bindings.filter(item => item.name !== 'MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED');
+  assert.doesNotThrow(() => verifySnapshot(historyAbsent, vars, { pendingChanges: PENDING_CHANGES }));
+  assert.throws(() => verifySnapshot(historyAbsent, vars), /missing/);
+  const historyWrong = structuredClone(base);
+  historyWrong.result.bindings.find(item=>item.name==='MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED').text='false';
+  assert.throws(() => verifySnapshot(historyWrong, vars, { pendingChanges:PENDING_CHANGES }), /drift/);
+  const historyWrongSecretType = structuredClone(base);
+  historyWrongSecretType.result.bindings.find(item=>item.name==='MARKETING_CREATIVE_OBSERVATION_BINDINGS').type='plain_text';
+  assert.throws(() => verifySnapshot(historyWrongSecretType, vars), /Creative observation receiver requires/);
   const receiverPaused = structuredClone(base);
   receiverPaused.result.bindings.find(item => item.name === 'MARKETING_SPEND_RECEIVE_ENABLED').text = 'false';
   assert.throws(() => verifySnapshot(receiverPaused, vars, {pendingChanges:PENDING_CHANGES}), /drift/);

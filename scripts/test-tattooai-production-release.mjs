@@ -115,3 +115,5 @@ if (privateTattooAiGuards.length !== 4) {
 }
 
 console.log('TattooAI production release boundaries: exact canonical deploy, zero standalone schedules, Workers AI intact, images disabled.');
+
+await import('./test-creative-observation-binding-provisioning.mjs');

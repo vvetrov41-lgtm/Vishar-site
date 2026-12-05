@@ -29,3 +29,7 @@ ad listed in spend detail; the UI explicitly explains that limitation.
 
 No ordinary release is permission to change a live activation flag. Record exact
 SHAs, deployment versions, aggregate acceptance and rollback evidence without secrets.
+
+## First receiver activation
+
+Track the receiver switch in `wrangler.toml` so a normal release cannot silently remove it. The first protected receiver release accepts only an absent prior flag or the exact tracked enabled value; it refuses activation without the dedicated secret. Before writing secrets, confirm the already-deployed receiver and producer versions, current account epoch, actor grant and provider-verified ad IDs. `scripts/prepare-creative-observation-bindings.mjs` constructs matching maps without printing credentials. The helper does not install secrets; provision via a separately authorized configuration operation and read back binding metadata only. Do not enable the producer or scheduler before the receiver acceptance. A rollback must explicitly change the tracked value with a reviewed prior-value transition; keep stored facts. Initial scope is one verified account, at most two ads.
