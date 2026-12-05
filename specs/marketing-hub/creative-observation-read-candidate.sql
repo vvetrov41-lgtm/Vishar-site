@@ -35,9 +35,9 @@ begin
  if p_since<v_today-90 or p_until>v_today then
    raise exception 'invalid_observation_period' using errcode='22023';
  end if;
- -- Half-open account-local days, including daylight saving changes.
- v_start:=p_since::timestamp at time zone v_zone;
- v_end:=(p_until+1)::timestamp at time zone v_zone;
+ -- UTC prefilter is deliberately conservative: civil dates may repeat or skip at midnight.
+ v_start:=(p_since::timestamp at time zone 'UTC')-interval '1 day';
+ v_end:=((p_until+1)::timestamp at time zone 'UTC')+interval '1 day';
  with bounded as (
    select f.source,f.event_type,f.observed_event_at,f.attempt_started_at,f.detail,
           f.old_creative_id,f.new_creative_id,f.first_observed_at,f.last_observed_at,
@@ -47,6 +47,7 @@ begin
    where f.artist_id=p_artist_id and f.ad_account_id=substr(p_account_id,5)
      and f.ad_id=p_ad_id and f.timezone_name=v_zone and f.verified_at=v_epoch
      and f.observed_event_at>=v_start and f.observed_event_at<v_end
+     and (f.observed_event_at at time zone v_zone)::date between p_since and p_until
    order by n limit 101
  )
  select coalesce(jsonb_agg(jsonb_build_object(

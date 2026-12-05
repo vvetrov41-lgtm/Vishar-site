@@ -147,5 +147,49 @@ do $$ declare d date:=(select day from observation_dates); r jsonb; begin
    raise exception 'old epoch visible'; end if;
 end $$;
 reset role;
+-- Regression: the 2026 Azores autumn transition repeats local midnight.
+create temp table midnight_fold as
+select '2026-10-25'::date as day,
+       '2026-10-25T00:30:00Z'::timestamptz as first_at,
+       '2026-10-25T01:30:00Z'::timestamptz as second_at;
+do $$ begin
+ if not exists(select 1 from midnight_fold
+ where (first_at at time zone 'Atlantic/Azores')::date=day
+ and (second_at at time zone 'Atlantic/Azores')::date=day
+ and first_at < (day::timestamp at time zone 'Atlantic/Azores')
+ and second_at >= (day::timestamp at time zone 'Atlantic/Azores')) then
+   raise exception 'repeated midnight fixture invalid'; end if;
+end $$;
+-- Use a separate test account epoch and insert both sides of the fold.
+-- The public read guard uses the actual clock; test its full path while this
+-- historical fixture is in range. In later seasons retain the predicate check.
+update crm_private.meta_ad_account_identity
+ set timezone_name='Atlantic/Azores',verified_at='2026-10-01T00:00:00Z' where ad_account_id='101';
+insert into crm_private.marketing_creative_observation_facts
+select i.artist_id,i.ad_account_id,i.verified_at,i.timezone_name,'204','meta_activity','update_ad_creative',
+ x.event_at,null,'unrecognized',null,null,'2026-10-26T00:00:00Z','2026-10-26T00:00:00Z'
+from crm_private.meta_ad_account_identity i cross join midnight_fold d
+cross join lateral (values(d.first_at),(d.second_at)) x(event_at)
+where i.ad_account_id='101';
+do $$ declare d date:='2026-10-25'; begin
+ if (select count(*) from crm_private.marketing_creative_observation_facts
+ where ad_id='204' and (observed_event_at at time zone 'Atlantic/Azores')::date=d)<>2
+ or exists(select 1 from crm_private.marketing_creative_observation_facts
+ where ad_id='204' and (observed_event_at at time zone 'Atlantic/Azores')::date=d-1) then
+   raise exception 'civil date fold predicate failed'; end if;
+end $$;
+set local role authenticated;
+do $$ declare a constant uuid:='00000000-0000-4000-8000-000000000001'; d date:='2026-10-25'; r jsonb; begin
+ if d-1 >= (statement_timestamp() at time zone 'Atlantic/Azores')::date-90
+ and d <= (statement_timestamp() at time zone 'Atlantic/Azores')::date then
+   r:=crm_private.marketing_creative_observation_read_candidate(a,'act_101','204',d,d);
+   if jsonb_array_length(r->'observations')<>2 then
+     raise exception 'repeated midnight lost observations'; end if;
+   r:=crm_private.marketing_creative_observation_read_candidate(a,'act_101','204',d-1,d-1);
+   if r->'observations'<>'[]'::jsonb then
+     raise exception 'repeated midnight leaked into prior day'; end if;
+ end if;
+end $$;
+reset role;
 rollback;
 \echo Creative observation scoped read candidate checks passed
