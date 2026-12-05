@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 \ir activity-filtered-candidate.sql
-select plan(28);
+select plan(32);
 select ok(has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'authenticated grant');
 select ok(not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'anon denied');
 select ok(not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'service role denied');
@@ -25,6 +25,14 @@ insert into public.activity_log(id,artist_id,event_type,occurred_at) values ('f9
 insert into public.clients (id,full_name,email,workspace_id) select 'f9322222-2222-4222-8222-222222222222','Other artist candidate client','activity-candidate-client@example.test',workspace_id from public.artists where id='a2222222-2222-4222-8222-222222222222';
 insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000002','a2222222-2222-4222-8222-222222222222','f9322222-2222-4222-8222-222222222222','test.activity_candidate','2026-09-01T12:00:00Z');
 insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000003','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_candidate_other','2026-09-01T12:00:00Z');
+-- Distinct microsecond timestamps, with a tie at the cursor boundary.
+insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at)
+select ('f9600000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,
+  'a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111',
+  'test.activity_cursor', ts::timestamptz
+from (values (1,'2026-09-01T12:00:00.000100Z'),(2,'2026-09-01T12:00:00.000500Z'),
+  (3,'2026-09-01T12:00:00.000800Z'),(4,'2026-09-01T12:00:00.000850Z'),
+  (5,'2026-09-01T12:00:00.000850Z')) as fixture(i,ts);
 set local role authenticated;
 select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated"}');
 select public.configure_gpt_action_client('vishar-unified-gpt','oauth-activity-candidate',true,true);
@@ -50,9 +58,24 @@ select is((select activity_id from public.gpt_list_activity_filtered(p_limit=>1,
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>50,p_client_id=>'f9321111-1111-4111-8111-111111111111',p_enquiry_id=>'f9331111-1111-4111-8111-111111111111',p_project_id=>'f9351111-1111-4111-8111-111111111111',p_session_id=>'f9361111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate',p_from=>'2026-09-01T12:00:00Z',p_to=>'2026-09-02T00:00:00Z')),50,'all filters intersect with inclusive lower bound');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_event_type=>'test.activity_candidate_other')),1,'event type exact match');
 create temp table page_one as select * from public.gpt_list_activity_filtered(p_limit=>50,p_event_type=>'test.activity_candidate',p_client_id=>'f9321111-1111-4111-8111-111111111111');
+create temp table precision_page_one as select * from public.gpt_list_activity_filtered(p_limit=>2,p_event_type=>'test.activity_cursor');
+select is((select array_agg(activity_id order by occurred_at desc,activity_id desc) from precision_page_one),array['f9600000-0000-4000-8000-000000000005'::uuid,'f9600000-0000-4000-8000-000000000004'::uuid],'precise first page ordered by timestamp and id');
+select is((select min(occurred_at) from precision_page_one),'2026-09-01T12:00:00.000850Z'::timestamptz,'cursor retains sub-millisecond precision');
+-- Insert newer rows between separate page reads. No trigger or ACL is disabled.
+reset role;
+select pg_temp.claims('{"role":"service_role"}');
+insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values
+  ('f9700000-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:01Z'),
+  ('f9700000-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_cursor','2026-09-01T12:00:00.000950Z');
+set local role authenticated;
+select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-activity-candidate"}');
+select public.gpt_artist_context('a1111111-1111-4111-8111-111111111111');
+create temp table precision_page_two as select * from public.gpt_list_activity_filtered(p_limit=>50,p_event_type=>'test.activity_cursor',p_before_at=>(select min(occurred_at) from precision_page_one),p_before_id=>(select activity_id from precision_page_one order by occurred_at asc,activity_id asc limit 1));
+select is((select array_agg(activity_id order by occurred_at desc,activity_id desc) from precision_page_two),array['f9600000-0000-4000-8000-000000000003'::uuid,'f9600000-0000-4000-8000-000000000002'::uuid,'f9600000-0000-4000-8000-000000000001'::uuid],'precise second page retains all older rows despite intervening insert');
+select is((select activity_id from public.gpt_list_activity_filtered(p_limit=>1,p_event_type=>'test.activity_cursor')),'f9700000-0000-4000-8000-000000000002'::uuid,'fresh first page includes newly inserted row');
 create temp table page_two as select * from public.gpt_list_activity_filtered(p_limit=>50,p_event_type=>'test.activity_candidate',p_client_id=>'f9321111-1111-4111-8111-111111111111',p_before_at=>(select min(occurred_at) from page_one),p_before_id=>(select activity_id from page_one order by activity_id asc limit 1));
 select is((select count(*)::int from page_two),13,'second page has remaining 13 own events only');
-select is((select count(distinct activity_id)::int from (select activity_id from page_one union all select activity_id from page_two) r),63,'all 63 events exactly once');
+select is((select count(distinct activity_id)::int from (select activity_id from page_one union all select activity_id from page_two) r),63,'all original 63 events exactly once after newer insertion');
 select is((select activity_id from page_one limit 1),'f9400000-0000-4000-8000-000000000063'::uuid,'same-timestamp first ID descending');
 select ok(not exists(select 1 from page_one where activity_id='f9500000-0000-4000-8000-000000000001') and not exists(select 1 from page_two where activity_id='f9500000-0000-4000-8000-000000000001'),'other artist excluded');
 select ok(not (select to_jsonb(page_one) ? 'metadata' from page_one limit 1),'raw metadata absent');

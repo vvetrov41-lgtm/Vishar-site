@@ -19,9 +19,9 @@ Next stage: isolated pgTAP on canonical test DB, add exact ACL/finance and cross
 
 - Old three-argument RPC, old route and connector unchanged.
 - Invalid interval, half cursor, malformed UUID/event type, limit bounds.
-- Wrong artist entity identifiers return no rows, including shared clients with both artists. Anonymous/non-CRM caller denied. No explicit artist override.
+- Wrong artist entity identifiers return no rows, including separate workspace cards for the same person; existing database guards reject cross-workspace links. Anonymous/non-CRM caller denied. No explicit artist override.
 - Every entity filter individually and combined; exact event type; half-open range. No metadata/provider payloads.
-- At least 63 synthetic equal-timestamp events across pages; deterministic tuple ordering, no duplicate boundary row, no skipped row in fixed dataset. Inserts newer than cursor do not move the next page.
+- At least 63 synthetic equal-timestamp events across pages; deterministic tuple ordering, no duplicate boundary row, no skipped row in fixed dataset. Inserts newer than cursor do not move the next page. Preserve the original timestamp string including fractional seconds end-to-end; never round-trip a cursor through JavaScript Date.toISOString(), which truncates sub-millisecond precision. The future Worker and connector must test this round-trip explicitly.
 - Live read-only check using legitimate operator context, no fake production records.
 
 No new migration, Worker, plugin deployment, grants or production data changes in this candidate.
