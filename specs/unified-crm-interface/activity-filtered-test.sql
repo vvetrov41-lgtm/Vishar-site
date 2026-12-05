@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 \ir activity-filtered-candidate.sql
-select plan(32);
+select plan(41);
 select ok(has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'authenticated grant');
 select ok(not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'anon denied');
 select ok(not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'service role denied');
@@ -45,6 +45,15 @@ select throws_ok($$select * from public.gpt_list_activity_filtered(p_before_at=>
 select throws_ok($$select * from public.gpt_list_activity_filtered(p_from=>'2026-09-02',p_to=>'2026-09-01')$$,'22023',null,'reversed range denied');
 select throws_ok($$select * from public.gpt_list_activity_filtered(p_from=>'2024-01-01',p_to=>'2026-01-01')$$,'22023',null,'oversize range denied');
 select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>' ')$$,'22023',null,'invalid event type denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>'test.activity.more')$$,'22023',null,'three-part event type denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>'Test.activity')$$,'22023',null,'uppercase event type denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>'test/activity')$$,'22023',null,'invalid separator denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>'test.activity'||chr(10))$$,'22023',null,'trailing newline denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_event_type=>'test.'||repeat('a',124))$$,'22023',null,'overlength event type denied');
+select is((select count(*)::int from public.gpt_list_activity_filtered(p_event_type=>'test.no_match')),0,'valid unmatched event type returns empty');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_from=>'-infinity')$$,'22023',null,'nonfinite lower bound denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_to=>'infinity')$$,'22023',null,'nonfinite upper bound denied');
+select throws_ok($$select * from public.gpt_list_activity_filtered(p_before_at=>'infinity',p_before_id=>'f9400000-0000-4000-8000-000000000001')$$,'22023',null,'nonfinite cursor denied');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>500,p_event_type=>'test.activity_candidate')),50,'limit capped at 50');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>0,p_event_type=>'test.activity_candidate')),1,'limit floored at one');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>50,p_client_id=>'f9321111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate')),50,'client filter');
@@ -66,7 +75,8 @@ reset role;
 select pg_temp.claims('{"role":"service_role"}');
 insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values
   ('f9700000-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:01Z'),
-  ('f9700000-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_cursor','2026-09-01T12:00:00.000950Z');
+  ('f9700000-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_cursor','2026-09-01T12:00:00.000950Z'),
+  ('f9700000-0000-4000-8000-000000000003','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:00Z');
 set local role authenticated;
 select pg_temp.claims('{"sub":"f9311111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-activity-candidate"}');
 select public.gpt_artist_context('a1111111-1111-4111-8111-111111111111');

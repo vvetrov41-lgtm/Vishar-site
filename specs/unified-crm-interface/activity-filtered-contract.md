@@ -18,7 +18,7 @@ Next stage: isolated pgTAP on canonical test DB, add exact ACL/finance and cross
 ## Acceptance tests
 
 - Old three-argument RPC, old route and connector unchanged.
-- Invalid interval, half cursor, malformed UUID/event type, limit bounds.
+- Invalid interval, non-finite range/cursor timestamps, half cursor, malformed UUID/event type, limit bounds. Event type uses the canonical two lowercase dot-separated segments and maximum 128 characters. A well-formed unmatched filter returns an empty result, unlike malformed input. Worker/connector must require an explicit offset or Z, including across DST folds.
 - Wrong artist entity identifiers return no rows, including separate workspace cards for the same person; existing database guards reject cross-workspace links. Anonymous/non-CRM caller denied. No explicit artist override.
 - Every entity filter individually and combined; exact event type; half-open range. No metadata/provider payloads.
 - At least 63 synthetic equal-timestamp events across pages; deterministic tuple ordering, no duplicate boundary row, no skipped row in fixed dataset. Inserts newer than cursor do not move the next page. Preserve the original timestamp string including fractional seconds end-to-end; never round-trip a cursor through JavaScript Date.toISOString(), which truncates sub-millisecond precision. The future Worker and connector must test this round-trip explicitly.

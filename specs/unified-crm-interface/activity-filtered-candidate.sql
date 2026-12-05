@@ -29,6 +29,11 @@ begin
   if v_artist_id is null then
     raise exception 'active artist scope required' using errcode = '42501';
   end if;
+  if (p_from is not null and not isfinite(p_from))
+     or (p_to is not null and not isfinite(p_to))
+     or (p_before_at is not null and not isfinite(p_before_at)) then
+    raise exception 'activity timestamps must be finite' using errcode = '22023';
+  end if;
   if p_from is not null and p_to is not null and p_to <= p_from then
     raise exception 'activity range end must be after its start' using errcode = '22023';
   end if;
@@ -38,7 +43,7 @@ begin
   if (p_before_at is null) <> (p_before_id is null) then
     raise exception 'both activity cursor fields required' using errcode = '22023';
   end if;
-  if p_event_type is not null and (length(p_event_type) not between 1 and 128 or btrim(p_event_type) <> p_event_type) then
+  if p_event_type is not null and (length(p_event_type) not between 1 and 128 or p_event_type !~ '^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$') then
     raise exception 'invalid activity event type' using errcode = '22023';
   end if;
   v_limit := least(greatest(coalesce(p_limit, 30), 1), 50);
