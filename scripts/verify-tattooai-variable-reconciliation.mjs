@@ -18,9 +18,22 @@ export function deploymentIdentity(snapshot) {
   if (new Set(active.versions.map(v => v.version_id)).size !== active.versions.length) {
     throw new Error('Cloudflare active deployment inventory contains duplicate versions');
   }
+  // Allow floating-point representation noise, not a partial or excess traffic allocation.
+  const total = active.versions.reduce((sum, v) => sum + v.percentage, 0);
+  if (Math.abs(total - 100) > 1e-8) {
+    throw new Error('Cloudflare active deployment inventory weights must total 100');
+  }
   return {id: active.id, versions: active.versions.map(v => ({
     version_id: v.version_id, percentage: v.percentage
   })).sort((a,b) => a.version_id.localeCompare(b.version_id))};
+}
+
+export function soleServingVersion(snapshot) {
+  const active = deploymentIdentity(snapshot);
+  if (active.versions.length !== 1 || active.versions[0].percentage !== 100) {
+    throw new Error('Expected exactly one active Cloudflare version serving 100 percent');
+  }
+  return active.versions[0].version_id;
 }
 
 export function verifyUnchangedDeployment(before, fresh) {
@@ -183,7 +196,16 @@ function selfTest() {
   const inventory = {success:true,result:{deployments:[deployment]}};
   const arrayInventory = {success:true,result:[{...deployment,versions:[...deployment.versions].reverse()}]};
   assert.doesNotThrow(()=>verifyUnchangedDeployment(inventory,arrayInventory));
+  const split = (weights) => ({success:true,result:[{...deployment,versions:weights.map((percentage,i)=>({version_id:'v'+(i+1),percentage}))}]});
+  assert.doesNotThrow(()=>verifyUnchangedDeployment(split([12.34,87.66]),split([12.34,87.66])));
+  assert.doesNotThrow(()=>deploymentIdentity(split([33.33,33.33,33.34])));
+  assert.doesNotThrow(()=>deploymentIdentity(split([0,100])));
+  assert.equal(soleServingVersion(split([100])),'v1');
+  assert.throws(()=>soleServingVersion(split([5,95])),/exactly one/);
+  assert.throws(()=>soleServingVersion(split([0,100])),/exactly one/);
+  assert.throws(()=>soleServingVersion({success:true,result:[]}),/inventory/);
   const invalidInventories = [
+    split([50,40]), split([50,51]), split([99.99]), split([0,0]),
     {success:true,result:[]}, {success:true,result:{deployments:[]}},
     {success:false,result:[deployment]}, {success:true,result:null},
     ...[{id:null},{id:' '},{versions:[]},{versions:null},
@@ -315,6 +337,9 @@ if (argv[0] === '--self-test') {
   if (argv.length === 3) verifyUnchangedDeployment(before, JSON.parse(fs.readFileSync(argv[2], 'utf8')));
   else deploymentIdentity(before);
   console.log('Cloudflare active deployment inventory verified.');
+} else if (argv[0] === '--sole-serving-version') {
+  if (argv.length !== 2) throw Error('One deployment snapshot required');
+  console.log(soleServingVersion(JSON.parse(fs.readFileSync(argv[1], 'utf8'))));
 } else if (argv[0] === '--prepare-history') {
   const file=argv[1];
   if(!file||argv.length!==2)throw Error('Cloudflare settings snapshot path is required');
