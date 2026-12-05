@@ -13,7 +13,7 @@ create schema crm_private;
 create schema auth;
 -- Fixture authorization only; production uses its existing JWT/capability functions.
 create function auth.uid() returns uuid language sql stable as $$
- select nullif(current_setting('test.user',true),'')::uuid
+ select nullif(current_setting('test.actor_id',true),'')::uuid
 $$;
 create function crm_private.jwt_role() returns text language sql stable as $$
  select current_setting('role',true)
@@ -77,7 +77,7 @@ end $$;
 grant usage on schema crm_private,auth to authenticated,anon,service_role;
 grant execute on function crm_private.marketing_creative_observation_read_candidate(uuid,text,text,date,date) to authenticated,anon,service_role;
 grant select on observation_dates to authenticated,anon,service_role;
-set local test.user='00000000-0000-4000-8000-000000000099';
+set local test.actor_id='00000000-0000-4000-8000-000000000099';
 set local test.enquiries='yes';
 set local test.finance='yes';
 set local role anon;
@@ -130,12 +130,12 @@ do $$ declare a constant uuid:='00000000-0000-4000-8000-000000000001'; d date:=(
    raise exception 'enquiry denial ignored';
  exception when insufficient_privilege then null; end;
  perform set_config('test.enquiries','yes',true);
- perform set_config('test.user','',true);
+ perform set_config('test.actor_id','',true);
  begin
    perform crm_private.marketing_creative_observation_read_candidate(a,'act_101','201',d,d);
    raise exception 'missing identity accepted';
  exception when insufficient_privilege then null; end;
- perform set_config('test.user','00000000-0000-4000-8000-000000000099',true);
+ perform set_config('test.actor_id','00000000-0000-4000-8000-000000000099',true);
 end $$;
 reset role;
 -- A newly verified epoch cannot expose previously collected observations.
