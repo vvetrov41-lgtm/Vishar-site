@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAsync } from '../components/AsyncData';
+import { CreativeObservationTimeline } from '../components/CreativeObservationTimeline';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useApi } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
@@ -117,6 +118,9 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
           : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
           : account.status === 'stale' ? label('Данные устарели', 'Data is stale')
           : label('Детализация недоступна', 'Breakdown unavailable')} · {account.covered_days}/{account.expected_days} {label('дней', 'days')}</p>
+        {import.meta.env.VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED === 'true' &&
+          (account.spend_minor === null || !account.ads.length) &&
+          <p>{label('В этой версии история креативов доступна только для объявлений, перечисленных в детализации расходов. Отсутствие расходов не подтверждает отсутствие изменений.', 'In this version, creative history is available only for ads listed in the spend breakdown. Missing spend does not establish that there were no creative changes.')}</p>}
         {account.spend_minor === null ? <p>{label('Недостаточно данных для расчёта расходов.', 'Insufficient data to calculate spend.')}</p>
           : <>
             <p>{label('Всего', 'Total')}: <strong>{money(account.spend_minor)}</strong></p>
@@ -125,6 +129,13 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
                 <strong>{money(row.spend_minor)}</strong>
                 <span>{label('Объявление', 'Ad')} {row.ad_id}</span>
                 <span>{label('Кампания', 'Campaign')} {row.campaign_id}</span>
+                {import.meta.env.VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED === 'true' &&
+                 Number.isFinite(Date.parse(account.since)) && Number.isFinite(Date.parse(account.until)) &&
+                 Date.parse(account.until) >= Date.parse(account.since) &&
+                 Date.parse(account.until) - Date.parse(account.since) <= 30 * 86400000 &&
+                  <CreativeObservationTimeline artistId={account.artist_id}
+                    scope={{account_id: account.account_id,ad_id: row.ad_id,timezone: account.timezone,since: account.since,until: account.until}}
+                    load={api.loadCreativeObservations} label={label} locale={locale} />}
               </li>)}
             </ul> : <p>{label('Нет расходов по объявлениям за этот период.', 'No ad spend in this period.')}</p>}
           </>}

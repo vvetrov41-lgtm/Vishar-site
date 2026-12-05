@@ -320,6 +320,37 @@ export async function runSharedMarketingSpendRefresh(env) {
   }
 }
 
+// Independent, default-off history refresh on the existing scheduler.
+// No new cron, provider credentials or retry loop. Meta owns the durable gap.
+const CREATIVE_OBSERVATION_REFRESH_URL='https://meta-analytics.internal/internal/marketing-creative-observations/refresh';
+export async function runSharedCreativeObservationRefresh(env) {
+  try {
+    if (env?.VISHAR_ENVIRONMENT !== 'production' ||
+        env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED !== 'true' ||
+        typeof env?.META_ANALYTICS_SERVICE?.fetch !== 'function') {
+      throw Error('creative_observation_refresh_unavailable');
+    }
+    const response=await env.META_ANALYTICS_SERVICE.fetch(CREATIVE_OBSERVATION_REFRESH_URL,{
+      method:'POST',signal:AbortSignal.timeout(120000)
+    });
+    const value=await readMarketingRefreshSummary(response);
+    const keys=['status','accepted','failed','throttled'];
+    if (!response.ok || !value || Array.isArray(value) ||
+        Object.keys(value).length!==keys.length || !keys.every(k=>Object.hasOwn(value,k)) ||
+        value.status!=='ok' || value.failed!==0 ||
+        !['accepted','failed','throttled'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0&&value[k]<=4) ||
+        value.accepted+value.throttled<1 || value.accepted+value.throttled>4) {
+      throw Error('creative_observation_refresh_invalid');
+    }
+    if(value.accepted) console.log('creative observation refresh',JSON.stringify({accepted:value.accepted,throttled:value.throttled}));
+    return {accepted:value.accepted,throttled:value.throttled};
+  } catch {
+    // Fixed code, no account IDs, keys, raw payload or provider errors.
+    console.error('creative observation refresh failed');
+    throw failure('creative_observation_refresh_failed','creative observation refresh failed');
+  }
+}
+
 async function settle(tasks) {
   const results = await Promise.allSettled(tasks);
   const failed = results.find((result) => result.status === 'rejected');
@@ -394,6 +425,15 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       if (env?.VISHAR_ENVIRONMENT === 'production'
           && env?.MARKETING_SPEND_SHARED_REFRESH_ENABLED === 'true') {
         tasks.push(runSharedMarketingSpendRefresh(env));
+      }
+
+      // Only the hourly tick is eligible; the provider additionally enforces
+      // a real rolling six-hour per-ad cooldown across all invocations.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED === 'true'
+          && Number.isSafeInteger(controller?.scheduledTime)
+          && controller.scheduledTime >= 0 && controller.scheduledTime % 3600000 === 0) {
+        tasks.push(runSharedCreativeObservationRefresh(env));
       }
 
       if (!tasks.length) return;

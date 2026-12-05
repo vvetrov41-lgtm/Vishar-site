@@ -27,7 +27,9 @@ export function validateCreativeObservationSnapshot(s,expected,nowMs=Date.now())
   s.version!==1||s.account_id!==expected.account_id||s.timezone!==expected.timezone||!id(s.ad_id)||s.history_complete!==false||
   !integer(s.since,0,Math.floor(nowMs/1000)+60)||!integer(s.until,s.since+1,s.since+604800))fail();
  const observed=timestamp(s.observed_at);
- if(observed<nowMs-900000||observed>nowMs+60000||s.until*1000>observed+60000)fail();
+ // Use the observation's UTC second for the horizon; use receipt time only for freshness.
+ const earliest=Math.max(0,Math.floor(observed/1000)-90*86400);
+ if(observed<nowMs-900000||observed>nowMs+60000||s.since<earliest||s.until*1000>observed+60000)fail();
  const meta=s.meta;
  if(!exact(meta,['pages','events','other_events','terminal_page','changes'])||!integer(meta.pages,1,3)||!integer(meta.events,0,meta.pages*50)||
   !integer(meta.other_events,0,meta.events)||typeof meta.terminal_page!=='boolean'||(!meta.terminal_page&&meta.pages!==3)||

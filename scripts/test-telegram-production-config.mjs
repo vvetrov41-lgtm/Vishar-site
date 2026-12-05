@@ -120,3 +120,14 @@ for (const name of ['private-production-release.yml','backend-auth-scheduler-rel
   if(calls.length<2||calls.some(line=>!line.includes('--preserve-marketing-spend'))) throw new Error(name+': production release must preserve marketing state');
 }
 console.log('All production scheduler release paths preserve marketing state.');
+
+{
+  const name='CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED';
+  for(const workflow of ['private-production-release.yml','crm-host-split-operator.yml']){
+    const source=read('.github/workflows/'+workflow);
+    expectIncludes(source,name+" || 'false'",workflow+' history default');
+    expectIncludes(source,'node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"',workflow+' history artifact verification');
+  }
+  const result=spawnSync(process.execPath,['scripts/check-creative-observation-artifact.mjs','--self-test'],{cwd:root,encoding:'utf8'});
+  if(result.status!==0)throw Error('Creative observation artifact verifier self-test failed: '+result.stderr);
+}

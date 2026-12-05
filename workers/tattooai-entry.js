@@ -23,6 +23,7 @@ import { handleHostedBookingRequest, isHostedBookingPath } from './routes/hosted
 import { handlePublicBookingRequest, isPublicBookingPath } from './routes/public-booking.js';
 import { handleMetaFunnelRequest, isMetaFunnelPath } from './routes/meta-funnel.js';
 import { handleMarketingSpendRequest, isMarketingSpendPath } from './routes/marketing-spend.mjs';
+import { handleCreativeObservationRequest, isCreativeObservationPath } from './routes/marketing-creative-observations.mjs';
 import { handleMarketingSpendIncident, isMarketingSpendIncidentPath } from './lib/marketing-spend-incident.mjs';
 import { createSupabaseClient } from './lib/supabase.js';
 import { handleMetaDiagnosticRequest, isMetaDiagnosticPath } from './routes/meta-booking-diagnostics.js';
@@ -246,6 +247,7 @@ async function handleInternalCrmAgentDrain(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    if (isCreativeObservationPath(request)) return handleCreativeObservationRequest(request, env);
     if (isMarketingSpendIncidentPath(request)) {
       return handleMarketingSpendIncident(request, env, account =>
         createSupabaseClient(env).rpc('service_notify_marketing_spend_outage', { p_account_id: account }));

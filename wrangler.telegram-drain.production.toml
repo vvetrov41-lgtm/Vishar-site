@@ -77,6 +77,8 @@ INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"
 META_ADS_DRAIN_ENABLED = "false"
 # Independent spend analytics read/refresh. Requires a guarded activation, not CAPI.
 MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"
+# Creative history activation is a separate reviewed release, not spend activation.
+MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "false"
 # Default off. Ordinary releases preserve the separately authorized live state.
 MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"
 # The read-only /needsme and /today digest. It sends nothing to a client, holds

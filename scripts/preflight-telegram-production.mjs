@@ -1,4 +1,4 @@
-import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue } from './marketing-spend-release-mode.mjs';
+import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue, creativeObservationReleaseValue } from './marketing-spend-release-mode.mjs';
 // Validation-only preflight for the production Telegram Worker.
 //
 // This exists because live Cloudflare state and the tracked configuration had
@@ -240,6 +240,15 @@ export function evaluatePreflight({
 
   // Spend refresh has its own activation and rollback boundary, independent
   // of the existing Meta CAPI drain. Keep the binding on rollback.
+  // Ordinary releases may preserve a verified enabled history state, but
+  // cannot activate or roll it back. A separate protected operation is needed.
+  const historyFlag=desired.vars.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED??'false';
+  try {
+    const liveHistory=creativeObservationReleaseValue(live.bindings||[]);
+    if(!['true','false'].includes(historyFlag)||historyFlag!==liveHistory||
+       (historyFlag==='true'&&(!preserveMarketingSpend||desired.services.META_ANALYTICS_SERVICE!=='vishar-meta-analytics')))
+      failures.push('creative observation live state changed; refusing ordinary release');
+  } catch { failures.push('creative observation live state invalid'); }
   const spendFlag = desired.vars.MARKETING_SPEND_SHARED_REFRESH_ENABLED;
   const spendTarget = desired.services.META_ANALYTICS_SERVICE;
   const liveSpend = (live.bindings || []).find(b => b.name === 'MARKETING_SPEND_SHARED_REFRESH_ENABLED');

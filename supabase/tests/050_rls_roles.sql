@@ -828,6 +828,13 @@ insert into expected_function_acl values
   ('public.service_notify_marketing_spend_outage(text)', false, false, true),
   ('public.get_marketing_spend_report(uuid,date,date,text)', false, true, false),
   ('public.get_marketing_ad_spend_report(uuid,date,date,text)', false, true, false),
+  ('crm_private.marketing_creative_observation_identity_candidate(text,uuid)', false, false, true),
+  ('crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz,uuid)', false, false, true),
+  ('crm_private.marketing_creative_observation_read_candidate(uuid,text,text,date,date)', false, true, false),
+  ('crm_private.marketing_creative_observation_retention_candidate(integer,boolean)', false, false, false),
+  ('public.service_marketing_creative_observation_identity(text,uuid)', false, false, true),
+  ('public.service_store_marketing_creative_observations(jsonb,text,timestamptz,uuid)', false, false, true),
+  ('public.get_marketing_creative_observations(uuid,text,text,date,date)', false, true, false),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.

@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MarketingSpendPanel } from '../pages/LeadMagnetsPage';
 
-const api = vi.hoisted(() => ({ loadMarketingSpend: vi.fn(), loadMarketingAdSpend: vi.fn() }));
+const api = vi.hoisted(() => ({ loadMarketingSpend: vi.fn(), loadMarketingAdSpend: vi.fn(), loadCreativeObservations: vi.fn() }));
 vi.mock('../lib/session', async importOriginal => ({
   ...await importOriginal<typeof import('../lib/session')>(),
   useApi: () => api,
@@ -34,7 +34,29 @@ beforeEach(() => {
   api.loadMarketingAdSpend.mockResolvedValue(ads);
 });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe('ad spend detail', () => {
+  it('explicitly identifies the initial history limitation without inventing spend or fetching history', async () => {
+    vi.stubEnv('VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED', 'true');
+    api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, grain: 'ad', status: 'incomplete', spend_minor: null, ads: [] }] });
+    render(<MarketingSpendPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    const section = screen.getByRole('region', { name: 'Spend by ad' });
+    expect(await within(section).findByText(/creative history is available only for ads listed in the spend breakdown/)).toBeInTheDocument();
+    expect(within(section).queryByText('£0.00')).not.toBeInTheDocument();
+    expect(api.loadCreativeObservations).not.toHaveBeenCalled();
+  });
+  it('keeps history limitation hidden during dormant release', async () => {
+    vi.stubEnv('VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED', 'false');
+    api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, grain: 'ad', status: 'incomplete', spend_minor: null, ads: [] }] });
+    render(<MarketingSpendPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Show spend by ad' }));
+    const section = screen.getByRole('region', { name: 'Spend by ad' });
+    await within(section).findByText('Insufficient data to calculate spend.');
+    expect(within(section).queryByText(/creative history is available only/)).not.toBeInTheDocument();
+    expect(api.loadCreativeObservations).not.toHaveBeenCalled();
+  });
   it('loads only on request, keeps filters and preserves separate ad IDs', async () => {
     render(<MarketingSpendPanel {...props} />);
     expect(await screen.findByText('Fixture campaign')).toBeInTheDocument();

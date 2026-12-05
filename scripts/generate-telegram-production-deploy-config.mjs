@@ -18,12 +18,13 @@ for (const arg of args) {
   }
 }
 
-let preserveOutageValue='false';
+let preserveOutageValue='false',preserveHistoryValue='false';
 if (preserveMarketingSpend) {
   const state = await readMarketingSpendReleaseState(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
   enableMarketingSpend = state.mode === 'enabled';
   disableMarketingSpend = state.mode === 'disabled-bound';
   preserveOutageValue=state.outage;
+  preserveHistoryValue=state.history;
 }
 
 const output = path.resolve(outputArg);
@@ -60,6 +61,7 @@ const required = [
   'INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"',
   'META_ADS_DRAIN_ENABLED = "false"',
   'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"',
+  'MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "false"',
   'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"',
   'CRM_AGENT_TELEGRAM_DIGEST_ENABLED = "false"',
   'CRM_TODAY_PULSE_ENABLED = "false"',
@@ -112,6 +114,9 @@ text = text.replace('INSTAGRAM_SHARED_MAINTENANCE_ENABLED = "false"', 'INSTAGRAM
 if (enableMarketingSpend) {
   text = text.replace('MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"');
 }
+if (preserveHistoryValue==='true') {
+  text=text.replace('MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "false"','MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "true"');
+}
 if (preserveOutageValue==='true') {
   text=text.replace('MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"','MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "true"');
 }
@@ -151,7 +156,7 @@ text += `\n[[services]]\nbinding = "GMAIL_SERVICE"\nservice = "vishar-gmail-prod
 text += `\n[[services]]\nbinding = "TATTOOAI_SERVICE"\nservice = "tattooai"\n`;
 text += `\n[[services]]\nbinding = "WHATSAPP_SERVICE"\nservice = "vishar-whatsapp-drain-production"\n`;
 text += `\n[[services]]\nbinding = "INSTAGRAM_SERVICE"\nservice = "vishar-instagram-production"\n`;
-if (enableMarketingSpend || disableMarketingSpend) {
+if (enableMarketingSpend || disableMarketingSpend || preserveHistoryValue==='true') {
   text += '\n[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n';
 }
 text += `\n[triggers]\ncrons = ["*/5 * * * *"]\n\n[secrets]\nrequired = [\n  "SUPABASE_SECRET_KEY",\n  "ARTIST_TELEGRAM_VLADIMIR_HPRODUCTION",\n  "ARTIST_TELEGRAM_KRISTINA_HPRODUCTION",\n  "TELEGRAM_BOT_TOKEN",\n  "TELEGRAM_WEBHOOK_SECRET",\n]\n`;
