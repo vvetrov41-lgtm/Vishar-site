@@ -3,6 +3,31 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
+// Treat unknown deployment inventory as a release blocker, never as an equal snapshot.
+export function deploymentIdentity(snapshot) {
+  const rows = Array.isArray(snapshot?.result) ? snapshot.result : snapshot?.result?.deployments;
+  const active = Array.isArray(rows) ? rows[0] : null;
+  const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+  if (snapshot?.success !== true || !nonempty(active?.id) ||
+      !Array.isArray(active.versions) || active.versions.length === 0 ||
+      !active.versions.every(v => nonempty(v?.version_id) &&
+        typeof v.percentage === 'number' && Number.isFinite(v.percentage) &&
+        v.percentage >= 0 && v.percentage <= 100)) {
+    throw new Error('Cloudflare active deployment inventory unavailable or invalid');
+  }
+  if (new Set(active.versions.map(v => v.version_id)).size !== active.versions.length) {
+    throw new Error('Cloudflare active deployment inventory contains duplicate versions');
+  }
+  return {id: active.id, versions: active.versions.map(v => ({
+    version_id: v.version_id, percentage: v.percentage
+  })).sort((a,b) => a.version_id.localeCompare(b.version_id))};
+}
+
+export function verifyUnchangedDeployment(before, fresh) {
+  assert.deepEqual(deploymentIdentity(before), deploymentIdentity(fresh),
+    'Cloudflare active deployment changed before release');
+}
+
 export function trackedVars(toml) {
   const marker = /^\[vars\]\s*$/m.exec(toml);
   if (!marker) throw new Error('TattooAI production [vars] section missing');
@@ -154,6 +179,30 @@ export function verifySnapshot(snapshot, tracked, {
 }
 
 function selfTest() {
+  const deployment = {id:'deploy-a',versions:[{version_id:'v1',percentage:75},{version_id:'v2',percentage:25}]};
+  const inventory = {success:true,result:{deployments:[deployment]}};
+  const arrayInventory = {success:true,result:[{...deployment,versions:[...deployment.versions].reverse()}]};
+  assert.doesNotThrow(()=>verifyUnchangedDeployment(inventory,arrayInventory));
+  const invalidInventories = [
+    {success:true,result:[]}, {success:true,result:{deployments:[]}},
+    {success:false,result:[deployment]}, {success:true,result:null},
+    ...[{id:null},{id:' '},{versions:[]},{versions:null},
+      {versions:[{version_id:'',percentage:100}]},
+      {versions:[{version_id:'v1',percentage:'100'}]},
+      {versions:[{version_id:'v1',percentage:101}]},
+      {versions:[{version_id:'v1',percentage:50},{version_id:'v1',percentage:50}]}
+    ].map(change=>({success:true,result:[{...deployment,...change}]}))
+  ];
+  for(const invalid of invalidInventories){
+    assert.throws(()=>verifyUnchangedDeployment(invalid,invalid),/inventory/);
+    assert.throws(()=>verifyUnchangedDeployment(inventory,invalid),/inventory/);
+    assert.throws(()=>verifyUnchangedDeployment(invalid,inventory),/inventory/);
+  }
+  for(const change of [{id:'deploy-b'},{versions:[{version_id:'v3',percentage:100}]},
+    {versions:[{version_id:'v1',percentage:60},{version_id:'v2',percentage:40}]}]){
+    assert.throws(()=>verifyUnchangedDeployment(inventory,{success:true,result:[{...deployment,...change}]}),/changed before release/);
+  }
+
   const vars = trackedVars(fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8'));
   const base = { success: true, result: { bindings: [
     { name: 'AI', type: 'ai' },
@@ -260,6 +309,12 @@ function selfTest() {
 const argv = process.argv.slice(2);
 if (argv[0] === '--self-test') {
   selfTest();
+} else if (argv[0] === '--verify-deployments') {
+  if (argv.length !== 2 && argv.length !== 3) throw Error('One or two deployment snapshots required');
+  const before = JSON.parse(fs.readFileSync(argv[1], 'utf8'));
+  if (argv.length === 3) verifyUnchangedDeployment(before, JSON.parse(fs.readFileSync(argv[2], 'utf8')));
+  else deploymentIdentity(before);
+  console.log('Cloudflare active deployment inventory verified.');
 } else if (argv[0] === '--prepare-history') {
   const file=argv[1];
   if(!file||argv.length!==2)throw Error('Cloudflare settings snapshot path is required');
