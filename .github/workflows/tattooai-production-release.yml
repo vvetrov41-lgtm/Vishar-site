@@ -114,6 +114,7 @@ jobs:
           # Generate only the history flag from verified live state and explicit release intent.
           node scripts/verify-tattooai-variable-reconciliation.mjs --prepare-history "$RUNNER_TEMP/tattooai-settings-before.json"
           curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments" > "$RUNNER_TEMP/tattooai-deployments-before.json"
+          node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json"
       - name: Verify audited dashboard secret transition
         # Version promotion does not change the origin of a dashboard-uploaded
         # script. Audit the exact v197 -> v204 transition and reconcile only
@@ -191,7 +192,7 @@ jobs:
           jq -e '.success == true' "$RUNNER_TEMP/tattooai-settings-fresh.json" >/dev/null
           jq -e '.success == true' "$RUNNER_TEMP/tattooai-deployments-fresh.json" >/dev/null
           cmp -s <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-before.json") <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-fresh.json")
-          cmp -s <(jq -S '.result | if type=="array" then .[0] else .deployments[0] end | {id,versions}' "$RUNNER_TEMP/tattooai-deployments-before.json") <(jq -S '.result | if type=="array" then .[0] else .deployments[0] end | {id,versions}' "$RUNNER_TEMP/tattooai-deployments-fresh.json")
+          node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json" "$RUNNER_TEMP/tattooai-deployments-fresh.json"
           test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
       - name: Deploy exact code snapshot
