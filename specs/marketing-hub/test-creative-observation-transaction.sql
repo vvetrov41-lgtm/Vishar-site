@@ -23,7 +23,7 @@ insert into crm_private.meta_ad_account_identity values
 
 do $$ declare r text; begin
  foreach r in array array['anon','authenticated','service_role'] loop
-   if has_function_privilege(r,'crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz)','EXECUTE') then
+   if has_function_privilege(r,'crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz,uuid)','EXECUTE') then
      raise exception 'candidate unexpectedly callable by %',r;
    end if;
  end loop;
@@ -42,13 +42,13 @@ select verified_at as epoch,
 from crm_private.meta_ad_account_identity where ad_account_id='101';
 -- Fixture-only invocation. The candidate itself installs no grants.
 grant usage on schema crm_private to service_role,anon;
-grant execute on function crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz) to service_role,anon;
+grant execute on function crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz,uuid) to service_role,anon;
 grant select on observation_payload to service_role,anon;
 set local role anon;
 do $$ declare f record; begin
  select * into f from observation_payload;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'anon accepted';
  exception when insufficient_privilege then null; end;
 end $$;
@@ -61,49 +61,53 @@ do $$ declare f record; edge jsonb; observed timestamptz; earliest bigint; begin
  earliest:=floor(extract(epoch from observed))::bigint-90*86400;
  edge:=f.payload||jsonb_build_object('observed_at',to_char(observed at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'since',earliest,'until',earliest+60,'facts','[]'::jsonb);
- if crm_private.store_marketing_creative_observation_candidate(edge,'act_101',f.epoch)<>'accepted' then
+ if crm_private.store_marketing_creative_observation_candidate(edge,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001')<>'accepted' then
    raise exception 'cutoff second rejected';
  end if;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(edge||jsonb_build_object('since',earliest-1),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(edge||jsonb_build_object('since',earliest-1),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'second before cutoff accepted';
  exception when invalid_parameter_value then null; end;
 end $$;
 do $$ declare f record; late jsonb; bad jsonb; begin
  select * into f from observation_payload;
- if crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch)<>'accepted' then
+ if crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001')<>'accepted' then
    raise exception 'valid observation rejected'; end if;
  late:=jsonb_set(f.payload,'{observed_at}',to_jsonb(to_char(now() at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')));
- perform crm_private.store_marketing_creative_observation_candidate(late,'act_101',f.epoch);
- perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch);
- perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{facts}','[]'),'act_101',f.epoch);
+ perform crm_private.store_marketing_creative_observation_candidate(late,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
+ perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
+ perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{facts}','[]'),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch-interval '1 second');
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch-interval '1 second','00000000-0000-4000-8000-000000000001');
    raise exception 'stale registry epoch accepted';
  exception when invalid_parameter_value then null; end;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{account_id}','"act_999"'),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{account_id}','"act_999"'),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'unknown account accepted';
  exception when invalid_parameter_value then null; end;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{account_id}','"act_102"'),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{account_id}','"act_102"'),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'different registered account accepted';
  exception when invalid_parameter_value then null; end;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{timezone}','"Europe/London"'),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000002');
+   raise exception 'different artist with matching account and epoch accepted';
+ exception when invalid_parameter_value then null; end;
+ begin
+   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{timezone}','"Europe/London"'),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'wrong timezone accepted';
  exception when invalid_parameter_value then null; end;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(f.payload||'{"artist_id":"forged"}','act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload||'{"artist_id":"forged"}','act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'forged artist accepted';
  exception when invalid_parameter_value then null; end;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{observed_at}',to_jsonb(to_char((now()+interval '2 minutes') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{observed_at}',to_jsonb(to_char((now()+interval '2 minutes') at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'future snapshot accepted';
  exception when invalid_parameter_value then null; end;
  bad:=jsonb_set(jsonb_set(f.payload,'{ad_id}','"202"'),'{facts}',(f.payload->'facts')||jsonb_build_array((f.payload->'facts'->0)||'{"detail":"pair"}'));
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(bad,'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(bad,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'malformed second fact accepted';
  exception when check_violation then null; end;
 end $$;
@@ -123,7 +127,7 @@ set local role service_role;
 do $$ declare f record; begin
  select * into f from observation_payload;
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'old identity after reverification accepted';
  exception when invalid_parameter_value then null; end;
 end $$;
@@ -137,9 +141,9 @@ insert into crm_private.marketing_creative_observation_facts
 set local role service_role;
 do $$ declare f record; begin
  select * into f from observation_payload;
- perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch);
+ perform crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
  begin
-   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{ad_id}','"9999"'),'act_101',f.epoch);
+   perform crm_private.store_marketing_creative_observation_candidate(jsonb_set(f.payload,'{ad_id}','"9999"'),'act_101',f.epoch,'00000000-0000-4000-8000-000000000001');
    raise exception 'quota overflow accepted';
  exception when invalid_parameter_value then null; end;
 end $$;
