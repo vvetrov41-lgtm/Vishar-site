@@ -1,0 +1,50 @@
+name: CRM filtered activity candidate SQL
+on:
+  pull_request:
+    paths:
+      - 'specs/unified-crm-interface/activity-filtered-*.sql'
+      - '.github/workflows/crm-filtered-activity-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  candidate-pgtap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify immutable candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Start disposable local Supabase
+        shell: bash
+        run: |
+          set -uo pipefail
+          for registry in docker.io ghcr.io public.ecr.aws; do
+            export SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry"
+            if supabase start -x studio,edge-runtime,imgproxy,logflare,vector,mailpit,supavisor; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            supabase stop --no-backup || true
+          done
+          exit 1
+      - name: Reset local canonical database
+        run: supabase db reset --local --no-seed
+      - name: Execute rollback-only candidate pgTAP
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=postgres psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -c 'create extension if not exists pgtap with schema extensions;'
+          PGPASSWORD=postgres psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/unified-crm-interface/activity-filtered-test.sql | tee "$RUNNER_TEMP/activity.tap"
+          grep -Eq '^1\.\.[1-9][0-9]*$' "$RUNNER_TEMP/activity.tap"
+          if grep -Eq '^not ok|^# Looks like you failed' "$RUNNER_TEMP/activity.tap"; then exit 1; fi
+      - name: Stop local stack
+        if: always()
+        run: supabase stop --no-backup
