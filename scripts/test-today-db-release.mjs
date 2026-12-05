@@ -977,3 +977,23 @@ for (const invalid of [
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
 }
+
+// PR #1499: exactly one additive history migration; no deferred bypass.
+const creativeObservationTransition = [
+  ' Local | Remote | Time',
+  ' 20261204160000 | 20261204160000 | t',
+  ' 20261204234500 | 20261204234500 | t',
+  ' 20261205013000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(creativeObservationTransition), '20261205013000');
+assert.equal(deferredTodayMigration(creativeObservationTransition), null);
+for (const invalid of [
+  creativeObservationTransition.replace('20261204234500 | 20261204234500','20261204234500 | '),
+  creativeObservationTransition.replace('20261205013000 | |','20261205013001 | |'),
+  creativeObservationTransition+'\n 20261205013001 | | t',
+  creativeObservationTransition+'\n | 20261204234600 | t',
+  creativeObservationTransition.replace('20261205013000 | |','20261205013000 | 20261205013000 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
