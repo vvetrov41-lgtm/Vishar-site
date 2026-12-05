@@ -1,0 +1,5 @@
+{
+  "from": "20261113220000",
+  "to": "20261113230000",
+  "reason": "Small deterministic reply evidence + archived Gmail inbox RLS; no client data writes."
+}

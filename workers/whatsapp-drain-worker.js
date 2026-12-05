@@ -2,6 +2,7 @@ import { drainWhatsappOutbox } from './lib/whatsapp-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainWhatsappTemplateSmokeTest } from './lib/whatsapp-template-smoke.js';
 import { drainWhatsappAudioTranscriptions } from './lib/whatsapp-audio.js';
+import { drainCommunicationMedia } from './lib/communication-media.js';
 import { maintainWhatsappBookingTemplates } from './lib/whatsapp-booking-templates.js';
 import { maintainWhatsappLifecycleTemplates } from './lib/whatsapp-booking-templates.js';
 import { maintainWhatsappCoexistenceState } from './lib/whatsapp-booking-templates.js';
@@ -201,6 +202,21 @@ export async function handleInternalDrain(
       }));
     } catch (error) {
       console.error('whatsapp audio transcription failed', JSON.stringify({
+        code: safeFailureCode(error),
+      }));
+    }
+  }
+  // Photos and the remaining voice notes, on the same terms as the audio
+  // drain: independent of sends, behind its own rollback flag.
+  if (env?.COMMUNICATION_MEDIA_ENABLED === 'true') {
+    try {
+      const media = await drainCommunicationMedia(env);
+      console.log('communication media', JSON.stringify({
+        claimed: media.claimed, stored: media.stored, transcribed: media.transcribed,
+        failed: media.failed, unrecorded: media.unrecorded,
+      }));
+    } catch (error) {
+      console.error('communication media failed', JSON.stringify({
         code: safeFailureCode(error),
       }));
     }

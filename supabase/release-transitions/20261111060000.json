@@ -1,0 +1,5 @@
+{
+  "from": "20261111060000",
+  "to": "20261111072000",
+  "reason": "First-person outbound audit: one guarded DB migration; no client replays."
+}
