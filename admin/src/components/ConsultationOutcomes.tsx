@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAsync } from './AsyncData';
-import { Section } from './StateViews';
+import { ErrorState, LoadingState, Section } from './StateViews';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { useApi } from '../lib/session';
@@ -22,6 +22,15 @@ export function ConsultationOutcomes({
   mayManage: boolean;
   onChanged?: () => void;
 }) {
+  // Reset local read/action state on an artist or capability change.
+  return <ConsultationOutcomesContent key={JSON.stringify([artistId, mayManage])} artistId={artistId} mayManage={mayManage} onChanged={onChanged} />;
+}
+
+function ConsultationOutcomesContent({ artistId, mayManage, onChanged }: {
+  artistId: string | null;
+  mayManage: boolean;
+  onChanged?: () => void;
+}) {
   const api = useApi();
   const { language } = useLanguage();
   const copy = COPY[language];
@@ -30,7 +39,8 @@ export function ConsultationOutcomes({
 
   const state = useAsync<{ rows: Appointment[]; clients: Client[]; bookings: Array<{ client_id: string; artist_id: string; created_at: string }> }>(async () => {
     if (!mayManage) return { rows: [], clients: [], bookings: [] };
-    const rows = await api.listConsultationsAwaitingOutcome({ artistId: artistId ?? undefined });
+    const rows = (await api.listConsultationsAwaitingOutcome({ artistId: artistId ?? undefined }))
+      .filter(row => !artistId || row.artist_id === artistId);
     if (rows.length === 0) return { rows, clients: [], bookings: [] };
     const ids = rows.map((row) => row.client_id);
     const [clients, bookings] = await Promise.all([
@@ -42,9 +52,17 @@ export function ConsultationOutcomes({
 
   // Most recent first, so the one just finished is at the top.
   const rows = [...(state.data?.rows ?? [])].sort((a, b) => Date.parse(b.start_at) - Date.parse(a.start_at));
-  if (!mayManage || rows.length === 0) return null;
+  if (!mayManage) return null;
+  if (state.error) return (
+    <Section title={copy.title}>
+      <ErrorState message={copy.loadFailed} onRetry={state.reload} />
+    </Section>
+  );
+  if (state.loading && !state.data) return <LoadingState label={copy.loading} />;
+  if (rows.length === 0) return null;
 
   async function record(appointment: Appointment, status: 'completed' | 'no_show') {
+    if (!mayManage || busyId || (artistId && appointment.artist_id !== artistId)) return;
     setBusyId(appointment.id);
     setError(null);
     try {
@@ -98,6 +116,8 @@ const COPY: Record<Language, Record<string, string>> = {
     noShow: 'Client did not come',
     client: 'Client',
     failed: 'Could not save the outcome.',
+    loading: 'Loading consultation outcomes…',
+    loadFailed: 'Consultations awaiting an outcome could not be loaded.',
   },
   ru: {
     title: 'Консультации: состоялись?',
@@ -107,5 +127,7 @@ const COPY: Record<Language, Record<string, string>> = {
     noShow: 'Клиент не пришёл',
     client: 'Клиент',
     failed: 'Не удалось сохранить результат.',
+    loading: 'Загрузка результатов консультаций…',
+    loadFailed: 'Не удалось загрузить консультации, ожидающие результата.',
   },
 };
