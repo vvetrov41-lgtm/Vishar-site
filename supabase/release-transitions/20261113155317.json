@@ -1,0 +1,5 @@
+{
+  "from": "20261113155317",
+  "to": "20261113170000",
+  "reason": "Only close unread reply-overdue notices for conversations explicitly marked personal."
+}

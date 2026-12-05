@@ -1,0 +1,6 @@
+{
+  "from": "20261102010000",
+  "to": "20261102011000",
+  "reason": "PR #1140: aggregate-only Meta funnel RPC, only after #1133 is live.",
+  "pr": 1140
+}

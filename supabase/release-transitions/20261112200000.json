@@ -1,0 +1,6 @@
+{
+  "from": "20261112200000",
+  "to": "20261112210000",
+  "reason": "PR #1246: retry of still-current lifecycle messages after an integration outage, only after the refusal migration is live.",
+  "pr": 1246
+}

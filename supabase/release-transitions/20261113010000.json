@@ -1,0 +1,5 @@
+{
+  "from": "20261113010000",
+  "to": "20261113100000",
+  "reason": "Audit: buffer signed WhatsApp failed statuses before send acknowledgement."
+}
