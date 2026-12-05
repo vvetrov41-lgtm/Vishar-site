@@ -13,7 +13,7 @@ export function prepareCreativeObservationBindings({account,identity,grant,provi
  if(!accountPattern.test(account)||identity?.account_id!==account||!uuid.test(identity.artist_id)||!epoch.test(identity.verified_at)||!validTimezone(identity.timezone))throw Error('identity_not_verified');
  if(grant?.account_id!==account||!uuid.test(grant.actor_id)||grant.timezone!==identity.timezone||grant.currency!=='GBP'||grant.connected!==true||grant.credential_current!==true||grant.ads_read!==true)throw Error('grant_not_verified');
  if(provider?.account_id!==account||provider.timezone!==identity.timezone||provider.currency!==grant.currency)throw Error('provider_not_verified');
- if(!Array.isArray(ads)||ads.length<1||ads.length>2||ads.some(a=>a.account_id!==account||!idPattern.test(a.id)||a.verified!==true)||new Set(ads.map(a=>a.id)).size!==ads.length)throw Error('ad_membership_not_verified');
+ if(!Array.isArray(ads)||ads.length<1||ads.length>2||ads.some(a=>a?.account_id!==account||typeof a.id!=='string'||!idPattern.test(a.id)||a.verified!==true)||new Set(ads.map(a=>a.id)).size!==ads.length)throw Error('ad_membership_not_verified');
  const key=makeKey();
  if(typeof key!=='string'||!/^[0-9a-f]{64}$/.test(key))throw Error('invalid_generated_key');
  return {
