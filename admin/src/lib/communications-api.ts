@@ -106,7 +106,18 @@ export interface ConversationMessage {
   attachments: { type: string }[];
   created_at: string;
   error_code: string | null;
+  /** Private `communication-media` object of a stored client photo. */
+  media_path?: string | null;
+  /** not_ingested | pending | stored | unavailable */
+  media_state?: string | null;
 }
+
+export const MESSAGE_MEDIA_BUCKET = 'communication-media';
+const MESSAGE_MEDIA_PATH = /^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+// A signed URL lives five minutes; the screen reuses it for four, so a
+// scrolled-back photo does not re-mint and an open one never shows a dead link.
+const MEDIA_URL_SECONDS = 300;
+const MEDIA_URL_REUSE_MS = 240_000;
 
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}(?::?\d{2})?)$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -194,7 +205,27 @@ export function participantLabel(
 }
 
 export function createCommunicationsApi(client: CrmClient) {
+  // Per signed-in client: a URL minted for one operator never reaches another.
+  const mediaUrlCache = new Map<string, { url: string; at: number }>();
   return {
+    /**
+     * A short-lived signed URL for one stored client photo. Only a path of the
+     * shape the database accepts is signed; storage RLS decides who may read
+     * it. The URL is cached in memory only, never stored or logged.
+     */
+    async messageMediaUrl(path: string, fresh = false): Promise<string | null> {
+      if (!MESSAGE_MEDIA_PATH.test(path)) return null;
+      const cached = mediaUrlCache.get(path);
+      if (!fresh && cached && Date.now() - cached.at < MEDIA_URL_REUSE_MS) return cached.url;
+      const result = await client.storage.from(MESSAGE_MEDIA_BUCKET).createSignedUrl(path, MEDIA_URL_SECONDS);
+      if (result.error || !result.data?.signedUrl) {
+        mediaUrlCache.delete(path);
+        return null;
+      }
+      mediaUrlCache.set(path, { url: result.data.signedUrl, at: Date.now() });
+      return result.data.signedUrl;
+    },
+
     async listConversations(filter: {
       channel?: CommunicationChannel;
       linkState?: CommunicationLinkState;
@@ -266,7 +297,7 @@ export function createCommunicationsApi(client: CrmClient) {
     ): Promise<ConversationMessage[]> {
       let query = client
         .from('communication_messages')
-        .select('id, direction, origin, status, message_type, body, attachments, created_at, error_code')
+        .select('id, direction, origin, status, message_type, body, attachments, created_at, error_code, media_path, media_state')
         .eq('conversation_id', conversationId)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })

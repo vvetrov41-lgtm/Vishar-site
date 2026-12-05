@@ -1,9 +1,28 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { ENQUIRY, PROJECT_ID, renderWithSession } from './fixtures';
 
 describe('project keeps the original request', () => {
+  it('keeps a manual estimate when planned appointments are used with an unknown rate', async () => {
+    const { rpcCalls } = renderWithSession(<App />, { role: 'owner', path: `/projects/${PROJECT_ID}` });
+    const edit = await screen.findByRole('button', { name: 'Edit estimate' });
+    fireEvent.click(edit);
+    const panel = document.getElementById('project-money')!;
+    const rate = within(panel).getByLabelText('Hourly rate (GBP)');
+    const total = within(panel).getByLabelText('Estimated total (GBP)');
+    fireEvent.change(rate, { target: { value: '' } });
+    fireEvent.change(total, { target: { value: '1234' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Use planned appointments' }));
+    expect(within(panel).getByLabelText('Planned hours')).toHaveValue(6);
+    expect(total).toHaveValue(1234);
+    expect(within(panel).getByRole('button', { name: 'Hours × rate' })).toBeDisabled();
+    expect(rpcCalls.some(call => call.name === 'update_project_estimate')).toBe(false);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Save estimate' }));
+    await waitFor(() => expect(rpcCalls.find(call => call.name === 'update_project_estimate')?.args)
+      .toMatchObject({ p_project_id: PROJECT_ID, p_hourly_rate: null, p_estimate_total: 1234, p_estimated_hours: 6 }));
+  });
+
   it('keeps the original client calculator separate from the artist project estimate', async () => {
     renderWithSession(<App />, {
       role: 'owner', path: `/projects/${PROJECT_ID}`,

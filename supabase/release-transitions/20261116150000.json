@@ -1,0 +1,5 @@
+{
+  "from": "20261116150000",
+  "to": "20261116160000",
+  "reason": "Fill a cancelled slot, stage 3: GPT read wrapper over the same list. No write, no queue, no client send."
+}

@@ -99,17 +99,16 @@ export function ProjectEstimatePanel({
   function useAppointments() {
     setSessions(planned.sessions > 0 ? String(planned.sessions) : '');
     setHours(planned.hours > 0 ? trimNumber(planned.hours) : '');
-    const parsedRate = Number(rate);
-    if (planned.hours > 0 && Number.isFinite(parsedRate) && parsedRate >= 0) {
-      setTotal(trimNumber(roundMoney(planned.hours * parsedRate)));
+    const calculated = calculateEstimateTotal(String(planned.hours), rate);
+    if (planned.hours > 0 && calculated !== null) {
+      setTotal(trimNumber(calculated));
     }
   }
 
   function calculateTotal() {
-    const parsedHours = Number(hours);
-    const parsedRate = Number(rate);
-    if (Number.isFinite(parsedHours) && parsedHours >= 0 && Number.isFinite(parsedRate) && parsedRate >= 0) {
-      setTotal(trimNumber(roundMoney(parsedHours * parsedRate)));
+    const calculated = calculateEstimateTotal(hours, rate);
+    if (calculated !== null) {
+      setTotal(trimNumber(calculated));
     }
   }
 
@@ -184,7 +183,7 @@ export function ProjectEstimatePanel({
           </div>
           <div className="actions">
             <button type="button" disabled={saving || planned.sessions === 0} onClick={useAppointments}>{copy.useAppointments}</button>
-            <button type="button" disabled={saving || !hours || !rate} onClick={calculateTotal}>{copy.calculate}</button>
+            <button type="button" disabled={saving || calculateEstimateTotal(hours, rate) === null} onClick={calculateTotal}>{copy.calculate}</button>
             <button type="submit" disabled={saving}>{saving ? copy.saving : copy.save}</button>
           </div>
           {error ? <div className="notice warn" role="alert">{error}</div> : null}
@@ -204,6 +203,16 @@ export function plannedWork(appointments: Appointment[]): { sessions: number; ho
     sessions: billable.length,
     hours: roundHours(billable.reduce((sum, appointment) => sum + (appointment.duration_hours ?? 0), 0)),
   };
+}
+
+// A missing rate or duration is unknown, not a free session. Keep explicit zero valid.
+export function calculateEstimateTotal(hours: string, rate: string): number | null {
+  const parsedHours = parseOptionalNumber(hours);
+  const parsedRate = parseOptionalNumber(rate);
+  if (typeof parsedHours !== 'number' || typeof parsedRate !== 'number'
+      || parsedHours < 0 || parsedRate < 0) return null;
+  const total = parsedHours * parsedRate;
+  return Number.isFinite(total) ? roundMoney(total) : null;
 }
 
 function parseOptionalNumber(value: string): number | null | 'invalid' {

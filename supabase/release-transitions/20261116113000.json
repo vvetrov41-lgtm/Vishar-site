@@ -1,0 +1,5 @@
+{
+  "from": "20261116113000",
+  "to": "20261116150000",
+  "reason": "Fill a cancelled slot: one read-only candidate list for a cancelled appointment. No write, no queue, no client send."
+}

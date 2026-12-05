@@ -1,0 +1,6 @@
+{
+  "from": "20261128081500",
+  "to": "20261128194714",
+  "reason": "PR #1371: batched read-only Today pulse; exactly one approved migration.",
+  "pr": 1371
+}
