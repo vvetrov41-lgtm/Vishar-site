@@ -344,6 +344,8 @@ jobs:
       SUPABASE_DB_PASSWORD: ${{ secrets.CRM_PRODUCTION_SUPABASE_DB_PASSWORD }}
       PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
       PROJECT_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
+      # Persistent protected environment setting; absent is dormant.
+      VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED: ${{ vars.CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED || 'false' }}
       VITE_SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
       VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.CRM_PRODUCTION_SUPABASE_PUBLISHABLE_KEY }}
       VITE_TEAM_INVITE_URL: ${{ vars.CRM_PRODUCTION_TEAM_INVITE_URL }}
@@ -554,6 +556,7 @@ jobs:
           grep -R -Fq "$VITE_MONZO_CONNECTOR_ORIGIN" admin/dist
           grep -R -Fq "$VITE_INSTAGRAM_CONNECTOR_ORIGIN" admin/dist
           node scripts/check-private-crm-artifact.mjs admin/dist
+          node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"
           test -f admin/functions/api/whatsapp/embedded-signup/provision.js
 
       - name: Reconcile production Supabase Auth URLs
