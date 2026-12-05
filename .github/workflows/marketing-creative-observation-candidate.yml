@@ -8,6 +8,8 @@ on:
       - 'specs/marketing-hub/test-creative-observation-transaction.sql'
       - 'specs/marketing-hub/creative-observation-identity-candidate.sql'
       - 'specs/marketing-hub/test-creative-observation-identity.sql'
+      - 'specs/marketing-hub/creative-observation-read-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-read.sql'
       - 'workers/lib/marketing-creative-observation-*.mjs'
       - 'scripts/test-marketing-creative-observation-*.mjs'
       - '.github/workflows/marketing-creative-observation-candidate.yml'
@@ -51,6 +53,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-storage.sql
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-transaction.sql
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-identity.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-read.sql
 
       - name: Test signed observation receiver with synthetic credentials
         run: node scripts/test-marketing-creative-observation-transport.mjs
