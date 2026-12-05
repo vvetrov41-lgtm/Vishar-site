@@ -276,9 +276,9 @@ try {
   // and a conversation opens with its newest message above the sticky
   // composer, which sits just above the tab bar even when the chat is short.
   // "conversation" also loads the new-sender panels after the messages.
-  for (const width of [360, 375, 390, 393, 430]) {
+  for (const width of [360, 375, 390, 393, 430, 440]) {
     for (const { code: language } of LANGUAGES) {
-      for (const screen of ['inbox', 'conversation', 'short-conversation']) {
+      for (const screen of ['inbox', 'conversation', 'short-conversation', 'photo-conversation']) {
         const label = `messages ${screen} ${width}px ${language}`;
         const context = await browser.newContext({
           viewport: { width, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
@@ -303,6 +303,7 @@ try {
           } else {
             await page.locator('.chat-bubble').first().waitFor({ state: 'visible' });
             if (screen === 'conversation') await page.locator('.chat-decision').first().waitFor({ state: 'visible' });
+            if (screen === 'photo-conversation') await page.locator('.chat-photo img').first().waitFor({ state: 'visible' });
             // Let late panels settle the opening position.
             await page.waitForTimeout(600);
             const m = await page.evaluate(() => {
@@ -314,13 +315,40 @@ try {
                 width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
                 lastTop: last.top, lastBottom: last.bottom, composerTop: composer.top,
                 composerBottom: composer.bottom, tabbarTop: tabbar.top,
+                photoOverflow: [...document.querySelectorAll('.chat-photo')].some(photo => {
+                  const p = photo.getBoundingClientRect();
+                  const b = photo.closest('.chat-bubble').getBoundingClientRect();
+                  return p.right > b.right + 1 || p.left < b.left - 1;
+                }),
               };
             });
             if (m.scrollWidth > m.width + 1) problems.push(`page ${m.scrollWidth}px wider than ${m.width}px`);
             if (m.lastBottom > m.composerTop + 1 || m.lastTop < 0) problems.push('newest message hidden behind the composer or off screen');
+            if (m.photoOverflow) problems.push('a photo is wider than its bubble');
             if (m.tabbarTop - m.composerBottom > 24) problems.push(`composer floats ${Math.round(m.tabbarTop - m.composerBottom)}px above the tab bar`);
           }
           if (shots) await page.screenshot({ path: join(shots, `messages-${screen}-${width}-${language}.png`) });
+          // This exercises focus/blur chrome, not a physical iOS keyboard.
+          // The offline fixture never submits or sends a message.
+          if (screen === 'short-conversation') {
+            const reply = page.locator('#conversation-reply');
+            await reply.waitFor({ state: 'visible' });
+            await reply.focus();
+            const focused = await page.evaluate(() => ({
+              fieldFocused: document.activeElement?.id === 'conversation-reply',
+              composing: document.documentElement.classList.contains('chat-composing'),
+              navHidden: getComputedStyle(document.querySelector('.tabbar')).display === 'none',
+            }));
+            if (!focused.fieldFocused || !focused.composing || !focused.navHidden) {
+              problems.push('reply focus does not hide mobile navigation');
+            }
+            await reply.blur();
+            const restored = await page.evaluate(() => ({
+              composing: document.documentElement.classList.contains('chat-composing'),
+              navVisible: getComputedStyle(document.querySelector('.tabbar')).display !== 'none',
+            }));
+            if (restored.composing || !restored.navVisible) problems.push('mobile navigation not restored after reply blur');
+          }
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {

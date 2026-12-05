@@ -1,0 +1,5 @@
+{
+  "from": "20261113180000",
+  "to": "20261113210000",
+  "reason": "Phase 3: make the outcome card available from a session's actual start. One RPC helper only; keep the existing ledger and scheduler untouched."
+}

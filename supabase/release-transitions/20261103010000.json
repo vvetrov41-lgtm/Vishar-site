@@ -1,0 +1,6 @@
+{
+  "from": "20261103010000",
+  "to": "20261103070000",
+  "reason": "PR #1151: only metadata for a once-only Coexistence sync, no chat data.",
+  "pr": 1151
+}

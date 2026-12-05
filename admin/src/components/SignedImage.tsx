@@ -174,7 +174,7 @@ export function SignedImage({
   );
 }
 
-function ReferenceViewer({
+export function ReferenceViewer({
   url, alt, closeLabel, onClose,
 }: { url: string; alt: string; closeLabel: string; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);

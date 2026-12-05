@@ -5,6 +5,7 @@
 // artist-scoped encrypted binding. No request field can choose artist_id,
 // integration_key, credential binding or destination.
 
+import { queueCommunicationMedia } from './communication-media.js';
 import { bindingNameFor } from './provider-routing.js';
 
 export const WHATSAPP_WEBHOOK_PATH = '/webhook';
@@ -322,6 +323,18 @@ async function ingestMessages(value, route, supabase) {
     // the audio bytes. Store it only in the private retry queue, after the
     // idempotent inbound record exists. A failed queue write returns 503 so
     // Meta may retry; no transcription work delays the webhook response.
+    // Photos are copied later by the media drain; the caption is the client's
+    // own text. Best effort: a refused queue write never fails the delivery.
+    if (messageType === 'image') {
+      const mediaId = typeof message?.image?.id === 'string' ? message.image.id.trim() : '';
+      if (/^[0-9]{5,32}$/.test(mediaId)) {
+        await queueCommunicationMedia(supabase, {
+          artistId: route.artistId, channel: 'whatsapp', integrationKey: route.integrationKey,
+          providerMessageId, kind: 'image', mediaId, caption: imageCaption(message.image),
+        });
+      }
+    }
+
     if (messageType === 'audio') {
       const mediaId = typeof message?.audio?.id === 'string' ? message.audio.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
@@ -353,7 +366,18 @@ export function normaliseEcho(echo) {
     body = typeof echo?.text?.body === 'string' ? echo.text.body : '';
     if (!body.trim() || body.length > 4096) return null;
   }
-  return { contactWaId, providerMessageId, providerTimestamp, messageType, body };
+  // Photos and voice notes the artist sent from the app are queued for the
+  // media drain like inbound ones; the source never reaches the message row.
+  const media = messageType === 'image' || messageType === 'audio' ? echo?.[messageType] : null;
+  const mediaId = typeof media?.id === 'string' && /^[0-9]{5,32}$/.test(media.id.trim()) ? media.id.trim() : null;
+  const caption = messageType === 'image' ? imageCaption(media) : null;
+  return { contactWaId, providerMessageId, providerTimestamp, messageType, body, mediaId, caption };
+}
+
+/** A photo caption, trimmed; null when absent or longer than a message body. */
+export function imageCaption(image) {
+  const caption = typeof image?.caption === 'string' ? image.caption.trim() : '';
+  return caption && caption.length <= 4096 ? caption : null;
 }
 
 async function ingestEchoes(value, route, supabase) {
@@ -372,6 +396,13 @@ async function ingestEchoes(value, route, supabase) {
       p_body: normalised.body,
       p_attachments: [],
     });
+    if (normalised.mediaId) {
+      await queueCommunicationMedia(supabase, {
+        artistId: route.artistId, channel: 'whatsapp', integrationKey: route.integrationKey,
+        providerMessageId: normalised.providerMessageId, kind: normalised.messageType,
+        mediaId: normalised.mediaId, caption: normalised.caption,
+      });
+    }
   }
 }
 

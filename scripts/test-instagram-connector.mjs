@@ -1176,6 +1176,7 @@ await test('the connector service credential can call only the intended RPCs', (
     'service_disable_instagram_integration',
     'service_list_instagram_maintenance_targets',
     'service_list_unenriched_participants',
+    'service_queue_communication_media',
     'service_record_instagram_webhook_delivery',
     'service_record_instagram_webhook_subscription',
     'service_resolve_instagram_booking_card_cancel_payload',

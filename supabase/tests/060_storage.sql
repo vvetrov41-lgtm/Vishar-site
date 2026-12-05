@@ -21,8 +21,8 @@ select is((select count(*)::int from storage.buckets where id = 'crm-files'), 1,
           'the crm-files bucket exists');
 select is((select public from storage.buckets where id = 'crm-files'), false,
           'the crm-files bucket is NOT public');
-select is((select count(*)::int from storage.buckets), 1,
-          'crm-files is the only bucket, so client files have one home');
+select is((select array_agg(id order by id) from storage.buckets), array['communication-media', 'crm-files'],
+          'crm-files holds client files; communication-media holds message photos only');
 select is((select file_size_limit from storage.buckets where id = 'crm-files'), (4 * 1024 * 1024)::bigint,
           'the bucket enforces the same 4 MB per-file limit as the Worker');
 select is((select allowed_mime_types from storage.buckets where id = 'crm-files'),
