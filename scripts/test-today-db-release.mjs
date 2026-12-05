@@ -957,3 +957,23 @@ for (const invalid of [
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
 }
+
+// PR #1492: admit exactly one attendance reply migration after live media.
+const attendanceReplyTransition = [
+  ' Local | Remote | Time',
+  ' 20261204111400 | 20261204111400 | t',
+  ' 20261204160000 | 20261204160000 | t',
+  ' 20261204234500 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(attendanceReplyTransition), '20261204234500');
+assert.equal(deferredTodayMigration(attendanceReplyTransition), null);
+for (const invalid of [
+  attendanceReplyTransition.replace('20261204160000 | 20261204160000','20261204160000 | '),
+  attendanceReplyTransition.replace('20261204234500 | |','20261204234501 | |'),
+  attendanceReplyTransition+'\n 20261204234501 | | t',
+  attendanceReplyTransition+'\n | 20261204170000 | t',
+  attendanceReplyTransition.replace('20261204234500 | |','20261204234500 | 20261204234500 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}

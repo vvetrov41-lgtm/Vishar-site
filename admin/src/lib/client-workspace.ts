@@ -70,6 +70,8 @@ export interface ClientWorkspaceSnapshot {
   latestConversation: ClientConversation | null;
   /** True when the client spoke last and nobody has read or answered it. */
   awaitingReply: boolean;
+  /** The same reply target used by nextAction, even if a different thread is newer. */
+  replyConversation: ClientConversation | null;
   openFollowUps: FollowUp[];
   overdueFollowUps: FollowUp[];
   openEnquiries: Enquiry[];
@@ -173,6 +175,7 @@ export function summariseClientWorkspace(input: ClientWorkspaceInput): ClientWor
     depositProject,
     latestConversation,
     awaitingReply: replyNeeded !== null,
+    replyConversation: replyNeeded,
     openFollowUps,
     overdueFollowUps,
     openEnquiries,
