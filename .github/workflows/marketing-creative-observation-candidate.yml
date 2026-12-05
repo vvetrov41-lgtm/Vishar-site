@@ -14,6 +14,8 @@ on:
       - 'specs/marketing-hub/test-creative-observation-retention.sql'
       - 'specs/marketing-hub/creative-observation-rpc-wrappers.sql'
       - 'specs/marketing-hub/test-creative-observation-rpc-wrappers.sql'
+      - 'supabase/migrations/20261205013000_marketing_creative_observations.sql'
+      - 'scripts/check-creative-observation-migration.mjs'
       - 'specs/marketing-hub/setup-creative-observation-concurrency.sql'
       - 'scripts/test-creative-observation-concurrency.py'
       - 'workers/lib/marketing-creative-observation-*.mjs'
@@ -62,6 +64,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-read.sql
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-retention.sql
           psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-rpc-wrappers.sql
+          node scripts/check-creative-observation-migration.mjs
           python3 scripts/test-creative-observation-concurrency.py
 
       - name: Test signed observation receiver with synthetic credentials
