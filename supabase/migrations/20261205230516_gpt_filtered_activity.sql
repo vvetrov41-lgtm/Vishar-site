@@ -1,5 +1,5 @@
--- Review candidate only. Do not apply to production. Move to a separately
--- reviewed, ordered migration only after disposable database tests.
+-- Additive artist-scoped activity history. Keep the legacy three-argument RPC
+-- and its grants unchanged. Release through the guarded database workflow.
 create function public.gpt_list_activity_filtered(
   p_from timestamptz default null,
   p_to timestamptz default null,

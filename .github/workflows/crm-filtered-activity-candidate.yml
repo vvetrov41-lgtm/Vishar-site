@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'specs/unified-crm-interface/activity-filtered-*.sql'
+      - 'supabase/migrations/*_gpt_filtered_activity.sql'
       - '.github/workflows/crm-filtered-activity-candidate.yml'
 permissions:
   contents: read
@@ -22,15 +23,6 @@ jobs:
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: 2.110.0
-      - name: Allocate ordered migration filename using pinned CLI (local only)
-        shell: bash
-        run: |
-          set -euo pipefail
-          supabase migration new gpt_filtered_activity
-          mapfile -t files < <(git ls-files --others --exclude-standard 'supabase/migrations/*_gpt_filtered_activity.sql')
-          test "${#files[@]}" -eq 1
-          echo "ALLOCATED_ACTIVITY_MIGRATION=${files[0]}"
-          rm -- "${files[0]}"
       - name: Start disposable local Supabase
         shell: bash
         run: |
@@ -46,7 +38,7 @@ jobs:
           exit 1
       - name: Reset local canonical database
         run: supabase db reset --local --no-seed
-      - name: Execute rollback-only candidate pgTAP
+      - name: Execute rollback-only pgTAP against installed migration
         shell: bash
         run: |
           set -euo pipefail

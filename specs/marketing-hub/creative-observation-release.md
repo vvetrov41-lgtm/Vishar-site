@@ -29,3 +29,7 @@ ad listed in spend detail; the UI explicitly explains that limitation.
 
 No ordinary release is permission to change a live activation flag. Record exact
 SHAs, deployment versions, aggregate acceptance and rollback evidence without secrets.
+
+## First receiver activation
+
+The tracked TattooAI template does not pin a history flag. Ordinary protected releases generate only that flag from the exact live settings: absent stays absent, false stays false, and true stays true with a dedicated secret. A separate owner-triggered release ref `release/private-crm-rc<N>-creative-history-enable-tattooai-worker` permits the explicit off-to-on transition; `...-creative-history-disable-tattooai-worker` permits on-to-off. Both require the existing protected deploy switch, exact canonical CI and current live binding readback. Before either transition, confirm the actual account epoch, actor grant and provider-verified ad IDs. Provision matching dedicated secret maps without printing values. No producer or scheduler activation until receiver acceptance. Retain stored facts on rollback. Initial scope: one verified account, at most two ads.

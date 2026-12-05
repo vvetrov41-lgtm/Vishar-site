@@ -1,7 +1,6 @@
--- Disposable canonical database only. All fixture data and candidate DDL roll back.
+-- Disposable migrated database only. All fixture data and capability changes roll back.
 \set ON_ERROR_STOP on
 begin;
-\ir activity-filtered-candidate.sql
 select plan(43);
 select ok(has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'authenticated grant');
 select ok(not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'anon denied');

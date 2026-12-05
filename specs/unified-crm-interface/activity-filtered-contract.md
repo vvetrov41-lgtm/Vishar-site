@@ -11,9 +11,9 @@ Source baseline: `61fbb5d27f1c50af278d78e3884db5a4d3c087fa`. RC1508 makes UI off
 
 ## Proposed additive path
 
-Candidate SQL in activity-filtered-candidate.sql is **not a migration**, not installed. Keep old route/operation unchanged. New separately named read-only operation (tentative listFilteredActivity) uses client_id, enquiry_id, project_id, session_id, event_type, from/to, limit and paired before_at/before_id. All filters intersect; no artist argument. Derive artist and capability using existing operational context. No raw metadata, no write. Match UI tuple ordering DESC/DESC; next cursor from last row. Cursor requires both fields. Limit max 50. Do not promise snapshot isolation across edits/deletes.
+SQL promoted after the 43/43 disposable candidate tests to ordered migration `20261205230516_gpt_filtered_activity.sql` (CLI allocated). This draft does not install it in production. Keep old route/operation unchanged. New separately named read-only operation (tentative listFilteredActivity) uses client_id, enquiry_id, project_id, session_id, event_type, from/to, limit and paired before_at/before_id. All filters intersect; no artist argument. Derive artist and capability using existing operational context. No raw metadata, no write. Match UI tuple ordering DESC/DESC; next cursor from last row. Cursor requires both fields. Limit max 50. Do not promise snapshot isolation across edits/deletes.
 
-Next stage: isolated pgTAP on canonical test DB, add exact ACL/finance and cross-artist denial tests, then allocate ordered migration via normal tooling after marketing DB rollout. Only after deployed DB readback, wire strict Worker route, explicit schemas, generated plugin parity and connected schema refresh. Verify actual plugin against same selected artist and existing records read-only. Existing caller and security gates unchanged.
+The candidate passed 43 rollback-only pgTAP assertions, including exact ACL, finance-only denial and cross-artist denial. The same fixture now runs against the installed migration after a disposable canonical reset. Merge only after exact-head checks and guarded release readiness. Only after deployed DB readback, wire strict Worker route, explicit schemas, generated plugin parity and connected schema refresh. Verify actual plugin against same selected artist and existing records read-only. Existing caller and security gates unchanged.
 
 ## Acceptance tests
 
@@ -24,4 +24,4 @@ Next stage: isolated pgTAP on canonical test DB, add exact ACL/finance and cross
 - At least 63 synthetic equal-timestamp events across pages; deterministic tuple ordering, no duplicate boundary row, no skipped row in fixed dataset. Inserts newer than cursor do not move the next page. Preserve the original timestamp string including fractional seconds end-to-end; never round-trip a cursor through JavaScript Date.toISOString(), which truncates sub-millisecond precision. The future Worker and connector must test this round-trip explicitly.
 - Live read-only check using legitimate operator context, no fake production records.
 
-No new migration, Worker, plugin deployment, grants or production data changes in this candidate.
+No Worker, plugin deployment, live grants or production data changes in this database-only candidate.
