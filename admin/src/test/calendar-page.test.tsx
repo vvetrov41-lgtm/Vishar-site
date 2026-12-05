@@ -14,8 +14,9 @@ const DAY_OFF = {
   block_id: 'b1111111-1111-4111-8111-111111111111',
   artist_id: VLADIMIR_ARTIST_ID,
   block_kind: 'holiday',
-  start_at: '2026-09-03T00:00:00Z',
-  end_at: '2026-09-05T00:00:00Z',
+  // London midnight on 3 and 5 September as written by the availability form.
+  start_at: '2026-09-02T23:00:00Z',
+  end_at: '2026-09-04T23:00:00Z',
   is_all_day: true,
   note: 'Away',
   cancelled_at: null,

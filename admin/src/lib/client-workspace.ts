@@ -149,11 +149,18 @@ export function summariseClientWorkspace(input: ClientWorkspaceInput): ClientWor
     appointmentAttendanceState(appointment, nowMs) === 'reschedule_requested'
   ) ?? null;
 
-  const conversations = [...input.conversations].sort(
-    (left, right) => time(right.last_message_at) - time(left.last_message_at)
-  );
-  const latestConversation = conversations[0] ?? null;
-  const replyNeeded = conversations.find(conversationAwaitsReply) ?? null;
+  const conversationActivity = input.conversations.map((conversation) => {
+    const lastMessage = time(conversation.last_message_at);
+    return { conversation, lastMessage: Number.isFinite(lastMessage) ? lastMessage : null };
+  }).sort((left, right) => {
+    if (left.lastMessage === null) return right.lastMessage === null ? 0 : 1;
+    if (right.lastMessage === null) return -1;
+    return right.lastMessage - left.lastMessage;
+  });
+  const newest = conversationActivity[0];
+  const latestConversation = newest && newest.lastMessage !== null ? newest.conversation : null;
+  const replyNeeded = conversationActivity.find(({ conversation }) => conversationAwaitsReply(conversation))
+    ?.conversation ?? null;
 
   const openFollowUps = input.followUps.filter((followUp) => followUp.status === 'open');
   const overdueFollowUps = openFollowUps

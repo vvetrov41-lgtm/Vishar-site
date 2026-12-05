@@ -73,6 +73,19 @@ describe('client workspace', () => {
     expect(reply).toHaveTextContent('Instagram');
   });
 
+  it('links to the real last message even if the first thread is empty', async () => {
+    const answered = CONVERSATIONS.find(row => row.id === LINKED_CONVERSATION_ID)!;
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`,
+      conversations: [{
+        ...answered, id: '77777777-7777-4777-8777-777777777778', channel: 'instagram',
+        last_message_at: null, last_inbound_at: null, last_outbound_at: null, latest_direction: null,
+      }, answered],
+    });
+    const latest = (await screen.findByText('Last WhatsApp / Instagram message')).closest('div')!;
+    expect(within(latest).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+  });
+
   it('shows known email activity separately and opens the messages tab', async () => {
     const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
     renderWithSession(<App />, {
