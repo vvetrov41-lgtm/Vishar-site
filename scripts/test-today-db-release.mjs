@@ -901,6 +901,26 @@ for(const invalid of [
   assert.throws(()=>deferredTodayMigration(invalid));
 }
 
+// Messages media follows the live marketing outage alerts, exactly one migration.
+const communicationMediaTransition=[
+  ' Local | Remote | Time',
+  ' 20261204105200 | 20261204105200 | t',
+  ' 20261204111400 | 20261204111400 | t',
+  ' 20261204160000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(communicationMediaTransition),'20261204160000');
+assert.equal(deferredTodayMigration(communicationMediaTransition),null);
+for(const invalid of [
+  communicationMediaTransition.replace('20261204111400 | 20261204111400','20261204111400 | '),
+  communicationMediaTransition.replace('20261204160000 | |','20261204160001 | |'),
+  communicationMediaTransition+'\n 20261204160100 | | t',
+  communicationMediaTransition+'\n | 20261204111500 | t',
+  communicationMediaTransition.replace('20261204160000 | |','20261204160000 | 20261204160000 |'),
+]){
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
 const bookingCardFastPathTransition = [
   ' Local | Remote | Time',
   ' 20261202235000 | 20261202235000 | t',

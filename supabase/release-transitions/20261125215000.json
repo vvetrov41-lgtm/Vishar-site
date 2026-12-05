@@ -1,0 +1,6 @@
+{
+  "from": "20261125215000",
+  "to": "20261126233317",
+  "reason": "PR #1339: read-only statistics calculation, confirmed visit hours only.",
+  "pr": 1339
+}

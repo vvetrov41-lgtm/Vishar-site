@@ -37,6 +37,11 @@ export const ALLOWED_RPCS = new Set([
   'service_queue_whatsapp_audio_transcription',
   'service_claim_whatsapp_audio_transcriptions',
   'service_complete_whatsapp_audio_transcription',
+  // Photos and remaining voice notes (specs/messages-media): private, leased
+  // queue; the drain uploads only to the path the database accepts.
+  'service_queue_communication_media',
+  'service_claim_communication_media',
+  'service_complete_communication_media',
   'record_whatsapp_message_status',
   // A reply typed in the WhatsApp Business app (Coexistence echo). Never opens
   // a conversation; idempotent on the provider message id.

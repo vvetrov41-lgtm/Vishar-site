@@ -1,0 +1,5 @@
+{
+  "from": "20261118230000",
+  "to": "20261119090000",
+  "reason": "Resolve explicit conversation closings before reply reminders."
+}
