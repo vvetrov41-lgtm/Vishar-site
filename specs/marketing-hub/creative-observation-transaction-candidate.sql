@@ -46,9 +46,11 @@ begin
  v_since:=to_timestamp((p_snapshot->>'since')::bigint);
  v_until:=to_timestamp((p_snapshot->>'until')::bigint);
  v_observed:=(p_snapshot->>'observed_at')::timestamptz;
+ -- Age is anchored to the observation's UTC second; receipt time still gates freshness.
  if to_char(v_observed at time zone 'UTC',v_fmt)<>p_snapshot->>'observed_at'
     or v_observed<v_now-interval '15 minutes' or v_observed>v_now+interval '1 minute'
-    or v_since<v_now-interval '90 days' or v_until<=v_since
+    or extract(epoch from v_since)<floor(extract(epoch from v_observed))-90*86400
+    or v_until<=v_since
     or v_until-v_since>interval '7 days' or v_until>v_observed+interval '1 minute' then
    raise exception 'invalid observation interval' using errcode='22023';
  end if;

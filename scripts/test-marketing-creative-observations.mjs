@@ -19,6 +19,12 @@ for(const patch of [{status:'unavailable'},{status:'truncated'},{status:'complet
 for(const patch of [{old_creative_id:'23456'},{old_creative_id:12345},{attempt_started_at:'2026-12-01T09:11:43.000Z'},{readback_at:'2026-12-04T15:00:01.000Z'},{source:'provider'},{plan_id:'private'}])bad({...snapshot,operation_readbacks:{...snapshot.operation_readbacks,observations:[{...receipt,...patch}]}});
 const empty={...snapshot,meta:{pages:1,events:0,other_events:0,terminal_page:true,changes:[]},operation_readbacks:{status:'unavailable',observations:[],history_complete:false}};
 assert.deepEqual(check(empty),empty);assert.equal(check(empty).history_complete,false);
+// The cutoff is tied to observation time, even if delivery arrives later.
+const observed=now-119875;
+const earliest=Math.floor(observed/1000)-90*86400;
+const edge={...empty,observed_at:new Date(observed).toISOString(),since:earliest,until:earliest+1};
+assert.deepEqual(check(edge),edge);
+bad({...edge,since:earliest-1});
 const bounded={...snapshot,meta:{...snapshot.meta,pages:3,terminal_page:false},operation_readbacks:{status:'truncated',observations:Array(50).fill(receipt),history_complete:false}};
 assert.deepEqual(check(bounded),bounded);
 console.log('Marketing creative observations: bounded validation passed');

@@ -54,6 +54,21 @@ do $$ declare f record; begin
 end $$;
 reset role;
 set local role service_role;
+-- Preserve the inclusive cutoff second even when transport consumes time.
+do $$ declare f record; edge jsonb; observed timestamptz; earliest bigint; begin
+ select * into f from observation_payload;
+ observed:=date_trunc('second',now()-interval '2 minutes')+interval '125 milliseconds';
+ earliest:=floor(extract(epoch from observed))::bigint-90*86400;
+ edge:=f.payload||jsonb_build_object('observed_at',to_char(observed at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+    'since',earliest,'until',earliest+60,'facts','[]'::jsonb);
+ if crm_private.store_marketing_creative_observation_candidate(edge,'act_101',f.epoch)<>'accepted' then
+   raise exception 'cutoff second rejected';
+ end if;
+ begin
+   perform crm_private.store_marketing_creative_observation_candidate(edge||jsonb_build_object('since',earliest-1),'act_101',f.epoch);
+   raise exception 'second before cutoff accepted';
+ exception when invalid_parameter_value then null; end;
+end $$;
 do $$ declare f record; late jsonb; bad jsonb; begin
  select * into f from observation_payload;
  if crm_private.store_marketing_creative_observation_candidate(f.payload,'act_101',f.epoch)<>'accepted' then
