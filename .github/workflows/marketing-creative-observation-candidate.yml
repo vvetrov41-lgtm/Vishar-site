@@ -4,6 +4,8 @@ on:
     paths:
       - 'specs/marketing-hub/creative-observation-storage-candidate.sql'
       - 'specs/marketing-hub/test-creative-observation-storage.sql'
+      - 'specs/marketing-hub/creative-observation-transaction-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-transaction.sql'
       - '.github/workflows/marketing-creative-observation-candidate.yml'
 permissions:
   contents: read
@@ -41,4 +43,6 @@ jobs:
           PGUSER: postgres
           PGPASSWORD: disposable-test-only
           PGDATABASE: creative_observation_test
-        run: psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-storage.sql
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-storage.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-transaction.sql
