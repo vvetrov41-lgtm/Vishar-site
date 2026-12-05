@@ -1,4 +1,5 @@
 import type { CrmClient } from './api';
+import type { CreativeObservationScope } from './creative-observation-report';
 import { currentLanguage } from './i18n';
 
 interface Guide {
@@ -114,6 +115,14 @@ export interface MarketingAdSpendReport {
 
 export function createLeadMagnetsApi(client: CrmClient) {
   return {
+    async loadCreativeObservations(artistId: string, scope: CreativeObservationScope): Promise<unknown> {
+      const {data,error} = await client.rpc('get_marketing_creative_observations', {
+        p_artist_id: artistId, p_account_id: scope.account_id, p_ad_id: scope.ad_id,
+        p_since: scope.since, p_until: scope.until,
+      });
+      if (error) throw new Error(currentLanguage() === 'ru' ? 'История креативов недоступна.' : 'Creative history is unavailable.');
+      return data;
+    },
     async loadMarketingSpend(artistId: string | null, since: string | null, until: string | null, campaign: string | null): Promise<MarketingSpendReport> {
       const { data, error } = await client.rpc('get_marketing_spend_report', {
         p_artist_id: artistId, p_since: since, p_until: until, p_campaign: campaign,

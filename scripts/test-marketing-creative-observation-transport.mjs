@@ -35,3 +35,32 @@ const failure=await receive(await request(),env,{...deps,store:async()=>{throw E
 assert.equal(failure.status,503);assert.deepEqual(await failure.json(),{error:'storage_unavailable'});
 assert.equal(stores,1);
 console.log('Creative observation transport: signed scope, epoch, payload, limits and denial passed');
+
+// Real route adapter: bind the signing secret to a trusted owner and epoch,
+// deny before database access, require a limiter, use only fixed RPC names.
+const {handleCreativeObservationRequest:handle}=await import('../workers/routes/marketing-creative-observations.mjs');
+let rpcCalls=[],limits=0;
+const boundEnv={MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED:'true',
+ MARKETING_CREATIVE_OBSERVATION_BINDINGS:JSON.stringify({[account]:{key,artist_id:artist,verified_at:epoch}}),
+ PUBLIC_WRITE_RATE_LIMIT:{limit:async({key:k})=>{assert.equal(k,'creative-observation:'+account);limits++;return {success:true};}}};
+const adapter={now:()=>now,dbFactory:()=>({rpc:async(name,args)=>{
+ rpcCalls.push([name,args]);
+ if(name==='service_marketing_creative_observation_identity')return {account_id:account,timezone:'UTC',verified_at:epoch};
+ if(name==='service_store_marketing_creative_observations')return 'accepted';
+ throw Error('unexpected RPC');
+}})};
+assert.equal((await handle(await request(),boundEnv,adapter)).status,200);
+assert.deepEqual(rpcCalls.map(x=>x[0]),['service_marketing_creative_observation_identity','service_store_marketing_creative_observations']);
+assert.equal(rpcCalls[0][1].p_expected_artist_id,artist);
+assert.equal(rpcCalls[1][1].p_expected_artist_id,artist);
+assert.equal(rpcCalls[1][1].p_expected_verified_at,epoch);
+assert.equal(limits,1);
+for(const [e,patch] of [[{...boundEnv,MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED:'false'},{}],
+ [{...env,PUBLIC_WRITE_RATE_LIMIT:boundEnv.PUBLIC_WRITE_RATE_LIMIT},{}],
+ [boundEnv,{epochHeader:'2026-12-02T00:00:00.123456Z'}],[boundEnv,{secret:'incorrect-test-key-1234567890123456'}]]){
+ const before=rpcCalls.length;assert.equal((await handle(await request(patch),e,adapter)).status,404);assert.equal(rpcCalls.length,before);
+}
+for(const e of [{...boundEnv,PUBLIC_WRITE_RATE_LIMIT:undefined},{...boundEnv,PUBLIC_WRITE_RATE_LIMIT:{limit:async()=>({success:false})}}]){
+ const before=rpcCalls.length;assert.equal((await handle(await request(),e,adapter)).status,503);assert.equal(rpcCalls.length,before);
+}
+console.log('Creative observation runtime route: key/artist/epoch binding and fail-closed limiter passed');

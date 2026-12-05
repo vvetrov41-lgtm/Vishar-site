@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useAsync } from '../components/AsyncData';
+import { CreativeObservationTimeline } from '../components/CreativeObservationTimeline';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useApi } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
@@ -125,6 +126,13 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
                 <strong>{money(row.spend_minor)}</strong>
                 <span>{label('Объявление', 'Ad')} {row.ad_id}</span>
                 <span>{label('Кампания', 'Campaign')} {row.campaign_id}</span>
+                {import.meta.env.VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED === 'true' &&
+                 Number.isFinite(Date.parse(account.since)) && Number.isFinite(Date.parse(account.until)) &&
+                 Date.parse(account.until) >= Date.parse(account.since) &&
+                 Date.parse(account.until) - Date.parse(account.since) <= 30 * 86400000 &&
+                  <CreativeObservationTimeline artistId={account.artist_id}
+                    scope={{account_id: account.account_id,ad_id: row.ad_id,timezone: account.timezone,since: account.since,until: account.until}}
+                    load={api.loadCreativeObservations} label={label} locale={locale} />}
               </li>)}
             </ul> : <p>{label('Нет расходов по объявлениям за этот период.', 'No ad spend in this period.')}</p>}
           </>}
