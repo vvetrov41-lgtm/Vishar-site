@@ -315,7 +315,7 @@ export const TRANSITIONS = [
 
 export const ACTIVITY = [
   {
-    id: 'act-1', artist_id: VLADIMIR_ARTIST_ID, occurred_at: '2026-07-01T09:00:02Z', event_type: 'enquiry.created',
+    id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', artist_id: VLADIMIR_ARTIST_ID, occurred_at: '2026-07-01T09:00:02Z', event_type: 'enquiry.created',
     actor_kind: 'worker', actor_profile_id: null, client_id: CLIENT_ID,
     enquiry_id: ENQUIRY_ID, project_id: null, session_id: null, metadata: {},
   },
@@ -975,6 +975,7 @@ export function createFakeClient(options: FakeClientOptions): CrmClient {
     const bounds: { column: string; kind: 'gte' | 'gt' | 'lt' | 'lte'; value: unknown }[] = [];
     const sets: { column: string; values: unknown[] }[] = [];
     let page: { start: number; end: number } | null = null;
+    let activityBefore: { occurredAt: string; id: string } | null = null;
     const chain: any = {
       select: () => chain,
       eq: (...args: unknown[]) => {
@@ -997,6 +998,11 @@ export function createFakeClient(options: FakeClientOptions): CrmClient {
       },
       or: (...args: unknown[]) => {
         queryCalls.push({ table, method: 'or', args });
+        if (table === 'activity_log') {
+          const match = /^occurred_at\.lt\."([^"]+)",and\(occurred_at\.eq\."\1",id\.lt\.([0-9a-f-]+)\)$/i.exec(String(args[0]));
+          if (!match) throw new Error('Invalid activity cursor fixture query');
+          activityBefore = { occurredAt: match[1], id: match[2] };
+        }
         return chain;
       },
       gte: (...args: unknown[]) => {
@@ -1075,6 +1081,18 @@ export function createFakeClient(options: FakeClientOptions): CrmClient {
         rows = rows.filter((row: any) => sets.every(({ column, values }) => (
           row === null || typeof row !== 'object' || !(column in row) || values.includes(row[column])
         )));
+      }
+      if (activityBefore) {
+        const cursor = activityBefore;
+        // Default activity fixture timestamps are UTC. Preserve the fractional
+        // part beyond milliseconds when modelling the tuple comparison.
+        const micros = (value: string) => BigInt(Date.parse(value)) * 1000n
+          + BigInt((value.match(/\.(\d+)/)?.[1] ?? '').padEnd(6, '0').slice(3, 6));
+        const cutoff = micros(cursor.occurredAt);
+        rows = rows.filter((row: any) => {
+          const time = micros(row.occurred_at);
+          return time < cutoff || (time === cutoff && row.id < cursor.id);
+        });
       }
       if (page) rows = rows.slice(page.start, page.end + 1);
       return rows;

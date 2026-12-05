@@ -19,8 +19,8 @@ describe('activity history scope', () => {
 
   it('ignores a late page from the previous artist after a filter change', async () => {
     let finish!: (rows: ActivityEntry[]) => void;
-    api.listActivity.mockImplementation(({ artistId, offset }) => {
-      if (artistId === 'artist-a' && offset === 1) return new Promise(resolve => { finish = resolve; });
+    api.listActivity.mockImplementation(({ artistId, before }) => {
+      if (artistId === 'artist-a' && before?.id === 'a1') return new Promise(resolve => { finish = resolve; });
       return Promise.resolve(artistId === 'artist-a'
         ? [entry('a1', 'artist-a', 'enquiry.created')]
         : [entry('b1', 'artist-b', 'note.created')]);
@@ -28,7 +28,7 @@ describe('activity history scope', () => {
     const { rerender } = render(<ActivityFeed filter={{ artistId: 'artist-a' }} pageSize={1} />);
     expect(await screen.findByTitle('enquiry.created')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(api.listActivity).toHaveBeenCalledWith({ artistId: 'artist-a', limit: 1, offset: 1 });
+    expect(api.listActivity).toHaveBeenCalledWith({ artistId: 'artist-a', limit: 1, before: { occurredAt: '2026-10-01T09:00:00Z', id: 'a1' } });
     rerender(<ActivityFeed filter={{ artistId: 'artist-b' }} pageSize={1} />);
     expect(screen.queryByTitle('enquiry.created')).not.toBeInTheDocument();
     expect(await screen.findByTitle('note.created')).toBeInTheDocument();
@@ -49,6 +49,10 @@ describe('activity history scope', () => {
     expect(screen.getByTitle('enquiry.created')).toBeInTheDocument();
     fireEvent.click(error.querySelector('button')!);
     expect(await screen.findByTitle('note.created')).toBeInTheDocument();
-    expect(api.listActivity.mock.calls.map(([options]) => options.offset)).toEqual([0, 1, 1]);
+    expect(api.listActivity.mock.calls.map(([options]) => options.before)).toEqual([
+      undefined,
+      { occurredAt: '2026-10-01T09:00:00Z', id: 'a1' },
+      { occurredAt: '2026-10-01T09:00:00Z', id: 'a1' },
+    ]);
   });
 });
