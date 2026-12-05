@@ -118,6 +118,9 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
           : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
           : account.status === 'stale' ? label('Данные устарели', 'Data is stale')
           : label('Детализация недоступна', 'Breakdown unavailable')} · {account.covered_days}/{account.expected_days} {label('дней', 'days')}</p>
+        {import.meta.env.VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED === 'true' &&
+          (account.spend_minor === null || !account.ads.length) &&
+          <p>{label('В этой версии история креативов доступна только для объявлений, перечисленных в детализации расходов. Отсутствие расходов не подтверждает отсутствие изменений.', 'In this version, creative history is available only for ads listed in the spend breakdown. Missing spend does not establish that there were no creative changes.')}</p>}
         {account.spend_minor === null ? <p>{label('Недостаточно данных для расчёта расходов.', 'Insufficient data to calculate spend.')}</p>
           : <>
             <p>{label('Всего', 'Total')}: <strong>{money(account.spend_minor)}</strong></p>
