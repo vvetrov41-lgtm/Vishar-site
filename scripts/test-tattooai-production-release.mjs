@@ -50,6 +50,19 @@ const inventoryBaseline = 'node scripts/verify-tattooai-variable-reconciliation.
 const inventoryRecheck = inventoryBaseline + ' "$RUNNER_TEMP/tattooai-deployments-fresh.json"';
 expectIncludes(inventoryBaseline + '\n', 'validate initial active deployment inventory');
 expectIncludes(inventoryRecheck, 'compare two independently valid deployment snapshots');
+
+const soleServingReadback = 'version="$(node scripts/verify-tattooai-variable-reconciliation.mjs --sole-serving-version "$RUNNER_TEMP/tattooai-after.json")"';
+expectIncludes(soleServingReadback, '100 percent single-version production readback');
+const readbackStart = workflow.indexOf('Read back exact production state');
+const readbackEnd = workflow.indexOf('Read back live HTTP boundary without persistence');
+const readback = workflow.slice(readbackStart, readbackEnd);
+if (readbackStart < 0 || readbackEnd <= readbackStart ||
+    readback.indexOf(soleServingReadback) < 0 ||
+    readback.indexOf(soleServingReadback) >= readback.indexOf('$api/versions/$version') ||
+    !readback.includes('.result.annotations["workers/tag"] == $sha')) {
+  throw new Error('production readback must verify sole serving version before checking its exact tag');
+}
+
 if (!(workflow.indexOf('Snapshot live state') < workflow.indexOf(inventoryBaseline + '\n') &&
   workflow.indexOf(inventoryBaseline + '\n') < workflow.indexOf('Verify audited dashboard secret transition') &&
   workflow.indexOf('Recheck unchanged live state before strict deployment') < workflow.indexOf(inventoryRecheck) &&
