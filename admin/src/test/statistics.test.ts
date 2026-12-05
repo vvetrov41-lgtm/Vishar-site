@@ -14,6 +14,14 @@ import {
 // Midday local, so a whole-day window has room on both sides of it.
 const NOW = new Date(2026, 8, 5, 12, 0, 0);
 
+// Compare civil dates rather than milliseconds between local midnights:
+// one period can contain a 23- or 25-hour day and still cover the same days.
+function civilDay(iso: string): number {
+  const date = new Date(iso);
+  expect([date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds()]).toEqual([0, 0, 0, 0]);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
 describe('period boundaries', () => {
   it('covers whole local days and includes today', () => {
     const { current, previous, days } = periodEndingToday(7, NOW);
@@ -24,12 +32,11 @@ describe('period boundaries', () => {
     expect(new Date(previous.to)).toEqual(new Date(2026, 7, 30));
   });
 
-  it('gives the current and previous window identical length', () => {
+  it('gives both contiguous windows the same number of local days', () => {
     for (const preset of ['7d', '30d', '90d', '12m'] as const) {
       const pair = periodForPreset(preset, NOW);
-      const currentSpan = Date.parse(pair.current.to) - Date.parse(pair.current.from);
-      const previousSpan = Date.parse(pair.previous.to) - Date.parse(pair.previous.from);
-      expect(previousSpan).toBe(currentSpan);
+      expect(civilDay(pair.current.to) - civilDay(pair.current.from)).toBe(pair.days);
+      expect(civilDay(pair.previous.to) - civilDay(pair.previous.from)).toBe(pair.days);
       // Contiguous: no gap and no overlap between the two windows.
       expect(pair.previous.to).toBe(pair.current.from);
     }
