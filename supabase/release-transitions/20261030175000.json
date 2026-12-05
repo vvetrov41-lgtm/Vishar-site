@@ -1,0 +1,6 @@
+{
+  "from": "20261030175000",
+  "to": "20261101180000",
+  "reason": "PR #1141: strictly bounded read-only WhatsApp Coexistence state.",
+  "pr": 1141
+}

@@ -34,6 +34,40 @@ describe('artist-scoped enquiry conversations', () => {
     expect(document.querySelector('a[href="#/inbox/other-artist"]')).toBeNull();
   });
 
+  it('prefers an older unanswered thread on this enquiry over newer answered or unrelated threads', async () => {
+    const waiting = {
+      ...linked, id: 'waiting-on-enquiry', channel: 'instagram',
+      last_message_at: '2026-08-17T09:00:00Z',
+      last_inbound_at: '2026-08-17T09:00:00Z', last_outbound_at: null,
+      operator_read_at: '2026-08-17T09:01:00Z',
+    };
+    const unrelated = {
+      ...sameArtist, id: 'unrelated-waiting', enquiry_id: 'different-enquiry',
+      last_message_at: '2026-08-21T09:00:00Z',
+      last_inbound_at: '2026-08-21T09:00:00Z', last_outbound_at: null,
+    };
+    renderWithSession(<App />, {
+      role: 'owner', path: '/enquiries/' + ENQUIRY_ID,
+      conversations: [unrelated, otherArtist, linked, waiting],
+    });
+    expect(await screen.findByRole('link', { name: 'Reply to client' }))
+      .toHaveAttribute('href', '#/inbox/waiting-on-enquiry');
+    expect(screen.getByText('A message on this enquiry is awaiting a reply.')).toBeInTheDocument();
+  });
+
+  it('does not assign another enquiry’s unanswered message to the current enquiry', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: '/enquiries/' + ENQUIRY_ID,
+      conversations: [linked, {
+        ...sameArtist, enquiry_id: 'different-enquiry',
+        last_inbound_at: '2026-08-19T09:00:00Z', last_outbound_at: null,
+      }],
+    });
+    expect(await screen.findByRole('link', { name: 'Reply to client' }))
+      .toHaveAttribute('href', '#/inbox/' + LINKED_CONVERSATION_ID);
+    expect(screen.queryByText('A message on this enquiry is awaiting a reply.')).not.toBeInTheDocument();
+  });
+
   it('falls back to a linked conversation in the same artist account', async () => {
     renderWithSession(<App />, {
       role: 'owner', path: '/enquiries/' + ENQUIRY_ID,

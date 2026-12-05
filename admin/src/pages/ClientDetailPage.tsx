@@ -426,6 +426,7 @@ function ClientStatusHeader({
   const next = snapshot.nextAppointment;
   const deposit = snapshot.depositProject;
   const conversation = snapshot.latestConversation;
+  const replyConversation = snapshot.replyConversation;
   const overdue = snapshot.overdueFollowUps.length;
   const open = snapshot.openFollowUps.length;
 
@@ -498,6 +499,18 @@ function ClientStatusHeader({
             )}
           </dd>
         </div>
+
+        {replyConversation && replyConversation.id !== conversation?.id ? (
+          <div>
+            <dt>{t('clientWorkspace.awaitingReply')}</dt>
+            <dd>
+              <Link to={`/inbox/${replyConversation.id}`} className="client-workspace-fact">
+                {formatDateTime(replyConversation.last_message_at, language)}{' '}
+                <span className="badge warn">{CHANNEL_LABELS[language][replyConversation.channel]}</span>
+              </Link>
+            </dd>
+          </div>
+        ) : null}
 
         {emailArtists.map((artist) => (
           <ClientEmailFact key={artist.id} artistId={artist.id} clientId={client.id}

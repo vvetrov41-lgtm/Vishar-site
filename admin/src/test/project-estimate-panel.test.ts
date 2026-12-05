@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { plannedWork } from '../components/ProjectEstimatePanel';
+import { calculateEstimateTotal, plannedWork } from '../components/ProjectEstimatePanel';
 import type { Appointment } from '../lib/appointment-api';
 
 function appointment(overrides: Partial<Appointment> = {}): Appointment {
@@ -47,5 +47,19 @@ describe('project estimate planned work', () => {
       appointment({ id: 'cancelled', status: 'cancelled', duration_hours: 7 }),
       appointment({ id: 'no-show', status: 'no_show', duration_hours: 3 }),
     ])).toEqual({ sessions: 1, hours: 5 });
+  });
+});
+
+describe('project estimate calculation', () => {
+  it.each([['7', ''], ['7', '  '], ['', '140'], ['-1', '140'], ['7', '-1'], ['7', 'invalid'], ['1e308', '1e308']])(
+    'does not turn missing or invalid inputs (%s, %s) into a price',
+    (hours, rate) => expect(calculateEstimateTotal(hours, rate)).toBeNull(),
+  );
+
+  it('preserves intentional zero and calculates a known estimate', () => {
+    expect(calculateEstimateTotal('7', '0')).toBe(0);
+    expect(calculateEstimateTotal('0', '140')).toBe(0);
+    expect(calculateEstimateTotal('7', '140')).toBe(980);
+    expect(calculateEstimateTotal('1.25', '123.45')).toBe(154.31);
   });
 });
