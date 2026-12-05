@@ -23,8 +23,8 @@ describe('project keeps the original request', () => {
       .toMatchObject({ p_project_id: PROJECT_ID, p_hourly_rate: null, p_estimate_total: 1234, p_estimated_hours: 6 }));
   });
 
-  it('keeps the original client calculator separate from the artist project estimate', async () => {
-    renderWithSession(<App />, {
+  it('keeps the client calculator, project estimate and recorded session price separate through an estimate edit', async () => {
+    const { rpcCalls } = renderWithSession(<App />, {
       role: 'owner', path: `/projects/${PROJECT_ID}`,
       tableRows: { enquiries: [{ ...ENQUIRY, project_details: {
         schema: 'enquiry-v2', areas: [{ region: 'Arm', placements: ['Full sleeve'], work: ['New tattoo'] }],
@@ -46,6 +46,24 @@ describe('project keeps the original request', () => {
     expect(estimate).toHaveTextContent('Estimated total');
     expect(estimate).toHaveTextContent(/£2,520/);
     expect(estimate).not.toHaveTextContent('£7,840–£9,800');
+    const sessions = document.getElementById('project-sessions')!;
+    expect(sessions).toHaveTextContent('£840');
+    expect(sessions).not.toHaveTextContent('£2,520');
+    expect(sessions).not.toHaveTextContent('£7,840–£9,800');
+    expect(source).not.toHaveTextContent('£840');
+
+    fireEvent.click(within(estimate).getByRole('button', { name: 'Edit estimate' }));
+    fireEvent.change(within(estimate).getByLabelText('Estimated total (GBP)'), { target: { value: '3000' } });
+    expect(sessions).toHaveTextContent('£840');
+    expect(source).toHaveTextContent('£7,840–£9,800');
+    expect(rpcCalls.some(call => call.name === 'update_project_estimate')).toBe(false);
+    fireEvent.click(within(estimate).getByRole('button', { name: 'Save estimate' }));
+    await waitFor(() => expect(rpcCalls.filter(call => call.name === 'update_project_estimate')).toHaveLength(1));
+    expect(rpcCalls.find(call => call.name === 'update_project_estimate')?.args)
+      .toMatchObject({ p_project_id: PROJECT_ID, p_estimate_total: 3000 });
+    expect(rpcCalls.some(call => call.name === 'set_appointment_price')).toBe(false);
+    expect(await screen.findByTestId('project-source-enquiry')).toHaveTextContent('£7,840–£9,800');
+    expect(document.getElementById('project-sessions')).toHaveTextContent('£840');
   });
 
   it('shows the client words and enquiry facts on the project page after conversion', async () => {
