@@ -224,6 +224,19 @@ describe('client workspace facts', () => {
     expect(snapshot.latestConversation?.id).toBe('newest');
   });
 
+  it('retains the older reply target when another conversation has newer activity', () => {
+    const snapshot = summariseClientWorkspace(input({
+      conversations: [
+        conversation({ id: 'newer-answer', channel: 'whatsapp' }),
+        conversation({ id: 'older-inbound', channel: 'instagram', last_message_at: '2026-08-28T09:00:00Z',
+          last_inbound_at: '2026-08-28T09:00:00Z', last_outbound_at: null, operator_read_at: '2026-08-28T09:01:00Z' }),
+      ],
+    }));
+    expect(snapshot.latestConversation?.id).toBe('newer-answer');
+    expect(snapshot.replyConversation?.id).toBe('older-inbound');
+    expect(snapshot.nextAction).toEqual({ kind: 'reply', href: '/inbox/older-inbound' });
+  });
+
   it('separates overdue follow-ups from open ones and ignores closed ones', () => {
     const snapshot = summariseClientWorkspace(input({
       followUps: [
