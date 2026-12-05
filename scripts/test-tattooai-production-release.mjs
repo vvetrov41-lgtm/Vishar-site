@@ -43,7 +43,11 @@ if (workflow.indexOf('Verify audited dashboard secret transition') > workflow.in
   throw new Error('audited transition check must run after variable reconciliation and before the strict deploy');
 }
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --self-test', 'CI variable reconciliation test');
-expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json" --allow-legacy-deepseek --allow-pending-changes', 'pre-release drift gate');
+expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --prepare-history "$RUNNER_TEMP/tattooai-settings-before.json"', 'pre-release drift and explicit history intent gate');
+expectIncludes('Recheck unchanged live state before strict deployment', 'pre-mutation live binding and deployment recheck');
+expectIncludes('CRM_PRODUCTION_DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}', 'protected deliberate history transition gate');
+if(workflow.indexOf('--prepare-history')>workflow.indexOf('Deploy exact code snapshot')||workflow.indexOf('Recheck unchanged live state before strict deployment')>workflow.indexOf('Deploy exact code snapshot'))throw Error('History preparation must precede deploy');
+if(/^MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED\s*=/m.test(tattooConfig))throw Error('History receiver must not be statically enabled by routine code release');
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-after.json" --compare-before "$RUNNER_TEMP/tattooai-settings-before.json"', 'post-release binding preservation and orphan removal');
 expectIncludes('-X PUT "$api"', 'direct Cloudflare schedule reconciliation');
 expectIncludes("--data '[]'", 'zero-schedule payload');

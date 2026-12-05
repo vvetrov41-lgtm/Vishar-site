@@ -57,8 +57,6 @@ invocation_logs = false
 [vars]
 # Activated production receiver; signed per-account envelopes only. Secret is pre-provisioned separately.
 MARKETING_SPEND_RECEIVE_ENABLED = "true"
-# Reviewed activation. Requires separately provisioned scoped secret and live database.
-MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED = "true"
 # Receiver-only permission; scheduler activation is separate and preserved.
 MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "true"
 # Owner-only pilot; production recipient gate enforced in code.
