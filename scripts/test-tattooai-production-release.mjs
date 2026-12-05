@@ -43,7 +43,36 @@ if (workflow.indexOf('Verify audited dashboard secret transition') > workflow.in
   throw new Error('audited transition check must run after variable reconciliation and before the strict deploy');
 }
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --self-test', 'CI variable reconciliation test');
-expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json" --allow-legacy-deepseek --allow-pending-changes', 'pre-release drift gate');
+expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --prepare-history "$RUNNER_TEMP/tattooai-settings-before.json"', 'pre-release drift and explicit history intent gate');
+expectIncludes('Recheck unchanged live state before strict deployment', 'pre-mutation live binding and deployment recheck');
+
+const inventoryBaseline = 'node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json"';
+const inventoryRecheck = inventoryBaseline + ' "$RUNNER_TEMP/tattooai-deployments-fresh.json"';
+expectIncludes(inventoryBaseline + '\n', 'validate initial active deployment inventory');
+expectIncludes(inventoryRecheck, 'compare two independently valid deployment snapshots');
+
+const soleServingReadback = 'version="$(node scripts/verify-tattooai-variable-reconciliation.mjs --sole-serving-version "$RUNNER_TEMP/tattooai-after.json")"';
+expectIncludes(soleServingReadback, '100 percent single-version production readback');
+const readbackStart = workflow.indexOf('Read back exact production state');
+const readbackEnd = workflow.indexOf('Read back live HTTP boundary without persistence');
+const readback = workflow.slice(readbackStart, readbackEnd);
+if (readbackStart < 0 || readbackEnd <= readbackStart ||
+    readback.indexOf(soleServingReadback) < 0 ||
+    readback.indexOf(soleServingReadback) >= readback.indexOf('$api/versions/$version') ||
+    !readback.includes('.result.annotations["workers/tag"] == $sha')) {
+  throw new Error('production readback must verify sole serving version before checking its exact tag');
+}
+
+if (!(workflow.indexOf('Snapshot live state') < workflow.indexOf(inventoryBaseline + '\n') &&
+  workflow.indexOf(inventoryBaseline + '\n') < workflow.indexOf('Verify audited dashboard secret transition') &&
+  workflow.indexOf('Recheck unchanged live state before strict deployment') < workflow.indexOf(inventoryRecheck) &&
+  workflow.indexOf(inventoryRecheck) < workflow.indexOf('Deploy exact code snapshot'))) {
+  throw new Error('deployment inventory must be validated before mutation and rechecked before code deploy');
+}
+
+expectIncludes('CRM_PRODUCTION_DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}', 'protected deliberate history transition gate');
+if(workflow.indexOf('--prepare-history')>workflow.indexOf('Deploy exact code snapshot')||workflow.indexOf('Recheck unchanged live state before strict deployment')>workflow.indexOf('Deploy exact code snapshot'))throw Error('History preparation must precede deploy');
+if(/^MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED\s*=/m.test(tattooConfig))throw Error('History receiver must not be statically enabled by routine code release');
 expectIncludes('node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-after.json" --compare-before "$RUNNER_TEMP/tattooai-settings-before.json"', 'post-release binding preservation and orphan removal');
 expectIncludes('-X PUT "$api"', 'direct Cloudflare schedule reconciliation');
 expectIncludes("--data '[]'", 'zero-schedule payload');
@@ -115,3 +144,5 @@ if (privateTattooAiGuards.length !== 4) {
 }
 
 console.log('TattooAI production release boundaries: exact canonical deploy, zero standalone schedules, Workers AI intact, images disabled.');
+
+await import('./test-creative-observation-binding-provisioning.mjs');

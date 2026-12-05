@@ -44,7 +44,7 @@ function ActivityFeedContent({
   const api = useApi();
   const { t, label, language } = useLanguage();
   const [entries, setEntries] = useState<ActivityEntry[]>([]);
-  const [nextOffset, setNextOffset] = useState(0);
+  const [nextCursor, setNextCursor] = useState<{ occurredAt: string; id: string } | null>(null);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -66,7 +66,7 @@ function ActivityFeedContent({
     setLoading(true);
     setError(false);
     setEntries([]);
-    setNextOffset(0);
+    setNextCursor(null);
     setHasMore(false);
     setExpanded(!initiallyCollapsed);
 
@@ -77,7 +77,8 @@ function ActivityFeedContent({
     }).then((page) => {
       if (cancelled) return;
       setEntries(page);
-      setNextOffset(page.length);
+      const last = page[page.length - 1];
+      setNextCursor(last ? { occurredAt: last.occurred_at, id: last.id } : null);
       setHasMore(page.length === safePageSize);
     }).catch(() => {
       if (!cancelled) setError(true);
@@ -91,7 +92,7 @@ function ActivityFeedContent({
   }, [api, filterKey, safePageSize, reloadKey, initiallyCollapsed]);
 
   async function loadMore() {
-    if (loading || loadingMore || inFlight.current || !hasMore) return;
+    if (loading || loadingMore || inFlight.current || !hasMore || !nextCursor) return;
     const requestGeneration = generation.current;
     inFlight.current = true;
     setLoadingMore(true);
@@ -100,14 +101,15 @@ function ActivityFeedContent({
       const page = await api.listActivity({
         ...filter,
         limit: safePageSize,
-        offset: nextOffset,
+        before: nextCursor,
       });
       if (generation.current !== requestGeneration) return;
       setEntries((current) => {
         const seen = new Set(current.map((entry) => entry.id));
         return [...current, ...page.filter((entry) => !seen.has(entry.id))];
       });
-      setNextOffset((current) => current + page.length);
+      const last = page[page.length - 1];
+      setNextCursor(last ? { occurredAt: last.occurred_at, id: last.id } : null);
       setHasMore(page.length === safePageSize);
     } catch {
       if (generation.current === requestGeneration) setError(true);
