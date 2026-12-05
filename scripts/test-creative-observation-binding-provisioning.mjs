@@ -18,5 +18,12 @@ for(const change of [
 ]){
  const f=structuredClone(fixture);change(f);assert.throws(()=>prepare(f));
 }
+const longId='1234567890123456789012345';
+const longFixture=structuredClone(fixture);longFixture.ads[0].id=longId;
+assert.equal(prepare(longFixture).producer[account].ad_ids[0],longId);
+for(const id of [123456,Number('12345678901234567890'),null,{},['123456']]){
+ const f=structuredClone(fixture);f.ads[0].id=id;
+ assert.throws(()=>prepare(f),/ad_membership_not_verified/);
+}
 assert.throws(()=>prepare(fixture,()=> 'weak'));
 console.log('Creative observation scoped provisioning fixtures passed');
