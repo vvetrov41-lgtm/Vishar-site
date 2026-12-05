@@ -86,6 +86,25 @@ describe('the schedule as a month calendar', () => {
     expect(SESSION.start_at).toBe('2026-09-01T10:00:00Z');
   });
 
+  it('keeps known bookings visible and marks unavailable time off with a retry', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, {
+      role: 'booking_manager', path: '/appointments',
+      failRpc: 'list_artist_availability_blocks', rpcCalls,
+    });
+    expect(await screen.findByText('Some time off could not be loaded. Empty dates do not confirm availability.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Client: Fixture Client/ })).toBeInTheDocument();
+    const before = rpcCalls.filter(call => call.name === 'list_artist_availability_blocks').length;
+    fireEvent.click(screen.getByRole('button', { name: 'Retry calendar availability' }));
+    await waitFor(() => expect(rpcCalls.filter(call => call.name === 'list_artist_availability_blocks').length).toBeGreaterThan(before));
+  });
+
+  it('does not warn when the availability read succeeds with no time off', async () => {
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', availabilityBlocks: [] });
+    expect(await screen.findByRole('grid', { name: 'September 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry calendar availability' })).not.toBeInTheDocument();
+  });
+
   it('shows multi-day time off in the month and its detail when selected', async () => {
     renderWithSession(<App />, {
       role: 'booking_manager',
