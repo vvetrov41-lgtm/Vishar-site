@@ -2,7 +2,7 @@
 \set ON_ERROR_STOP on
 begin;
 \ir activity-filtered-candidate.sql
-select plan(27);
+select plan(28);
 select ok(has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'authenticated grant');
 select ok(not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'anon denied');
 select ok(not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'execute'), 'service role denied');
@@ -19,9 +19,10 @@ insert into public.projects (id,client_id,enquiry_id,artist_id,title,status,curr
 insert into public.sessions (id,project_id,artist_id,status,start_at,end_at) values ('f9361111-1111-4111-8111-111111111111','f9351111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111','proposed','2026-09-10T09:00:00Z','2026-09-10T16:00:00Z');
 insert into public.activity_log(id,artist_id,client_id,enquiry_id,project_id,session_id,event_type,occurred_at)
 select ('f9400000-0000-4000-8000-'||lpad(i::text,12,'0'))::uuid,'a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','f9331111-1111-4111-8111-111111111111','f9351111-1111-4111-8111-111111111111','f9361111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:00Z'::timestamptz from generate_series(1,63) i;
--- Same client, different artist: the client filter must never widen authority.
-insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000001','a2222222-2222-4222-8222-222222222222','f9321111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:00Z');
-insert into public.clients (id,full_name,email) values ('f9322222-2222-4222-8222-222222222222','Other artist candidate client','activity-candidate-other@example.test');
+-- Independent workspaces cannot share an already linked client card.
+select throws_ok($insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000001','a2222222-2222-4222-8222-222222222222','f9321111-1111-4111-8111-111111111111','test.activity_candidate','2026-09-01T12:00:00Z')$,'23514',null,'database rejects foreign workspace activity link');
+insert into public.activity_log(id,artist_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000001','a2222222-2222-4222-8222-222222222222','test.activity_candidate','2026-09-01T12:00:00Z');
+insert into public.clients (id,full_name,email,workspace_id) select 'f9322222-2222-4222-8222-222222222222','Other artist candidate client','activity-candidate-client@example.test',workspace_id from public.artists where id='a2222222-2222-4222-8222-222222222222';
 insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000002','a2222222-2222-4222-8222-222222222222','f9322222-2222-4222-8222-222222222222','test.activity_candidate','2026-09-01T12:00:00Z');
 insert into public.activity_log(id,artist_id,client_id,event_type,occurred_at) values ('f9500000-0000-4000-8000-000000000003','a1111111-1111-4111-8111-111111111111','f9321111-1111-4111-8111-111111111111','test.activity_candidate.other','2026-09-01T12:00:00Z');
 set local role authenticated;
@@ -45,7 +46,7 @@ select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_client_id=>'f9321111-1111-4111-8111-111111111111',p_project_id=>'f9551111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate')),0,'filters intersect');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_from=>'2026-09-01T00:00:00Z',p_to=>'2026-09-01T12:00:00Z',p_event_type=>'test.activity_candidate')),0,'exclusive upper bound');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_client_id=>'f9322222-2222-4222-8222-222222222222',p_event_type=>'test.activity_candidate')),0,'foreign artist client identifier cannot widen scope');
-select is((select activity_id from public.gpt_list_activity_filtered(p_limit=>1,p_client_id=>'f9321111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate')),'f9400000-0000-4000-8000-000000000063'::uuid,'shared client does not expose foreign activity or event type suffix');
+select is((select activity_id from public.gpt_list_activity_filtered(p_limit=>1,p_client_id=>'f9321111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate')),'f9400000-0000-4000-8000-000000000063'::uuid,'client filter excludes foreign workspace copy and event type suffix');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_limit=>50,p_client_id=>'f9321111-1111-4111-8111-111111111111',p_enquiry_id=>'f9331111-1111-4111-8111-111111111111',p_project_id=>'f9351111-1111-4111-8111-111111111111',p_session_id=>'f9361111-1111-4111-8111-111111111111',p_event_type=>'test.activity_candidate',p_from=>'2026-09-01T12:00:00Z',p_to=>'2026-09-02T00:00:00Z')),50,'all filters intersect with inclusive lower bound');
 select is((select count(*)::int from public.gpt_list_activity_filtered(p_event_type=>'test.activity_candidate.other')),1,'event type exact match');
 create temp table page_one as select * from public.gpt_list_activity_filtered(p_limit=>50,p_event_type=>'test.activity_candidate',p_client_id=>'f9321111-1111-4111-8111-111111111111');
