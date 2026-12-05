@@ -14,6 +14,8 @@ const UUID_PATTERN = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB]
 const UUID = new RegExp(`^${UUID_PATTERN}$`);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+export const ACTIVITY_TIMESTAMP_PATTERN = "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$";
+const ACTIVITY_EVENT_PATTERN = "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$";
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 const FORBIDDEN = ['artist_id', 'oauth_client_id', 'integration_key', 'sql', 'query', 'rpc', 'workspace_id'];
 
@@ -137,6 +139,28 @@ export const DOMAIN_OPERATIONS = Object.freeze([
   }),
 
   // ---------------------------------------------------------------- Projects
+  op({
+    id: 'listFilteredActivity', domain: 'Projects', method: 'GET', path: '/v1/activity/filtered',
+    rpc: 'gpt_list_activity_filtered',
+    summary: "Read filtered artist-scoped CRM activity",
+    description: "All supplied entity and event filters intersect within the server-owned active artist. Read up to 50 summaries without raw metadata. For the next page, pass both before_at and before_id from the last returned row unchanged, including the original fractional timestamp and offset. A new event newer than the cursor does not displace older rows; this is not a historical snapshot.",
+    strictQuery: true,
+    pairedQuery: [['before_at', 'before_id']],
+    responseKind: 'strict-activity-list',
+    responseSchema: {"type":"array","maxItems":50,"items":{"type":"object","additionalProperties":false,"required":["activity_id","occurred_at","event_type","actor_kind","actor_name","client_id","enquiry_id","project_id","session_id"],"properties":{"activity_id":{"type":"string","format":"uuid"},"occurred_at":{"type":"string","format":"date-time"},"event_type":{"type":"string"},"actor_kind":{"type":"string"},"actor_name":{"type":["string","null"]},"client_id":{"type":["string","null"],"format":"uuid"},"enquiry_id":{"type":["string","null"],"format":"uuid"},"project_id":{"type":["string","null"],"format":"uuid"},"session_id":{"type":["string","null"],"format":"uuid"}}}},
+    params: [
+      p.query(p.dateTime('from', 'p_from', { pattern: ACTIVITY_TIMESTAMP_PATTERN, fullMatch: true, description: "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value." })),
+      p.query(p.dateTime('to', 'p_to', { pattern: ACTIVITY_TIMESTAMP_PATTERN, fullMatch: true, description: "Timestamp with seconds, explicit UTC offset or Z, and optional 1–6 fractional digits. Preserve the original value." })),
+      p.query(p.int('limit', 'p_limit', 1, 50, { default: 30 })),
+      p.query(p.uuid('client_id', 'p_client_id')),
+      p.query(p.uuid('enquiry_id', 'p_enquiry_id')),
+      p.query(p.uuid('project_id', 'p_project_id')),
+      p.query(p.uuid('session_id', 'p_session_id')),
+      p.query(p.text('event_type', 'p_event_type', 128, { pattern: ACTIVITY_EVENT_PATTERN, fullMatch: true })),
+      p.query(p.dateTime('before_at', 'p_before_at', { pattern: ACTIVITY_TIMESTAMP_PATTERN, fullMatch: true, description: "Exact occurred_at of the final row on the previous page. Use with before_id; never round or reserialize." })),
+      p.query(p.uuid('before_id', 'p_before_id', { description: "Exact activity_id of the final row on the previous page. Use with before_at." })),
+    ],
+  }),
   op({
     id: 'removeEnquiryFile', domain: 'Projects', method: 'POST', path: '/v1/files/{file_id}/remove',
     rpc: 'gpt_remove_enquiry_file', params: [p.path('file_id', 'p_file_id')],
@@ -1098,7 +1122,7 @@ function parseValue(param, raw, fromQuery) {
       return value.toLowerCase();
     case 'string':
       if (typeof value !== 'string' || value.length > param.max) fail('invalid_field', param.name);
-      if (param.pattern && !new RegExp(param.pattern).test(value)) fail('invalid_field', param.name);
+      if (param.pattern && (param.fullMatch ? new RegExp(param.pattern).exec(value)?.[0] !== value : !new RegExp(param.pattern).test(value))) fail('invalid_field', param.name);
       if (param.required && value.trim() === '') fail('required_field', param.name);
       return value;
     case 'clock':
@@ -1109,6 +1133,7 @@ function parseValue(param, raw, fromQuery) {
       return value;
     case 'date-time':
       if (typeof value !== 'string' || !DATE_TIME.test(value) || Number.isNaN(Date.parse(value))) fail('invalid_field', param.name);
+      if (param.pattern && (param.fullMatch ? new RegExp(param.pattern).exec(value)?.[0] !== value : !new RegExp(param.pattern).test(value))) fail('invalid_field', param.name);
       return value;
     case 'integer':
     case 'number':
@@ -1161,6 +1186,7 @@ export function routeForDomainOperation(request, url, body) {
     for (const key of url.searchParams.keys()) {
       if (FORBIDDEN.includes(key)) fail('forbidden_field', key);
       if (!queryParams.some((param) => param.name === key)) fail('unexpected_field', key);
+      if (entry.strictQuery && (url.searchParams.getAll(key).length !== 1 || url.searchParams.get(key) === '')) fail('invalid_field', key);
     }
     for (const param of queryParams) {
       const raw = url.searchParams.get(param.name);
@@ -1173,6 +1199,9 @@ export function routeForDomainOperation(request, url, body) {
       else payload[param.arg] = value;
     }
 
+    for (const [left, right] of entry.pairedQuery || []) {
+      if (url.searchParams.has(left) !== url.searchParams.has(right)) fail('required_field', url.searchParams.has(left) ? right : left);
+    }
     const bodyParams = entry.params.filter((param) => param.in === 'body');
     if (method !== 'GET') {
       const value = body ?? {};
@@ -1203,7 +1232,7 @@ export function routeForDomainOperation(request, url, body) {
     if (entry.storageRemoval) {
       return { rpc: entry.rpc, payload, responseKind: 'json', operationId: entry.id, storageRemoval: entry.storageRemoval };
     }
-    return { rpc: entry.rpc, payload, responseKind: 'json', operationId: entry.id };
+    return { rpc: entry.rpc, payload, responseKind: entry.responseKind ?? 'json', operationId: entry.id };
   }
   return null;
 }

@@ -1,7 +1,7 @@
 import {wakeAfterBookingRpc} from './booking-wake-dispatch.js';
 import { handleGptActionsRequest as handleCoreGptActionsRequest } from './gpt-actions.js';
 import { routeForFullGptAction } from './gpt-full-actions.js';
-import { routeForDomainOperation } from './gpt-domain-operations.js';
+import { ACTIVITY_TIMESTAMP_PATTERN, routeForDomainOperation } from './gpt-domain-operations.js';
 import { callProvider } from './gpt-provider-proxy.js';
 import { handleGptCloudflareControlRequest } from './gpt-cloudflare-control.js';
 import { handleGptWebResearchRequest } from './gpt-web-research.js';
@@ -180,6 +180,22 @@ async function removeStorageObjectFirst(route, token, env, fetchImpl) {
   return null;
 }
 
+const ACTIVITY_FIELDS = Object.freeze(["activity_id","occurred_at","event_type","actor_kind","actor_name","client_id","enquiry_id","project_id","session_id"]);
+const ACTIVITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ACTIVITY_TIME = new RegExp(ACTIVITY_TIMESTAMP_PATTERN);
+function isActivityRow(row) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)
+      || Object.keys(row).length !== ACTIVITY_FIELDS.length
+      || !ACTIVITY_FIELDS.every(key => Object.hasOwn(row, key))) return false;
+  return typeof row.activity_id === 'string' && ACTIVITY_UUID.test(row.activity_id)
+    && typeof row.occurred_at === 'string' && ACTIVITY_TIME.exec(row.occurred_at)?.[0] === row.occurred_at
+    && Number.isFinite(Date.parse(row.occurred_at))
+    && typeof row.event_type === 'string' && typeof row.actor_kind === 'string'
+    && (row.actor_name === null || typeof row.actor_name === 'string')
+    && ['client_id', 'enquiry_id', 'project_id', 'session_id'].every(key =>
+      row[key] === null || (typeof row[key] === 'string' && ACTIVITY_UUID.test(row[key])));
+}
+
 async function handleFullRequest(request, env, fetchImpl, ctx) {
   if (!configured(env)) return json(404, { error: 'not_found' });
   const token = bearer(request);
@@ -236,6 +252,12 @@ async function handleFullRequest(request, env, fetchImpl, ctx) {
         return json(404, { error: route.notFoundError || 'record_not_found' });
       }
       return json(200, parsed[0]);
+    }
+    if (route.responseKind === 'strict-activity-list') {
+      if (!Array.isArray(parsed) || parsed.length > (route.payload.p_limit ?? 30) || !parsed.every(isActivityRow)) {
+        return json(502, { error: 'invalid_upstream_response' });
+      }
+      return json(200, parsed);
     }
     if (route.responseKind === 'list') return json(200, Array.isArray(parsed) ? parsed : []);
     // Unified domain wrappers return jsonb: an object, an array or a scalar.

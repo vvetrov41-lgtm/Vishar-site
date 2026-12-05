@@ -196,6 +196,7 @@ export const OPERATOR_PARITY = Object.freeze([
   row('files.project.list', 'Projects', 'view_projects', 'read', A, 'listProjectFiles', ['public.gpt_list_project_files']),
   row('files.enquiry.remove', 'Projects', 'manage_enquiries', 'write', A, 'removeEnquiryFile', ['public.remove_enquiry_reference_manifest']),
   row('activity.list', 'Projects', 'view_crm', 'read', A, 'listActivity', ['public.gpt_list_activity']),
+  row('activity.filtered.list', 'Projects', 'view_crm', 'read', A, 'listFilteredActivity', ['public.gpt_list_activity_filtered']),
   uiOnly('files.device_upload', 'Projects', 'manage_enquiries', 'write', 'device_local',
     'The file bytes live on the user device and are PUT straight to a signed Storage URL by the browser; a GPT Action cannot carry local binary files.',
     ['public.prepare_enquiry_reference_upload', 'public.finalize_enquiry_reference_upload', 'public.cancel_enquiry_reference_upload']),
