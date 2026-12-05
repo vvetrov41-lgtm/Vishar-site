@@ -1,0 +1,6 @@
+{
+  "from": "20261103070000",
+  "to": "20261103120000",
+  "reason": "PR #1152: one Today-pulse correction; exclude transfers linked to settled receipts.",
+  "pr": 1152
+}

@@ -1,0 +1,6 @@
+{
+  "from": "20261113100000",
+  "to": "20261113110000",
+  "reason": "PR #1259: profile-scoped ChatGPT Plugin OAuth status, no client sends.",
+  "pr": 1259
+}

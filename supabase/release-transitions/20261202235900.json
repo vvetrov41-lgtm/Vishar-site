@@ -1,0 +1,5 @@
+{
+  "from": "20261202235900",
+  "to": "20261203003023",
+  "reason": "Manual-deposit booking cards: only after the Resend delivery event migration is live."
+}

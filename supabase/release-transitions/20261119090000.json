@@ -1,0 +1,5 @@
+{
+  "from": "20261119090000",
+  "to": "20261119100000",
+  "reason": "Reply drafts: read-only, operator-scoped draft context and voice examples. No write, no queue, no client send."
+}
