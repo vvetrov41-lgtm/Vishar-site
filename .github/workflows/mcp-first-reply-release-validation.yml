@@ -29,14 +29,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify exact catalogue delta from pinned deployed source
+      - name: Verify exact catalogue delta from merged grouped-receipt source (offline candidate)
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
           npm ci --ignore-scripts
           node scripts/build-mcp-plugin-tools.mjs
-          git worktree add --detach "$RUNNER_TEMP/mcp-previous" 3d653ffbb90b3bac5805c9d67fd4267b025cb99f
+          git worktree add --detach "$RUNNER_TEMP/mcp-previous" 59dc1254aa495422a2ce002155f266f26ba87dcb
           (
             cd "$RUNNER_TEMP/mcp-previous"
             npm ci --ignore-scripts

@@ -62,6 +62,7 @@ const p = {
   enum: (name, arg, values, opts = {}) => ({ name, in: 'body', type: 'enum', arg, values, ...opts }),
   clockList: (name, arg, maxItems, opts = {}) => ({ name, in: 'body', type: 'clock-array', arg, maxItems, ...opts }),
   uuidList: (name, arg, maxItems, opts = {}) => ({ name, in: 'body', type: 'uuid-array', arg, maxItems, ...opts }),
+  allocations: (name, arg) => ({ name, in: 'body', type: 'deposit-allocations', arg }),
   query: (param) => ({ ...param, in: 'query' }),
   req: (param) => ({ ...param, required: true }),
 };
@@ -413,6 +414,19 @@ export const DOMAIN_OPERATIONS = Object.freeze([
     ],
     summary: 'Confirm money already received for a tattoo session',
     description: 'Money action. Use only when the user confirms the exact amount already received, the session, and whether it was a deposit or a session payment. No Monzo confirmation is needed. Use recordTattooVisit instead when the same instruction confirms actual work and the payment. For money collected by a studio use studio_direct. An unspecified method is recorded as other. Reuse the same request ID on an identical retry.',
+  }),
+  op({
+    id: 'recordGroupedSessionDepositReceipt', domain: 'Project Finance', method: 'POST',
+    path: '/v1/sessions/grouped-deposit-receipt', rpc: 'gpt_record_grouped_session_deposit_receipt',
+    params: [
+      requestId,
+      p.req(p.allocations('allocations', 'p_allocations')),
+      p.req(p.num('amount', 'p_amount', 0.01, 100000)),
+      p.req(p.enum('method', 'p_method', ['cash', 'studio_direct', 'bank_transfer', 'card', 'other'])),
+      p.dateTime('occurred_at', 'p_occurred_at'),
+    ],
+    summary: 'Record one received deposit across several tattoo sessions',
+    description: 'Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. Do not assume allocations or request a new payment. Reuse the same request ID on identical retries.',
   }),
   op({
     id: 'requestGroupedSessionDeposit', domain: 'Project Finance', method: 'POST', path: '/v1/sessions/deposit-request',
@@ -1155,6 +1169,22 @@ function parseValue(param, raw, fromQuery) {
     case 'enum':
       if (typeof value !== 'string' || !param.values.includes(value)) fail('invalid_field', param.name);
       return value;
+    case 'deposit-allocations': {
+      if (!Array.isArray(value) || value.length < 2 || value.length > 12) fail('invalid_field', param.name);
+      const ids = new Set();
+      return value.map((item) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item) ||
+            Object.keys(item).length !== 2 || !Object.hasOwn(item, 'session_id') || !Object.hasOwn(item, 'amount') ||
+            typeof item.session_id !== 'string' || !UUID.test(item.session_id) ||
+            typeof item.amount !== 'number' || !Number.isFinite(item.amount) ||
+            item.amount < 0.01 || item.amount > 100000 ||
+            Math.abs(item.amount * 100 - Math.round(item.amount * 100)) > 0.000001) fail('invalid_field', param.name);
+        const sessionId = item.session_id.toLowerCase();
+        if (ids.has(sessionId)) fail('invalid_field', param.name);
+        ids.add(sessionId);
+        return { session_id: sessionId, amount: item.amount };
+      });
+    }
     case 'clock-array':
     case 'uuid-array': {
       const pattern = param.type === 'clock-array' ? CLOCK : UUID;

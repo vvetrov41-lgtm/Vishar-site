@@ -1,0 +1,6 @@
+{
+  "from": "20261206142000",
+  "to": "20261206152000",
+  "reason": "PR #1529: atomically introduce explicit grouped receipts and per-date confirmations after the live reply reference context migration.",
+  "pr": 1529
+}
