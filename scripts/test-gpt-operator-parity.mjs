@@ -202,6 +202,28 @@ for (const projection of projections) {
 const projected = projections.flatMap((projection) => projection.operationIds);
 assert.equal(new Set(projected).size, projected.length, 'an operation is projected into exactly one domain');
 
+
+/* T061: first-reply evidence and an attestation have different authority.
+ * Until a reviewed read is implemented, neither may drift into a connected
+ * operation as part of a routing or generated-schema update. */
+const replyEvidencePlan = OPERATOR_PARITY.find(row => row.key === 'enquiries.reply_outside_crm.set');
+assert.equal(replyEvidencePlan.gpt.status, 'implement_now');
+assert.equal(replyEvidencePlan.consequence, 'write');
+assert.equal(replyEvidencePlan.capability, 'manage_enquiries');
+assert.deepEqual([...replyEvidencePlan.serverContracts].sort(),
+  ['public.get_enquiry_reply_state', 'public.set_enquiry_reply_outside_crm']);
+for (const contract of replyEvidencePlan.serverContracts) {
+  assert.equal(OPERATOR_PARITY.some(row => row.gpt.status === 'available' && row.serverContracts.includes(contract)),
+    false, `${contract} needs a separately reviewed scoped operation before exposure`);
+}
+const currentPluginParity = JSON.parse(read('docs/plugin-mcp/operation-parity.json'));
+assert.equal(currentPluginParity.operations.some(({ handler, operationId }) =>
+  handler?.some(contract => replyEvidencePlan.serverContracts.includes(contract)) ||
+  ['getEnquiryReplyState', 'setEnquiryReplyOutsideCrm'].includes(operationId)), false);
+assert.ok(currentPluginParity.stage2.some(row => row.operationId === 'setEnquiryReplyOutsideCrm'
+  && row.status === 'excluded_initial_release'));
+assert.ok(!projected.includes('getEnquiryReplyState') && !projected.includes('setEnquiryReplyOutsideCrm'));
+
 // ------------------------------------------ UI-only is only the human step
 const uiOnly = OPERATOR_PARITY.filter((row) => row.gpt.status === 'ui_only').map((row) => row.key).sort();
 assert.deepEqual(uiOnly, [
