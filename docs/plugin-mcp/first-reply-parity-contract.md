@@ -29,3 +29,7 @@ Production migration head was 20261205230516 (447 applied) at preflight; filtere
 ### 2026-12-06 ordered candidate preparation
 
 Booking migration 20261206141000 is now live (448 applied). The branch inherits exact canonical 47a7801f, retaining the booking manifest changes and adding only the original first-reply function hash. The temporary candidate-only CLI step allocates a fresh migration filename later than known concurrent candidates, then removes the generated empty file; the original migration remains until that filename is read back and committed. Do not merge while the old filename remains. Three authorization denials now assert distinct actual messages; unregistered OAuth is tested with enquiry reads still enabled, before testing the disabled ceiling. No production DDL, API exposure or change to the release gate.
+
+### Allocated migration and test repair
+
+Pinned CLI 2.110.0 allocated `20261206163230_gpt_enquiry_reply_state.sql` in [candidate run 47673627493](https://github.com/vvetrov41-lgtm/Vishar-site/actions/runs/47673627493/job/146158256217). Move the unchanged SQL blob to this filename, remove the temporary allocation step, and keep the existing manifest row. Fix malformed dollar quoting in the three precise denial assertions (the preceding candidate failed parsing, not authorization). No release transition is claimed yet: #1526 and #1529 retain earlier candidate migrations and must be coordinated before merge. No production mutations.

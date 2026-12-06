@@ -10,7 +10,7 @@ select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-00000000
 select public.configure_gpt_action_client('vishar-unified-gpt','oauth-first-reply-candidate',true,true);
 select public.configure_gpt_enquiry_read_access('vishar-unified-gpt',true);
 select public.configure_gpt_full_management('vishar-unified-gpt',false,false,false);
-select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$,'42501','a Supabase OAuth client token is required','first reply: ordinary CRM token denied');
+select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$$,'42501','a Supabase OAuth client token is required','first reply: ordinary CRM token denied');
 select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-000000000001","role":"authenticated","client_id":"oauth-first-reply-candidate"}',true);
 select public.gpt_artist_context('a1111111-1111-4111-8111-111111111111');
 select is(public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000'),public.get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000'),'first reply: exact canonical evidence');
@@ -35,10 +35,10 @@ select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000
 select public.gpt_artist_context('a1111111-1111-4111-8111-111111111111');
 select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-000000000001","role":"authenticated","client_id":"oauth-first-reply-unknown"}',true);
-select throws_ok($select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$,'42501','this GPT OAuth client is not enabled','first reply: unregistered OAuth denied');
+select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$$,'42501','this GPT OAuth client is not enabled','first reply: unregistered OAuth denied');
 select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-000000000001","role":"authenticated"}',true);
 select public.configure_gpt_enquiry_read_access('vishar-unified-gpt',false);
 select set_config('request.jwt.claims','{"sub":"c3230000-0000-4000-8000-000000000001","role":"authenticated","client_id":"oauth-first-reply-candidate"}',true);
-select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$,'42501','this GPT client cannot read enquiries','first reply: enquiry read ceiling enforced');
+select throws_ok($$select public.gpt_get_enquiry_reply_state('e3230002-0000-4000-8000-000000000000')$$,'42501','this GPT client cannot read enquiries','first reply: enquiry read ceiling enforced');
 reset role;
 select set_config('request.jwt.claims','',true);
