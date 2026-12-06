@@ -165,6 +165,28 @@ describe('the schedule as a month calendar', () => {
     await waitFor(() => expect(container.querySelector('.week-grid')).toBeInTheDocument());
   });
 
+  it('shows retry after a rejected new month read and recovers that month', async () => {
+    const tableBarrier: Record<string, Promise<void>> = {};
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier });
+    const september = await screen.findByRole('grid', { name: 'September 2026' });
+    let rejectRead!: (reason: Error) => void;
+    tableBarrier.sessions = new Promise<void>((_resolve, reject) => { rejectRead = reject; });
+    try {
+      fireEvent.click(within(september.closest('section') as HTMLElement).getByRole('button', { name: 'Next month' }));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
+      await act(async () => { rejectRead(new Error('Calendar range unavailable')); });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Calendar range unavailable');
+      expect(screen.queryByRole('grid', { name: 'October 2026' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+    } finally {
+      delete tableBarrier.sessions;
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('grid', { name: 'October 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('keeps later dates reachable with month navigation and Today', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: '/appointments' });
 
