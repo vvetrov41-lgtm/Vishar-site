@@ -21,6 +21,9 @@ import { handleAiRouterProbeRequest } from '../workers/routes/ai-router-probe.js
 import { CLIENT_STATE_SYSTEM, validateClientStateAnalysis } from '../workers/lib/ai/client-state-schema.js';
 import { ENQUIRY_AI_RESPONSE_SCHEMA, ENQUIRY_AI_TRANSPORT_SCHEMA } from '../workers/lib/ai/enquiry-schema.js';
 
+import { REPLY_QUALITY_CASES } from './ai-evals/reply-quality-fixtures.mjs';
+import { buildDraftInput, diagnoseDraft } from '../workers/lib/ai/reply-draft.js';
+
 let passes = 0;
 async function test(name, fn) {
   try { await fn(); passes += 1; }
@@ -44,6 +47,30 @@ const answer = ({ stage = 'gathering_information', waiting = 'artist', action = 
     promises_to_client: [], waiting_on: waiting, last_interaction: null, discussed: discussed(disc),
   },
   next_action: { action_type: action, reason: 'Next step.', priority: 'normal', draft_reply: draft, missing_information: missing },
+});
+
+await test('reply-quality fixture corpus is complete, bounded and artist scoped (offline only)', () => {
+  assert.equal(REPLY_QUALITY_CASES.length, 15);
+  assert.equal(new Set(REPLY_QUALITY_CASES.map(row => row.id)).size, 15);
+  assert.deepEqual(new Set(REPLY_QUALITY_CASES.map(row => row.artist)), new Set(['a','b']));
+  for (const row of REPLY_QUALITY_CASES) {
+    const input = buildDraftInput(row.context);
+    assert.ok(input.length <= 11000, row.id);
+    const data = JSON.parse(input).untrusted_data;
+    assert.deepEqual(data.rates, row.context.rates, row.id);
+    assert.equal(data.voice_examples[0].reply, row.context.examples[0].reply, row.id);
+    assert.ok(row.expected.length > 0, row.id);
+    if (row.outcome === 'draft') {
+      assert.equal(diagnoseDraft({ draft: row.ideal }, row.context), null, row.id);
+    } else {
+      assert.equal(row.ideal, null, row.id);
+      assert.ok(['no_contact','no_reply_needed'].includes(row.outcome), row.id);
+    }
+  }
+  assert.notDeepEqual(REPLY_QUALITY_CASES.find(row => row.artist === 'a').context.rates,
+    REPLY_QUALITY_CASES.find(row => row.artist === 'b').context.rates);
+  // This validates fixtures and the existing shape/numeric gate only, NOT the
+  // actual model or its ability to recommend no action. No provider call.
 });
 
 const liveEvalPlan = JSON.parse(readFileSync(new URL('./ai-evals/live-variants.json', import.meta.url), 'utf8'));
