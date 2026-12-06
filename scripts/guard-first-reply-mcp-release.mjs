@@ -36,6 +36,28 @@ export function runCandidateChecker(script, candidate, deploymentId, options = {
   }
 }
 
+// A new deployment can be visible to the control plane before the public
+// catalogue converges. Only the dedicated probe's exact predecessor exit
+// status is eligible; no retry on arbitrary mismatch, auth or transport error.
+// Recheck the same deployment before/after EVERY observation. A conflict
+// always stays terminal, including a return to the pinned previous version.
+export async function verifyCatalogueConvergence({ checkIdentity, probe, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    await checkIdentity();
+    try {
+      await probe();
+    } catch (error) {
+      if (error?.status !== 43 || error.signal) throw error;
+      await checkIdentity();
+      if (attempt === 6) throw new Error('previous_catalogue_did_not_converge');
+      await wait(5000);
+      continue;
+    }
+    await checkIdentity();
+    return;
+  }
+}
+
 function soleDeployment(deployment, expected) {
   if (!deployment || !UUID.test(deployment.id) || deployment.versions?.length !== 1
       || deployment.versions[0]?.version_id !== expected || deployment.versions[0]?.percentage !== 100) {
@@ -158,12 +180,12 @@ async function main() {
         assert.equal(id, PREVIOUS_VERSION);
         return request('/deployments?force=false', { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
       },
-      verifyCandidate: (id, deploymentId) => {
-        runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
+      verifyCandidate: (id, deploymentId) => verifyCatalogueConvergence({
+        checkIdentity: () => runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
           cwd: root, stdio: 'inherit', timeout: 120000, env: e,
-        });
-        run('scripts/probe-mcp-plugin-production.mjs');
-      },
+        }),
+        probe: () => run('scripts/probe-mcp-plugin-production.mjs', ['--classify-first-reply-predecessor']),
+      }),
       verifyPrevious: () => {
         run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);
         run('scripts/probe-mcp-plugin-production.mjs', [], resolve(e.RUNNER_TEMP, 'mcp-previous'));

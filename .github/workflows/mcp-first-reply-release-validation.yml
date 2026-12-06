@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/mcp-production-first-reply.yml'
       - 'scripts/guard-first-reply-mcp-release.mjs'
+      - 'scripts/probe-mcp-plugin-production.mjs'
       - 'scripts/test-guard-first-reply-mcp-release.mjs'
       - '.github/workflows/mcp-first-reply-release-validation.yml'
       - 'scripts/verify-first-reply-mcp-catalogue.mjs'

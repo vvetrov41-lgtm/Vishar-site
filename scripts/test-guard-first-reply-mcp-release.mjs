@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { candidateFromReceipt, guardedRelease, runCandidateChecker, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
+import { candidateFromReceipt, guardedRelease, runCandidateChecker, verifyCatalogueConvergence, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
 
 const candidate = '22222222-2222-4222-8222-222222222222';
 const foreign = '33333333-3333-4333-8333-333333333333';
@@ -171,5 +171,47 @@ test('actual child ordinary binding failure still permits one verified restorati
     assert.equal(f.status().restores,1);
     assert.deepEqual(f.status().active,state(rollbackDeployment,PREVIOUS_VERSION));
     assert.equal(f.status().previousVerified,true);
+  });
+});
+
+
+test('exact predecessor may converge without relaxing candidate identity', async () => {
+  let calls=0, checks=0, sleeps=0;
+  await verifyCatalogueConvergence({
+    checkIdentity: () => { checks++; },
+    probe: () => { if (++calls < 3) throw Object.assign(Error('stale'), {status:43}); },
+    wait: ms => { assert.equal(ms,5000); sleeps++; },
+  });
+  assert.deepEqual({calls,checks,sleeps},{calls:3,checks:6,sleeps:2});
+});
+test('exact predecessor is bounded and never accepted', async () => {
+  let calls=0, sleeps=0;
+  await assert.rejects(verifyCatalogueConvergence({
+    checkIdentity: () => {},
+    probe: () => { calls++; throw Object.assign(Error('stale'),{status:43}); },
+    wait: () => { sleeps++; },
+  }),/did_not_converge/);
+  assert.deepEqual({calls,sleeps},{calls:6,sleeps:5});
+});
+for (const failure of [Object.assign(Error('other mismatch'),{status:1}), Object.assign(Error('killed'),{status:43,signal:'SIGTERM'}), Error('transport')]) {
+  test('non-predecessor probe failure is never retried: '+failure.message, async () => {
+    let calls=0;
+    await assert.rejects(verifyCatalogueConvergence({
+      checkIdentity:()=>{}, probe:()=>{calls++;throw failure;}, wait:()=>assert.fail('must not wait'),
+    }), error=>error===failure);
+    assert.equal(calls,1);
+  });
+}
+test('actual child conflict during stale catalogue retry is terminal in parent', async () => {
+  await withActualChecker('foreign', async({script,opts})=>{
+    const f=fixture(); let checks=0, calls=0;
+    f.hooks.verifyCandidate=(id,deploymentId)=>verifyCatalogueConvergence({
+      checkIdentity:()=>{if(++checks===2)runCandidateChecker(script,id,deploymentId,opts);},
+      probe:()=>{calls++;throw Object.assign(Error('stale'),{status:43});},
+      wait:()=>assert.fail('must not wait after conflict'),
+    });
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(calls,1); assert.equal(f.status().restores,0);
+    assert.match(f.status().reports.join(' '),/conflict observed/);
   });
 });
