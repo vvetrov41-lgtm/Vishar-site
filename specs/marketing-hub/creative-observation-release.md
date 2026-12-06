@@ -63,8 +63,17 @@ before another release. A missed slot expires without invoking Meta.
 
 ## Exact-slot evidence and acceptance (read-only)
 
-Use the dedicated pilot observer, not the backend-auth observer's normal
-Supabase search filter. The dedicated mode selects the exact scheduler version
+Use the dedicated observation-only mode of `scripts/observe-backend-auth.mjs`,
+not its normal Supabase search filter. In a separately authorized protected
+observation session (not the ordinary release), set
+`CREATIVE_OBSERVATION_EVIDENCE_SLOT` and
+`CREATIVE_OBSERVATION_EVIDENCE_VERSION` to the exact armed slot and scheduler
+version. The existing protected source SHA, read-only Cloudflare credentials
+and /dev/null log sink checks still apply. Start 2–10 minutes before the slot;
+the observer keeps its bounded 20-minute window and requires complete capture,
+with unchanged exact version and pilot binding before/after. It writes only
+sanitized terminal records and a closed capture status. No automatic retry,
+arming or configuration mutation. The dedicated mode selects the exact scheduler version
 and the fixed `creative_observation_pilot_v1` event. Match the worker name,
 explicit scriptVersion ID, cron and scheduledTime to the pinned slot; reject
 missing identity, adjacent ticks, duplicate terminal records and malformed or

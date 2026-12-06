@@ -34,11 +34,15 @@ function facts(rows,expected,slot,before){
  }
  return true;
 }
-export function evaluateCreativePilotAcceptance({slot,version,before,after,records,beforeFacts,afterFacts}={}){
+export function evaluateCreativePilotAcceptance({slot,version,before,after,capture,beforeFacts,afterFacts}={}){
  if(!validPilotSlot(slot)||typeof version!=='string'||!uuid.test(version))return {accepted:false,reason:'invalid_slot'};
  const first=scope(before,slot,version),last=scope(after,slot,version);
  if(!first||first!==last)return {accepted:false,reason:'scope_unverified'};
- const observed=summarizeCreativePilotEvidence(records,version,slot);
+ if(capture?.capture_complete!==true||capture.slot!==slot||capture.worker_version!==version||
+    capture.event!=='creative_observation_pilot_v1'||capture.stop_reason!=='window_complete'||capture.tail_error!=='unknown'||
+    !Array.isArray(capture.records))return {accepted:false,reason:'capture_unverified'};
+ const observed=summarizeCreativePilotEvidence(capture.records,version,slot);
+ if(capture.outcome!==observed.outcome)return {accepted:false,reason:'capture_unverified'};
  if(observed.outcome!=='accepted')return {accepted:false,reason:observed.outcome};
  if(!facts(beforeFacts,before.ad_ids,slot,true)||!facts(afterFacts,before.ad_ids,slot,false))return {accepted:false,reason:'fact_readback_invalid'};
  if(!afterFacts.every(r=>r.fact_count>0))return {accepted:false,reason:'per_ad_facts_missing'};

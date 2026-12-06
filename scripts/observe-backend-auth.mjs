@@ -133,6 +133,28 @@ export function hasMixed401(records) {
     && a.key_kind === b.key_kind && a.client === b.client));
 }
 
+// Explicit observation-only mode; the ordinary backend-auth observer is unchanged.
+export function creativePilotObserverSlot(env) {
+  const value=env.CREATIVE_OBSERVATION_EVIDENCE_SLOT;
+  if(value===undefined)return null;
+  if(typeof value!=='string'||!/^[1-9][0-9]{12}$/.test(value)||!validPilotSlot(Number(value)))throw Error('pilot_observer_slot');
+  return Number(value);
+}
+export function creativePilotCaptureWindow(slot,now) {
+  // Start far enough before the slot to establish the tail, and retain
+  // the entire five-minute window plus the 120-second RPC timeout.
+  return validPilotSlot(slot)&&Number.isSafeInteger(now)&&slot-now>=120000&&slot-now<=600000;
+}
+export function assertCreativePilotObserverBindings(bindings,slot) {
+  if(!Array.isArray(bindings)||!validPilotSlot(slot))throw Error('pilot_observer_bindings');
+  const one=(name,type,field,value)=>{
+    const matches=bindings.filter(b=>b?.name===name);
+    return matches.length===1&&matches[0].type===type&&matches[0][field]===value;
+  };
+  if(!one('MARKETING_CREATIVE_OBSERVATION_PILOT_AT','plain_text','text',String(slot))||
+     !one('MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED','plain_text','text','false')||
+     !one('META_ANALYTICS_SERVICE','service','service','vishar-meta-analytics'))throw Error('pilot_observer_bindings');
+}
 export async function snapshot(env, fetchImpl = fetch) {
   if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID || '') || !env.CLOUDFLARE_API_TOKEN) throw new Error('observer_config');
   const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${WORKER}`;
@@ -160,11 +182,16 @@ export async function snapshot(env, fetchImpl = fetch) {
     || binding('GMAIL_SHARED_DRAIN_ENABLED')?.text !== 'true'
     || binding('META_ADS_DRAIN_ENABLED')?.text !== 'true'
     || binding('GMAIL_SERVICE')?.service !== 'vishar-gmail-production') throw new Error('observer_contract');
+  const slot=creativePilotObserverSlot(env);
+  if(slot!==null)assertCreativePilotObserverBindings(settings.bindings,slot);
   const version = versions[0].version_id;
+  if(slot!==null&&(!UUID.test(env.CREATIVE_OBSERVATION_EVIDENCE_VERSION||'')||
+      version!==env.CREATIVE_OBSERVATION_EVIDENCE_VERSION))throw Error('pilot_observer_version');
   const metadata = await get(`/versions/${version}`);
   const tag = metadata.annotations?.['workers/tag'];
   return { worker: WORKER, version, secret_names: names, crons, key_kind: 'secret',
-    source_sha: /^[a-f0-9]{40}$/.test(tag || '') ? tag : null };
+    source_sha: /^[a-f0-9]{40}$/.test(tag || '') ? tag : null,
+    ...(slot===null?{}:{pilot_slot:slot,pilot_ordinary_disabled:true}) };
 }
 
 export const tailArguments = version => ['node_modules/wrangler/bin/wrangler.js', 'tail', WORKER,
@@ -209,9 +236,11 @@ export async function main(env = process.env, output = process.argv[2]) {
   await assertDiscardLogSink(env.WRANGLER_LOG_PATH);
   const before = await snapshot(env);
   if (before.source_sha !== deployedSource) throw new Error('observer_version_source');
-  const records = [], gmailRecords = [];
+  const pilotSlot=creativePilotObserverSlot(env);
+  if(pilotSlot!==null&&!creativePilotCaptureWindow(pilotSlot,Date.now()))throw Error('pilot_observer_window');
+  const records = [], gmailRecords = [], pilotRecords=[];
   let reason = 'window_complete', stopRequested = false, force, tailExitCode = null, tailError = 'unknown';
-  const child = spawn(process.execPath, tailArguments(before.version), {
+  const child = spawn(process.execPath, pilotSlot===null?tailArguments(before.version):creativePilotTailArguments(before.version), {
     stdio: ['ignore', 'pipe', 'pipe'],
     env: { ...env, CI: 'true', WRANGLER_SEND_METRICS: 'false', WRANGLER_LOG_PATH: env.WRANGLER_LOG_PATH },
   });
@@ -222,6 +251,15 @@ export async function main(env = process.env, output = process.argv[2]) {
   };
   const deadline = setTimeout(() => stop('window_complete'), OBSERVE_MS);
   const consume = jsonFrames(envelope => {
+    if(pilotSlot!==null){
+      for(const record of extractCreativePilotEvidence(envelope,before.version,pilotSlot)){
+        if(pilotRecords.length>=MAX_RECORDS){stop('record_limit');break;}
+        pilotRecords.push(record);
+      }
+      // Keep the full bounded observation window; never stop on first
+      // acknowledgement or an unrelated backend success.
+      return;
+    }
     for (const record of extractGmailDiagnostics(envelope, before.version)) {
       if (gmailRecords.length >= MAX_RECORDS) { stop('record_limit'); break; }
       gmailRecords.push(record);
@@ -245,6 +283,16 @@ export async function main(env = process.env, output = process.argv[2]) {
   clearTimeout(deadline); clearTimeout(force);
   const after = await snapshot(env);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('observer_runtime_changed');
+  if(pilotSlot!==null){
+    const captureComplete=reason==='window_complete'&&Date.now()>=pilotSlot+420000&&tailError==='unknown';
+    const summary=captureComplete?summarizeCreativePilotEvidence(pilotRecords,before.version,pilotSlot):{outcome:'unobserved',record:null};
+    await writeFile(output,JSON.stringify({schema_version:1,event:PILOT_EVENT,slot:pilotSlot,
+      worker_version:before.version,source_sha:deployedSource,capture_complete:captureComplete,
+      stop_reason:reason,tail_error:tailError,outcome:summary.outcome,records:captureComplete?pilotRecords:[]},null,2),{mode:0o600});
+    console.log(JSON.stringify({event:PILOT_EVENT,slot:pilotSlot,outcome:summary.outcome,capture_complete:captureComplete}));
+    if(!captureComplete)process.exitCode=1;
+    return;
+  }
   await writeFile(output, JSON.stringify({ schema_version: 1, source_sha: deployedSource, observer_source_sha: env.APPROVED_SHA, snapshot: after,
     stopped_at: new Date().toISOString(), stop_reason: reason, tail_exit_code: tailExitCode, tail_error: tailError, natural_401_captured: hasMixed401(records), records, gmail_records: gmailRecords }, null, 2), { mode: 0o600 });
   console.log(`Backend auth observer: ${reason}; safe_records=${records.length}`);

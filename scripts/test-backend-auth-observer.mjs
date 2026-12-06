@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
+import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, creativePilotObserverSlot, creativePilotCaptureWindow, assertCreativePilotObserverBindings, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
 const version = '12345678-abcd-4abc-8abc-123456789012';
 const sha = 'a'.repeat(40);
 const pii = 'private-customer@example.test';
@@ -177,3 +177,28 @@ assert.ok(creativePilotTailArguments(version).includes('creative_observation_pil
 assert.ok(creativePilotTailArguments(version).includes(version));
 assert.ok(!creativePilotTailArguments(version).includes('supabase_backend_response'));
 console.log('Creative pilot observer: exact version/slot, sanitized outcomes, absent and duplicate frames verified.');
+
+assert.equal(creativePilotObserverSlot({}),null);
+assert.equal(creativePilotObserverSlot({CREATIVE_OBSERVATION_EVIDENCE_SLOT:String(slot)}),slot);
+for(const bad of [slot,'',String(slot+1),'0'+slot,'1e12'])assert.throws(()=>creativePilotObserverSlot({CREATIVE_OBSERVATION_EVIDENCE_SLOT:bad}),/pilot_observer_slot/);
+assert.equal(creativePilotCaptureWindow(slot,slot-120000),true);
+assert.equal(creativePilotCaptureWindow(slot,slot-600000),true);
+for(const now of [slot-119999,slot-600001,slot,slot+1,NaN])assert.equal(creativePilotCaptureWindow(slot,now),false);
+const pilotBindings=[
+ {name:'MARKETING_CREATIVE_OBSERVATION_PILOT_AT',type:'plain_text',text:String(slot)},
+ {name:'MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED',type:'plain_text',text:'false'},
+ {name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'},
+];
+assert.doesNotThrow(()=>assertCreativePilotObserverBindings(pilotBindings,slot));
+for(const bad of [pilotBindings.slice(1),[...pilotBindings,pilotBindings[0]],pilotBindings.map(b=>b.name===pilotBindings[1].name?{...b,text:'true'}:b),pilotBindings.map(b=>b.name===pilotBindings[2].name?{...b,service:'wrong'}:b)])
+ assert.throws(()=>assertCreativePilotObserverBindings(bad,slot),/pilot_observer_bindings/);
+values['/subdomain'].enabled=false;
+values['/settings'].bindings.push(...pilotBindings);
+const pilotObserverEnv={...env,CREATIVE_OBSERVATION_EVIDENCE_SLOT:String(slot),CREATIVE_OBSERVATION_EVIDENCE_VERSION:version};
+const pilotState=await snapshot(pilotObserverEnv,mockFetch);
+assert.equal(pilotState.pilot_slot,slot);
+assert.equal(pilotState.pilot_ordinary_disabled,true);
+await assert.rejects(snapshot({...pilotObserverEnv,CREATIVE_OBSERVATION_EVIDENCE_VERSION:'22345678-abcd-4abc-8abc-123456789012'},mockFetch),/pilot_observer_version/);
+assert.ok(observer.includes('pilotSlot===null?tailArguments(before.version):creativePilotTailArguments(before.version)'));
+assert.ok(observer.includes('captureComplete?pilotRecords:[]'));
+console.log('Dedicated observation-only mode: pinned version, slot, complete capture and closed metadata validated.');
