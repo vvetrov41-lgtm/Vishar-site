@@ -37,3 +37,12 @@ describe('month diary civil dates', () => {
     expect(facts('America/New_York')).toEqual({ booked: [2026, 8, 31], today: [2026, 8, 31] });
   });
 });
+
+
+describe('month diary time-off boundaries', () => {
+  it('places a timed block crossing London midnight on both civil dates', () => {
+    const block = { ...timeOff, is_all_day: false, start_at: '2026-08-31T22:30:00Z', end_at: '2026-08-31T23:30:00Z' };
+    const month = buildMonthCalendar({ month: new Date(2026, 8, 1), now: new Date('2026-09-01T10:00:00Z'), appointments: [], timeOff: [block], timeZone: 'Europe/London' });
+    expect(month.days.filter(day => day.entries.some(entry => entry.kind === 'time_off')).map(day => new Date(day.date).getDate())).toEqual([31, 1]);
+  });
+});
