@@ -5,6 +5,8 @@ on:
       - '.github/workflows/mcp-production-filtered-activity.yml'
       - '.github/workflows/mcp-filtered-activity-release-validation.yml'
       - 'scripts/verify-filtered-activity-mcp-catalogue.mjs'
+      - 'scripts/guard-filtered-activity-mcp-release.mjs'
+      - 'scripts/test-guard-filtered-activity-mcp-release.mjs'
 permissions:
   contents: read
 jobs:
@@ -35,4 +37,5 @@ jobs:
           )
           node scripts/verify-filtered-activity-mcp-catalogue.mjs --self-test
           node scripts/verify-filtered-activity-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          node --test scripts/test-guard-filtered-activity-mcp-release.mjs
           node scripts/check-release-ref-routing.mjs

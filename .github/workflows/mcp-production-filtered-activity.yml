@@ -82,8 +82,8 @@ jobs:
           )
           node scripts/verify-filtered-activity-mcp-catalogue.mjs --self-test
           node scripts/verify-filtered-activity-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
-          git worktree remove --force "$RUNNER_TEMP/mcp-previous"
-      - name: Verify current binding topology and deploy only MCP Worker
+          # Retain the pinned previous checkout for rollback catalogue acceptance.
+      - name: Verify current binding topology, deploy and recover on failed acceptance
         run: |
           set -euo pipefail
           # Never print live binding values or credentials. Use a safe allowlist.
@@ -108,9 +108,11 @@ jobs:
             assert.equal(version.annotations?.['workers/tag'],process.env.REVIEWED_RUNTIME);
           }
           else {
+            assert.equal(current.versions[0].version_id,process.argv[3]);
             assert.notEqual(current.versions[0].version_id,process.env.BEFORE_VERSION);
             const version=await get(prefix+'/versions/'+current.versions[0].version_id);
             assert.equal(version.annotations?.['workers/tag'],process.env.APPROVED_SHA);
+            assert.equal(version.annotations?.['workers/message'],process.env.MCP_RELEASE_MESSAGE);
           }
           const vars={MCP_ENABLED:'true',MCP_PLUGIN_TOOLS_ENABLED:'true',MCP_GMAIL_TOOLS_ENABLED:'false',MCP_META_TOOLS_ENABLED:'false',MCP_PLUGIN_OAUTH_CLIENT_ID:process.env.PLUGIN_CLIENT_ID,MCP_PUBLIC_HOST:'mcp.vishartattoo.com',SUPABASE_URL:process.env.SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY:process.env.SUPABASE_PUBLISHABLE_KEY,VISHAR_ENVIRONMENT:'production'};
           vars.MCP_READ_TIMING_DIAGNOSTICS='true';
@@ -148,14 +150,13 @@ jobs:
           jq -n --arg sql "select has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') and not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') and not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') as available"             '{query:$sql,read_only:true}' | curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN"             -H 'Content-Type: application/json' --data-binary @-             'https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query'             | jq -e '.[0].available == true' >/dev/null
           [ "$(git ls-remote origin "refs/heads/$CANONICAL" | awk 'NR==1{print $1}')" = "$APPROVED_SHA" ]
           [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
-          npx wrangler deploy --config wrangler.mcp.production.toml --name "$WORKER_NAME" --strict \
-            --tag "$APPROVED_SHA" --message "MCP filtered activity $APPROVED_SHA" \
+          export MCP_RELEASE_MESSAGE="MCP filtered activity $APPROVED_SHA run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          node scripts/guard-filtered-activity-mcp-release.mjs -- npx wrangler deploy --config wrangler.mcp.production.toml --name "$WORKER_NAME" --strict \
+            --tag "$APPROVED_SHA" --message "$MCP_RELEASE_MESSAGE" \
             --var VISHAR_ENVIRONMENT:production --var MCP_PUBLIC_HOST:mcp.vishartattoo.com \
             --var MCP_ENABLED:true --var MCP_PLUGIN_TOOLS_ENABLED:true \
             --var MCP_GMAIL_TOOLS_ENABLED:false --var MCP_META_TOOLS_ENABLED:false \
             --var MCP_PLUGIN_OAUTH_CLIENT_ID:"$PLUGIN_CLIENT_ID" \
             --var SUPABASE_URL:"$SUPABASE_URL" --var SUPABASE_PUBLISHABLE_KEY:"$SUPABASE_PUBLISHABLE_KEY" \
             --var MCP_READ_TIMING_DIAGNOSTICS:true --var MCP_META_BOOKING_DIAGNOSTICS_ENABLED:false --var MCP_MARKETING_READS_ENABLED:true
-          node "$RUNNER_TEMP/check-worker.mjs" after
-          MCP_EXPECT_MARKETING_TOOLS=true MCP_EXPECT_TIMING_TOOL=true node scripts/probe-mcp-plugin-production.mjs
           echo 'Filtered activity read tool deployed. Existing marketing, binding topology, public catalogue and OAuth challenges verified.' >> "$GITHUB_STEP_SUMMARY"
