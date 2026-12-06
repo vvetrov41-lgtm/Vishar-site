@@ -215,3 +215,56 @@ test('actual child conflict during stale catalogue retry is terminal in parent',
     assert.match(f.status().reports.join(' '),/conflict observed/);
   });
 });
+
+
+// Run the actual production probe in a child, with only offline fetch replies.
+// Its dedicated status must mean exact prior definitions, not just a missing name.
+test('actual production probe distinguishes exact predecessor from other catalogue failures', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const dir=mkdtempSync(join(tmpdir(),'mcp-probe-offline-'));
+  const preload=join(dir,'mock.mjs');
+  const probe=new URL('./probe-mcp-plugin-production.mjs',import.meta.url);
+  const tools=new URL('../workers/lib/generated/mcp-plugin-tools.js',import.meta.url).href;
+  const marketing=new URL('../workers/lib/mcp-marketing.js',import.meta.url).href;
+  const server=new URL('../workers/lib/mcp-plugin-server.js',import.meta.url).href;
+  try {
+    writeFileSync(preload, `
+      import assert from 'node:assert/strict';
+      import {PLUGIN_MCP_TOOLS} from ${JSON.stringify(tools)};
+      import {marketingMcpTools} from ${JSON.stringify(marketing)};
+      import {READ_TIMING_TOOL} from ${JSON.stringify(server)};
+      const mode=process.env.FIXTURE_MODE;
+      const origin='https://mcp.vishartattoo.com';
+      const issuer='https://vfjexhfdbrjmuxfdvbdx.supabase.co/auth/v1';
+      const expected=[...PLUGIN_MCP_TOOLS.map(t=>t.definition),...marketingMcpTools({MCP_MARKETING_READS_ENABLED:'true'}).map(t=>t.definition),READ_TIMING_TOOL];
+      const old=expected.filter(t=>t.name!=='crm_get_enquiry_reply_state');
+      assert.equal(old.length,expected.length-1);
+      globalThis.fetch=async(url,opts)=>{
+        if(url===origin+'/.well-known/oauth-protected-resource')return Response.json({resource:origin+'/mcp',authorization_servers:[issuer],scopes_supported:['email']});
+        if(url==='https://vfjexhfdbrjmuxfdvbdx.supabase.co/.well-known/oauth-authorization-server/auth/v1')return Response.json({issuer,code_challenge_methods_supported:['S256'],grant_types_supported:['refresh_token']});
+        assert.equal(url,origin+'/mcp');
+        const req=JSON.parse(opts.body);
+        if(req.method==='server/discover')return Response.json({result:{supportedVersions:['2026-07-28']}});
+        if(req.method==='tools/list'){
+          const changed=structuredClone(old); changed[0].title+=' altered';
+          return Response.json({result:{tools:mode==='old'?old:mode==='changed'?changed:mode==='missing'?old.slice(1):mode==='reordered'?[...old].reverse():expected}});
+        }
+        if(req.method==='tools/call')return Response.json({result:{isError:true,content:[{text:JSON.stringify({error:'authentication_required'})}],_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource"']}}});
+        throw Error('Unexpected offline request');
+      };
+    `);
+    function status(mode,classified=true){
+      try {
+        execFileSync(process.execPath,[new URL(probe).pathname,...(classified?['--classify-first-reply-predecessor']:[])],{
+          timeout:10000,stdio:'pipe',env:{...process.env,NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
+            FIXTURE_MODE:mode,MCP_EXPECT_MARKETING_TOOLS:'true',MCP_EXPECT_TIMING_TOOL:'true'},
+        });
+        return 0;
+      } catch(error) {return error.status;}
+    }
+    assert.equal(status('exact'),0);
+    assert.equal(status('old'),43);
+    assert.equal(status('old',false),1);
+    for(const mode of ['changed','missing','reordered'])assert.equal(status(mode),1,mode);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
