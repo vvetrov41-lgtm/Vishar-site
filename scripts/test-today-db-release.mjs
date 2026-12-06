@@ -1017,3 +1017,23 @@ for (const invalid of [
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
 }
+
+// PR #1511: first-reply read is admitted only after grouped receipts.
+const firstReplyTransition = [
+  ' Local | Remote | Time',
+  ' 20261206142000 | 20261206142000 | t',
+  ' 20261206152000 | 20261206152000 | t',
+  ' 20261206163230 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(firstReplyTransition), '20261206163230');
+assert.equal(deferredTodayMigration(firstReplyTransition), null);
+for (const invalid of [
+  firstReplyTransition.replace('20261206152000 | 20261206152000','20261206152000 | '),
+  firstReplyTransition.replace('20261206163230 | |','20261206163231 | |'),
+  firstReplyTransition+'\n 20261206163231 | | t',
+  firstReplyTransition+'\n | 20261206152001 | t',
+  firstReplyTransition.replace('20261206163230 | |','20261206163230 | 20261206163230 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}

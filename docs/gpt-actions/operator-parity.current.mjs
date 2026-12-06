@@ -248,6 +248,7 @@ export const OPERATOR_PARITY = Object.freeze([
   row('payments.session_deposit.request_grouped', 'Project Finance', 'manage_finance', 'money', A, 'requestGroupedSessionDeposit', ['public.request_grouped_session_deposit']),
   row('payments.request.cancel', 'Project Finance', 'manage_finance', 'money', A, 'cancelPaymentRequest', ['public.gpt_cancel_payment_request', 'public.cancel_payment_request']),
   row('payments.session_receipt.record', 'Project Finance', 'manage_finance', 'money', A, 'recordSessionReceipt', ['public.gpt_record_session_receipt', 'public.record_session_receipt']),
+  row('payments.grouped_session_receipt.record', 'Project Finance', 'manage_finance', 'money', A, 'recordGroupedSessionDepositReceipt', ['public.gpt_record_grouped_session_deposit_receipt', 'public.record_grouped_session_deposit_receipt']),
   row('payments.record_manual', 'Project Finance', 'record_payments', 'money', A, 'recordManualPayment', ['public.gpt_record_manual_payment', 'public.record_manual_payment']),
 
   // ------------------------------------------------ Billing & Reconciliation
