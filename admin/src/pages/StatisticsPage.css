@@ -88,7 +88,7 @@
   overflow-wrap: anywhere;
 }
 .stats-kpi-detail {
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.3;
   overflow-wrap: anywhere;
@@ -104,12 +104,12 @@
 }
 .stats-change.good { color: var(--ok); }
 .stats-change.bad { color: var(--danger); }
-.stats-change.flat { color: var(--faint); }
-.stats-change-previous { color: var(--faint); }
+.stats-change.flat { color: var(--muted); }
+.stats-change-previous { color: var(--muted); }
 
 .stats-caveat {
   margin: 10px 0 0;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.76rem;
   line-height: 1.4;
 }
@@ -150,7 +150,7 @@
 .stats-bar-enquiries { background: var(--accent); }
 .stats-bar-sessions { background: var(--ok); }
 .stats-chart-tick {
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.62rem;
   text-align: center;
   white-space: nowrap;
@@ -199,7 +199,7 @@
 }
 .stats-funnel-rate {
   margin-top: 4px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.72rem;
   min-height: 1em;
 }
@@ -273,7 +273,7 @@
 .stats-money-block { padding: 12px; min-width: 0; }
 .stats-money-line + .stats-money-line { margin-top: 2px; }
 .stats-money-line .stats-kpi-value { font-size: 1.2rem; }
-.stats-money-none { color: var(--faint); }
+.stats-money-none { color: var(--muted); }
 
 /* Insights ------------------------------------------------------------ */
 
@@ -363,7 +363,7 @@
 .stats-diary-tick {
   min-height: 1.3em;
   font-size: 0.72rem;
-  color: var(--faint);
+  color: var(--muted);
   text-align: center;
   white-space: nowrap;
   overflow: visible;
