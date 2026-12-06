@@ -1,6 +1,6 @@
 {
   "from": "20261206152000",
   "to": "20261206190000",
-  "reason": "PR #1541: update only artist-scoped consultation venue rendering after live grouped receipts migration; no sends or approval changes.",
+  "reason": "PR #1541: artist-scoped consultation directions after grouped receipts are live.",
   "pr": 1541
 }
