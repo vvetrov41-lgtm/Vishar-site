@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { handleReplyDraft, isReplyDraftPath } from '../workers/routes/reply-draft.js';
-import { buildDraftInput, diagnoseDraft, selectExamples } from '../workers/lib/ai/reply-draft.js';
+import { buildDraftInput, diagnoseDraft, selectExamples, REPLY_DRAFT_SYSTEM } from '../workers/lib/ai/reply-draft.js';
+import { CLIENT_COMMUNICATION_POLICY, CLIENT_COMMUNICATION_POLICY_VERSION } from '../workers/lib/ai/client-communication-policy.js';
 import { resolveTask } from '../workers/lib/ai/tasks.js';
 
 const origin = 'https://crm.vishartattoo.com';
@@ -71,6 +72,56 @@ await test('a grounded draft is returned and nothing is sent', async () => {
   assert.equal(input.untrusted_data.studio, 'Studio');
   assert.equal(JSON.stringify(input).includes('Somewhere'), false, 'the address is not sent to the model');
 });
+await test('the same trusted communication policy reaches both artist contexts, with separate facts', async () => {
+  assert.equal(CLIENT_COMMUNICATION_POLICY_VERSION, 'client-communication.2026-12-06');
+  assert.ok(REPLY_DRAFT_SYSTEM.includes(CLIENT_COMMUNICATION_POLICY));
+  for (const rule of [
+    'do not repeat an option the client rejected',
+    'Do not invent or promise a feasible staged plan',
+    'do not propose a consultation',
+    'do not invent motives',
+    'reduced artistic quality',
+    'if the client reopens the discussion',
+    "never override the caller's stricter rules",
+  ]) assert.ok(CLIENT_COMMUNICATION_POLICY.includes(rule), rule);
+
+  // Fictional regression: a budget objection, rejected staging, then a renewed
+  // question. The stub verifies the actual route's system/input contract;
+  // it is not an evaluation of a real model's compliance.
+  const history = [
+    { direction: 'inbound', text: 'I have about £1000 for the project.' },
+    { direction: 'outbound', text: 'We could do the cover-up first and the rest later.' },
+    { direction: 'inbound', text: 'No.' },
+    { direction: 'outbound', text: 'No worries, let me know if you change your mind.' },
+    { direction: 'inbound', text: 'So we cannot get closer to my budget?' },
+  ];
+  const scenarios = [
+    { ...context, messages: history },
+    { ...context, artist: 'Second fixture artist', channel: 'instagram',
+      rates: { currency: 'GBP', hourly_rate: 115, full_day_rate: 805, full_day_hours: 7 },
+      messages: history, examples: [{ client: 'Could it fit my budget?', reply: 'I can explain my usual rate.' }] },
+  ];
+  for (const scoped of scenarios) {
+    const res = await handleReplyDraft(req({ conversation_id: conversation }), env, {
+      fetchImpl: okFetch(scoped),
+      runTask: async (_env, task, payload, options) => {
+        assert.equal(task, 'reply_draft');
+        assert.equal(payload.system, REPLY_DRAFT_SYSTEM);
+        const data = JSON.parse(payload.input).untrusted_data;
+        assert.deepEqual(data.rates, scoped.rates);
+        assert.deepEqual(data.conversation, history.map(m => ({
+          from: m.direction === 'inbound' ? 'client' : 'artist', text: m.text,
+        })));
+        assert.deepEqual(data.voice_examples, selectExamples(scoped.examples, history.at(-1).text));
+        const json = { draft: 'I understand, but I would not want to rush the work to fit the budget.' };
+        assert.equal(options.validateJson(json), true);
+        return { ok: true, json };
+      },
+    });
+    assert.equal(res.status, 200);
+  }
+});
+
 await test('numbers that only an example carries are rejected', async () => {
   assert.equal(diagnoseDraft({ draft: 'We could do 14 and 15 November' }, context), 'ungrounded_number');
   assert.equal(diagnoseDraft({ draft: 'Around 3 sessions I think' }, context), 'ungrounded_number');
