@@ -211,5 +211,80 @@ select is(
   'price changes are audited'
 );
 
+
+-- New bookings without an explicit price use the saved tariff, not a
+-- transient client-side suggestion. Direct historical fixtures stay intact.
+select ok(
+  not has_function_privilege('authenticated',
+    'crm_private.apply_new_session_default_price(uuid,uuid)', 'EXECUTE')
+  and not has_function_privilege('authenticated',
+    'crm_private.schedule_appointment_without_default_price(uuid,uuid,appointment_type,timestamptz,timestamptz,session_status,uuid,uuid,text)', 'EXECUTE'),
+  'default pricing and the raw booking core remain private'
+);
+
+create temporary table automatic_price_results (name text, payload jsonb);
+grant select, insert on automatic_price_results to authenticated;
+
+set local role authenticated;
+select pg_temp.price_claims(
+  '{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}'
+);
+insert into automatic_price_results values ('project_day', public.schedule_session(
+  'f7511111-1111-4111-8111-111111111111',
+  date_trunc('hour', now()) + interval '71 days',
+  date_trunc('hour', now()) + interval '71 days 7 hours', 'draft', null));
+insert into automatic_price_results values ('appointment_short', public.schedule_appointment(
+  'a1111111-1111-4111-8111-111111111111',
+  'f7211111-1111-4111-8111-111111111111', 'tattoo_session',
+  date_trunc('hour', now()) + interval '72 days',
+  date_trunc('hour', now()) + interval '72 days 3 hours', 'draft',
+  'f7311111-1111-4111-8111-111111111111',
+  'f7511111-1111-4111-8111-111111111111', null));
+insert into automatic_price_results values ('consultation', public.schedule_appointment(
+  'a1111111-1111-4111-8111-111111111111',
+  'f7211111-1111-4111-8111-111111111111', 'in_person_consultation',
+  date_trunc('hour', now()) + interval '73 days',
+  date_trunc('hour', now()) + interval '73 days 30 minutes', 'draft',
+  null, null, null));
+reset role;
+
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'project_day'),
+  980.00::numeric, 'project scheduling persists the configured full-day price');
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'appointment_short'),
+  420.00::numeric, 'ordinary scheduling persists the configured hourly price');
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'consultation'),
+  null::numeric, 'consultation remains free');
+
+-- Project-specific rate takes precedence; a replay is not a price edit.
+update public.projects set hourly_rate = 120
+where id = 'f7511111-1111-4111-8111-111111111111';
+set local role authenticated;
+select pg_temp.price_claims(
+  '{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}'
+);
+insert into automatic_price_results values ('project_override', public.schedule_session(
+  'f7511111-1111-4111-8111-111111111111',
+  date_trunc('hour', now()) + interval '74 days',
+  date_trunc('hour', now()) + interval '74 days 7 hours', 'draft', null));
+insert into automatic_price_results values ('replay', public.schedule_appointment(
+  'a1111111-1111-4111-8111-111111111111',
+  'f7211111-1111-4111-8111-111111111111', 'tattoo_session',
+  date_trunc('hour', now()) + interval '72 days',
+  date_trunc('hour', now()) + interval '72 days 3 hours', 'draft',
+  'f7311111-1111-4111-8111-111111111111',
+  'f7511111-1111-4111-8111-111111111111', null));
+reset role;
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'project_override'),
+  840.00::numeric, 'individual project hourly rate overrides the artist day rate');
+select is((select payload ->> 'replayed' from automatic_price_results where name = 'replay'),
+  'true', 'ordinary booking replay is identified');
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'replay'),
+  420.00::numeric, 'replay does not recalculate after the rate changes');
+
 select * from finish(true);
 rollback;
