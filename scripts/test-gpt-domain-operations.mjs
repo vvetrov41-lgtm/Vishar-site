@@ -92,7 +92,7 @@ for (const entry of DOMAIN_OPERATIONS) {
   const route = routeForDomainOperation(request, url, body);
   assert.ok(route, `${entry.id} routes`);
   assert.equal(route.rpc, entry.rpc);
-  assert.equal(route.responseKind, entry.provider ? 'provider' : 'json');
+  assert.equal(route.responseKind, entry.provider ? 'provider' : entry.responseKind ?? 'json');
   for (const [key, value] of Object.entries(entry.fixedArgs)) assert.equal(route.payload[key], value);
   for (const param of entry.params) {
     if (param.forward) {
@@ -263,6 +263,56 @@ for (const entry of DOMAIN_OPERATIONS) {
       JSON.stringify({ bucket: 'crm-files', storage_path: path }), { status: 200 }));
     assert.equal(response.status, 502, `unsafe storage path ${path} is refused`);
   }
+}
+
+// Filtered history uses a named read, explicit scope, and an unchanged cursor.
+{
+  const path = 'https://gpt.example/v1/activity/filtered';
+  const timestamp = '2026-10-25T01:30:00.000850+01:00';
+  const query = new URLSearchParams({ from: timestamp, to: '2026-10-25T01:30:00.000950+00:00', limit: '2', client_id: ID, enquiry_id: ID, project_id: ID, session_id: ID, event_type: 'enquiry.created', before_at: timestamp, before_id: ID });
+  const request = () => new Request(path + '?' + query, { headers: auth });
+  const row = { activity_id: ID, occurred_at: timestamp, event_type: 'enquiry.created', actor_kind: 'profile', actor_name: null, client_id: ID, enquiry_id: ID, project_id: null, session_id: null };
+  let captured;
+  const result = await handleGptActionsRequest(request(), env, async (url, init) => {
+    captured = { url, payload: JSON.parse(init.body), token: init.headers.authorization };
+    return new Response(JSON.stringify([row]), { status: 200 });
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(await result.json(), [row]);
+  assert.equal(captured.url, 'https://exampleproject.supabase.co/rest/v1/rpc/gpt_list_activity_filtered');
+  assert.equal(captured.token, auth.authorization);
+  assert.deepEqual(captured.payload, { p_from: timestamp, p_to: '2026-10-25T01:30:00.000950+00:00', p_limit: 2, p_client_id: ID, p_enquiry_id: ID, p_project_id: ID, p_session_id: ID, p_event_type: 'enquiry.created', p_before_at: timestamp, p_before_id: ID });
+  const invalid = [
+    ['before_at=' + encodeURIComponent(timestamp), 'before_id'],
+    ['before_id=' + ID, 'before_at'],
+    ['before_at=infinity&before_id=' + ID, 'before_at'],
+    ['from=2026-10-25T01:30:00', 'from'],
+    ['event_type=Test.activity', 'event_type'],
+    ['event_type=test.activity%0A', 'event_type'],
+    ['event_type=test.activity.more', 'event_type'],
+    ['event_type=', 'event_type'],
+    ['client_id=bad', 'client_id'],
+    ['limit=51', 'limit'],
+    ['limit=1&limit=2', 'limit'],
+    ['artist_id=' + ID, 'artist_id'],
+    ['workspace_id=' + ID, 'workspace_id'],
+    ['rpc=anything', 'rpc'],
+  ];
+  for (const [search, field] of invalid) {
+    const response = await handleGptActionsRequest(new Request(path + '?' + search, { headers: auth }), env, async () => { throw new Error('must not call upstream'); });
+    assert.equal(response.status, 400, search);
+    assert.equal((await response.json()).field, field);
+  }
+  for (const malformed of [{ items: [] }, [{ ...row, metadata: { private: true } }], [{ ...row, occurred_at: 'infinity' }], [row,row,row]]) {
+    const response = await handleGptActionsRequest(request(), env, async () => new Response(JSON.stringify(malformed), { status: 200 }));
+    assert.equal(response.status, 502, 'wrong or overlong upstream shape must not leak or masquerade as empty history');
+    assert.deepEqual(await response.json(), { error: 'invalid_upstream_response' });
+  }
+  const empty = await handleGptActionsRequest(request(), env, async () => new Response('[]', { status: 200 }));
+  assert.deepEqual(await empty.json(), []);
+  const denied = await handleGptActionsRequest(request(), env, async () => new Response(JSON.stringify({ code:'42501',message:'private policy detail' }),{status:403}));
+  assert.equal(denied.status,403);
+  assert.doesNotMatch((await denied.json()).message,/private policy detail/);
 }
 
 console.log(`GPT domain operations passed: ${DOMAIN_OPERATIONS.length} registry operations route to named RPCs with exact typed parameters and no Artist selector.`);
