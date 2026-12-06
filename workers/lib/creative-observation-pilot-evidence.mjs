@@ -3,6 +3,12 @@ export const PILOT_EVENT='creative_observation_pilot_v1';
 export const PILOT_EXPECTED=2;
 const exact=(o,keys)=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k));
 export const validPilotSlot=n=>Number.isSafeInteger(n)&&/^[1-9][0-9]{12}$/.test(String(n))&&n%300000===0;
+// Cloudflare natural cron events can carry scheduledTime slightly after the
+// UTC boundary (production readback RC1517: +10 seconds). Keep the configured
+// slot canonical and accept only a narrow, forward offset; never an adjacent tick.
+export const PILOT_SCHEDULE_OFFSET_MS=30000;
+export const matchesPilotScheduledTime=(slot,scheduledTime)=>validPilotSlot(slot)&&
+  Number.isSafeInteger(scheduledTime)&&scheduledTime>=slot&&scheduledTime-slot<PILOT_SCHEDULE_OFFSET_MS;
 const count=n=>Number.isSafeInteger(n)&&n>=0&&n<=PILOT_EXPECTED;
 export function pilotSummary(value) {
   if(!exact(value,['status','accepted','failed','throttled'])||

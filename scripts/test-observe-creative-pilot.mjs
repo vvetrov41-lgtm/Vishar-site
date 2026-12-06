@@ -129,7 +129,9 @@ async function simulate(frames,{earlyClose=false,earlyExit=false,exitCode=0,exit
  assert.deepEqual(signals,earlyClose||earlyExit?[]:forceStop?['SIGINT','SIGKILL']:['SIGINT']);
  return result;
 }
-const accepted=await simulate([unrelated,wrongVersion,wrongSlot,frame()]);
+const delayedFrame=frame(log,{event:{cron:'*/5 * * * *',scheduledTime:slot+10000}});
+const outsideFrame=frame(log,{event:{cron:'*/5 * * * *',scheduledTime:slot+30000}});
+const accepted=await simulate([unrelated,wrongVersion,wrongSlot,outsideFrame,delayedFrame]);
 assert.equal(accepted.outcome,'accepted');assert.equal(accepted.capture_complete,true);assert.equal(accepted.records.length,1);
 for(const [outcome,accepted,throttled,failed] of [['limited',1,1,0],['limited',0,2,0],['skipped',null,null,null],['error',null,null,null]]){
  const r=await simulate([frame({...log,outcome,accepted,throttled,failed})]);assert.equal(r.outcome,outcome);assert.equal(r.records.length,1);
