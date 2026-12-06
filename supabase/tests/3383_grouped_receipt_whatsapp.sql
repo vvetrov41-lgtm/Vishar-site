@@ -64,12 +64,12 @@ update public.artist_integrations set is_enabled=true
 where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='whatsapp' and integration_key='vladimir-production';
 update crm_private.booking_card_artist_settings
 set email_enabled=true,whatsapp_enabled=true,instagram_enabled=false,
- whatsapp_tattoo_template_name='booking_card_tattoo_v2',whatsapp_tattoo_template_status='APPROVED',
+ whatsapp_tattoo_template_name='booking_card_tattoo_cash_v4',whatsapp_tattoo_template_status='APPROVED',
  whatsapp_consultation_template_name='booking_card_consultation_v3',whatsapp_consultation_template_status='APPROVED',
  whatsapp_template_language='en_GB',appointment_start_from=null
 where artist_id='a1111111-1111-4111-8111-111111111111';
 insert into crm_private.whatsapp_template_proposals(artist_id,kind,template_name,template_language,approval_status,provider_template_id,verified_at)
-values ('a1111111-1111-4111-8111-111111111111','booking_tattoo','booking_card_tattoo_v2','en_GB','APPROVED','123456789012345',now())
+values ('a1111111-1111-4111-8111-111111111111','booking_tattoo_cash_clean','booking_card_tattoo_cash_v4','en_GB','APPROVED','123456789012345',now())
 on conflict(artist_id,kind) do update set template_name=excluded.template_name,template_language=excluded.template_language,
  approval_status=excluded.approval_status,provider_template_id=excluded.provider_template_id,verified_at=excluded.verified_at;
 insert into public.communication_conversations(id,artist_id,channel,integration_key,external_contact_id,client_id,link_state,state)
@@ -83,8 +83,8 @@ select set_config('request.jwt.claims',
 select results_eq($group_test$select channel,outcome from crm_private.resolve_booking_card_channel(
  'c7121111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')$group_test$,
  $group_expected$values ('whatsapp'::text,'selected'::text)$group_expected$,'real latest inbound selects whatsapp');
-select lives_ok($select public.record_grouped_session_deposit_receipt(
- 'c7151111-1111-4111-8111-111111111111','[{"session_id":"c7141111-1111-4111-8111-111111111111","amount":100},{"session_id":"c7142222-2222-4222-8222-222222222222","amount":120},{"session_id":"c7143333-3333-4333-8333-333333333333","amount":80}]'::jsonb,300,'studio_direct')$$,
+select lives_ok($group_receipt$select public.record_grouped_session_deposit_receipt(
+ 'c7151111-1111-4111-8111-111111111111','[{"session_id":"c7141111-1111-4111-8111-111111111111","amount":100},{"session_id":"c7142222-2222-4222-8222-222222222222","amount":120},{"session_id":"c7143333-3333-4333-8333-333333333333","amount":80}]'::jsonb,300,'studio_direct')$group_receipt$,
  'one grouped receipt is accepted');
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 create temporary view grouped_channel_cards as select b.* from crm_private.booking_cards b
@@ -101,6 +101,6 @@ select ok((select jsonb_array_length(p.body_parameters)=6
  and p.body_parameters->>5 like '%price £560, deposit £80, due £480%'
  and p.body_parameters->>5 !~ E'[\n\r\t]'
  from crm_private.booking_card_whatsapp_payloads p join grouped_channel_cards b on b.id=p.booking_card_id),
- 'WhatsApp approved six-variable payload has a clearly labelled total and per-date amounts');
+ 'WhatsApp live-equivalent v4 six-variable payload has a clearly labelled total and per-date amounts');
 select * from finish();
 rollback;
