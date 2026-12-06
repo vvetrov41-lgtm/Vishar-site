@@ -55,7 +55,7 @@ const {default:entry}=await import('../workers/tattooai-entry.js');
 assert.equal((await entry.fetch(req('https://public.example.invalid/internal/marketing-spend/incident'),receiver,{})).status,404);
 console.log('Marketing spend incident: scoped delivery, independent kill switches and receiver key boundary verified');
 
-const {runSharedCreativeObservationRefresh}=await import('../workers/telegram-production-scheduler.js');
+const {runSharedCreativeObservationRefresh,creativeObservationPilotEligible}=await import('../workers/telegram-production-scheduler.js');
 const historyCalls=[];
 const historyEnv={VISHAR_ENVIRONMENT:'production',MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:'true',
  META_ANALYTICS_SERVICE:{fetch:async(url,init)=>{
@@ -81,3 +81,40 @@ await historyTick(historyEnv,hour);assert.equal(historyCalls.length,1);
 await assert.rejects(historyTick({...historyEnv,META_ANALYTICS_SERVICE:{fetch:async()=>new Response('x'.repeat(4097),{status:503})}},hour),/creative observation refresh failed/);
 assert.equal(historySiblings,6);
 console.log('Creative observation scheduler: independent default-off hourly invocation, bounded summary and sibling completion verified');
+
+const pilotAt = Date.parse('2026-12-05T01:05:00Z');
+const pilotEnv = {...historyEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:'false',
+  MARKETING_CREATIVE_OBSERVATION_PILOT_AT:String(pilotAt)};
+assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt,pilotAt),true);
+assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt,pilotAt+299999),true);
+for(const [e,tickAt,now] of [
+ [pilotEnv,pilotAt,pilotAt-1], [pilotEnv,pilotAt,pilotAt+300000],
+ [pilotEnv,pilotAt+300000,pilotAt+300000], [pilotEnv,pilotAt-300000,pilotAt],
+ [pilotEnv,undefined,pilotAt], [pilotEnv,pilotAt,NaN],
+ [{...pilotEnv,VISHAR_ENVIRONMENT:'staging'},pilotAt,pilotAt],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:undefined},pilotAt,pilotAt],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:'true'},pilotAt,pilotAt],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_PILOT_AT:pilotAt},pilotAt,pilotAt],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_PILOT_AT:'0'+pilotAt},pilotAt,pilotAt],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_PILOT_AT:String(pilotAt+1)},pilotAt+1,pilotAt+1],
+ [{...pilotEnv,MARKETING_CREATIVE_OBSERVATION_PILOT_AT:undefined},pilotAt,pilotAt],
+]) assert.equal(creativeObservationPilotEligible(e,tickAt,now),false);
+historyCalls.length=0;
+await assert.rejects(runSharedCreativeObservationRefresh(pilotEnv),/creative observation refresh failed/);
+await assert.rejects(runSharedCreativeObservationRefresh(pilotEnv,{scheduledTime:pilotAt,now:pilotAt+300000}),/creative observation refresh failed/);
+assert.equal(historyCalls.length,0);
+assert.deepEqual(await runSharedCreativeObservationRefresh(pilotEnv,{scheduledTime:pilotAt,now:pilotAt}),{accepted:1,throttled:1});
+assert.equal(historyCalls.length,1);
+const realNow=Date.now;
+try {
+ Date.now=()=>pilotAt+1000;
+ historyCalls.length=0;
+ await historyTick(pilotEnv,pilotAt-300000);
+ await historyTick(pilotEnv,pilotAt+300000);
+ await historyTick(pilotEnv,pilotAt);
+ assert.equal(historyCalls.length,1);
+ Date.now=()=>pilotAt+300000;
+ await historyTick(pilotEnv,pilotAt);
+ assert.equal(historyCalls.length,1);
+} finally {Date.now=realNow;}
+console.log('Creative observation pilot: exact production slot, expiry, dormant ordinary switch and no adjacent-tick calls verified');

@@ -323,10 +323,24 @@ export async function runSharedMarketingSpendRefresh(env) {
 // Independent, default-off history refresh on the existing scheduler.
 // No new cron, provider credentials or retry loop. Meta owns the durable gap.
 const CREATIVE_OBSERVATION_REFRESH_URL='https://meta-analytics.internal/internal/marketing-creative-observations/refresh';
-export async function runSharedCreativeObservationRefresh(env) {
+// A pilot grants exactly one natural five-minute cron slot, not persistent
+// collection. The provider still owns its durable per-ad cooldown.
+export function creativeObservationPilotEligible(env, scheduledTime, now = Date.now()) {
+  const pinned = env?.MARKETING_CREATIVE_OBSERVATION_PILOT_AT;
+  if (env?.VISHAR_ENVIRONMENT !== 'production' ||
+      env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED !== 'false' ||
+      typeof pinned !== 'string' || !/^[1-9][0-9]{12}$/.test(pinned) ||
+      !Number.isSafeInteger(scheduledTime) || !Number.isSafeInteger(now)) return false;
+  const target = Number(pinned);
+  return target === scheduledTime && target % 300000 === 0 &&
+    now >= target && now - target < 300000;
+}
+
+export async function runSharedCreativeObservationRefresh(env, { scheduledTime, now = Date.now() } = {}) {
   try {
     if (env?.VISHAR_ENVIRONMENT !== 'production' ||
-        env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED !== 'true' ||
+        (env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED !== 'true' &&
+          !creativeObservationPilotEligible(env, scheduledTime, now)) ||
         typeof env?.META_ANALYTICS_SERVICE?.fetch !== 'function') {
       throw Error('creative_observation_refresh_unavailable');
     }
@@ -429,11 +443,14 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
 
       // Only the hourly tick is eligible; the provider additionally enforces
       // a real rolling six-hour per-ad cooldown across all invocations.
-      if (env?.VISHAR_ENVIRONMENT === 'production'
-          && env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED === 'true'
-          && Number.isSafeInteger(controller?.scheduledTime)
-          && controller.scheduledTime >= 0 && controller.scheduledTime % 3600000 === 0) {
-        tasks.push(runSharedCreativeObservationRefresh(env));
+      const historyTick = controller?.scheduledTime;
+      const historyNow = Date.now();
+      const ordinaryHistoryTick = env?.VISHAR_ENVIRONMENT === 'production'
+        && env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED === 'true'
+        && Number.isSafeInteger(historyTick)
+        && historyTick >= 0 && historyTick % 3600000 === 0;
+      if (ordinaryHistoryTick || creativeObservationPilotEligible(env, historyTick, historyNow)) {
+        tasks.push(runSharedCreativeObservationRefresh(env, { scheduledTime: historyTick, now: historyNow }));
       }
 
       if (!tasks.length) return;

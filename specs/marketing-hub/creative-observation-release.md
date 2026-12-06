@@ -33,3 +33,29 @@ SHAs, deployment versions, aggregate acceptance and rollback evidence without se
 ## First receiver activation
 
 The tracked TattooAI template does not pin a history flag. Ordinary protected releases generate only that flag from the exact live settings: absent stays absent, false stays false, and true stays true with a dedicated secret. A separate owner-triggered release ref `release/private-crm-rc<N>-creative-history-enable-tattooai-worker` permits the explicit off-to-on transition; `...-creative-history-disable-tattooai-worker` permits on-to-off. Both require the existing protected deploy switch, exact canonical CI and current live binding readback. Before either transition, confirm the actual account epoch, actor grant and provider-verified ad IDs. Provision matching dedicated secret maps without printing values. No producer or scheduler activation until receiver acceptance. Retain stored facts on rollback. Initial scope: one verified account, at most two ads.
+
+## Bounded real-data pilot
+
+The ordinary hourly scheduler must remain off until real producer/receiver
+acceptance. The existing natural five-minute scheduler may perform a separate
+one-slot pilot with `MARKETING_CREATIVE_OBSERVATION_PILOT_AT` set to one exact
+13-digit UTC epoch millisecond boundary divisible by 300000. It is configuration
+only; never commit a live timestamp or a secret. The ordinary history flag must
+be literal false. The pilot accepts only that scheduledTime and only within
+the five minutes beginning at that instant. A missing, malformed or expired
+value is inert; no catch-up or retry loop. The provider's existing durable
+per-ad six-hour cooldown and idempotent storage still apply.
+
+Deploy this code dormant through the protected scheduler release first. Before
+arming, prove the exact deployed code, both enabled Worker versions and
+dedicated secret binding metadata, unchanged spend/other bindings, current
+account/epoch and at most two verified ads. Set the slot by a separately
+authorized, audited configuration-only operation, preserving all other
+settings. Do not create a new cron or public route. Read only aggregate
+accepted/failed/throttled results and scoped stored-fact counts. Require
+positive signed acknowledgement and live database readback before permanent
+activation; zero accepted (including throttled-only) is not acceptance.
+Restore the prior config or clear the pilot binding after readback; never
+delete facts on rollback. Ordinary deployment preflight must not silently
+remove a live pilot binding; clear it by the same guarded config operation
+before another release. A missed slot expires without invoking Meta.
