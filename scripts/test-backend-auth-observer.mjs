@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, creativePilotObserverSlot, creativePilotCaptureWindow, assertCreativePilotObserverBindings, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
+import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, creativePilotObserverSlot, creativePilotCaptureWindow, assertCreativePilotObserverBindings, snapshotCreativePilotParticipants, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
 const version = '12345678-abcd-4abc-8abc-123456789012';
 const sha = 'a'.repeat(40);
 const pii = 'private-customer@example.test';
@@ -202,3 +202,43 @@ await assert.rejects(snapshot({...pilotObserverEnv,CREATIVE_OBSERVATION_EVIDENCE
 assert.ok(observer.includes('pilotSlot===null?tailArguments(before.version):creativePilotTailArguments(before.version)'));
 assert.ok(observer.includes('captureComplete?pilotRecords:[]'));
 console.log('Dedicated observation-only mode: pinned version, slot, complete capture and closed metadata validated.');
+
+const participantEnv={...pilotObserverEnv,CREATIVE_OBSERVATION_EVIDENCE_PRODUCER_VERSION:version,CREATIVE_OBSERVATION_EVIDENCE_RECEIVER_VERSION:version};
+const producerBindings=[
+ {name:'CRM_MARKETING_CREATIVE_OBSERVATION_BINDINGS',type:'secret_text',value:pii},
+ ...['CRM_MARKETING_CREATIVE_HISTORY_PROBE_ENABLED','CRM_MARKETING_CREATIVE_OBSERVATION_SEND_ENABLED','CRM_MARKETING_CREATIVE_OBSERVATION_REFRESH_ENABLED'].map(name=>({name,type:'plain_text',text:'true'})),
+ {name:'CRM_MARKETING_CREATIVE_OBSERVATION_URL',type:'plain_text',text:'https://api.vishartattoo.com/internal/marketing-creative-observations/v1'},
+];
+const receiverBindings=[
+ {name:'MARKETING_CREATIVE_OBSERVATION_BINDINGS',type:'secret_text',value:pii},
+ {name:'MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED',type:'plain_text',text:'true'},
+];
+const participantFixtures=Object.fromEntries([['vishar-meta-analytics',producerBindings],['tattooai',receiverBindings]].map(([name,bindings])=>[name,{
+ '/deployments':{deployments:[{id:version,versions:[{version_id:version,percentage:100}]}]},
+ '/versions':{items:[{id:version}]},
+ '/settings':{bindings},
+ ['/versions/'+version]:{id:version,annotations:{'workers/tag':sha},resources:{bindings}},
+}]));
+const participantFetch=async (url,init)=>{
+ assert.equal(init.method,undefined);
+ assert.equal(init.redirect,'error');
+ const [name,...rest]=url.split('/workers/scripts/')[1].split('/');
+ return Response.json({success:true,result:participantFixtures[name]['/'+rest.join('/')]});
+};
+const participants=await snapshotCreativePilotParticipants(participantEnv,participantFetch);
+assert.equal(participants.producer.configuration_verified,true);
+assert.equal(participants.receiver.version,version);
+assert.ok(!JSON.stringify(participants).includes(pii));
+const pf=participantFixtures['vishar-meta-analytics'];
+const oldSettings=pf['/settings'];
+for(const bindings of [producerBindings.slice(1),[...producerBindings,producerBindings[0]],producerBindings.map(b=>b.name.endsWith('REFRESH_ENABLED')?{...b,text:'false'}:b)]){
+ pf['/settings']={bindings};
+ await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+}
+pf['/settings']=oldSettings;
+pf['/versions']={items:[{id:'different'}]};
+await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+pf['/versions']={items:[{id:version}]};
+pf['/deployments'].deployments[0].versions[0].percentage=50;
+await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+console.log('Pilot participant readback: exact active/latest versions, required bindings, unchanged code tags, no secret material.');

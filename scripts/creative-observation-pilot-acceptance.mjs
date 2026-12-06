@@ -41,6 +41,13 @@ export function evaluateCreativePilotAcceptance({slot,version,before,after,captu
  if(capture?.capture_complete!==true||capture.slot!==slot||capture.worker_version!==version||
     capture.event!=='creative_observation_pilot_v1'||capture.stop_reason!=='window_complete'||capture.tail_error!=='unknown'||
     !Array.isArray(capture.records))return {accepted:false,reason:'capture_unverified'};
+ const participants=capture.participants;
+ const participant=(p,name,expected)=>exact(p,['worker','version','deployment','source_sha','configuration_verified'])&&
+   p.worker===name&&p.version===expected&&typeof p.deployment==='string'&&uuid.test(p.deployment)&&
+   typeof p.source_sha==='string'&&/^[a-f0-9]{40}$/.test(p.source_sha)&&p.configuration_verified===true;
+ if(!exact(participants,['producer','receiver'])||
+    !participant(participants.producer,'vishar-meta-analytics',before.producer_version)||
+    !participant(participants.receiver,'tattooai',before.receiver_version))return {accepted:false,reason:'scope_unverified'};
  const observed=summarizeCreativePilotEvidence(capture.records,version,slot);
  if(capture.outcome!==observed.outcome)return {accepted:false,reason:'capture_unverified'};
  if(observed.outcome!=='accepted')return {accepted:false,reason:observed.outcome};

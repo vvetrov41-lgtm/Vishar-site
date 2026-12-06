@@ -68,7 +68,12 @@ not its normal Supabase search filter. In a separately authorized protected
 observation session (not the ordinary release), set
 `CREATIVE_OBSERVATION_EVIDENCE_SLOT` and
 `CREATIVE_OBSERVATION_EVIDENCE_VERSION` to the exact armed slot and scheduler
-version. The existing protected source SHA, read-only Cloudflare credentials
+version; also supply the two exact pinned Worker versions via
+`CREATIVE_OBSERVATION_EVIDENCE_PRODUCER_VERSION` and
+`CREATIVE_OBSERVATION_EVIDENCE_RECEIVER_VERSION`. The observer verifies both
+active/latest versions, source tags and the required settings/version binding
+metadata before and after capture, and includes only safe version metadata.
+The existing protected source SHA, read-only Cloudflare credentials
 and /dev/null log sink checks still apply. Start 2–10 minutes before the slot;
 the observer keeps its bounded 20-minute window and requires complete capture,
 with unchanged exact version and pilot binding before/after. It writes only
@@ -106,3 +111,27 @@ no writes or retries to manufacture acceptance. The offline acceptance helper
 requires the exact scope, unchanged before/after readbacks, a unique 2/2
 terminal record and nonzero per-ad counts in the exact slot. Failure to obtain
 any one of these leaves permanent activation blocked.
+
+The private fact-count query can be prepared with bound parameters only:
+
+```sql
+select expected.ad_id,
+       count(f.ad_id)::integer as fact_count,
+       max(f.last_observed_at) as latest_observed_at
+from unnest($1::text[]) as expected(ad_id)
+left join crm_private.marketing_creative_observation_facts f
+  on f.ad_id = expected.ad_id
+ and f.artist_id = $2::uuid
+ and f.ad_account_id = $3::text
+ and f.verified_at = $4::timestamptz
+ and f.timezone_name = $5::text
+ and f.last_observed_at >= $6::timestamptz
+ and f.last_observed_at < $6::timestamptz + interval '5 minutes'
+group by expected.ad_id
+order by expected.ad_id;
+```
+
+Bind the two verified string IDs, artist, unprefixed account, exact registry
+epoch, timezone and UTC slot, in that order. Re-read the authoritative CRM
+identity and provider membership on both sides of the run. This query is
+for later authorized read-only acceptance only, not a migration or a new RPC.

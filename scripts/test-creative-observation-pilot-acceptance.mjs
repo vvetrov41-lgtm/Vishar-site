@@ -6,7 +6,9 @@ const scope={account_id:'act_123',artist_id:version,verified_at:'2026-12-01T00:0
 const rec={event:'creative_observation_pilot_v1',slot,expected:2,outcome:'accepted',accepted:2,throttled:0,failed:0,worker:WORKER,worker_version:version};
 const beforeFacts=scope.ad_ids.map(ad_id=>({ad_id,fact_count:0,latest_observed_at:null}));
 const afterFacts=scope.ad_ids.map(ad_id=>({ad_id,fact_count:1,latest_observed_at:new Date(slot+1000).toISOString()}));
-const capture={event:'creative_observation_pilot_v1',slot,worker_version:version,capture_complete:true,stop_reason:'window_complete',tail_error:'unknown',outcome:'accepted',records:[rec]};
+const participant=worker=>({worker,version,deployment:version,source_sha:'a'.repeat(40),configuration_verified:true});
+const participants={producer:participant('vishar-meta-analytics'),receiver:participant('tattooai')};
+const capture={event:'creative_observation_pilot_v1',slot,worker_version:version,capture_complete:true,stop_reason:'window_complete',tail_error:'unknown',outcome:'accepted',records:[rec],participants};
 const result=(outcome,records)=>({...capture,outcome,records});
 const fixture={slot,version,before:scope,after:{...scope,ad_ids:[...scope.ad_ids].reverse()},capture,beforeFacts,afterFacts};
 assert.deepEqual(evaluate(fixture),{accepted:true,reason:'both_ads_confirmed'});
@@ -22,6 +24,9 @@ for(const [patch,reason] of [
  [{capture:{...capture,tail_error:'connection'}},'capture_unverified'],
  [{capture:{...capture,slot:slot+300000}},'capture_unverified'],
  [{capture:{...capture,outcome:'limited'}},'capture_unverified'],
+ [{capture:{...capture,participants:undefined}},'scope_unverified'],
+ [{capture:{...capture,participants:{...participants,producer:{...participants.producer,configuration_verified:false}}}},'scope_unverified'],
+ [{capture:{...capture,participants:{...participants,receiver:{...participants.receiver,version:'22345678-abcd-4abc-8abc-123456789012'}}}},'scope_unverified'],
  [{after:{...scope,producer_scope_verified:false}},'scope_unverified'],
  [{after:{...scope,producer_version:'22345678-abcd-4abc-8abc-123456789012'}},'scope_unverified'],
  [{after:{...scope,verified_at:'2026-12-02T00:00:00.000000Z'}},'scope_unverified'],

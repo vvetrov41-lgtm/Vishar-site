@@ -155,6 +155,53 @@ export function assertCreativePilotObserverBindings(bindings,slot) {
      !one('MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED','plain_text','text','false')||
      !one('META_ANALYTICS_SERVICE','service','service','vishar-meta-analytics'))throw Error('pilot_observer_bindings');
 }
+// Read only immutable version/binding metadata. The operator must tie the
+// pinned producer version to the private two-ad provisioning record: a
+// Cloudflare secret's presence alone cannot establish its contents.
+export async function snapshotCreativePilotParticipants(env,fetchImpl=fetch){
+  if(!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID||'')||!env.CLOUDFLARE_API_TOKEN)throw Error('pilot_participants_config');
+  const participants=[
+    {role:'producer',worker:'vishar-meta-analytics',version:env.CREATIVE_OBSERVATION_EVIDENCE_PRODUCER_VERSION,
+      required:[
+        ['CRM_MARKETING_CREATIVE_OBSERVATION_BINDINGS','secret_text'],
+        ['CRM_MARKETING_CREATIVE_HISTORY_PROBE_ENABLED','plain_text','true'],
+        ['CRM_MARKETING_CREATIVE_OBSERVATION_SEND_ENABLED','plain_text','true'],
+        ['CRM_MARKETING_CREATIVE_OBSERVATION_REFRESH_ENABLED','plain_text','true'],
+        ['CRM_MARKETING_CREATIVE_OBSERVATION_URL','plain_text','https://api.vishartattoo.com/internal/marketing-creative-observations/v1'],
+      ]},
+    {role:'receiver',worker:'tattooai',version:env.CREATIVE_OBSERVATION_EVIDENCE_RECEIVER_VERSION,
+      required:[
+        ['MARKETING_CREATIVE_OBSERVATION_BINDINGS','secret_text'],
+        ['MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED','plain_text','true'],
+      ]},
+  ];
+  if(!participants.every(p=>typeof p.version==='string'&&UUID.test(p.version)))throw Error('pilot_participants_config');
+  const validate=(bindings,required)=>{
+    if(!Array.isArray(bindings))return false;
+    return required.every(([name,type,value])=>{
+      const matches=bindings.filter(b=>b?.name===name);
+      return matches.length===1&&matches[0].type===type&&(type==='secret_text'||matches[0].text===value);
+    });
+  };
+  return Object.fromEntries(await Promise.all(participants.map(async p=>{
+    const root=`https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${p.worker}`;
+    const get=async path=>{
+      const response=await fetchImpl(root+path,{headers:{Authorization:`Bearer ${env.CLOUDFLARE_API_TOKEN}`},redirect:'error',signal:AbortSignal.timeout(15000)});
+      if(!response.ok)throw Error('pilot_participants_readback');
+      const body=await response.json();
+      if(body?.success!==true)throw Error('pilot_participants_readback');
+      return body.result;
+    };
+    const [d,list,settings,version]=await Promise.all([get('/deployments'),get('/versions'),get('/settings'),get('/versions/'+p.version)]);
+    const active=(Array.isArray(d)?d:d?.deployments)?.[0];
+    if(!UUID.test(active?.id||'')||active.versions?.length!==1||
+       active.versions[0].percentage!==100||active.versions[0].version_id!==p.version||
+       list?.items?.[0]?.id!==p.version||version?.id!==p.version||
+       !/^[a-f0-9]{40}$/.test(version?.annotations?.['workers/tag']||'')||
+       !validate(settings?.bindings,p.required)||!validate(version?.resources?.bindings,p.required))throw Error('pilot_participants_drift');
+    return [p.role,{worker:p.worker,version:p.version,deployment:active.id,source_sha:version.annotations['workers/tag'],configuration_verified:true}];
+  })));
+}
 export async function snapshot(env, fetchImpl = fetch) {
   if (!/^[a-f0-9]{32}$/.test(env.CLOUDFLARE_ACCOUNT_ID || '') || !env.CLOUDFLARE_API_TOKEN) throw new Error('observer_config');
   const root = `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${WORKER}`;
@@ -238,6 +285,8 @@ export async function main(env = process.env, output = process.argv[2]) {
   if (before.source_sha !== deployedSource) throw new Error('observer_version_source');
   const pilotSlot=creativePilotObserverSlot(env);
   if(pilotSlot!==null&&!creativePilotCaptureWindow(pilotSlot,Date.now()))throw Error('pilot_observer_window');
+  const participantsBefore=pilotSlot===null?null:await snapshotCreativePilotParticipants(env);
+  if(pilotSlot!==null&&!creativePilotCaptureWindow(pilotSlot,Date.now()))throw Error('pilot_observer_window');
   const records = [], gmailRecords = [], pilotRecords=[];
   let reason = 'window_complete', stopRequested = false, force, tailExitCode = null, tailError = 'unknown';
   const child = spawn(process.execPath, pilotSlot===null?tailArguments(before.version):creativePilotTailArguments(before.version), {
@@ -284,10 +333,13 @@ export async function main(env = process.env, output = process.argv[2]) {
   const after = await snapshot(env);
   if (JSON.stringify(before) !== JSON.stringify(after)) throw new Error('observer_runtime_changed');
   if(pilotSlot!==null){
+    const participantsAfter=await snapshotCreativePilotParticipants(env);
+    if(JSON.stringify(participantsBefore)!==JSON.stringify(participantsAfter))throw Error('pilot_participants_drift');
     const captureComplete=reason==='window_complete'&&Date.now()>=pilotSlot+420000&&tailError==='unknown';
     const summary=captureComplete?summarizeCreativePilotEvidence(pilotRecords,before.version,pilotSlot):{outcome:'unobserved',record:null};
     await writeFile(output,JSON.stringify({schema_version:1,event:PILOT_EVENT,slot:pilotSlot,
       worker_version:before.version,source_sha:deployedSource,capture_complete:captureComplete,
+      participants:participantsAfter,
       stop_reason:reason,tail_error:tailError,outcome:summary.outcome,records:captureComplete?pilotRecords:[]},null,2),{mode:0o600});
     console.log(JSON.stringify({event:PILOT_EVENT,slot:pilotSlot,outcome:summary.outcome,capture_complete:captureComplete}));
     if(!captureComplete)process.exitCode=1;
