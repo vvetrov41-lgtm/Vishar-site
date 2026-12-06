@@ -158,4 +158,33 @@ assert.equal(
   }
 }
 
+
+{
+  const env = { VISHAR_ENVIRONMENT: 'production', GPT_ACTIONS_ENABLED: 'true', SUPABASE_URL: 'https://vfjexhfdbrjmuxfdvbdx.supabase.co', SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_test_value_1234567890' };
+  const headers = { authorization: 'Bearer header.payload.signature' };
+  const id = '22222222-2222-4222-8222-222222222222';
+  const url = 'https://gpt-projects.vishartattoo.com/v1/enquiries/' + id + '/reply-state';
+  const row = { enquiry_id: id, answered: true, first_reply_at: null, first_reply_source: null, attestation_source: 'operator_waiting_for_client', outside_crm_channel: null, outside_crm_recorded_at: null };
+  let payload = row;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (target, init) => {
+    assert.equal(String(target), env.SUPABASE_URL + '/rest/v1/rpc/gpt_get_enquiry_reply_state');
+    assert.deepEqual(JSON.parse(init.body), { p_enquiry_id: id });
+    assert.equal(init.headers.authorization, headers.authorization);
+    return Response.json(payload);
+  };
+  try {
+    for (const path of [url, url + '/']) {
+      const response = await worker.fetch(new Request(path, { headers }), env);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), row, 'seven keys including null survive the external wrapper');
+    }
+    const { first_reply_at, ...incomplete } = row;
+    payload = incomplete;
+    const response = await worker.fetch(new Request(url, { headers }), env);
+    assert.equal(response.status, 502);
+    assert.deepEqual(await response.json(), { error: 'invalid_upstream_response' });
+  } finally { globalThis.fetch = originalFetch; }
+}
+
 console.log('GPT full production wrapper tests passed: profile-bound privacy, rate limit and Communications Gmail routing with legacy Operations compatibility.');

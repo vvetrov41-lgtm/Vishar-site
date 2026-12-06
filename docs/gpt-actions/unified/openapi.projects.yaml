@@ -168,6 +168,22 @@ paths:
               schema: {type: "array", maxItems: 50, items: {type: "object", additionalProperties: false, required: ["activity_id", "occurred_at", "event_type", "actor_kind", "actor_name", "client_id", "enquiry_id", "project_id", "session_id"], properties: {activity_id: {type: "string", format: "uuid"}, occurred_at: {type: "string", format: "date-time"}, event_type: {type: "string"}, actor_kind: {type: "string"}, actor_name: {type: ["string", "null"]}, client_id: {type: ["string", "null"], format: "uuid"}, enquiry_id: {type: ["string", "null"], format: "uuid"}, project_id: {type: ["string", "null"], format: "uuid"}, session_id: {type: ["string", "null"], format: "uuid"}}}}
         '400': {description: 'Invalid request'}
         '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}
+  /v1/enquiries/{enquiry_id}/reply-state:
+    get:
+      operationId: getEnquiryReplyState
+      summary: "Read first reply evidence for one enquiry"
+      x-openai-isConsequential: false
+      description: "Read the selected artist's first-reply evidence for one enquiry. An outside-CRM attestation may mean answered without a known first-reply time. This does not decide whether a later inbound needs a reply. Failed or denied reads are unknown, not unanswered. No messages are sent and no attestations are written."
+      parameters:
+        - {name: "enquiry_id", in: "path", required: true, schema: {type: "string", format: "uuid"}}
+      responses:
+        '200':
+          description: "CRM data"
+          content:
+            application/json:
+              schema: {type: "object", additionalProperties: false, required: ["enquiry_id", "answered", "first_reply_at", "first_reply_source", "attestation_source", "outside_crm_channel", "outside_crm_recorded_at"], properties: {enquiry_id: {type: "string", format: "uuid"}, answered: {type: "boolean"}, first_reply_at: {type: ["string", "null"], format: "date-time"}, first_reply_source: {type: ["string", "null"]}, attestation_source: {type: ["string", "null"]}, outside_crm_channel: {type: ["string", "null"]}, outside_crm_recorded_at: {type: ["string", "null"], format: "date-time"}}}
+        '400': {description: 'Invalid request'}
+        '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}
   /v1/appointments/{appointment_id}/visit-outcome:
     get:
       operationId: getVisitOutcomeContext

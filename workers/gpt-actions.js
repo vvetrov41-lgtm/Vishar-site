@@ -131,10 +131,12 @@ export default {
       });
     }
 
-    // Filtered activity has a strict response contract with required nullable keys.
-    // Keep legacy recursive null omission for every other method and path.
+    // Preserve required nullable fields only for the two strict read contracts.
+    // The reply-state registry accepts trailing slashes; match that normalization.
+    const pathname = new URL(request.url).pathname;
     const preserveNulls = request.method === 'GET'
-      && new URL(request.url).pathname === '/v1/activity/filtered';
+      && (pathname === '/v1/activity/filtered'
+        || /^\/v1\/enquiries\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/reply-state\/*$/i.test(pathname));
     return new Response(JSON.stringify(preserveNulls ? parsed : omitNullFields(parsed)), {
       status: response.status,
       headers: response.headers,

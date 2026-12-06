@@ -1,11 +1,11 @@
 {
   "source": "13 current Unified GPT OpenAPI schemas and operator-parity.current.mjs",
   "summary": {
-    "currentGptOperations": 212,
-    "mcpTools": 212,
-    "semanticParityThroughAdapter": 212,
+    "currentGptOperations": 213,
+    "mcpTools": 213,
+    "semanticParityThroughAdapter": 213,
     "directHandlerWithoutAdapter": 0,
-    "requiringActionAdapter": 212,
+    "requiringActionAdapter": 213,
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
@@ -2856,6 +2856,96 @@
       "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
       "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
       "sourceSchema": "openapi.crm-core.yaml"
+    },
+    {
+      "operationId": "getEnquiryReplyState",
+      "mcpTool": "crm_get_enquiry_reply_state",
+      "domain": "Projects",
+      "description": "Read the selected artist's first-reply evidence for one enquiry. An outside-CRM attestation may mean answered without a known first-reply time. This does not decide whether a later inbound needs a reply. Failed or denied reads are unknown, not unanswered. No messages are sent and no attestations are written.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enquiry_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "enquiry_id"
+        ]
+      },
+      "outputShape": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enquiry_id",
+          "answered",
+          "first_reply_at",
+          "first_reply_source",
+          "attestation_source",
+          "outside_crm_channel",
+          "outside_crm_recorded_at"
+        ],
+        "properties": {
+          "enquiry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answered": {
+            "type": "boolean"
+          },
+          "first_reply_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "first_reply_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attestation_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside_crm_channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside_crm_recorded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "outputNote": null,
+      "method": "GET",
+      "path": "/v1/enquiries/{enquiry_id}/reply-state",
+      "readWrite": "read",
+      "destructive": false,
+      "permission": "view_enquiries",
+      "scopes": [
+        "email"
+      ],
+      "handler": [
+        "public.gpt_get_enquiry_reply_state",
+        "public.get_enquiry_reply_state"
+      ],
+      "compatibility": "existing_action_adapter",
+      "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
+      "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
+      "sourceSchema": "openapi.projects.yaml"
     },
     {
       "operationId": "getInstagramConnectionStatus",

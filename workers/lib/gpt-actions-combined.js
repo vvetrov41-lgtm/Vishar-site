@@ -196,6 +196,21 @@ function isActivityRow(row) {
       row[key] === null || (typeof row[key] === 'string' && ACTIVITY_UUID.test(row[key])));
 }
 
+const FIRST_REPLY_FIELDS = Object.freeze(["enquiry_id","answered","first_reply_at","first_reply_source","attestation_source","outside_crm_channel","outside_crm_recorded_at"]);
+function isFirstReplyState(row, enquiryId) {
+  if (!row || typeof row !== 'object' || Array.isArray(row)
+      || Object.keys(row).length !== FIRST_REPLY_FIELDS.length
+      || !FIRST_REPLY_FIELDS.every(key => Object.hasOwn(row, key))) return false;
+  return typeof row.enquiry_id === 'string' && ACTIVITY_UUID.test(row.enquiry_id)
+    && row.enquiry_id.toLowerCase() === enquiryId.toLowerCase()
+    && typeof row.answered === 'boolean'
+    && ['first_reply_source','attestation_source','outside_crm_channel'].every(key =>
+      row[key] === null || typeof row[key] === 'string')
+    && ['first_reply_at','outside_crm_recorded_at'].every(key =>
+      row[key] === null || (typeof row[key] === 'string'
+        && ACTIVITY_TIME.exec(row[key])?.[0] === row[key] && Number.isFinite(Date.parse(row[key]))));
+}
+
 async function handleFullRequest(request, env, fetchImpl, ctx) {
   if (!configured(env)) return json(404, { error: 'not_found' });
   const token = bearer(request);
@@ -253,6 +268,10 @@ async function handleFullRequest(request, env, fetchImpl, ctx) {
         return json(404, { error: route.notFoundError || 'record_not_found' });
       }
       return json(200, parsed[0]);
+    }
+    if (route.responseKind === 'strict-first-reply') {
+      if (!isFirstReplyState(parsed, route.payload.p_enquiry_id)) return json(502, { error: 'invalid_upstream_response' });
+      return json(200, parsed);
     }
     if (route.responseKind === 'strict-activity-list') {
       if (!Array.isArray(parsed) || parsed.length > (route.payload.p_limit ?? 30) || !parsed.every(isActivityRow)) {
