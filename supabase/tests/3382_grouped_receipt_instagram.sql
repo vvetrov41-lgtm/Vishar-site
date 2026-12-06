@@ -88,6 +88,10 @@ select ok((select p.message_text like '%price £980, deposit £100, due £880%'
  and p.message_text like '%price £560, deposit £80, due £480%'
  and p.message_text like '%Total remaining across all dates: £2,150%'
  and p.message_text like '%Cancel booking: https://%'
+ and p.message_text like '%Confirm all sessions: https://%'
+ and p.message_text like '%Need another time: https://%'
+ and p.message_text like '%Get directions: https://%'
+ and p.message_text like '%How to prepare: https://%'
  and char_length(p.message_text)<=1000
  from crm_private.booking_card_instagram_payloads p join grouped_channel_cards b on b.id=p.booking_card_id),
  'Instagram payload has three individual prices, paid shares and due amounts within provider limit');

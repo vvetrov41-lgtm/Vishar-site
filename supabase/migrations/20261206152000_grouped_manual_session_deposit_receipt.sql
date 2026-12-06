@@ -390,6 +390,14 @@ begin
     || E'\n' || case when v_video then 'Confirm video call: ' when v_grouped then 'Confirm all sessions: ' else 'I''ll be there: ' end || v_settings.client_action_base_url || p_confirm_token
     || E'\nNeed another time: ' || v_settings.client_action_base_url || p_reschedule_token;
 
+  -- Group-only compact copy, preserving all dates, amounts and both actions.
+  if v_grouped and char_length(v_text)>1000 then
+    v_text := 'Hi ' || v_first_name || ', your ' || v_group.session_count || ' tattoo sessions are booked.'
+      || E'\n' || v_place || v_money
+      || E'\nConfirm all sessions: ' || v_settings.client_action_base_url || p_confirm_token
+      || E'\nNeed another time: ' || v_settings.client_action_base_url || p_reschedule_token;
+  end if;
+
   if char_length(v_text) > 1000 then
     return null;
   end if;
@@ -573,6 +581,24 @@ begin
       then E'\nGet directions: ' || v_settings.arrival_guide_url else '' end
     || case when not v_video and v_settings.preparation_guide_url is not null
       then E'\nHow to prepare: ' || v_settings.preparation_guide_url else '' end;
+
+  -- The arrival guide already supplies directions. For a group, avoid
+  -- duplicating the long map URL and preserve all action/guide links.
+  if v_grouped and char_length(v_text)>1000 then
+    v_text := 'Hi ' || v_first_name || ', your ' || v_group.session_count || ' tattoo sessions are booked.'
+      || E'\n' || btrim(v_settings.studio_name) || E'\n' || btrim(v_settings.studio_address)
+      || case when v_settings.arrival_guide_url is null
+            and nullif(btrim(coalesce(v_settings.studio_map_url,'')), '') is not null
+          then E'\n' || btrim(v_settings.studio_map_url) else '' end
+      || v_money
+      || E'\nConfirm all sessions: ' || v_settings.client_action_base_url || p_confirm_token
+      || E'\nNeed another time: ' || v_settings.client_action_base_url || p_reschedule_token
+      || E'\nCancel booking: ' || v_settings.client_action_base_url || p_cancel_token
+      || case when v_settings.arrival_guide_url is not null
+          then E'\nGet directions: ' || v_settings.arrival_guide_url else '' end
+      || case when v_settings.preparation_guide_url is not null
+          then E'\nHow to prepare: ' || v_settings.preparation_guide_url else '' end;
+  end if;
 
   if char_length(v_text) > 1000 then
     return null;
