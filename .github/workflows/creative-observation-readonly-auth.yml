@@ -1,0 +1,81 @@
+name: Creative observation read-only authorization
+
+on:
+  pull_request:
+    branches: [main, agent/platform-telegram-self-service]
+    paths:
+      - '.github/workflows/creative-observation-readonly-auth.yml'
+      - 'scripts/verify-creative-observation-readonly-auth.mjs'
+      - 'scripts/test-creative-observation-readonly-auth.mjs'
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact reviewed current canonical commit SHA
+        required: true
+        type: string
+      expected_token_id:
+        description: Non-secret token ID from current independently reviewed Cloudflare policy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Synthetic authorization tests (no secret)
+        run: node scripts/test-creative-observation-readonly-auth.mjs
+
+  authorization:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vvetrov41-lgtm/Vishar-site' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/agent/platform-telegram-self-service' && github.sha == inputs.approved_sha && github.run_attempt == 1
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: creative-observation-readonly
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact current canonical SHA and clean checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          EXPECTED_TOKEN_ID: ${{ inputs.expected_token_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_TOKEN_ID" =~ ^[a-f0-9]{32}$ ]]
+          test "$GITHUB_SHA" = "$APPROVED_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test -z "$(git status --porcelain)"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/agent/platform-telegram-self-service" --jq '.object.sha')"
+          test "$current" = "$APPROVED_SHA"
+          # Pin main once, then compare each executable blob at that immutable commit.
+          registration_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          [[ "$registration_sha" =~ ^[a-f0-9]{40}$ ]]
+          for path in \
+            .github/workflows/creative-observation-readonly-auth.yml \
+            scripts/verify-creative-observation-readonly-auth.mjs \
+            scripts/test-creative-observation-readonly-auth.mjs
+          do
+            registered="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$registration_sha" --jq '.sha')"
+            [[ "$registered" =~ ^[a-f0-9]{40}$ ]]
+            test "$registered" = "$(git rev-parse "HEAD:$path")" || {
+              echo 'Default registration differs from approved authorization source.' >&2
+              exit 1
+            }
+          done
+      - name: Verify isolated token identity and metadata GET authorization
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          EXPECTED_TOKEN_ID: ${{ inputs.expected_token_id }}
+          CREATIVE_OBSERVATION_READ_TOKEN: ${{ secrets.CREATIVE_OBSERVATION_READ_TOKEN }}
+        run: node scripts/verify-creative-observation-readonly-auth.mjs
