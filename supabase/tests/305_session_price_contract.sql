@@ -286,5 +286,88 @@ select is((select s.price from public.sessions s join automatic_price_results r
   on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'replay'),
   420.00::numeric, 'replay does not recalculate after the rate changes');
 
+
+-- Exercise the actual confirmation + manual receipt path, without real clients
+-- or outbound messages. This transaction is rolled back by pgTAP.
+update public.projects set hourly_rate = null
+where id = 'f7511111-1111-4111-8111-111111111111';
+set local role authenticated;
+select pg_temp.price_claims(
+  '{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}'
+);
+insert into automatic_price_results values ('confirmed_day', public.schedule_session(
+  'f7511111-1111-4111-8111-111111111111',
+  date_trunc('hour', now()) + interval '76 days',
+  date_trunc('hour', now()) + interval '76 days 7 hours', 'confirmed', null));
+insert into automatic_price_results values ('receipt', public.record_session_receipt(
+  (select (payload ->> 'session_id')::uuid from automatic_price_results where name = 'confirmed_day'),
+  'f7811111-1111-4111-8111-111111111111', 'deposit', 100.00, 'studio_direct'));
+reset role;
+select is((select payload ->> 'confirmed' from automatic_price_results where name = 'receipt'),
+  'true', 'manual deposit is recorded for an automatically priced session');
+select is((select e.reason from automatic_price_results r
+  cross join lateral crm_private.booking_card_eligibility((r.payload ->> 'session_id')::uuid) e
+  where r.name = 'confirmed_day'), 'ready', 'confirmed booking with a paid deposit is card-eligible');
+select is((select e.remaining_balance from automatic_price_results r
+  cross join lateral crm_private.booking_card_eligibility((r.payload ->> 'session_id')::uuid) e
+  where r.name = 'confirmed_day'), 880.00::numeric, 'booking card uses stored price less the actual deposit');
+
+-- A different artist must never inherit the first artist's rates.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into auth.users (id, email) values
+  ('f7911111-1111-4111-8111-111111111111', 'price-manager-k@example.test');
+insert into public.profiles (id, email, display_name, role, is_active) values
+  ('f7911111-1111-4111-8111-111111111111', 'price-manager-k@example.test',
+   'Price Manager K', 'booking_manager', true);
+insert into public.artist_memberships (
+  profile_id, artist_id, access_level, can_view_finance, can_manage_finance,
+  can_manage_sessions, can_manage_integrations, is_active
+) values (
+  'f7911111-1111-4111-8111-111111111111',
+  'a2222222-2222-4222-8222-222222222222', 'manager', true, true, true, false, true
+);
+insert into public.clients (id, full_name, email, workspace_id)
+select 'f7922222-2222-4222-8222-222222222222', 'Price Contract Client K',
+  'price-contract-k@example.test', a.workspace_id from public.artists a
+where a.id = 'a2222222-2222-4222-8222-222222222222';
+insert into public.projects (id, client_id, artist_id, title, status, currency)
+values ('f7933333-3333-4333-8333-333333333333', 'f7922222-2222-4222-8222-222222222222',
+  'a2222222-2222-4222-8222-222222222222', 'Price contract project K', 'active', 'GBP');
+delete from crm_private.artist_session_pricing where artist_id = 'a2222222-2222-4222-8222-222222222222';
+set local role authenticated;
+select pg_temp.price_claims(
+  '{"sub":"f7911111-1111-4111-8111-111111111111","role":"authenticated"}'
+);
+insert into automatic_price_results values ('no_tariff', public.schedule_session(
+  'f7933333-3333-4333-8333-333333333333',
+  date_trunc('hour', now()) + interval '77 days',
+  date_trunc('hour', now()) + interval '77 days 7 hours', 'draft', null));
+reset role;
+insert into crm_private.artist_session_pricing
+  (artist_id, currency, hourly_rate, full_day_rate, full_day_hours)
+values ('a2222222-2222-4222-8222-222222222222', 'GBP', 110.00, 650.00, 5.00);
+set local role authenticated;
+select pg_temp.price_claims(
+  '{"sub":"f7911111-1111-4111-8111-111111111111","role":"authenticated"}'
+);
+insert into automatic_price_results values ('k_boundary', public.schedule_session(
+  'f7933333-3333-4333-8333-333333333333',
+  date_trunc('hour', now()) + interval '78 days',
+  date_trunc('hour', now()) + interval '78 days 5 hours', 'draft', null));
+insert into automatic_price_results values ('k_day', public.schedule_session(
+  'f7933333-3333-4333-8333-333333333333',
+  date_trunc('hour', now()) + interval '79 days',
+  date_trunc('hour', now()) + interval '79 days 5 hours 5 minutes', 'draft', null));
+reset role;
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'no_tariff'),
+  null::numeric, 'no configured tariff remains unknown; never borrow another artist rate');
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'k_boundary'),
+  550.00::numeric, 'second artist retains the premium day-price boundary');
+select is((select s.price from public.sessions s join automatic_price_results r
+  on s.id = (r.payload ->> 'session_id')::uuid where r.name = 'k_day'),
+  650.00::numeric, 'second artist receives their own day rate');
+
 select * from finish(true);
 rollback;
