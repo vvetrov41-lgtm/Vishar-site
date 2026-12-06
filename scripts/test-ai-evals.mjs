@@ -400,14 +400,15 @@ await test('reply eval rejects unknown and workflow-only fixtures and caller dat
   const env = { AI_ROUTER_PROBE_ENABLED: 'true', AI_ROUTER_PROBE_TOKEN: PROBE_TOKEN,
     AI: { run: async () => { calls++; return {}; } } };
   const valid = { mode: 'eval', task: 'reply_draft', fixture: 'P01' };
-  for (const body of [
-    { ...valid, fixture: '../etc' }, { ...valid, fixture: 'R02' },
-    { ...valid, fixture: 'S01' }, { ...valid, fixture: 'S02' },
-    { ...valid, input: 'CALLER TEXT' }, { ...valid, system: 'CALLER SYSTEM' },
-    { ...valid, variant: { provider: 'openai' } }, { ...valid, conversation_id: 'synthetic-id' },
+  for (const [body, error] of [
+    ...['../etc', 'R02', 'S01', 'S02'].map(fixture => [{ ...valid, fixture }, 'fixture_unknown']),
+    ...[{ input: 'CALLER TEXT' }, { system: 'CALLER SYSTEM' },
+      { variant: { provider: 'openai' } }, { conversation_id: 'synthetic-id' }]
+      .map(extra => [{ ...valid, ...extra }, 'invalid_request']),
   ]) {
     const response = await handleAiRouterProbeRequest(probeRequest(body), env);
     assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, error);
   }
   const noToken = await handleAiRouterProbeRequest(probeRequest(valid), { ...env, AI_ROUTER_PROBE_TOKEN: undefined });
   assert.equal(noToken.status, 404);
