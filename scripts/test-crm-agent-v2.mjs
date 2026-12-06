@@ -301,6 +301,46 @@ await test('S01 silence after artist follow-up does not answer the old inbound m
   }
 });
 
+// Actual production policy readback (synthetic inputs): gathering_information,
+// no deposit, no appointment, no response debt still allows follow_up.
+// SLA distinguishes a recent outbound from a genuinely due follow-up.
+await test('S01 recent unanswered artist follow-up is suppressed even when SQL allows follow_up', async () => {
+  const fixture = REPLY_QUALITY_CASES.find(row => row.id === 'S01');
+  const timeline = fixture.context.messages.map(({ direction, text }) => ({
+    source: 'communication', direction, text,
+  })).reverse();
+  const actualActions = ['request_information','artist_review','prepare_quote','offer_dates',
+    'request_deposit','follow_up','await_client','no_action'];
+  for (const [sla_state, sla_reason, shouldDraft] of [
+    ['ok','waiting_on_client',false],
+    ['due','client_follow_up_due',true],
+  ]) {
+    const db = recorder(), tasks = [];
+    const candidate = answer({
+      summary: 'Artist followed up; no new client response.',
+      brief: { ...answer().brief, project_summary: null, last_interaction: timeline[0].text },
+      reply_state: 'no_reply_needed',
+      next_action: { action_type: 'follow_up', reason: 'Check if client is interested.', priority: 'normal', missing_information: [] },
+    });
+    const base = runTaskWith(candidate, { draft_reply: 'Just checking whether you are still interested.' });
+    const outcome = await processCrmAgentJob(env, job({
+      timeline,
+      attention: { ...attention, last_speaker: 'studio', reply_state: 'no_reply_needed',
+        workflow_stage: 'gathering_information', deposit_state: 'none',
+        has_future_tattoo_session: false, next_session_at: null,
+        sla_state, sla_reason, waiting_on_candidate: 'client', allowed_actions: actualActions },
+    }), {
+      supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); },
+    });
+    assert.equal(outcome.outcome, 'succeeded');
+    const stored = db.calls.find(c => c.name === 'service_complete_client_ai_state_job')?.args?.p_next_action;
+    assert.equal(tasks.includes('crm_draft_reply'), shouldDraft, sla_reason);
+    assert.equal(stored?.action_type, shouldDraft ? 'follow_up' : 'await_client');
+    assert.equal(stored?.draft_reply, shouldDraft ? 'Just checking whether you are still interested.' : null);
+    assert.equal(db.calls.some(c => /send|queue/.test(c.name)), false);
+  }
+});
+
 await test('no draft is requested for a non-draftable action; no mark for unclear', async () => {
   const db = recorder();
   const calledTasks = [];
