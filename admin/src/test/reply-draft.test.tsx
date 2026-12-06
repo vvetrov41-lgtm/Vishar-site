@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { App } from '../App';
-import { CONVERSATION_ID, LINKED_CONVERSATION_ID, UNANSWERED_CONVERSATION_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
+import { CLIENT_ID, CONVERSATION_ID, LINKED_CONVERSATION_ID, SECOND_CLIENT_ID, UNANSWERED_CONVERSATION_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 import { createReplyDraftApi, ReplyDraftError } from '../lib/reply-draft-api';
 import type { CrmClient } from '../lib/api';
 import { useRouter } from '../lib/router';
@@ -52,7 +52,7 @@ describe('conversation composer isolation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Suggest reply' }));
     await waitFor(() => expect(screen.getByPlaceholderText('Write a reply…')).toHaveValue(DRAFT));
     fireEvent.click(screen.getByRole('button', { name: 'Switch client' }));
-    await screen.findByRole('heading', { name: 'Second Client' });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Client card' })).toHaveAttribute('href', `#/clients/${SECOND_CLIENT_ID}`));
     expect(await screen.findByPlaceholderText('Write a reply…')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Check before sending' })).toBeDisabled();
     expect(rpcCalls.find(c => c.name === 'queue_communication_message')).toBeUndefined();
@@ -72,9 +72,9 @@ describe('conversation composer isolation', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Suggest reply' }));
     await screen.findByRole('button', { name: 'Writing a draft…' });
     fireEvent.click(screen.getByRole('button', { name: 'Switch client' }));
-    await screen.findByRole('heading', { name: 'Second Client' });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Client card' })).toHaveAttribute('href', `#/clients/${SECOND_CLIENT_ID}`));
     fireEvent.click(screen.getByRole('button', { name: 'Return to first client' }));
-    await screen.findByRole('heading', { name: 'Fixture Client' });
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Client card' })).toHaveAttribute('href', `#/clients/${CLIENT_ID}`));
     await act(async () => { resolveDraft(Response.json({ ok: true, draft: DRAFT })); await pending; });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Suggest reply' })).not.toBeDisabled());
     expect(screen.getByPlaceholderText('Write a reply…')).toHaveValue('');
