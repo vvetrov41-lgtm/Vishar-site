@@ -602,6 +602,7 @@ for (const claims of [
   const accessToken = token();
   const row = { enquiry_id: USER, answered: true, first_reply_at: null, first_reply_source: null, attestation_source: 'operator_waiting_for_client', outside_crm_channel: null, outside_crm_recorded_at: null };
   const calls = [];
+  let upstream = () => Response.json(row);
   const actionService = { async fetch(request) {
     const url = new URL(request.url);
     assert.equal(url.hostname, 'gpt-projects.vishartattoo.com');
@@ -609,7 +610,7 @@ for (const claims of [
     assert.equal(url.search, '');
     return handleGptActionsRequest(request, { GPT_ACTIONS_ENABLED: 'true', SUPABASE_URL: SUPABASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE }, async (rpcUrl, init) => {
       calls.push({ url: rpcUrl, payload: JSON.parse(init.body), token: init.headers.authorization });
-      return Response.json(row);
+      return upstream();
     });
   } };
   const response = await handlePluginMcpRequest(rpcRequest('tools/call', { name: 'crm_get_enquiry_reply_state', arguments: { enquiry_id: USER } }, accessToken), env(actionService), authFetch(accessToken));
@@ -618,6 +619,22 @@ for (const claims of [
   assert.equal(result.result.isError, false);
   assert.deepEqual(JSON.parse(result.result.content[0].text), row);
   assert.deepEqual(calls, [{ url: SUPABASE + '/rest/v1/rpc/gpt_get_enquiry_reply_state', payload: { p_enquiry_id: USER }, token: 'Bearer ' + accessToken }]);
+  // A denied/missing or malformed read must not be interpreted as unanswered.
+  const call = () => handlePluginMcpRequest(rpcRequest('tools/call', { name: 'crm_get_enquiry_reply_state', arguments: { enquiry_id: USER } }, accessToken), env(actionService), authFetch(accessToken));
+  for (const status of [403, 404]) {
+    upstream = () => Response.json({ code: status === 403 ? '42501' : '23503', message: 'private scope detail' }, { status });
+    const failed = await (await call()).json();
+    assert.equal(failed.result.isError, true);
+    assert.doesNotMatch(JSON.stringify(failed.result), /private scope detail/);
+    assert.doesNotMatch(JSON.stringify(failed.result), /"answered":false/);
+  }
+  upstream = () => Response.json({ answered: false });
+  assert.equal((await (await call()).json()).result.isError, true);
+  const unanswered = { ...row, answered: false, attestation_source: null };
+  upstream = () => Response.json(unanswered);
+  const valid = await (await call()).json();
+  assert.equal(valid.result.isError, false);
+  assert.deepEqual(JSON.parse(valid.result.content[0].text), unanswered);
 }
 
 // Actual generated MCP adapter -> shared Action handler -> named SQL RPC.
