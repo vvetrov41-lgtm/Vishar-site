@@ -1,6 +1,5 @@
 -- Inserted immediately before finish()/rollback in canonical test 323.
 -- No provider calls, no production data or credentials.
-\i specs/unified-crm-interface/first-reply-read-candidate.sql
 select ok(has_function_privilege('authenticated','public.gpt_get_enquiry_reply_state(uuid)','execute'),'first reply: authenticated grant');
 select ok(not has_function_privilege('anon','public.gpt_get_enquiry_reply_state(uuid)','execute'),'first reply: anon denied');
 select ok(not has_function_privilege('service_role','public.gpt_get_enquiry_reply_state(uuid)','execute'),'first reply: service role denied');

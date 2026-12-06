@@ -1,4 +1,4 @@
--- Candidate only, outside migrations. Execute inside disposable rollback fixture.
+-- Additive read-only first-reply summary. Existing enquiry and attestation RPCs stay unchanged.
 create function public.gpt_get_enquiry_reply_state(p_enquiry_id uuid)
 returns jsonb
 language plpgsql stable security definer
