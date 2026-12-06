@@ -33,6 +33,8 @@ import {
   validateClientStateAnalysis,
 } from '../lib/ai/client-state-schema.js';
 import { CLIENT_STATE_FIXTURES, ENQUIRY_FIXTURES, TRANSLATION_FIXTURES, VISION_FIXTURES } from '../lib/ai/eval-fixtures.js';
+import { REPLY_QUALITY_CASES } from '../lib/ai/reply-quality-fixtures.js';
+import { REPLY_DRAFT_SYSTEM, REPLY_DRAFT_PROMPT_VERSION, buildDraftInput, diagnoseDraft } from '../lib/ai/reply-draft.js';
 import { TRANSLATION_SYSTEM, buildTranslationInput, diagnoseTranslation } from '../lib/ai/translation.js';
 import {
   REFERENCE_IMAGE_SYSTEM, diagnoseReferenceImageAnalysis, normalizeReferenceImageAnalysis,
@@ -151,6 +153,36 @@ function authorized(request, env) {
  */
 async function runEvalProbe(env, body, fetchImpl) {
   const task = body?.task;
+  if (task === 'reply_draft') {
+    // Closed synthetic-only contract. No caller text, artist ID, variant or
+    // provider override is accepted. Workflow-only cases are not drafts.
+    if (Object.keys(body).length !== 3 ||
+        !Object.keys(body).every(key => ['mode', 'task', 'fixture'].includes(key))) {
+      return json(400, { ok: false, error: 'invalid_request' });
+    }
+    const fixture = REPLY_QUALITY_CASES.find(row => row.id === body.fixture && row.outcome === 'draft');
+    if (!fixture) return json(400, { ok: false, error: 'fixture_unknown' });
+    const input = buildDraftInput(fixture.context);
+    if (input.length > 11_500) return json(500, { ok: false, error: 'fixture_projection_failed' });
+    const result = await runModelTask(env, task, { system: REPLY_DRAFT_SYSTEM, input }, {
+      fetchImpl,
+      logger: createLogger(newRequestId()),
+      validateJson: value => diagnoseDraft(value, fixture.context) ?? true,
+    });
+    return json(200, {
+      ok: result.ok,
+      task,
+      fixture: fixture.id,
+      promptVersion: REPLY_DRAFT_PROMPT_VERSION,
+      provider: result.provider ?? null,
+      model: result.model ?? null,
+      fallbackUsed: result.fallbackUsed ?? false,
+      errorCode: result.errorCode ?? null,
+      durationMs: result.durationMs,
+      attempts: result.attempts,
+      answer: result.ok && diagnoseDraft(result.json, fixture.context) === null ? result.json : null,
+    });
+  }
   const fixtures = task === 'crm_client_state' ? CLIENT_STATE_FIXTURES
     : task === 'enquiry_intake' ? ENQUIRY_FIXTURES
       : task === 'vision_reference_extraction' ? VISION_FIXTURES
