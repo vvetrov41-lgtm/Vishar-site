@@ -1,0 +1,166 @@
+name: MCP filtered activity rollout
+on:
+  push:
+    branches:
+      - 'release/private-crm-rc*-inventory-mcp-filtered-activity'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mcp-plugin-production-activation
+  cancel-in-progress: false
+jobs:
+  rollout:
+    if: github.actor == github.repository_owner && github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crm-production
+    env:
+      APPROVED_SHA: ${{ github.event.before }}
+      SOURCE_SHA: ${{ github.event.before }}
+      CANONICAL: agent/platform-telegram-self-service
+      REVIEWED_RUNTIME: 508a00055487c1cc4c755b38067e70535a781d4d
+      BEFORE_VERSION: a88da25b-f602-4cf1-8c1f-fddcba6fe7fc
+      RELEASE_MARKER: .release/mcp-filtered-activity.txt
+      WORKER_NAME: vishar-mcp-production
+      SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
+      SUPABASE_PUBLISHABLE_KEY: ${{ vars.CRM_PRODUCTION_SUPABASE_PUBLISHABLE_KEY }}
+      PLUGIN_CLIENT_ID: 3b5c6da9-cac4-4720-ad47-5188136a5534
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify explicit immutable approval and canonical CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in release/private-crm-rc*-inventory-mcp-filtered-activity) ;; *) exit 1 ;; esac
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          [ "$(git rev-parse "$GITHUB_SHA^")" = "$APPROVED_SHA" ]
+          [ "$(git diff --name-only "$APPROVED_SHA" "$GITHUB_SHA")" = "$RELEASE_MARKER" ]
+          [ "$(git show "$GITHUB_SHA:$RELEASE_MARKER")" = "$APPROVED_SHA" ]
+          [ "$(git ls-remote origin "refs/heads/$CANONICAL" | awk 'NR==1{print $1}')" = "$APPROVED_SHA" ]
+          git merge-base --is-ancestor "$REVIEWED_RUNTIME" "$APPROVED_SHA"
+          git checkout --detach "$APPROVED_SHA"
+          [ "$(git rev-parse HEAD)" = "$APPROVED_SHA" ]
+          [ -z "$(git status --short)" ]
+          [ "$SUPABASE_URL" = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co' ]
+          case "$SUPABASE_PUBLISHABLE_KEY" in sb_publishable_*) ;; *) exit 1 ;; esac
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&per_page=100" --jq '.workflow_runs[] | {name,status,conclusion,head_sha}' | jq -s . > "$RUNNER_TEMP/runs.json"
+          for workflow in 'Static Validation' 'CRM and booking validation' 'MCP Plugin migration validation'; do
+            jq -e --arg n "$workflow" --arg sha "$APPROVED_SHA" 'any(.[]; .name==$n and .head_sha==$sha and .status=="completed" and .conclusion=="success")' "$RUNNER_TEMP/runs.json" >/dev/null
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Validate the exact runtime and existing public catalogue
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts
+          node scripts/audit-root-dependencies.mjs --audit-level=moderate
+          node scripts/build-mcp-plugin-tools.mjs
+          node scripts/test-mcp-plugin-tools.mjs
+          node scripts/test-mcp-production-config.mjs
+          node scripts/test-mcp-domain-contracts.mjs
+          node scripts/test-mcp-meta-domain.mjs
+          node scripts/check-release-ref-routing.mjs
+          npm run check:mcp-production-bundle
+          npm run scan:secrets
+          grep -Fxq 'MCP_META_BOOKING_DIAGNOSTICS_ENABLED = "false"' wrangler.mcp.production.toml
+          # Reproduce the actual active source and its full discovered tool catalogue.
+          git worktree add --detach "$RUNNER_TEMP/mcp-previous" "$REVIEWED_RUNTIME"
+          (
+            cd "$RUNNER_TEMP/mcp-previous"
+            npm ci --ignore-scripts
+            node scripts/build-mcp-plugin-tools.mjs
+            MCP_EXPECT_MARKETING_TOOLS=true MCP_EXPECT_TIMING_TOOL=true node scripts/probe-mcp-plugin-production.mjs
+          )
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs --self-test
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          # Retain the pinned previous checkout for rollback catalogue acceptance.
+      - name: Verify current binding topology, deploy and recover on failed acceptance
+        run: |
+          set -euo pipefail
+          # Never print live binding values or credentials. Use a safe allowlist.
+          cat > "$RUNNER_TEMP/check-worker.mjs" <<'JS'
+          import assert from 'node:assert/strict';
+          const base='https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID;
+          async function get(path){
+            const r=await fetch(base+path,{headers:{authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN},signal:AbortSignal.timeout(30000)});
+            if(!r.ok)throw Error('Cloudflare preflight HTTP '+r.status);
+            const j=await r.json();if(!j.success)throw Error('Cloudflare preflight refused');return j.result;
+          }
+          const prefix='/workers/scripts/'+process.env.WORKER_NAME;
+          const settings=await get(prefix+'/settings');
+          const dep=await get(prefix+'/deployments');
+          const current=(dep.deployments??dep)[0];
+          const after=process.argv[2]==='after';
+          // Reserved exit status: an observed MCP deployment identity conflict
+          // is terminal in the parent, even if a subsequent read shows the candidate.
+          function identity(condition) {
+            if(condition) return;
+            console.error('MCP deployment identity conflict');
+            process.exit(42);
+          }
+          identity(current?.versions?.length===1 && current.versions[0]?.percentage===100);
+          if(!after){
+            identity(current.versions[0].version_id===process.env.BEFORE_VERSION);
+            const version=await get(prefix+'/versions/'+current.versions[0].version_id);
+            identity(version?.id===process.env.BEFORE_VERSION && version.annotations?.['workers/tag']===process.env.REVIEWED_RUNTIME);
+          }
+          else {
+            identity(current.id===process.argv[4] && current.versions[0].version_id===process.argv[3] && current.versions[0].version_id!==process.env.BEFORE_VERSION);
+            const version=await get(prefix+'/versions/'+current.versions[0].version_id);
+            identity(version?.id===process.argv[3] && version.annotations?.['workers/tag']===process.env.APPROVED_SHA && version.annotations?.['workers/message']===process.env.MCP_RELEASE_MESSAGE);
+          }
+          const vars={MCP_ENABLED:'true',MCP_PLUGIN_TOOLS_ENABLED:'true',MCP_GMAIL_TOOLS_ENABLED:'false',MCP_META_TOOLS_ENABLED:'false',MCP_PLUGIN_OAUTH_CLIENT_ID:process.env.PLUGIN_CLIENT_ID,MCP_PUBLIC_HOST:'mcp.vishartattoo.com',SUPABASE_URL:process.env.SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY:process.env.SUPABASE_PUBLISHABLE_KEY,VISHAR_ENVIRONMENT:'production'};
+          vars.MCP_READ_TIMING_DIAGNOSTICS='true';
+          const m=new Map(settings.bindings.map(b=>[b.name,b]));
+          vars.MCP_META_BOOKING_DIAGNOSTICS_ENABLED='false';
+          vars.MCP_MARKETING_READS_ENABLED='true';
+          const serviceNames=['GPT_ACTIONS_SERVICE','MCP_RATE_LIMIT','META_DIAGNOSTIC_SERVICE'];
+          assert.deepEqual([...m.keys()].sort(),[...Object.keys(vars),...serviceNames].sort());
+          if(m.get('META_DIAGNOSTIC_SERVICE')?.type!=='service'||m.get('META_DIAGNOSTIC_SERVICE')?.service!=='tattooai')throw Error('Diagnostic service mismatch');
+          for(const [name,value] of Object.entries(vars))if(m.get(name)?.type!=='plain_text'||m.get(name)?.text!==value)throw Error('Binding mismatch: '+name);
+          if(m.get('GPT_ACTIONS_SERVICE')?.type!=='service'||m.get('GPT_ACTIONS_SERVICE')?.service!=='vishar-gpt-actions-production')throw Error('Service mismatch');
+          const rate=m.get('MCP_RATE_LIMIT');
+          if(rate?.type!=='ratelimit'||String(rate.namespace_id)!=='1003'||rate.simple?.limit!==60||rate.simple?.period!==60)throw Error('Rate limiter mismatch');
+          const domains=await get('/workers/domains');
+          assert.deepEqual(domains.filter(d=>d.service===process.env.WORKER_NAME).map(d=>d.hostname),['mcp.vishartattoo.com']);
+          const sub=await get(prefix+'/subdomain');
+          if(sub.enabled!==false||sub.previews_enabled!==false)throw Error('Unexpected preview exposure');
+          // The underlying Action Worker must already serve this exact canonical source.
+          const action='/workers/scripts/vishar-gpt-actions-production';
+          const actionDeploy=await get(action+'/deployments');
+          const active=(actionDeploy.deployments??actionDeploy)[0];
+          assert.equal(active.versions.length,1);
+          assert.equal(active.versions[0].percentage,100);
+          const actionVersion=await get(action+'/versions/'+active.versions[0].version_id);
+          assert.equal(actionVersion.annotations?.['workers/message'],'Vishar GPT Worker rollout '+process.env.APPROVED_SHA);
+          const tattoo='/workers/scripts/tattooai';
+          const tattooSettings=await get(tattoo+'/settings');
+          const tattooBindings=new Map(tattooSettings.bindings.map(b=>[b.name,b]));
+          for(const flag of ['META_BOOKING_DIAGNOSTICS_ENABLED','META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED','META_DIAGNOSTIC_PROVIDER_SEND_ENABLED']) {
+            if(tattooBindings.get(flag)?.type!=='plain_text'||tattooBindings.get(flag)?.text!=='false')throw Error('TattooAI diagnostic flag mismatch: '+flag);
+          }
+          console.log('Verified '+(after?'new':'previous')+' MCP version '+current.versions[0].version_id);
+          JS
+          node "$RUNNER_TEMP/check-worker.mjs" before
+          jq -n --arg sql "select has_function_privilege('authenticated', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') and not has_function_privilege('anon', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') and not has_function_privilege('service_role', 'public.gpt_list_activity_filtered(timestamptz,timestamptz,integer,uuid,uuid,uuid,uuid,text,timestamptz,uuid)', 'EXECUTE') as available"             '{query:$sql,read_only:true}' | curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN"             -H 'Content-Type: application/json' --data-binary @-             'https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query'             | jq -e '.[0].available == true' >/dev/null
+          [ "$(git ls-remote origin "refs/heads/$CANONICAL" | awk 'NR==1{print $1}')" = "$APPROVED_SHA" ]
+          [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
+          export MCP_RELEASE_MESSAGE="MCP filtered activity $APPROVED_SHA run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          node scripts/guard-filtered-activity-mcp-release.mjs -- npx wrangler deploy --config wrangler.mcp.production.toml --name "$WORKER_NAME" --strict \
+            --tag "$APPROVED_SHA" --message "$MCP_RELEASE_MESSAGE" \
+            --var VISHAR_ENVIRONMENT:production --var MCP_PUBLIC_HOST:mcp.vishartattoo.com \
+            --var MCP_ENABLED:true --var MCP_PLUGIN_TOOLS_ENABLED:true \
+            --var MCP_GMAIL_TOOLS_ENABLED:false --var MCP_META_TOOLS_ENABLED:false \
+            --var MCP_PLUGIN_OAUTH_CLIENT_ID:"$PLUGIN_CLIENT_ID" \
+            --var SUPABASE_URL:"$SUPABASE_URL" --var SUPABASE_PUBLISHABLE_KEY:"$SUPABASE_PUBLISHABLE_KEY" \
+            --var MCP_READ_TIMING_DIAGNOSTICS:true --var MCP_META_BOOKING_DIAGNOSTICS_ENABLED:false --var MCP_MARKETING_READS_ENABLED:true
+          echo 'Filtered activity read tool deployed. Existing marketing, binding topology, public catalogue and OAuth challenges verified.' >> "$GITHUB_STEP_SUMMARY"

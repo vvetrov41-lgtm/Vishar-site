@@ -58,6 +58,35 @@ Corpus available for examples (read-only query, 2026-11-18):
 - **Measured.** Each draft is stored with the text actually sent from that
   composer, so the share of drafts sent with small edits can be tracked.
 
+## Shared communication policy (2026-12-06)
+
+The operator-triggered reply-draft path must use the same versioned, server-owned
+negotiation and editorial policy for every artist context. This is a bounded
+prompt change aligned with the existing Vishar CRM plugin's book-based skills,
+not a new commercial authority or a transfer of client records between artists.
+The existing authorised RPC still supplies the target artist's rates and voice
+examples; the prompt contains no artist-specific commercial terms.
+
+Acceptance: a budget objection, a rejected staged offer and a reopened price
+question must be handled in context, without recycling the rejected offer,
+inventing discounts or lowering quality. A clear overall decline must be
+respected. No change to the factual restrictions, consultation eligibility,
+authentication, provider routing, send/booking behavior or feature flags.
+The offline route test checks the policy and scoped context supplied to the
+model; actual model compliance and production activation require separate
+verification.
+
+The first increment covers the CRM composer. The follow-up connects the same
+policy to client-state v1 draft text, the v2 background draft, and the existing
+enquiry intake draft text (including email-derived intake). V2 reuses only the
+already-projected bounded client history, not new sources or raw job fields;
+the history may span channels and must not be treated as a single thread.
+The existing automatic email draft cancellation policy remains unchanged.
+Explicit operator/GPT email drafts remain separately authorised. No new
+automatic follow-up or send is introduced.
+ChatGPT account-specific plugin releases are separate; this server prompt does
+not automatically install or update a plugin in another account.
+
 ## Out of scope
 
 - Automatic sending of any kind, including "simple" questions.
