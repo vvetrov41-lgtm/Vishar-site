@@ -46,11 +46,19 @@ insert into public.communication_messages
 values
 ('f1554001-0000-4000-8000-000000000005','f1554000-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','text','Synthetic late message','synthetic-1554-late',now()-interval '2 days');
 
-do $$
+do $
+declare
+ n integer;
 begin
- if muse_inbound_candidate.capture_meta_refs('a1111111-1111-4111-8111-111111111111',50) <> 1
-    or not exists(select 1 from muse_inbound_candidate.meta_refs where source_message_id='f1554001-0000-4000-8000-000000000005')
- then raise exception 'late message missed'; end if;
+ -- Use separate statements: a read in the same expression as a volatile
+ -- function write can observe the expression's earlier MVCC snapshot.
+ n := muse_inbound_candidate.capture_meta_refs('a1111111-1111-4111-8111-111111111111',50);
+ if n <> 1 then raise exception 'late capture count mismatch: %', n; end if;
+ if not exists(select 1 from muse_inbound_candidate.meta_refs where source_message_id='f1554001-0000-4000-8000-000000000005')
+ then raise exception 'late message reference missing'; end if;
+ if muse_inbound_candidate.capture_meta_refs('a1111111-1111-4111-8111-111111111111',50) <> 0 then
+   raise exception 'late message replay duplicated';
+ end if;
  if exists(select 1 from (values ('anon'),('authenticated'),('service_role')) r(role_name)
    where has_table_privilege(r.role_name,'muse_inbound_candidate.meta_refs','SELECT')
       or has_function_privilege(r.role_name,'muse_inbound_candidate.capture_meta_refs(uuid,integer)','EXECUTE'))
