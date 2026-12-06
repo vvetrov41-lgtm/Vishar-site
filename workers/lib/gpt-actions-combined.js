@@ -1,4 +1,4 @@
-import {wakeAfterBookingRpc} from './booking-wake-dispatch.js';
+import {wakeAfterBookingRpc,wakeAfterApprovedEmail} from './booking-wake-dispatch.js';
 import { handleGptActionsRequest as handleCoreGptActionsRequest } from './gpt-actions.js';
 import { routeForFullGptAction } from './gpt-full-actions.js';
 import { routeForDomainOperation } from './gpt-domain-operations.js';
@@ -231,6 +231,7 @@ async function handleFullRequest(request, env, fetchImpl, ctx) {
       return await callProvider(route, parsed, token, env, fetchImpl);
     }
     wakeAfterBookingRpc(route.rpc,token,env,ctx,fetchImpl);
+    wakeAfterApprovedEmail(route,parsed,env,ctx);
     if (route.responseKind === 'single-row') {
       if (!Array.isArray(parsed) || parsed.length === 0) {
         return json(404, { error: route.notFoundError || 'record_not_found' });

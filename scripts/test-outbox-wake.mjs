@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {parseWake,receiveWake,consumeWake,handleDrainWake,isWakeRequest} from '../workers/lib/outbox-wake.js';
-import {wakeAfterBookingRpc} from '../workers/lib/booking-wake-dispatch.js';
+import {wakeAfterBookingRpc,wakeAfterApprovedEmail} from '../workers/lib/booking-wake-dispatch.js';
 const now=Date.parse('2026-11-25T19:00:00Z');
 const wakeUrl='https://outbox-wake.vishartattoo.com/internal/outbox/wake';
 const crm='https://crm.vishartattoo.com';
@@ -70,4 +70,28 @@ for(const rpc of ['gpt_send_whatsapp_message','gpt_send_communication_reply']){
 }
 wakeAfterBookingRpc('gpt_list_communication_messages','a.b.c',env,ctx,()=>{throw Error('read must not wake');});
 assert.equal(waits.length,3);await Promise.all(waits);
+// A manual email approval wakes only after an exact successful approval result.
+const emailId='11111111-1111-4111-8111-111111111111';
+const approvalRoute={rpc:'gpt_approve_email_draft',payload:{p_email_message_id:emailId}};
+const approved={status:'approved',email_message_id:emailId};
+let emailDrains=0;
+const emailEnv={...env,GMAIL_SERVICE:{drainApprovedEmailOutbox:async()=>{
+ emailDrains++;return {processed:1};
+}}};
+const emailWaits=[];
+const emailCtx={waitUntil:p=>emailWaits.push(p)};
+wakeAfterApprovedEmail(approvalRoute,approved,emailEnv,emailCtx);
+for(const result of [null,{status:'draft',email_message_id:emailId},{...approved,email_message_id:'other'}])
+ wakeAfterApprovedEmail(approvalRoute,result,emailEnv,emailCtx);
+wakeAfterApprovedEmail({rpc:'gpt_list_email_messages'},approved,emailEnv,emailCtx);
+wakeAfterApprovedEmail(approvalRoute,approved,{...emailEnv,VISHAR_ENVIRONMENT:'staging'},emailCtx);
+wakeAfterApprovedEmail(approvalRoute,approved,{...emailEnv,SUPABASE_URL:'https://wrong.supabase.co'},emailCtx);
+wakeAfterApprovedEmail(approvalRoute,approved,emailEnv,null);
+assert.equal(emailWaits.length,1);
+await Promise.all(emailWaits);
+assert.equal(emailDrains,1);
+const failingEnv={...emailEnv,GMAIL_SERVICE:{drainApprovedEmailOutbox:async()=>{throw Error('provider unavailable');}}};
+wakeAfterApprovedEmail(approvalRoute,approved,failingEnv,emailCtx);
+await emailWaits[1]; // Failure is caught; never rerun approval or send directly.
+assert.equal(emailDrains,1);
 console.log('outbox wake boundary tests passed');

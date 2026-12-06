@@ -15,3 +15,26 @@ export function wakeAfterBookingRpc(rpc,token,env,ctx,fetchImpl=fetch){
     .then(response=>{if(!response.ok)console.warn('booking wake unavailable');})
     .catch(()=>console.warn('booking wake unavailable')));
 }
+
+// An approved manual email already passed the owner/artist authorization RPC.
+// Kick the existing durable email drain via the private service binding. Do not
+// send directly or retry the approval: DB claims and provider send-intent
+// guards own delivery. The periodic drain remains the fallback.
+export function wakeAfterApprovedEmail(route,result,env,ctx){
+  if(route?.rpc!=='gpt_approve_email_draft'||result?.status!=='approved'
+    ||typeof route.payload?.p_email_message_id!=='string'
+    ||result.email_message_id!==route.payload.p_email_message_id
+    ||env?.VISHAR_ENVIRONMENT!=='production'
+    ||env?.SUPABASE_URL!=='https://vfjexhfdbrjmuxfdvbdx.supabase.co'
+    ||typeof ctx?.waitUntil!=='function')return;
+  if(typeof env.GMAIL_SERVICE?.drainApprovedEmailOutbox!=='function'){
+    console.warn('approved email wake binding unavailable');
+    return;
+  }
+  ctx.waitUntil(Promise.resolve().then(()=>env.GMAIL_SERVICE.drainApprovedEmailOutbox())
+    .then(summary=>{
+      if(!summary||!Number.isInteger(summary.processed)||summary.processed<0)
+        console.warn('approved email wake summary invalid');
+    })
+    .catch(()=>console.warn('approved email wake unavailable')));
+}
