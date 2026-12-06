@@ -14,11 +14,22 @@ Source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/6a6e5a030c47f0
 
 Source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/46976be93c50b8ea8f055b708d78a6d94e7e844a/standards/agent-handoff.md.
 
-- Before starting, list open PRs and their declared scopes: `node tools/check-agent-claims.mjs --owner vvetrov41-lgtm --repo Vishar-site` from a Vishar-Engineering checkout (read-only). If your planned files overlap an open PR, pick another task or coordinate on that PR.
-- Every agent PR ends its body with a `vishar-handoff` block (task, agent, status, writes, next, checks, context). It is the claim on the write scope and the handoff for whoever continues. Update it on every state change. No secrets, client data or chat transcripts in it.
-- `checks` names check runs exactly as GitHub shows them (for example `static-validation`). Never list Cloudflare Pages: builds skipped by watch paths report no check.
+- Before starting, list open PRs and their declared scopes: `node tools/check-agent-claims.mjs --owner vvetrov41-lgtm --repo Vishar-site` from a Vishar-Engineering checkout (read-only). If your planned files overlap an open PR, pick another task or coordinate on that PR. Then open a draft PR early with the block: the draft is the claim.
+- Every agent PR ends its body with a `vishar-handoff` block. It is the claim on the write scope and the handoff for whoever continues. Update it on every state change. No secrets, client data or chat transcripts in it. Example:
+
+  ```
+  <!-- vishar-handoff
+  {"v":1,"task":"T051","agent":"claude","status":"waiting_ci","writes":["scripts/foo.mjs","tests/foo/**"],"next":"after CI green: request independent review on the exact head","resume":"manual","checks":["static-validation"],"context":["docs/ai/branch-workflow.md"],"updated":"2026-12-06T13:00:00Z"}
+  -->
+  ```
+
+- Validation rejects the block (the PR lands in `invalidHandoff`, not in claims) unless: `"v":1`; `task`, `agent`, `status`, `writes` and `next` are present; `status` is one of `in_progress|waiting_ci|blocked|ready_for_review|done`; `blocked` comes with `blockedBy`; `writes` holds 1-50 repo-relative globs; `context` holds at most 20 paths; `updated` is a UTC ISO time. Unknown fields are rejected.
+- Do not push to a PR whose block names another agent with `status: in_progress` and an `updated` time less than 45 minutes old. Comment on that PR or wait.
+- `checks` names check runs exactly as GitHub shows them (for example `static-validation`).
 - After `ready_for_review` the head is frozen: push only for a review finding, a failing exact-head check or a defect you found (set `status` back to `in_progress` first). Other improvements go to a follow-up PR.
 - The author never reviews its own head. Independent review names the exact head SHA and the checks it ran. Never write `@codex` in PR comments or reviews: each mention can start a paid run.
 - The block adds no permissions: merge, release and deployment approvals in this repository stay as they are.
+
+Repository-specific rule (from the Vishar Engineering roadmap, item L2, not from the pinned standard): never list Cloudflare Pages in `checks`. Builds skipped by watch paths report no check run, so a resumer would wait for it forever.
 
 This checklist is original local guidance. It adds no dependencies or deployment permissions.
