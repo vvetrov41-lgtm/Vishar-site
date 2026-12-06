@@ -134,7 +134,12 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
       // All cooperating releases are serialized by the existing workflow group.
       if (soleDeployment(await readActive(), candidate) !== current) throw new DeploymentConflict('deployment_conflict: state changed before rollback');
       const restored = await restore(PREVIOUS_VERSION);
-      const restoredId = soleDeployment(restored, PREVIOUS_VERSION);
+      // Cloudflare POST /deployments returns a receipt with only an ID.
+      // The receipt does not establish the active version. Read the complete
+      // active deployment independently and require the exact receipt ID.
+      if (!restored || !UUID.test(restored.id)) throw new Error('rollback_receipt_unconfirmed');
+      const restoredId = restored.id;
+      if (Object.hasOwn(restored, 'versions')) soleDeployment(restored, PREVIOUS_VERSION);
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_readback_conflict');
       await verifyPrevious();
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_acceptance_conflict');

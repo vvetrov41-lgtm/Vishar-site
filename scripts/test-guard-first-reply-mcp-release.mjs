@@ -306,3 +306,31 @@ test('incomplete actual identity subprocess remains terminal',async()=>{
     assert.equal(f.status().restores,0);
   });
 });
+
+
+// Production audit 47705805600: POST /deployments succeeded but the response
+// contained only {"id": "..."}; GET /deployments supplies the actual versions.
+test('actual Cloudflare ID-only restore receipt requires matching live version and acceptance',async()=>{
+  const f=fixture({fail:'probe'}), restore=f.hooks.restore;
+  f.hooks.restore=async id=>({id:(await restore(id)).id});
+  await assert.rejects(guardedRelease(f.hooks),/previous_version_restored/);
+  assert.equal(f.status().restores,1);
+  assert.equal(f.status().previousVerified,true);
+  assert.deepEqual(f.status().active,state(rollbackDeployment,PREVIOUS_VERSION));
+});
+for(const receipt of [{},{id:'not-a-uuid'},{id:otherDeployment},{id:rollbackDeployment,versions:[{version_id:foreign,percentage:100}]}]){
+  test('restore receipt cannot authorize incorrect readback '+JSON.stringify(receipt),async()=>{
+    const f=fixture({fail:'probe'}),restore=f.hooks.restore;
+    f.hooks.restore=async id=>{await restore(id);return receipt;};
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(f.status().restores,1);
+    assert.equal(f.status().previousVerified,false);
+  });
+}
+test('ID-only receipt cannot authorize acceptance when active deployment changes',async()=>{
+  const f=fixture({fail:'probe',during:'after-restore'}),restore=f.hooks.restore;
+  f.hooks.restore=async id=>({id:(await restore(id)).id});
+  await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+  assert.equal(f.status().restores,1);
+  assert.equal(f.status().previousVerified,false);
+});
