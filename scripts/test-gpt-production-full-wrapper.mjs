@@ -115,7 +115,7 @@ assert.equal(
     const request = (path, method = 'GET') => worker.fetch(new Request(host + path, {method, headers}), env);
     const first = await request('/v1/activity/filtered?limit=1');
     assert.equal(first.status, 200);
-    assert.match(first.headers.get('content-type'), /application\\/json/);
+    assert.ok(first.headers.get('content-type').startsWith('application/json'));
     assert.equal(first.headers.get('cache-control'), 'no-store');
     const page = await first.json();
     assert.deepEqual(page, [row], 'all nine mandatory fields survive the external Worker');
