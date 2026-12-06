@@ -1042,8 +1042,10 @@ export function createFakeClient(options: FakeClientOptions): CrmClient {
           error: result.error,
         });
       },
-      then: (resolve: (value: unknown) => unknown) =>
-        Promise.resolve(options.tableBarrier?.[table]).then(() => ({ data: applyFilters(result.data), error: result.error })).then(resolve),
+      // Match a real thenable: a rejected controlled read must reach the
+      // awaiting loader, rather than become an unhandled test rejection.
+      then: (resolve: (value: unknown) => unknown, reject?: (reason: unknown) => unknown) =>
+        Promise.resolve(options.tableBarrier?.[table]).then(() => ({ data: applyFilters(result.data), error: result.error })).then(resolve, reject),
     };
 
     /**

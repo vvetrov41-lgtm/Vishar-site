@@ -124,6 +124,69 @@ describe('the schedule as a month calendar', () => {
     expect(within(detail).getByText(/Away/)).toBeInTheDocument();
   });
 
+  it('does not display an empty new month using a previous month snapshot', async () => {
+    const tableBarrier: Record<string, Promise<void>> = {};
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier });
+    const september = await screen.findByRole('grid', { name: 'September 2026' });
+    let finish!: () => void;
+    tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      fireEvent.click(within(september.closest('section') as HTMLElement).getByRole('button', { name: 'Next month' }));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.queryByRole('grid', { name: 'October 2026' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+      expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
+    } finally {
+      delete tableBarrier.sessions;
+      await act(async () => finish());
+    }
+    expect(await screen.findByRole('grid', { name: 'October 2026' })).toBeInTheDocument();
+  });
+
+  it('does not show an apparently empty new week while its bounded read is pending', async () => {
+    const tableBarrier: Record<string, Promise<void>> = {};
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    const { container } = renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier, queryCalls });
+    await screen.findByRole('grid', { name: 'September 2026' });
+    fireEvent.click(screen.getByRole('button', { name: 'Week' }));
+    await screen.findByRole('button', { name: /^Move: Tattoo session/ });
+    const priorReads = queryCalls.filter(call => call.table === 'sessions').length;
+    let finish!: () => void;
+    tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
+      await waitFor(() => expect(queryCalls.filter(call => call.table === 'sessions').length).toBeGreaterThan(priorReads));
+      expect(container.querySelector('.week-grid')).not.toBeInTheDocument();
+      expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
+    } finally {
+      delete tableBarrier.sessions;
+      await act(async () => finish());
+    }
+    await waitFor(() => expect(container.querySelector('.week-grid')).toBeInTheDocument());
+  });
+
+  it('shows retry after a rejected new month read and recovers that month', async () => {
+    const tableBarrier: Record<string, Promise<void>> = {};
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier });
+    const september = await screen.findByRole('grid', { name: 'September 2026' });
+    let rejectRead!: (reason: Error) => void;
+    tableBarrier.sessions = new Promise<void>((_resolve, reject) => { rejectRead = reject; });
+    try {
+      fireEvent.click(within(september.closest('section') as HTMLElement).getByRole('button', { name: 'Next month' }));
+      await act(async () => { await Promise.resolve(); });
+      expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
+      await act(async () => { rejectRead(new Error('Calendar range unavailable')); });
+      expect(await screen.findByRole('alert')).toHaveTextContent('Calendar range unavailable');
+      expect(screen.queryByRole('grid', { name: 'October 2026' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+    } finally {
+      delete tableBarrier.sessions;
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('grid', { name: 'October 2026' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('keeps later dates reachable with month navigation and Today', async () => {
     renderWithSession(<App />, { role: 'booking_manager', path: '/appointments' });
 
