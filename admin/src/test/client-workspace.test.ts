@@ -5,14 +5,15 @@
 // detail, so it is exercised here directly against records rather than through
 // a screen.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   conversationAwaitsReply,
   summariseClientWorkspace,
   type ClientWorkspaceInput,
 } from '../lib/client-workspace';
 import type { Appointment } from '../lib/appointment-api';
-import type { ClientConversation } from '../lib/communications-api';
+import { createCommunicationsApi, type ClientConversation } from '../lib/communications-api';
+import type { CrmClient } from '../lib/api';
 import type { Enquiry, FollowUp, Project } from '../lib/types';
 
 const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -224,6 +225,35 @@ describe('client workspace facts', () => {
     expect(snapshot.latestConversation?.id).toBe('newest');
   });
 
+  it('does not let an empty thread mask the newest message or the outstanding reply', () => {
+    const empty = conversation({
+      id: 'empty', last_message_at: null, last_inbound_at: null, last_outbound_at: null,
+    });
+    const waiting = conversation({
+      id: 'waiting', channel: 'instagram', last_message_at: '2026-08-28T09:00:00Z',
+      last_inbound_at: '2026-08-28T09:00:00Z', last_outbound_at: null,
+    });
+    const newest = conversation({ id: 'newest' });
+    const snapshot = summariseClientWorkspace(input({ conversations: [empty, waiting, newest] }));
+    expect(snapshot.latestConversation?.id).toBe('newest');
+    expect(snapshot.replyConversation?.id).toBe('waiting');
+    expect(snapshot.nextAction).toEqual({ kind: 'reply', href: '/inbox/waiting' });
+    expect(summariseClientWorkspace(input({ conversations: [empty] })).latestConversation).toBeNull();
+  });
+
+  it('retains the older reply target when another conversation has newer activity', () => {
+    const snapshot = summariseClientWorkspace(input({
+      conversations: [
+        conversation({ id: 'newer-answer', channel: 'whatsapp' }),
+        conversation({ id: 'older-inbound', channel: 'instagram', last_message_at: '2026-08-28T09:00:00Z',
+          last_inbound_at: '2026-08-28T09:00:00Z', last_outbound_at: null, operator_read_at: '2026-08-28T09:01:00Z' }),
+      ],
+    }));
+    expect(snapshot.latestConversation?.id).toBe('newer-answer');
+    expect(snapshot.replyConversation?.id).toBe('older-inbound');
+    expect(snapshot.nextAction).toEqual({ kind: 'reply', href: '/inbox/older-inbound' });
+  });
+
   it('separates overdue follow-ups from open ones and ignores closed ones', () => {
     const snapshot = summariseClientWorkspace(input({
       followUps: [
@@ -416,4 +446,18 @@ describe('client workspace next action', () => {
 
     expect(snapshot.nextAction).toEqual({ kind: 'none', href: null });
   });
+});
+
+it('puts empty threads after dated ones before the bounded artist-scoped client read', async () => {
+  const limit = vi.fn().mockResolvedValue({ data: [], error: null });
+  const order = vi.fn().mockReturnValue({ limit });
+  const eq = vi.fn().mockReturnThis();
+  const from = vi.fn().mockReturnValue({ select: vi.fn().mockReturnValue({ eq, order }) });
+  const api = createCommunicationsApi({ from } as unknown as CrmClient);
+
+  await expect(api.listConversationsForClient(CLIENT_ID, 10, ARTIST_ID)).resolves.toEqual([]);
+  expect(from).toHaveBeenCalledWith('communication_conversations');
+  expect(eq.mock.calls).toEqual([['client_id', CLIENT_ID], ['artist_id', ARTIST_ID]]);
+  expect(order).toHaveBeenCalledWith('last_message_at', { ascending: false, nullsFirst: false });
+  expect(limit).toHaveBeenCalledWith(10);
 });

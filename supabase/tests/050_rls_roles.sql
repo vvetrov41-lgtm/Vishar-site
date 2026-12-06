@@ -526,6 +526,11 @@ insert into expected_function_acl values
   ('public.service_queue_whatsapp_audio_transcription(uuid,text,text,text)', false, false, true),
   ('public.service_claim_whatsapp_audio_transcriptions(text,integer,integer)', false, false, true),
   ('public.service_complete_whatsapp_audio_transcription(uuid,text,text,text)', false, false, true),
+  -- Client photos and voice notes (specs/messages-media): a leased,
+  -- backend-only queue. Neither anon nor CRM browser operators can call it.
+  ('public.service_queue_communication_media(uuid,text,text,text,text,text,text,text)', false, false, true),
+  ('public.service_claim_communication_media(text,integer,integer)', false, false, true),
+  ('public.service_complete_communication_media(uuid,text,text,text,text,boolean)', false, false, true),
   ('public.record_whatsapp_message_status(uuid,text,text,text,timestamptz)', false, false, true),
   ('public.claim_whatsapp_outbox(text,integer,integer)', false, false, true),
   ('public.claim_whatsapp_outbox_by_id(uuid,text,integer)', false, false, true),
@@ -820,8 +825,16 @@ insert into expected_function_acl values
   ('crm_private.store_marketing_spend_snapshot(jsonb)', false, false, true),
   ('public.service_store_marketing_spend_snapshot(jsonb)', false, false, true),
   ('public.service_marketing_spend_identity(text)', false, false, true),
+  ('public.service_notify_marketing_spend_outage(text)', false, false, true),
   ('public.get_marketing_spend_report(uuid,date,date,text)', false, true, false),
   ('public.get_marketing_ad_spend_report(uuid,date,date,text)', false, true, false),
+  ('crm_private.marketing_creative_observation_identity_candidate(text,uuid)', false, false, true),
+  ('crm_private.store_marketing_creative_observation_candidate(jsonb,text,timestamptz,uuid)', false, false, true),
+  ('crm_private.marketing_creative_observation_read_candidate(uuid,text,text,date,date)', false, true, false),
+  ('crm_private.marketing_creative_observation_retention_candidate(integer,boolean)', false, false, false),
+  ('public.service_marketing_creative_observation_identity(text,uuid)', false, false, true),
+  ('public.service_store_marketing_creative_observations(jsonb,text,timestamptz,uuid)', false, false, true),
+  ('public.get_marketing_creative_observations(uuid,text,text,date,date)', false, true, false),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.
@@ -984,7 +997,9 @@ insert into expected_function_acl values
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
-  ('crm_private.no_active_owner()', false, true, true);
+  ('crm_private.no_active_owner()', false, true, true),
+  -- The communication-media storage read policy asks it about one object.
+  ('crm_private.communication_media_object_readable(text)', false, true, true);
 
 select is(
   (select string_agg(format('%s [anon=%s, authenticated=%s, service=%s]', e.signature,

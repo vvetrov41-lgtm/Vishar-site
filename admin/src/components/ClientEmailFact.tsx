@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { summariseClientEmailEvidence, type ClientEmailEvidence } from '../lib/client-email-evidence';
 import { formatDateTime } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
+import { Link } from '../lib/router';
 import { can } from '../lib/permissions';
 import { useApi, useOptionalSession } from '../lib/session';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
@@ -69,9 +70,13 @@ function ClientEmailFactRead({ artistId, clientId, artistName, onOpenMessages }:
             ? (ru ? 'Снимок почты: ' : 'Mailbox snapshot: ') + formatDateTime(facts.lastSnapshotRefreshAt, language)
             : (ru ? 'Актуальность почты неизвестна' : 'Mailbox freshness unknown')}</div>
           {facts.incomplete ? <div className="meta" role="status">{ru ? 'История неполная' : 'Incomplete email evidence'}</div> : null}
-          {facts.operatorReason ? <div className="meta">{facts.operatorReason === 'send_failed'
-            ? (ru ? 'Ошибка отправки письма' : 'Email send failed')
-            : (ru ? 'Черновик ожидает подтверждения' : 'Email draft awaits approval')}</div> : null}
+          {facts.operatorReason && facts.operatorThreadKey ? <div className="meta">
+            <Link to={`/inbox/email/${facts.operatorThreadKey}`}>
+              {facts.operatorReason === 'send_failed'
+                ? (ru ? 'Ошибка отправки письма' : 'Email send failed')
+                : (ru ? 'Черновик ожидает подтверждения' : 'Email draft awaits approval')}
+            </Link>
+          </div> : null}
           <button type="button" className="secondary" onClick={onOpenMessages}>{ru ? 'Открыть переписку' : 'Open messages'}</button>
         </>}
       </dd>

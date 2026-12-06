@@ -37,6 +37,11 @@ export const ALLOWED_RPCS = new Set([
   'service_queue_whatsapp_audio_transcription',
   'service_claim_whatsapp_audio_transcriptions',
   'service_complete_whatsapp_audio_transcription',
+  // Photos and remaining voice notes (specs/messages-media): private, leased
+  // queue; the drain uploads only to the path the database accepts.
+  'service_queue_communication_media',
+  'service_claim_communication_media',
+  'service_complete_communication_media',
   'record_whatsapp_message_status',
   // A reply typed in the WhatsApp Business app (Coexistence echo). Never opens
   // a conversation; idempotent on the provider message id.
@@ -67,7 +72,8 @@ export const ALLOWED_RPCS = new Set([
 export const META_FUNNEL_RPCS = new Set(['service_meta_crm_funnel']);
 
 /** Authenticated server-to-server marketing spend cache, never public intake. */
-export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity', 'service_store_marketing_spend_snapshot']);
+export const MARKETING_CREATIVE_OBSERVATION_RPCS = new Set(['service_marketing_creative_observation_identity','service_store_marketing_creative_observations']);
+export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity', 'service_store_marketing_spend_snapshot', 'service_notify_marketing_spend_outage']);
 
 /** Consent-gated attribution stays outside the pinned intake allow-list. */
 export const TOUCH_ATTRIBUTION_RPCS = new Set(['service_record_enquiry_touch_attribution']);
@@ -278,6 +284,7 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
       && !META_DIAGNOSTIC_RPCS.has(name)
       && !META_FUNNEL_RPCS.has(name)
       && !MARKETING_SPEND_RPCS.has(name)
+      && !MARKETING_CREATIVE_OBSERVATION_RPCS.has(name)
       && !TOUCH_ATTRIBUTION_RPCS.has(name)
       && !TELEGRAM_SELF_SERVICE_RPCS.has(name)
       && !CRM_AGENT_RPCS.has(name)

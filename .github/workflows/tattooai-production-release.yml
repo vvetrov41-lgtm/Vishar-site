@@ -100,6 +100,8 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Snapshot live state
+        env:
+          CRM_PRODUCTION_DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}
         shell: bash
         run: |
           set -euo pipefail
@@ -109,7 +111,10 @@ jobs:
           # The sole permitted remote-only plaintext binding is retired DeepSeek.
           # Abort before deploying if any tracked setting changed in Cloudflare.
           # Only the exact previous values listed in PENDING_CHANGES pass here.
-          node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json" --allow-legacy-deepseek --allow-pending-changes
+          # Generate only the history flag from verified live state and explicit release intent.
+          node scripts/verify-tattooai-variable-reconciliation.mjs --prepare-history "$RUNNER_TEMP/tattooai-settings-before.json"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments" > "$RUNNER_TEMP/tattooai-deployments-before.json"
+          node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json"
       - name: Verify audited dashboard secret transition
         # Version promotion does not change the origin of a dashboard-uploaded
         # script. Audit the exact v197 -> v204 transition and reconcile only
@@ -177,6 +182,19 @@ jobs:
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           echo 'Audited v204 retained; tracked preview policy reconciled. Strict code deployment remains mandatory.'
+      - name: Recheck unchanged live state before strict deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tattooai"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/settings" > "$RUNNER_TEMP/tattooai-settings-fresh.json"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments" > "$RUNNER_TEMP/tattooai-deployments-fresh.json"
+          jq -e '.success == true' "$RUNNER_TEMP/tattooai-settings-fresh.json" >/dev/null
+          jq -e '.success == true' "$RUNNER_TEMP/tattooai-deployments-fresh.json" >/dev/null
+          cmp -s <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-before.json") <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-fresh.json")
+          node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json" "$RUNNER_TEMP/tattooai-deployments-fresh.json"
+          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
       - name: Deploy exact code snapshot
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
         with:
@@ -201,7 +219,7 @@ jobs:
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tattooai"
           auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
           curl -fsS "${auth[@]}" "$api/deployments" > "$RUNNER_TEMP/tattooai-after.json"
-          version="$(jq -r 'if (.result|type)=="array" then .result[0].versions[0].version_id else .result.deployments[0].versions[0].version_id end' "$RUNNER_TEMP/tattooai-after.json")"
+          version="$(node scripts/verify-tattooai-variable-reconciliation.mjs --sole-serving-version "$RUNNER_TEMP/tattooai-after.json")"
           curl -fsS "${auth[@]}" "$api/versions/$version" | jq -e --arg sha "$GITHUB_SHA" '.success == true and .result.annotations["workers/tag"] == $sha' >/dev/null
           curl -fsS "${auth[@]}" "$api/settings" > "$RUNNER_TEMP/tattooai-settings-after.json"
           node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-after.json" --compare-before "$RUNNER_TEMP/tattooai-settings-before.json"

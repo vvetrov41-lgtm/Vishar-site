@@ -27,6 +27,7 @@ import { confirmEnquiryTransition } from '../lib/enquiry-transition-confirm';
 import { useState } from 'react';
 import { useApi, useSession } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
+import { InternalNoteComposer, InternalNotesList } from '../components/InternalNotes';
 import { CollapsedSection } from '../components/CollapsedSection';
 import { DetailHeader } from '../components/DetailContext';
 import { EnquiryConsultationPanel } from '../components/EnquiryConsultationPanel';
@@ -36,6 +37,7 @@ import { EnquiryReferenceActions } from '../components/EnquiryReferenceActions';
 import { BookingPanel } from '../components/BookingPanel';
 import { EnquiryWhatsAppPanel } from '../components/EnquiryWhatsAppPanel';
 import { EnquiryReplyEvidence } from '../components/EnquiryReplyEvidence';
+import type { EnquiryReplyState } from '../lib/api';
 import { EnquiryTranslation } from '../components/EnquiryTranslation';
 import { ClientBrief } from '../components/ClientBrief';
 import { EnquiryProjectDetails, isStructuredProjectDetails } from '../components/EnquiryProjectDetails';
@@ -53,7 +55,7 @@ import { formatDateTime, localiseKnownValue, localiseSystemSubject, relativeDue 
 import { formatPhoneForDisplay } from '../lib/phone';
 import { useLanguage } from '../lib/i18n';
 import type { Appointment } from '../lib/appointment-api';
-import type { ClientConversation } from '../lib/communications-api';
+import { clientConversationNeedsReply, type ClientConversation } from '../lib/communications-api';
 import { enquiryHeadline } from '../lib/enquiry-summary';
 import { imageGroups } from '../lib/enquiry-images';
 import { EnquiryFileClassification } from '../components/EnquiryFileClassification';
@@ -72,6 +74,8 @@ interface DetailData {
   colleagues: Pick<Profile, 'id' | 'display_name' | 'role'>[];
   /** Newest email thread on this enquiry, or null when there is none. */
   emailThread: EmailThread | null;
+  emailHistoryUnavailable: boolean;
+  nativeHistoryUnavailable: boolean;
   /** Appointments booked against this enquiry, soonest first. */
   appointments: Appointment[];
   /** Where a reply would actually go. Newest conversation first. */
@@ -94,9 +98,9 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
   const { t, label, language } = useLanguage();
   const role = profile?.role;
 
+  const [replyEvidence, setReplyEvidence] = useState<EnquiryReplyState | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [noteBody, setNoteBody] = useState('');
 
   const { data, loading, error, reload } = useAsync<DetailData>(async () => {
     const enquiry = await api.getEnquiry(enquiryId);
@@ -104,6 +108,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       return {
         enquiry: null, client: null, files: [], notes: [], followUps: [],
         transitions: [], colleagues: [], emailThread: null, appointments: [], conversations: [],
+        emailHistoryUnavailable: false, nativeHistoryUnavailable: false,
       };
     }
 
@@ -121,20 +126,22 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
 
     // Additive, like everywhere else email and messaging appear: a Gmail or
     // inbox problem must not stop the enquiry from rendering.
+    const [emailRows, nativeRows] = await Promise.all([
+      api.listEmailMessages({ enquiryId, artistId: enquiry.artist_id, limit: 50 }).catch(() => null),
+      can(role, 'viewEnquiries')
+        ? api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id).catch(() => null)
+        : Promise.resolve(null),
+    ]);
     const emailThread = groupEmailThreads(
-      (await api.listEmailMessages({ enquiryId, artistId: enquiry.artist_id, limit: 50 }).catch(() => []))
-        .filter(row => row.artist_id === enquiry.artist_id && row.enquiry_id === enquiry.id && row.client_id === enquiry.client_id),
+      (emailRows ?? []).filter(row => row.artist_id === enquiry.artist_id && row.enquiry_id === enquiry.id && row.client_id === enquiry.client_id),
     )[0] ?? null;
-    const conversations = can(role, 'viewEnquiries')
-      ? (await api.listConversationsForClient(enquiry.client_id, 10, enquiry.artist_id)
-        .catch(() => [] as ClientConversation[]))
-        .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked')
-      : [];
+    const conversations = (nativeRows ?? [])
+      .filter((row) => row.artist_id === enquiry.artist_id && row.client_id === enquiry.client_id && row.link_state === 'linked');
 
     return {
       enquiry, client, files, notes, followUps, transitions, colleagues, emailThread,
       appointments: clientAppointments.filter((appointment) => appointment.enquiry_id === enquiryId),
-      conversations,
+      conversations, emailHistoryUnavailable: emailRows === null, nativeHistoryUnavailable: nativeRows === null,
     };
   }, [api, enquiryId, role]);
 
@@ -162,7 +169,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
 
   const {
     enquiry, client, files, notes, followUps, transitions, colleagues,
-    emailThread, appointments, conversations,
+    emailThread, appointments, conversations, emailHistoryUnavailable, nativeHistoryUnavailable,
   } = data;
   const { transitionOptions, canConvert } = enquiryWorkflowActions(transitions, enquiry.status, role);
   const canAssign = can(role, 'assignEnquiry');
@@ -176,9 +183,12 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     ? suggestedBodyZones(enquiry.project_details)
     : [];
   const nextAppointment = upcoming(appointments, new Date());
-  // Prefer the thread explicitly attached to this enquiry. Otherwise use the
-  // client's most recent linked thread within the same artist's account.
-  const conversation = conversations.find((row) => row.enquiry_id === enquiry.id) ?? conversations[0] ?? null;
+  // Prefer an outstanding reply explicitly attached to this enquiry. A newer
+  // answered thread must not hide it. Never assign another enquiry's reply
+  // obligation to this one; the existing same-artist fallback is navigation only.
+  const enquiryConversations = conversations.filter((row) => row.enquiry_id === enquiry.id);
+  const waitingConversation = enquiryConversations.find(clientConversationNeedsReply) ?? null;
+  const conversation = waitingConversation ?? enquiryConversations[0] ?? conversations[0] ?? null;
   // With no thread yet, an empty Inbox would be a dead end; the reply options
   // below start the conversation on the client's own channel instead.
   const replyHref = conversation
@@ -190,6 +200,8 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
     intakeComplete: enquiry.intake_state === 'complete',
     hasUpcomingAppointment: nextAppointment !== null,
     upcomingAppointment: nextAppointment,
+    firstReply: replyEvidence && replyEvidence.enquiry_id === enquiryId && enquiry.id === enquiryId
+      ? (replyEvidence.answered ? 'answered' : 'unanswered') : 'unknown',
   });
 
   const whatsappCount = conversations.filter((row) => row.channel === 'whatsapp').length;
@@ -301,6 +313,18 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
         <p className="meta" style={{ margin: '0 0 10px' }}>
           {t('enquiry.nextActionIs', { action: t(`enquiry.next.${recommended}`) })}
         </p>
+        {emailHistoryUnavailable || nativeHistoryUnavailable ? (
+          <div className="notice warn" role="status">
+            {emailHistoryUnavailable ? <p>{t('enquiry.emailHistoryUnavailable')}</p> : null}
+            {nativeHistoryUnavailable ? <p>{t('enquiry.nativeHistoryUnavailable')}</p> : null}
+            <button type="button" disabled={busy || loading} onClick={reload}>{t('enquiry.retryHistory')}</button>
+          </div>
+        ) : null}
+        {waitingConversation ? (
+          <p className="meta" role="status">
+            {language === 'ru' ? 'В переписке по этой заявке клиент ждёт ответа.' : 'A message on this enquiry is awaiting a reply.'}
+          </p>
+        ) : null}
         {replyHref ? (
           <div className="actions" style={{ marginTop: 0 }}>
             <Link
@@ -340,7 +364,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
           </details>
         ) : null}
 
-        <EnquiryReplyEvidence enquiryId={enquiry.id} role={role} api={api} language={language} />
+        <EnquiryReplyEvidence key={enquiry.id} enquiryId={enquiry.id} role={role} api={api} language={language} onEvidenceChange={setReplyEvidence} />
 
         {hasAdminActions ? (
           <details className="enquiry-admin">
@@ -552,7 +576,7 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               <details id="enquiry-whatsapp" className="enquiry-channel disclosure">
                 <summary>
                   <span className="enquiry-channel-name">WhatsApp</span>
-                  <span className="collapsed-section-count">{whatsappCount}</span>
+                  <span className="collapsed-section-count">{nativeHistoryUnavailable ? '?' : whatsappCount}</span>
                 </summary>
                 <div style={{ marginTop: 10 }}>
                   <EnquiryWhatsAppPanel
@@ -632,41 +656,23 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
       {can(role, 'viewNotes') ? (
         <CollapsedSection title={t('enquiry.internalNotes')} count={notes.length}>
           {can(role, 'createNotes') ? (
-            <>
-              <label htmlFor="note-body">{t('enquiry.addNote')}</label>
-              <textarea
-                id="note-body" value={noteBody}
-                onChange={(event) => setNoteBody(event.target.value)}
-                placeholder={t('enquiry.notePlaceholder')}
-              />
-              <div className="actions">
-                <button
-                  type="button" disabled={busy || noteBody.trim().length === 0}
-                  onClick={() => {
-                    void run(async () => {
-                      await api.createNote(noteBody.trim(), { enquiryId: enquiry.id });
-                      setNoteBody('');
-                    });
-                  }}
-                >
-                  {t('enquiry.saveNote')}
-                </button>
-              </div>
-            </>
+            <InternalNoteComposer
+              key={enquiry.id}
+              id="note-body"
+              disabled={busy}
+              onSave={async (body) => {
+                setBusy(true);
+                setActionError(null);
+                try {
+                  await api.createNote(body, { enquiryId: enquiry.id });
+                  reload();
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            />
           ) : null}
-
-          {notes.length === 0 ? (
-            <EmptyState title={t('enquiry.noNotes')} compact />
-          ) : (
-            <ul className="timeline" style={{ marginTop: 12 }}>
-              {notes.map((note) => (
-                <li key={note.id}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{note.body}</div>
-                  <div className="when">{formatDateTime(note.created_at, language)}</div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <InternalNotesList notes={notes} emptyTitle={t('enquiry.noNotes')} />
         </CollapsedSection>
       ) : null}
     </>

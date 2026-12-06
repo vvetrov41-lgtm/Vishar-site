@@ -131,7 +131,11 @@ export default {
       });
     }
 
-    return new Response(JSON.stringify(omitNullFields(parsed)), {
+    // Filtered activity has a strict response contract with required nullable keys.
+    // Keep legacy recursive null omission for every other method and path.
+    const preserveNulls = request.method === 'GET'
+      && new URL(request.url).pathname === '/v1/activity/filtered';
+    return new Response(JSON.stringify(preserveNulls ? parsed : omitNullFields(parsed)), {
       status: response.status,
       headers: response.headers,
     });

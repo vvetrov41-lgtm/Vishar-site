@@ -84,12 +84,14 @@ try {
   expectIncludes(enabledMeta, 'TELEGRAM_LINKING_ENABLED = "false"', 'Meta Ads opt-in must not change Telegram linking');
 
   expectIncludes(generated, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "false"', 'default spend off');
+  expectIncludes(generated, 'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"', 'default outage off');
   expectExcludes(generated, 'binding = "META_ANALYTICS_SERVICE"', 'default spend unbound');
   for (const [option,flag] of [['--enable-marketing-spend','true'],['--disable-marketing-spend','false']]) {
     const run = spawnSync(process.execPath,[generator,generatedPath,option],{encoding:'utf8'});
     if (run.status !== 0) throw new Error(run.stderr || 'marketing config generation failed');
     const config = directivesOf(fs.readFileSync(generatedPath,'utf8'));
     expectIncludes(config, 'MARKETING_SPEND_SHARED_REFRESH_ENABLED = "'+flag+'"', 'explicit marketing flag');
+    expectIncludes(config, 'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"', 'spend refresh alone cannot activate outage notifications');
     expectIncludes(config, 'binding = "META_ANALYTICS_SERVICE"', 'marketing service binding');
     expectIncludes(config, 'service = "vishar-meta-analytics"', 'marketing service target');
     expectIncludes(config, 'META_ADS_DRAIN_ENABLED = "false"', 'CAPI independent');
@@ -118,3 +120,14 @@ for (const name of ['private-production-release.yml','backend-auth-scheduler-rel
   if(calls.length<2||calls.some(line=>!line.includes('--preserve-marketing-spend'))) throw new Error(name+': production release must preserve marketing state');
 }
 console.log('All production scheduler release paths preserve marketing state.');
+
+{
+  const name='CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED';
+  for(const workflow of ['private-production-release.yml','crm-host-split-operator.yml']){
+    const source=read('.github/workflows/'+workflow);
+    expectIncludes(source,name+" || 'false'",workflow+' history default');
+    expectIncludes(source,'node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"',workflow+' history artifact verification');
+  }
+  const result=spawnSync(process.execPath,['scripts/check-creative-observation-artifact.mjs','--self-test'],{cwd:root,encoding:'utf8'});
+  if(result.status!==0)throw Error('Creative observation artifact verifier self-test failed: '+result.stderr);
+}

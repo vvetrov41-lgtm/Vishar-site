@@ -1,0 +1,71 @@
+name: Marketing creative observation candidate SQL
+on:
+  pull_request:
+    paths:
+      - 'specs/marketing-hub/creative-observation-storage-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-storage.sql'
+      - 'specs/marketing-hub/creative-observation-transaction-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-transaction.sql'
+      - 'specs/marketing-hub/creative-observation-identity-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-identity.sql'
+      - 'specs/marketing-hub/creative-observation-read-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-read.sql'
+      - 'specs/marketing-hub/creative-observation-retention-candidate.sql'
+      - 'specs/marketing-hub/test-creative-observation-retention.sql'
+      - 'specs/marketing-hub/creative-observation-rpc-wrappers.sql'
+      - 'specs/marketing-hub/test-creative-observation-rpc-wrappers.sql'
+      - 'supabase/migrations/20261205013000_marketing_creative_observations.sql'
+      - 'scripts/check-creative-observation-migration.mjs'
+      - 'specs/marketing-hub/setup-creative-observation-concurrency.sql'
+      - 'scripts/test-creative-observation-concurrency.py'
+      - 'workers/lib/marketing-creative-observation-*.mjs'
+      - 'scripts/test-marketing-creative-observation-*.mjs'
+      - '.github/workflows/marketing-creative-observation-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  disposable-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: disposable-test-only
+          POSTGRES_DB: creative_observation_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d creative_observation_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify immutable test target
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Test candidate schema in disposable database
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '5432'
+          PGUSER: postgres
+          PGPASSWORD: disposable-test-only
+          PGDATABASE: creative_observation_test
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-storage.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-transaction.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-identity.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-read.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-retention.sql
+          psql -X -v ON_ERROR_STOP=1 -f specs/marketing-hub/test-creative-observation-rpc-wrappers.sql
+          node scripts/check-creative-observation-migration.mjs
+          python3 scripts/test-creative-observation-concurrency.py
+
+      - name: Test signed observation receiver with synthetic credentials
+        run: node scripts/test-marketing-creative-observation-transport.mjs

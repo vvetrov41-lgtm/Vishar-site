@@ -194,6 +194,18 @@ export function verifyTodayLineage(source) {
     ['20261129230000', '20261130100000'],
     // Sole read-only Today fact-conflict optimization after manual wake.
     ['20261130100000', '20261130201429'],
+    // PR #1465: only after the ad report has been applied and read back.
+    ['20261204105200', '20261204111400'],
+    // Messages media: private photo bucket and media queue after the outage alerts.
+    ['20261204111400', '20261204160000'],
+    // PR #1492: only historical attendance reply evidence after live communications media.
+    ['20261204160000', '20261204234500'],
+    // PR #1499: additive dormant creative observation schema after attendance evidence. No collection or retention activation.
+    ['20261204234500', '20261205013000'],
+    // PR #1509: exactly one additive artist-scoped history read after the live creative schema.
+    ['20261205013000', '20261205230516'],
+    // PR #1525: persist default tariff only on newly booked tattoo sessions after the live filtered activity migration.
+    ['20261205230516', '20261206141000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.

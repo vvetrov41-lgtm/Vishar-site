@@ -197,6 +197,14 @@ export async function drainWhatsappAudioTranscriptions(env, {
   return outcome;
 }
 
+// Shared with the photo and voice drain (communication-media.js): the same
+// artist-pinned binding and Graph media host rules, nothing broader.
+export {
+  getBinding as resolveWhatsappMediaBinding,
+  validMediaUrl as isWhatsappMediaUrl,
+  bufferToBase64,
+};
+
 export const __testing = {
   validMediaUrl, bufferToBase64, validateJob, getBinding, safeCode,
   MAX_AUDIO_BYTES, MODEL,

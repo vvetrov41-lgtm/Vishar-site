@@ -72,6 +72,8 @@ jobs:
       INTERNAL_PAGES_PROJECT: vishar-crm-internal
       INTERNAL_PAGES_SUBDOMAIN: vishar-crm-internal.pages.dev
       STAGE: ${{ inputs.stage }}
+      # Persistent protected environment setting; absent is dormant.
+      VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED: ${{ vars.CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED || 'false' }}
       VITE_SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
       VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.CRM_PRODUCTION_SUPABASE_PUBLISHABLE_KEY }}
       VITE_TEAM_INVITE_URL: ${{ vars.CRM_PRODUCTION_TEAM_INVITE_URL }}
@@ -278,6 +280,7 @@ jobs:
           grep -R -Fq "$VITE_SUPABASE_PUBLISHABLE_KEY" admin/dist
           grep -R -Fq "$VITE_BOOKING_FORMS_ORIGIN" admin/dist
           node scripts/check-private-crm-artifact.mjs admin/dist
+          node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"
           if [ "$STAGE" = 'deploy-internal' ]; then
             grep -R -Fq 'VITE_CRM_SURFACE:"internal"' admin/dist
           else

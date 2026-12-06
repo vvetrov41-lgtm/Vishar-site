@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
-import { ENQUIRY_ID, renderWithSession } from './fixtures';
+import { ARTIST_SCOPE_STORAGE_KEY } from '../lib/artist-scope';
+import { ENQUIRY_ID, VLADIMIR_ARTIST_ID, KRISTINA_ARTIST_ID, renderWithSession } from './fixtures';
 
 beforeEach(() => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-20T12:00:00Z') });
@@ -12,6 +13,34 @@ afterEach(() => {
 });
 
 describe('follow-up workspace', () => {
+  it('hides the previous artist actions while a new scope is loading', async () => {
+    window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    const tableBarrier: Record<string, Promise<void>> = {};
+    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
+    renderWithSession(<App />, {
+      role: 'owner', path: '/follow-ups', tableBarrier, queryCalls,
+      accessibleArtistIds: [VLADIMIR_ARTIST_ID, KRISTINA_ARTIST_ID],
+    });
+    const selector = await screen.findByLabelText('Artist');
+    await screen.findByRole('option', { name: 'Kristina Vishar' });
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeEnabled();
+    let finish!: () => void;
+    tableBarrier.follow_ups = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      fireEvent.change(selector, { target: { value: KRISTINA_ARTIST_ID } });
+      expect(screen.queryByText('Chase references')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
+      await waitFor(() => expect(queryCalls).toContainEqual({
+        table: 'follow_ups', method: 'eq', args: ['artist_id', KRISTINA_ARTIST_ID],
+      }));
+    } finally {
+      delete tableBarrier.follow_ups;
+      await act(async () => finish());
+      window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    }
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument());
+  });
+
   it('reads bounded status buckets and completes work through the existing RPC', async () => {
     const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
     const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];

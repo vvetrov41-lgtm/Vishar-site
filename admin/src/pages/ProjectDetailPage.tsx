@@ -4,6 +4,7 @@ import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-r
 import { useApi, useSession } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
 import { ActivityFeed } from '../components/ActivityFeed';
+import { InternalNotesList } from '../components/InternalNotes';
 import { AppointmentAttendanceBadge } from '../components/AppointmentAttendanceBadge';
 import { DetailHeader } from '../components/DetailContext';
 import { BookingDisclosure } from '../components/BookingDisclosure';
@@ -483,16 +484,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
 
       {can(role, 'viewNotes') ? (
         <Section title={t('project.notes')} id="project-notes">
-          {notes.length === 0 ? <p className="meta" style={{ margin: 0 }}>{t('project.noNotes')}</p> : (
-            <ul className="timeline">
-              {notes.map((note) => (
-                <li key={note.id}>
-                  <div style={{ whiteSpace: 'pre-wrap' }}>{note.body}</div>
-                  <div className="when">{formatDateTime(note.created_at, language)}</div>
-                </li>
-              ))}
-            </ul>
-          )}
+          <InternalNotesList notes={notes} emptyTitle={t('project.noNotes')} />
         </Section>
       ) : null}
 

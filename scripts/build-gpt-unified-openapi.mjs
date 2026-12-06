@@ -110,7 +110,7 @@ function schemaFor(param) {
     case 'string': Object.assign(schema, { type: 'string', maxLength: param.max }); if (param.pattern) schema.pattern = param.pattern; break;
     case 'clock': Object.assign(schema, { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' }); break;
     case 'date': Object.assign(schema, { type: 'string', format: 'date' }); break;
-    case 'date-time': Object.assign(schema, { type: 'string', format: 'date-time' }); break;
+    case 'date-time': Object.assign(schema, { type: 'string', format: 'date-time' }); if (param.pattern) schema.pattern = param.pattern; break;
     case 'integer': Object.assign(schema, { type: 'integer' }); break;
     case 'number': Object.assign(schema, { type: 'number' }); break;
     case 'boolean': Object.assign(schema, { type: 'boolean' }); break;
@@ -168,7 +168,18 @@ function renderRegistryOperation(entry) {
       lines.push('              properties: {}');
     }
   }
+  if (entry.responseSchema) {
+    lines.push('      responses:');
+    lines.push("        '200':");
+    lines.push(`          description: ${q('CRM data')}`);
+    lines.push('          content:');
+    lines.push('            application/json:');
+    lines.push(`              schema: ${flow(entry.responseSchema)}`);
+    lines.push("        '400': {description: 'Invalid request'}");
+    lines.push("        '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}");
+  } else {
   lines.push(`      responses: {'200': {description: ${q(entry.consequential ? 'Result of the CRM action' : 'CRM data')}}, '400': {description: 'Invalid request'}, '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}}`);
+  }
   return lines;
 }
 

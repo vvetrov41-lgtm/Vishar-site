@@ -28,3 +28,6 @@ for(const name of ['', '   ', 'a'.repeat(201), 'bad\nname', 100, {}, []]){
 assert.throws(()=>check({...named,version:1}),/invalid_marketing_spend_snapshot/);
 assert.throws(()=>check({...named,version:3}),/invalid_marketing_spend_snapshot/);
 console.log('Marketing spend snapshot: all validation checks passed');
+
+// Run the separate additive observation contract regression with the spend checks.
+await import('./test-marketing-creative-observations.mjs');

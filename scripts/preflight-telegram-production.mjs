@@ -1,4 +1,4 @@
-import { marketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
+import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue, creativeObservationReleaseValue } from './marketing-spend-release-mode.mjs';
 // Validation-only preflight for the production Telegram Worker.
 //
 // This exists because live Cloudflare state and the tracked configuration had
@@ -240,6 +240,15 @@ export function evaluatePreflight({
 
   // Spend refresh has its own activation and rollback boundary, independent
   // of the existing Meta CAPI drain. Keep the binding on rollback.
+  // Ordinary releases may preserve a verified enabled history state, but
+  // cannot activate or roll it back. A separate protected operation is needed.
+  const historyFlag=desired.vars.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED??'false';
+  try {
+    const liveHistory=creativeObservationReleaseValue(live.bindings||[]);
+    if(!['true','false'].includes(historyFlag)||historyFlag!==liveHistory||
+       (historyFlag==='true'&&(!preserveMarketingSpend||desired.services.META_ANALYTICS_SERVICE!=='vishar-meta-analytics')))
+      failures.push('creative observation live state changed; refusing ordinary release');
+  } catch { failures.push('creative observation live state invalid'); }
   const spendFlag = desired.vars.MARKETING_SPEND_SHARED_REFRESH_ENABLED;
   const spendTarget = desired.services.META_ANALYTICS_SERVICE;
   const liveSpend = (live.bindings || []).find(b => b.name === 'MARKETING_SPEND_SHARED_REFRESH_ENABLED');
@@ -265,6 +274,17 @@ export function evaluatePreflight({
     if (!allowMarketingSpendDisable) failures.push('marketing spend rollback requires --allow-marketing-spend-disable');
     if (spendFlag !== 'false' || spendTarget !== 'vishar-meta-analytics') failures.push('marketing spend rollback must retain the binding and explicit off flag');
   }
+
+  // The receiver can be enabled only by a reviewed receiver release. Scheduler
+  // activation is a separate guarded configuration action, not an ordinary deploy.
+  const desiredOutage=desired.vars.MARKETING_SPEND_OUTAGE_ALERTS_ENABLED??'false';
+  if(!['true','false'].includes(desiredOutage))failures.push('Invalid desired marketing outage flag');
+  try {
+    const liveOutage=marketingSpendOutageReleaseValue(live.bindings||[]);
+    const explicitSpendRollback=allowMarketingSpendDisable&&spendFlag==='false'&&desiredOutage==='false';
+    if(desiredOutage!==liveOutage&&!explicitSpendRollback)failures.push('Marketing outage state changed during release; refusing deploy');
+    if(desiredOutage==='true'&&desired.services.TATTOOAI_SERVICE!=='tattooai')failures.push('Marketing outage receiver target is invalid');
+  } catch { failures.push('Marketing outage live state invalid'); }
 
   if (desired.vars.TELEGRAM_DRAIN_ENABLED !== 'true') {
     failures.push('generated deploy config must enable the drain');

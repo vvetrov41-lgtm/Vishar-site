@@ -17,8 +17,11 @@ import { EnquiryOwnership } from '../components/EnquiryOwnership';
 import { enquiryHeadline } from '../lib/enquiry-summary';
 import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
 
-const FILTERS: ('' | EnquiryStatus)[] = [
-  '',
+type ListStatusFilter = 'active' | 'all' | EnquiryStatus;
+
+const FILTERS: ListStatusFilter[] = [
+  'active',
+  'all',
   'new',
   'reviewing',
   'waiting_for_client',
@@ -71,7 +74,8 @@ export function EnquiriesPage() {
   // Filters live in the address so they survive opening an enquiry and
   // coming back, a reload, and a shared link.
   const [statusParam, setStatusParam] = useQueryState('status');
-  const status = statusParam as '' | EnquiryStatus;
+  const status: ListStatusFilter = FILTERS.includes(statusParam as ListStatusFilter)
+    ? statusParam as ListStatusFilter : 'active';
   const setStatus = setStatusParam;
   const [search, setSearch] = useQueryState('q');
   const [viewParam, setViewParam] = useQueryState('view');
@@ -98,15 +102,17 @@ export function EnquiriesPage() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualSuccess, setManualSuccess] = useState<string | null>(null);
 
-  const { data, loading, error, reload } = useAsync<{
+  const scopeKey = JSON.stringify([selectedArtistId, view, status, debouncedSearch, mayTransition]);
+  const { data: loaded, loading, error, reload } = useAsync<{
+    scopeKey: string;
     enquiries: Enquiry[];
     clientNames: Map<string, string>;
     transitions: StatusTransition[];
   }>(async () => {
-    const [enquiries, transitions] = await Promise.all([
+    const [rows, transitions] = await Promise.all([
       api.listEnquiries({
-        status: view === 'list' ? status || undefined : undefined,
-        statuses: view === 'board' ? ENQUIRY_BOARD_STATUSES : undefined,
+        status: view === 'list' && status !== 'active' && status !== 'all' ? status : undefined,
+        statuses: view === 'board' || status === 'active' ? ENQUIRY_BOARD_STATUSES : undefined,
         search: debouncedSearch || undefined,
         artistId: selectedArtistId ?? undefined,
       }),
@@ -114,15 +120,19 @@ export function EnquiriesPage() {
     ]);
     // The queue used to identify an enquiry by its reference number alone, so
     // triaging cost one navigation per enquiry just to learn who it was from.
+    const enquiries = rows.filter((row) => !selectedArtistId || row.artist_id === selectedArtistId);
     const clients = await api.listClientsByIds(
       enquiries.map((enquiry) => enquiry.client_id)
     );
     return {
+      scopeKey,
       enquiries,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
       transitions,
     };
-  }, [api, status, debouncedSearch, selectedArtistId, view, mayTransition]);
+  }, [api, scopeKey]);
+  // Keep prior data for same-scope reloads only; never show stale board actions.
+  const data = loaded?.scopeKey === scopeKey ? loaded : null;
 
   function changeView(next: 'list' | 'board') {
     setView(next);
@@ -135,7 +145,9 @@ export function EnquiriesPage() {
   }
 
   async function moveEnquiry(enquiry: Enquiry, to: EnquiryStatus) {
-    if (movingEnquiryId) return;
+    if (movingEnquiryId || !mayTransition || !data ||
+      !data.enquiries.some((row) => row.id === enquiry.id) ||
+      (selectedArtistId && enquiry.artist_id !== selectedArtistId)) return;
     if (!(await confirmEnquiryTransition(to, language, data?.clientNames.get(enquiry.client_id)))) return;
     setMovingEnquiryId(enquiry.id);
     setMoveError(null);
@@ -370,11 +382,11 @@ export function EnquiriesPage() {
               <label htmlFor="enquiry-status" className="visually-hidden">{t('enquiries.status')}</label>
               <select
                 id="enquiry-status" value={status}
-                onChange={(event) => setStatus(event.target.value as '' | EnquiryStatus)}
+                onChange={(event) => setStatus(event.target.value as ListStatusFilter)}
               >
                 {FILTERS.map((filter) => (
-                  <option key={filter || 'all'} value={filter}>
-                    {filter ? label('enquiryStatus', filter) : t('enquiries.all')}
+                  <option key={filter} value={filter}>
+                    {filter === 'active' ? (language === 'ru' ? 'Активные' : 'Active') : filter === 'all' ? t('enquiries.all') : label('enquiryStatus', filter)}
                   </option>
                 ))}
               </select>
@@ -395,7 +407,7 @@ export function EnquiriesPage() {
         ) : null}
       </div>
 
-      {loading && !data ? <LoadingState label={t('enquiries.loading')} /> : null}
+      {!error && !data && (loading || loaded !== null) ? <LoadingState label={t('enquiries.loading')} /> : null}
       {error ? <ErrorState message={error} onRetry={reload} /> : null}
       {moveError ? <p className="notice warn" role="alert">{moveError}</p> : null}
 

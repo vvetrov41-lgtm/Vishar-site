@@ -14,20 +14,24 @@ export function ProjectsPage() {
   const { t, label, language } = useLanguage();
   const { selectedArtistId } = useArtistScope();
   const [search, setSearch] = useQueryState('q');
-  const { data, loading, error, reload } = useAsync<{
+  const { data: loaded, loading, error, reload } = useAsync<{
+    artistId: string | null;
     projects: Project[];
     clientNames: Map<string, string>;
   }>(async () => {
-    const projects = await api.listProjects(undefined, selectedArtistId ?? undefined);
+    const projects = (await api.listProjects(undefined, selectedArtistId ?? undefined))
+      .filter((project) => !selectedArtistId || project.artist_id === selectedArtistId);
     const clients = await api.listClientsByIds(projects.map((project) => project.client_id));
     return {
+      artistId: selectedArtistId,
       projects,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
   }, [api, selectedArtistId]);
 
-  if (loading && !data) return <LoadingState label={t('projects.loading')} />;
+  const data = loaded?.artistId === selectedArtistId ? loaded : null;
   if (error) return <ErrorState message={error} onRetry={reload} />;
+  if (!data && (loading || loaded !== null)) return <LoadingState label={t('projects.loading')} />;
 
   // Projects are already fetched with a bounded list. Filter the loaded rows
   // locally so typing does not trigger extra Supabase requests.

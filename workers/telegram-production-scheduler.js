@@ -1,3 +1,4 @@
+import { observedDeliveryOutages, MARKETING_SPEND_INCIDENT_URL } from './lib/marketing-spend-incident.mjs';
 import telegramWorker from './telegram-drain-worker.js';
 import { drainMetaConversionOutbox } from './lib/meta-ads.js';
 
@@ -288,6 +289,24 @@ export async function runSharedMarketingSpendRefresh(env) {
     const value = await readMarketingRefreshSummary(response);
     if (!response.ok) {
       console.error('marketing spend refresh diagnostics', JSON.stringify(marketingRefreshFailure(response.status,value)));
+      // Only an authenticated producer's post-grant delivery failure may
+      // trigger the existing receiver. Never suppress the original failure.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MARKETING_SPEND_SHARED_REFRESH_ENABLED === 'true'
+          && env?.MARKETING_SPEND_OUTAGE_ALERTS_ENABLED === 'true') {
+        const accounts=observedDeliveryOutages(response.status,value);
+        if(accounts.length){
+          try{
+            const incident=await env.TATTOOAI_SERVICE.fetch(MARKETING_SPEND_INCIDENT_URL,{
+              method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({accounts})
+            });
+            const receipt=await readMarketingRefreshSummary(incident);
+            if(!incident.ok||!Number.isSafeInteger(receipt?.created)||receipt.created<0||receipt.created>50)
+              throw Error('marketing_spend_incident_unavailable');
+            console.log('marketing spend incident alerts',JSON.stringify({created:receipt.created}));
+          }catch{console.error('marketing spend incident unavailable');}
+        }
+      }
       throw failure('marketing_spend_refresh_failed', 'marketing spend refresh failed');
     }
     const summary = assertMarketingSpendRefresh(value);
@@ -298,6 +317,37 @@ export async function runSharedMarketingSpendRefresh(env) {
       ? error.code : 'marketing_spend_refresh_error';
     console.error('marketing spend refresh failed',JSON.stringify({code}));
     throw failure(code,'marketing spend refresh failed');
+  }
+}
+
+// Independent, default-off history refresh on the existing scheduler.
+// No new cron, provider credentials or retry loop. Meta owns the durable gap.
+const CREATIVE_OBSERVATION_REFRESH_URL='https://meta-analytics.internal/internal/marketing-creative-observations/refresh';
+export async function runSharedCreativeObservationRefresh(env) {
+  try {
+    if (env?.VISHAR_ENVIRONMENT !== 'production' ||
+        env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED !== 'true' ||
+        typeof env?.META_ANALYTICS_SERVICE?.fetch !== 'function') {
+      throw Error('creative_observation_refresh_unavailable');
+    }
+    const response=await env.META_ANALYTICS_SERVICE.fetch(CREATIVE_OBSERVATION_REFRESH_URL,{
+      method:'POST',signal:AbortSignal.timeout(120000)
+    });
+    const value=await readMarketingRefreshSummary(response);
+    const keys=['status','accepted','failed','throttled'];
+    if (!response.ok || !value || Array.isArray(value) ||
+        Object.keys(value).length!==keys.length || !keys.every(k=>Object.hasOwn(value,k)) ||
+        value.status!=='ok' || value.failed!==0 ||
+        !['accepted','failed','throttled'].every(k=>Number.isSafeInteger(value[k])&&value[k]>=0&&value[k]<=4) ||
+        value.accepted+value.throttled<1 || value.accepted+value.throttled>4) {
+      throw Error('creative_observation_refresh_invalid');
+    }
+    if(value.accepted) console.log('creative observation refresh',JSON.stringify({accepted:value.accepted,throttled:value.throttled}));
+    return {accepted:value.accepted,throttled:value.throttled};
+  } catch {
+    // Fixed code, no account IDs, keys, raw payload or provider errors.
+    console.error('creative observation refresh failed');
+    throw failure('creative_observation_refresh_failed','creative observation refresh failed');
   }
 }
 
@@ -375,6 +425,15 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       if (env?.VISHAR_ENVIRONMENT === 'production'
           && env?.MARKETING_SPEND_SHARED_REFRESH_ENABLED === 'true') {
         tasks.push(runSharedMarketingSpendRefresh(env));
+      }
+
+      // Only the hourly tick is eligible; the provider additionally enforces
+      // a real rolling six-hour per-ad cooldown across all invocations.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED === 'true'
+          && Number.isSafeInteger(controller?.scheduledTime)
+          && controller.scheduledTime >= 0 && controller.scheduledTime % 3600000 === 0) {
+        tasks.push(runSharedCreativeObservationRefresh(env));
       }
 
       if (!tasks.length) return;

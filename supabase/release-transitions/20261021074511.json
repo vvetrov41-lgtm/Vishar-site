@@ -1,0 +1,6 @@
+{
+  "from": "20261021074511",
+  "to": "20261021090000",
+  "reason": "Placement reconciliation PR #1119, only after the reliability migration is live.",
+  "pr": 1119
+}

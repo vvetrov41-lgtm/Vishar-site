@@ -1,0 +1,6 @@
+{
+  "from": "20261203110500",
+  "to": "20261204105200",
+  "reason": "PR #1460: reviewed read-only ad-grain spend report, exactly one migration.",
+  "pr": 1460
+}

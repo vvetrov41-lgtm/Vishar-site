@@ -14,16 +14,20 @@
 // a local Playwright Chromium is used when present (PLAYWRIGHT_BROWSERS_PATH),
 // otherwise the runner's installed Google Chrome.
 //
-// Usage: npm run check:mobile-layout [-- --screenshots <dir>]
+// Usage: npm run check:mobile-layout [-- --browser webkit] [--screenshots <dir>]
+// WebKit is a separate fixture-only check; the existing Chromium default is unchanged.
 
 import { createServer } from 'vite';
 import react from '@vitejs/plugin-react';
-import { chromium } from 'playwright-core';
+import { chromium, webkit } from 'playwright-core';
 import { mkdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const admin = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const browserArg = process.argv.indexOf('--browser');
+const engine = browserArg >= 0 ? process.argv[browserArg + 1] : 'chromium';
+if (!['chromium', 'webkit'].includes(engine)) throw new Error('Unsupported layout browser');
 const shotsArg = process.argv.indexOf('--screenshots');
 const shots = shotsArg > 0 ? resolve(process.argv[shotsArg + 1]) : null;
 if (shots) mkdirSync(shots, { recursive: true });
@@ -43,6 +47,8 @@ const LANGUAGES = [
 ];
 
 async function launch() {
+  // Do not silently fall back to Chromium when the WebKit check is requested.
+  if (engine === 'webkit') return webkit.launch();
   try {
     return await chromium.launch();
   } catch {
@@ -61,6 +67,7 @@ await server.listen();
 const url = server.resolvedUrls.local[0];
 
 const browser = await launch();
+console.log(`Layout browser: ${engine} ${browser.version()}`);
 const failures = [];
 try {
   for (const device of DEVICES) {
@@ -264,6 +271,94 @@ try {
       }
     }
   }
+
+  // Messages on a phone: the list fits the width with readable channel names,
+  // and a conversation opens with its newest message above the sticky
+  // composer, which sits just above the tab bar even when the chat is short.
+  // "conversation" also loads the new-sender panels after the messages.
+  for (const width of [360, 375, 390, 393, 430, 440]) {
+    for (const { code: language } of LANGUAGES) {
+      for (const screen of ['inbox', 'conversation', 'short-conversation', 'photo-conversation']) {
+        const label = `messages ${screen} ${width}px ${language}`;
+        const context = await browser.newContext({
+          viewport: { width, height: 844 }, deviceScaleFactor: 1, isMobile: true, hasTouch: true,
+        });
+        try {
+          await context.addInitScript(lang => localStorage.setItem('vishar-crm-language', lang), language);
+          const origin = new URL(url).origin;
+          await context.route('**/*', route =>
+            new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+          const page = await context.newPage();
+          await page.goto(new URL(`?screen=${screen}`, url).href);
+          const problems = [];
+          if (screen === 'inbox') {
+            await page.locator('.msg-rows a, .msg-rows li').first().waitFor({ state: 'visible' });
+            const m = await page.evaluate(() => ({
+              width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+              cut: [...document.querySelectorAll('.msg-segment-label')]
+                .filter(el => el.offsetParent && el.scrollWidth > el.clientWidth + 1).map(el => el.textContent),
+            }));
+            if (m.scrollWidth > m.width + 1) problems.push(`page ${m.scrollWidth}px wider than ${m.width}px`);
+            if (m.cut.length) problems.push(`channel names cut: ${m.cut.join(', ')}`);
+          } else {
+            await page.locator('.chat-bubble').first().waitFor({ state: 'visible' });
+            if (screen === 'conversation') await page.locator('.chat-decision').first().waitFor({ state: 'visible' });
+            if (screen === 'photo-conversation') await page.locator('.chat-photo img').first().waitFor({ state: 'visible' });
+            // Let late panels settle the opening position.
+            await page.waitForTimeout(600);
+            const m = await page.evaluate(() => {
+              const bubbles = document.querySelectorAll('.chat-bubble');
+              const last = bubbles[bubbles.length - 1].getBoundingClientRect();
+              const composer = document.querySelector('.chat-composer-wrap').getBoundingClientRect();
+              const tabbar = document.querySelector('.tabbar').getBoundingClientRect();
+              return {
+                width: window.innerWidth, scrollWidth: document.documentElement.scrollWidth,
+                lastTop: last.top, lastBottom: last.bottom, composerTop: composer.top,
+                composerBottom: composer.bottom, tabbarTop: tabbar.top,
+                photoOverflow: [...document.querySelectorAll('.chat-photo')].some(photo => {
+                  const p = photo.getBoundingClientRect();
+                  const b = photo.closest('.chat-bubble').getBoundingClientRect();
+                  return p.right > b.right + 1 || p.left < b.left - 1;
+                }),
+              };
+            });
+            if (m.scrollWidth > m.width + 1) problems.push(`page ${m.scrollWidth}px wider than ${m.width}px`);
+            if (m.lastBottom > m.composerTop + 1 || m.lastTop < 0) problems.push('newest message hidden behind the composer or off screen');
+            if (m.photoOverflow) problems.push('a photo is wider than its bubble');
+            if (m.tabbarTop - m.composerBottom > 24) problems.push(`composer floats ${Math.round(m.tabbarTop - m.composerBottom)}px above the tab bar`);
+          }
+          if (shots) await page.screenshot({ path: join(shots, `messages-${screen}-${width}-${language}.png`) });
+          // This exercises focus/blur chrome, not a physical iOS keyboard.
+          // The offline fixture never submits or sends a message.
+          if (screen === 'short-conversation') {
+            const reply = page.locator('#conversation-reply');
+            await reply.waitFor({ state: 'visible' });
+            await reply.focus();
+            const focused = await page.evaluate(() => ({
+              fieldFocused: document.activeElement?.id === 'conversation-reply',
+              composing: document.documentElement.classList.contains('chat-composing'),
+              navHidden: getComputedStyle(document.querySelector('.tabbar')).display === 'none',
+            }));
+            if (!focused.fieldFocused || !focused.composing || !focused.navHidden) {
+              problems.push('reply focus does not hide mobile navigation');
+            }
+            await reply.blur();
+            const restored = await page.evaluate(() => ({
+              composing: document.documentElement.classList.contains('chat-composing'),
+              navVisible: getComputedStyle(document.querySelector('.tabbar')).display !== 'none',
+            }));
+            if (restored.composing || !restored.navVisible) problems.push('mobile navigation not restored after reply blur');
+          }
+          console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}`);
+          failures.push(...problems.map(problem => `${label}: ${problem}`));
+        } catch (error) {
+          failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
 } finally {
   await browser.close();
   await server.close();
@@ -273,4 +368,4 @@ if (failures.length > 0) {
   console.error(`\n${failures.length} mobile layout problem(s).`);
   process.exit(1);
 }
-console.log('\nStatistics, record navigation and Money/Settings/Invoices rows pass the checked viewports.');
+console.log('\nStatistics, record navigation, Money/Settings/Invoices rows and Messages pass the checked viewports.');

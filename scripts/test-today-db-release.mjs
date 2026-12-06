@@ -881,6 +881,46 @@ for (const bad of [
   assert.throws(()=>deferredTodayMigration(bad));
 }
 
+// The outage notification function must follow the already-live ad report.
+const marketingOutageTransition=[
+  ' Local | Remote | Time',
+  ' 20261203110500 | 20261203110500 | t',
+  ' 20261204105200 | 20261204105200 | t',
+  ' 20261204111400 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(marketingOutageTransition),'20261204111400');
+assert.equal(deferredTodayMigration(marketingOutageTransition),null);
+for(const invalid of [
+  marketingOutageTransition.replace('20261204105200 | 20261204105200','20261204105200 | '),
+  marketingOutageTransition.replace('20261204111400 | |','20261204111401 | |'),
+  marketingOutageTransition+'\n 20261204111500 | | t',
+  marketingOutageTransition+'\n | 20261204105300 | t',
+  marketingOutageTransition.replace('20261204111400 | |','20261204111400 | 20261204111400 |'),
+]){
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
+// Messages media follows the live marketing outage alerts, exactly one migration.
+const communicationMediaTransition=[
+  ' Local | Remote | Time',
+  ' 20261204105200 | 20261204105200 | t',
+  ' 20261204111400 | 20261204111400 | t',
+  ' 20261204160000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(communicationMediaTransition),'20261204160000');
+assert.equal(deferredTodayMigration(communicationMediaTransition),null);
+for(const invalid of [
+  communicationMediaTransition.replace('20261204111400 | 20261204111400','20261204111400 | '),
+  communicationMediaTransition.replace('20261204160000 | |','20261204160001 | |'),
+  communicationMediaTransition+'\n 20261204160100 | | t',
+  communicationMediaTransition+'\n | 20261204111500 | t',
+  communicationMediaTransition.replace('20261204160000 | |','20261204160000 | 20261204160000 |'),
+]){
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
 const bookingCardFastPathTransition = [
   ' Local | Remote | Time',
   ' 20261202235000 | 20261202235000 | t',
@@ -913,6 +953,66 @@ for (const invalid of [
   marketingAdReportTransition+'\n 20261204111400 | | t',
   marketingAdReportTransition+'\n | 20261203120000 | t',
   marketingAdReportTransition.replace('20261204105200 | |','20261204105200 | 20261204105200 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
+// PR #1492: admit exactly one attendance reply migration after live media.
+const attendanceReplyTransition = [
+  ' Local | Remote | Time',
+  ' 20261204111400 | 20261204111400 | t',
+  ' 20261204160000 | 20261204160000 | t',
+  ' 20261204234500 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(attendanceReplyTransition), '20261204234500');
+assert.equal(deferredTodayMigration(attendanceReplyTransition), null);
+for (const invalid of [
+  attendanceReplyTransition.replace('20261204160000 | 20261204160000','20261204160000 | '),
+  attendanceReplyTransition.replace('20261204234500 | |','20261204234501 | |'),
+  attendanceReplyTransition+'\n 20261204234501 | | t',
+  attendanceReplyTransition+'\n | 20261204170000 | t',
+  attendanceReplyTransition.replace('20261204234500 | |','20261204234500 | 20261204234500 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
+// PR #1499: exactly one additive history migration; no deferred bypass.
+const creativeObservationTransition = [
+  ' Local | Remote | Time',
+  ' 20261204160000 | 20261204160000 | t',
+  ' 20261204234500 | 20261204234500 | t',
+  ' 20261205013000 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(creativeObservationTransition), '20261205013000');
+assert.equal(deferredTodayMigration(creativeObservationTransition), null);
+for (const invalid of [
+  creativeObservationTransition.replace('20261204234500 | 20261204234500','20261204234500 | '),
+  creativeObservationTransition.replace('20261205013000 | |','20261205013001 | |'),
+  creativeObservationTransition+'\n 20261205013001 | | t',
+  creativeObservationTransition+'\n | 20261204234600 | t',
+  creativeObservationTransition.replace('20261205013000 | |','20261205013000 | 20261205013000 |'),
+]) {
+  assert.throws(()=>verifyTodayLineage(invalid));
+  assert.throws(()=>deferredTodayMigration(invalid));
+}
+
+// PR #1509: exactly one read-only filtered activity function, no deferred bypass.
+const filteredActivityTransition = [
+  ' Local | Remote | Time',
+  ' 20261204234500 | 20261204234500 | t',
+  ' 20261205013000 | 20261205013000 | t',
+  ' 20261205230516 | | t',
+].join('\n');
+assert.equal(verifyTodayLineage(filteredActivityTransition), '20261205230516');
+assert.equal(deferredTodayMigration(filteredActivityTransition), null);
+for (const invalid of [
+  filteredActivityTransition.replace('20261205013000 | 20261205013000','20261205013000 | '),
+  filteredActivityTransition.replace('20261205230516 | |','20261205230517 | |'),
+  filteredActivityTransition+'\n 20261205230517 | | t',
+  filteredActivityTransition+'\n | 20261205013001 | t',
+  filteredActivityTransition.replace('20261205230516 | |','20261205230516 | 20261205230516 |'),
 ]) {
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));

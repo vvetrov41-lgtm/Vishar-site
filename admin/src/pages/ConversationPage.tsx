@@ -15,7 +15,7 @@ import { useBlockingLoad } from '../lib/detail-loading';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
 import './Inbox.css';
-import { reveal, scrollWindowTo, useChatChrome } from '../lib/use-chat-chrome';
+import { reveal, scrollWindowTo, scrollWindowToEnd, useChatChrome } from '../lib/use-chat-chrome';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { formatDateTime } from '../lib/format';
@@ -43,6 +43,7 @@ import {
   DELIVERY_LABEL,
   EVENT_TYPES,
   attachmentChips,
+  attachmentLabel,
   avatarHue,
   avatarInitials,
   clockTime,
@@ -50,6 +51,7 @@ import {
   dayLabel,
   messageDelivery,
 } from '../lib/messenger';
+import { MessagePhoto } from '../components/MessagePhoto';
 
 const COPY = {
   en: {
@@ -141,6 +143,13 @@ const COPY = {
     eventEdit: 'Edited a message',
     eventRevoke: 'Deleted a message',
     mediaNotStored: 'Media is not stored in the CRM. Open it in the provider app.',
+    photoAlt: 'Photo from the conversation',
+    photoOpen: 'Open the photo',
+    photoLoading: 'Loading the photo',
+    photoFailed: 'The photo could not be loaded.',
+    photoPending: 'Photo is loading…',
+    photoClose: 'Close',
+    transcriptLabel: 'Transcript',
     deliveryError: 'Not delivered',
     you: 'You',
   },
@@ -233,6 +242,13 @@ const COPY = {
     eventEdit: 'Сообщение изменено',
     eventRevoke: 'Сообщение удалено',
     mediaNotStored: 'Медиа не хранится в CRM. Открой его в приложении провайдера.',
+    photoAlt: 'Фото из переписки',
+    photoOpen: 'Открыть фото',
+    photoLoading: 'Фото загружается',
+    photoFailed: 'Не получилось загрузить фото.',
+    photoPending: 'Фото загружается…',
+    photoClose: 'Закрыть',
+    transcriptLabel: 'Расшифровка',
     deliveryError: 'Не доставлено',
     you: 'Вы',
   },
@@ -534,7 +550,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           workspace leads with are carried here, in one compact strip. */}
       {conversation.client_id ? (
         <div className="chat-context">
-          <ClientContextStrip clientId={conversation.client_id} />
+          <ClientContextStrip clientId={conversation.client_id} artistId={conversation.artist_id} />
         </div>
       ) : null}
 
@@ -898,6 +914,26 @@ function MessageStream({
     return () => window.removeEventListener('scroll', onScroll);
   }, [reachLatest]);
 
+  // The client strip, operator state and new-sender panels load on their own
+  // after the messages and push them down. Until the operator touches the
+  // screen (or a few seconds pass), keep re-applying the opening position so
+  // the conversation still opens on the first unread or the newest message.
+  const settle = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const stop = () => { settle.current = null; };
+    const observer = new ResizeObserver(() => settle.current?.());
+    observer.observe(document.body);
+    const events = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+    for (const name of events) window.addEventListener(name, stop, { passive: true });
+    const timer = window.setTimeout(stop, 4000);
+    return () => {
+      observer.disconnect();
+      for (const name of events) window.removeEventListener(name, stop);
+      window.clearTimeout(timer);
+    };
+  }, []);
+
   // Before a prepend, remember the document height so the viewport can stay
   // on the same message once older ones are inserted above it.
   useLayoutEffect(() => {
@@ -907,19 +943,22 @@ function MessageStream({
     } else if (scrollKey.kind === 'initial' && messages.length > 0) {
       // Unread first: open on the first message the operator has not seen,
       // otherwise on the newest one.
-      if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
-      else reveal(endRef.current, { block: 'end' });
+      settle.current = () => {
+        if (unreadRef.current) reveal(unreadRef.current, { block: 'start' });
+        else scrollWindowToEnd();
+      };
+      settle.current();
     } else if (scrollKey.kind === 'bottom' || scrollKey.kind === 'latest') {
       const fresh = seenIds.current.size > 0
         ? messages.filter((message) => !seenIds.current.has(message.id))
         : [];
       if (fresh.some((message) => message.direction === 'inbound')) unseenInbound.current = true;
       if (scrollKey.kind === 'bottom') {
-        reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+        scrollWindowToEnd('smooth');
         reachLatest();
       } else if (fresh.length > 0) {
         if (nearBottom.current) {
-          reveal(endRef.current, { block: 'end', behavior: 'smooth' });
+          scrollWindowToEnd('smooth');
           reachLatest();
         } else {
           setShowJump(true);
@@ -963,7 +1002,7 @@ function MessageStream({
           type="button"
           className="chat-jump"
           aria-label={copy.jumpToLatest}
-          onClick={() => { reveal(endRef.current, { block: 'end', behavior: 'smooth' }); setShowJump(false); reachLatest(); }}
+          onClick={() => { scrollWindowToEnd('smooth'); setShowJump(false); reachLatest(); }}
         >
           <DownIcon />
         </button>
@@ -998,7 +1037,13 @@ function MessageBubble({
     );
   }
 
-  const chips = attachmentChips(message, language);
+  const photoPath = message.media_state === 'stored' && message.media_path ? message.media_path : null;
+  const photoPending = !photoPath && message.media_state === 'pending' && message.message_type === 'image';
+  const imageLabel = attachmentLabel('image', language);
+  // A stored or arriving photo replaces its "Photo" chip; other chips stay.
+  const chips = attachmentChips(message, language)
+    .filter((chip) => !((photoPath || photoPending) && chip.startsWith(imageLabel)));
+  const transcript = message.message_type === 'audio' && Boolean(message.body);
   const tone = messageDelivery(message);
 
   async function translate() {
@@ -1022,6 +1067,9 @@ function MessageBubble({
             {chips.map((chip, index) => <span key={index} className="chat-attachment">{chip}</span>)}
           </div>
         ) : null}
+        {photoPath ? <MessagePhoto path={photoPath} copy={copy} /> : null}
+        {photoPending ? <div className="chat-photo chat-photo-placeholder" role="status">{copy.photoPending}</div> : null}
+        {transcript ? <span className="chat-transcript-label">{copy.transcriptLabel}</span> : null}
         {message.body ? <div className="chat-text">{message.body}</div> : null}
         {translation ? (
           <div className="chat-translation">

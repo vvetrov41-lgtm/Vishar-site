@@ -86,7 +86,9 @@
 
 .msg-segment {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Columns follow their labels, so "Все каналы" does not take a quarter of
+     the row and squeeze WhatsApp and Instagram into "Whats…" and "Instag…". */
+  grid-template-columns: repeat(4, auto);
   gap: 2px;
   padding: 2px;
   border-radius: 10px;
@@ -114,6 +116,9 @@
 /* On narrow phones the channel names give way to their icons. */
 @media (max-width: 380px) {
   .msg-segment-item:not(:first-child) .msg-segment-label { display: none; }
+}
+@media (max-width: 420px) {
+  .msg-segment-item { gap: 4px; padding: 0 4px; }
 }
 
 .msg-notice { margin: 4px 0 0; }
@@ -397,6 +402,32 @@
 }
 .chat-translation-label { color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 
+.chat-transcript-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* Client photos: a bounded thumbnail; the viewer shows the original. */
+.chat-photo {
+  display: block;
+  width: min(240px, 100%);
+  max-width: 100%;
+  margin: 0 0 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+  cursor: zoom-in;
+}
+.chat-photo img { display: block; width: 100%; height: auto; max-height: 320px; object-fit: cover; }
+.chat-photo-placeholder {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  color: var(--muted);
+  font-size: 0.8rem;
+  cursor: default;
+}
+.chat-photo-note { margin-bottom: 4px; color: var(--muted); font-size: 0.8rem; }
+
 .chat-bubble-actions { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
 .chat-bubble-actions .link-button { font-size: 0.8rem; min-height: 32px; padding: 4px 0; }
 
@@ -522,6 +553,21 @@ details.chat-window-note summary::before { content: 'ⓘ'; margin-right: 6px; }
 /* Phones: the app bar gives way to the conversation header. */
 @media (max-width: 899px) {
   html.chat-open .topbar { display: none; }
+  /* A short conversation fills the screen like a messenger: the messages sit
+     just above the composer and the composer sits just above the tab bar,
+     instead of both floating in the middle of an empty screen. The 32px is
+     the container's own top and bottom padding. */
+  html.chat-open .chat {
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100vh - var(--mobile-nav-height) - env(safe-area-inset-bottom) - 32px);
+    min-height: calc(100dvh - var(--mobile-nav-height) - env(safe-area-inset-bottom) - 32px);
+  }
+  html.chat-open .chat-stream { flex: 1 0 auto; align-content: end; }
+  html.chat-composing .chat {
+    min-height: calc(100vh - env(safe-area-inset-bottom) - 32px);
+    min-height: calc(100dvh - env(safe-area-inset-bottom) - 32px);
+  }
   html.chat-composing .tabbar { display: none; }
   html.chat-composing .app { padding-bottom: env(safe-area-inset-bottom); }
   html.chat-composing .chat-composer-wrap:has(.chat-composer),
@@ -566,4 +612,12 @@ details.chat-window-note summary::before { content: 'ⓘ'; margin-right: 6px; }
 
 @media (prefers-reduced-motion: reduce) {
   .chat-messages, .chat-jump { scroll-behavior: auto; }
+}
+
+/* At 380px and below the container padding is 12px, not 16px, so the
+   full-bleed pieces bleed by 12px too; -16px pushed the page 4px sideways. */
+@media (max-width: 380px) {
+  .msg-rows, .chat-composer { margin-left: -12px; margin-right: -12px; }
+  .msg-chips { margin: 0 -12px; padding: 0 12px; }
+  .chat-head { margin: -16px -12px 0; }
 }

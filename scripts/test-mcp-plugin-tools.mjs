@@ -4,6 +4,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { buildPluginTools, parseGeneratedYaml, PLUGIN_TOOL_GUIDANCE } from './build-mcp-plugin-tools.mjs';
 import { handlePluginMcpRequest, READ_TIMING_TOOL, __testing as pluginServerTesting } from '../workers/lib/mcp-plugin-server.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
+import { handleGptActionsRequest } from '../workers/lib/gpt-actions-combined.js';
 import { META_BOOKING_DIAGNOSTIC_TOOLS } from '../workers/lib/mcp-booking-diagnostics.js';
 
 const PUBLISHABLE = 'sb_publishable_synthetic_value_1234567890';
@@ -100,6 +101,23 @@ async function assertAuthChallenge(response, expectedMessage = null) {
 
 const tools = buildPluginTools();
 assert(tools.length > 100, `expected a broad unified tool surface, got ${tools.length}`);
+{
+  const filtered = tools.find(tool => tool.operationId === 'listFilteredActivity');
+  assert.ok(filtered);
+  assert.equal(filtered.name, 'crm_list_filtered_activity');
+  assert.equal(filtered.domain, 'Projects');
+  assert.equal(filtered.method, 'GET');
+  assert.equal(filtered.path, '/v1/activity/filtered');
+  assert.equal(filtered.definition.annotations.readOnlyHint, true);
+  assert.equal(filtered.definition.annotations.destructiveHint, false);
+  assert.deepEqual(Object.keys(filtered.definition.inputSchema.properties), ["from","to","limit","client_id","enquiry_id","project_id","session_id","event_type","before_at","before_id"]);
+  assert.equal(filtered.definition.inputSchema.additionalProperties, false);
+  assert.equal(filtered.definition.inputSchema.properties.limit.maximum, 50);
+  assert.equal(filtered.definition.inputSchema.properties.before_at.format, 'date-time');
+  assert.equal(filtered.definition.inputSchema.properties.before_at.pattern, "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?(?:Z|[+-]\\d{2}:\\d{2})$");
+  const legacy = tools.find(tool => tool.operationId === 'listActivity');
+  assert.deepEqual(Object.keys(legacy.definition.inputSchema.properties), ['from','to','limit']);
+}
 assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length, 'MCP tool names are unique');
 assert.equal(new Set(tools.map((tool) => tool.operationId)).size, tools.length, 'operation IDs are unique');
 assert.equal(new Set(tools.map((tool) => tool.domain)).size, 13, 'all 13 Unified domains are represented');
@@ -570,6 +588,31 @@ for (const claims of [
   assert.equal(actionRequest.headers.get('authorization'), `Bearer ${accessToken}`);
 }
 
+// Actual generated MCP adapter -> shared Action handler -> named SQL RPC.
+// No Date reconstruction, real credentials, provider call or database write.
+{
+  const cursor = '2026-10-25T01:30:00.000850+01:00';
+  const accessToken = token();
+  const row = { activity_id: USER, occurred_at: cursor, event_type: 'enquiry.created', actor_kind: 'profile', actor_name: null, client_id: USER, enquiry_id: null, project_id: null, session_id: null };
+  const calls = [];
+  const actionService = { async fetch(request) {
+    const url = new URL(request.url);
+    assert.equal(url.hostname, 'gpt-projects.vishartattoo.com');
+    assert.equal(url.pathname, '/v1/activity/filtered');
+    assert.equal(url.searchParams.get('before_at'), cursor);
+    assert.equal(request.headers.get('authorization'), 'Bearer ' + accessToken);
+    return handleGptActionsRequest(request, { GPT_ACTIONS_ENABLED: 'true', SUPABASE_URL: SUPABASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE }, async (rpcUrl, init) => {
+      calls.push({ url: rpcUrl, payload: JSON.parse(init.body), token: init.headers.authorization });
+      return Response.json([row]);
+    });
+  } };
+  const response = await handlePluginMcpRequest(rpcRequest('tools/call', { name: 'crm_list_filtered_activity', arguments: { client_id: USER, before_at: cursor, before_id: USER, limit: 2 } }, accessToken), env(actionService), authFetch(accessToken));
+  assert.equal(response.status, 200);
+  const payload = await response.json();
+  assert.equal(payload.result.isError, false);
+  assert.deepEqual(JSON.parse(payload.result.content[0].text), [row]);
+  assert.deepEqual(calls, [{ url: SUPABASE + '/rest/v1/rpc/gpt_list_activity_filtered', payload: { p_limit: 2, p_client_id: USER, p_before_at: cursor, p_before_id: USER }, token: 'Bearer ' + accessToken }]);
+}
 {
   let actionCalled = false;
   const response = await handlePluginMcpRequest(

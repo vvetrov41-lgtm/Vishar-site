@@ -830,19 +830,35 @@ export function createApi(client: CrmClient, options: ApiOptions = {}) {
       artistId?: string;
       limit?: number;
       offset?: number;
+      before?: { occurredAt: string; id: string };
     } = {}): Promise<ActivityEntry[]> {
       const limit = Math.max(1, Math.min(Math.floor(filter.limit ?? 200), 200));
       const offset = Math.max(0, Math.floor(filter.offset ?? 0));
       let query = client
         .from('activity_log')
         .select('id, artist_id, occurred_at, event_type, actor_kind, actor_profile_id, client_id, enquiry_id, project_id, session_id, metadata')
-        .order('occurred_at', { ascending: false });
+        .order('occurred_at', { ascending: false })
+        // One transaction can write several events at the same timestamp.
+        // Keep the same total order for legacy offsets and stable cursors.
+        .order('id', { ascending: false });
       if (filter.enquiryId) query = query.eq('enquiry_id', filter.enquiryId);
       if (filter.clientId) query = query.eq('client_id', filter.clientId);
       if (filter.projectId) query = query.eq('project_id', filter.projectId);
       if (filter.sessionId) query = query.eq('session_id', filter.sessionId);
       if (filter.eventType) query = query.eq('event_type', filter.eventType);
       if (filter.artistId) query = query.eq('artist_id', filter.artistId);
+      if (filter.before) {
+        const { occurredAt, id } = filter.before;
+        // PostgREST's or() accepts filter syntax, not bind parameters. Restrict
+        // both values to literal timestamp/UUID alphabets before interpolating.
+        // Never reserialize via Date: that would discard PostgreSQL microseconds.
+        if (offset !== 0 || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/.test(occurredAt)
+          || !Number.isFinite(Date.parse(occurredAt))
+          || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+          throw new Error('invalid_activity_cursor');
+        }
+        query = query.or(`occurred_at.lt."${occurredAt}",and(occurred_at.eq."${occurredAt}",id.lt.${id})`);
+      }
       query = query.range(offset, offset + limit - 1);
       return unwrap<ActivityEntry[]>(await query, 'load the activity log');
     },

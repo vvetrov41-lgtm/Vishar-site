@@ -4,7 +4,7 @@ import { ActivityFeed } from '../components/ActivityFeed';
 import { ENQUIRY_ID, renderWithSession } from './fixtures';
 
 describe('paginated activity feed', () => {
-  it('reads bounded server pages and advances the range on Load more', async () => {
+  it('reads bounded server pages and advances the stable cursor on Load more', async () => {
     const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
 
     renderWithSession(
@@ -28,9 +28,8 @@ describe('paginated activity feed', () => {
     await waitFor(() => {
       expect(queryCalls.find(
         (call) => call.table === 'activity_log'
-          && call.method === 'range'
-          && call.args[0] === 1
-          && call.args[1] === 1,
+          && call.method === 'or'
+          && call.args[0] === 'occurred_at.lt."2026-07-01T09:00:02Z",and(occurred_at.eq."2026-07-01T09:00:02Z",id.lt.aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1)',
       )).toBeTruthy();
     });
 

@@ -1,4 +1,4 @@
-import { marketingSpendReleaseMode, readMarketingSpendReleaseMode } from './marketing-spend-release-mode.mjs';
+import { marketingSpendReleaseMode, readMarketingSpendReleaseMode, marketingSpendOutageReleaseValue, readMarketingSpendReleaseState, creativeObservationReleaseValue } from './marketing-spend-release-mode.mjs';
 // The preflight exists to catch one specific class of accident: a deploy that
 // resolves a divergence between live Cloudflare state and tracked config by
 // deleting or changing the difference. The LIVE fixture is the production
@@ -321,3 +321,50 @@ console.log('Telegram production preflight tests passed, including gated Meta CA
   assert.equal(preserve(paused,config('false',false)).ok,false);
 }
 console.log('Marketing spend preservation checks passed.');
+
+{
+  const flag=text=>({name:'MARKETING_SPEND_OUTAGE_ALERTS_ENABLED',type:'plain_text',text});
+  const receiver={name:'TATTOOAI_SERVICE',type:'service',service:'tattooai'};
+  const refresh={name:'MARKETING_SPEND_SHARED_REFRESH_ENABLED',type:'plain_text',text:'true'};
+  const meta={name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'};
+  assert.equal(marketingSpendOutageReleaseValue([]),'false');
+  assert.equal(marketingSpendOutageReleaseValue([flag('false')]),'false');
+  assert.equal(marketingSpendOutageReleaseValue([flag('true'),receiver]),'true');
+  for(const bad of [[flag('true')],[flag('maybe')],[flag('false'),flag('false')],[flag('true'),{...receiver,service:'wrong'}]])assert.throws(()=>marketingSpendOutageReleaseValue(bad));
+  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[flag('true'),receiver,refresh,meta]}})),{mode:'enabled',outage:'true',history:'false'});
+  const config=value=>parseDeployConfig(GENERATED
+    .replace('META_ADS_DRAIN_ENABLED = "false"','META_ADS_DRAIN_ENABLED = "false"\nMARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"\nMARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "'+value+'"')
+    .replace('[triggers]','[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n\n[[services]]\nbinding = "TATTOOAI_SERVICE"\nservice = "tattooai"\n\n[triggers]'));
+  const live=flags=>({...READY_LIVE,bindings:[...READY_LIVE.bindings,refresh,meta,receiver,...flags]});
+  const preserve=(state,desired)=>evaluatePreflight({live:state,desired,preserveMarketingSpend:true});
+  assert.equal(preserve(live([]),config('false')).ok,true);
+  assert.equal(preserve(live([]),config('true')).ok,false);
+  assert.equal(preserve(live([flag('true')]),config('true')).ok,true);
+  assert.equal(preserve(live([flag('true')]),config('false')).ok,false);
+  assert.equal(preserve(live([flag('false')]),config('true')).ok,false);
+  assert.equal(preserve(live([flag('false')]),config('false')).ok,true);
+}
+console.log('Marketing outage activation remains explicit and ordinary releases preserve the live switch.');
+
+{
+  const name='MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED';
+  const flag=text=>({name,type:'plain_text',text});
+  const spend={name:'MARKETING_SPEND_SHARED_REFRESH_ENABLED',type:'plain_text',text:'true'};
+  const meta={name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'};
+  const live=flags=>({...READY_LIVE,bindings:[...READY_LIVE.bindings,spend,meta,...flags]});
+  const config=value=>parseDeployConfig(GENERATED
+    .replace('META_ADS_DRAIN_ENABLED = "false"','META_ADS_DRAIN_ENABLED = "false"\nMARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"\n'+name+' = "'+value+'"')
+    .replace('[triggers]','[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n\n[triggers]'));
+  assert.equal(creativeObservationReleaseValue([]),'false');
+  assert.equal(creativeObservationReleaseValue([flag('true'),meta]),'true');
+  for(const bad of [[flag('true')],[flag('maybe')],[flag('false'),flag('false')],[flag('true'),{...meta,service:'wrong'}]])assert.throws(()=>creativeObservationReleaseValue(bad));
+  const preserve=(state,desired)=>evaluatePreflight({live:state,desired,preserveMarketingSpend:true});
+  assert.equal(preserve(live([]),config('false')).ok,true);
+  assert.equal(preserve(live([flag('true')]),config('true')).ok,true);
+  assert.equal(preserve(live([flag('false')]),config('true')).ok,false);
+  assert.equal(preserve(live([flag('true')]),config('false')).ok,false);
+  assert.equal(preserve(live([flag('true'),flag('true')]),config('true')).ok,false);
+  assert.equal(evaluatePreflight({live:live([flag('true')]),desired:config('true'),allowMarketingSpend:true}).ok,false);
+  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[spend,meta,flag('true')]}})),{mode:'enabled',outage:'false',history:'true'});
+  console.log('Creative observation release preserves verified enabled/disabled state; unauthorized transitions rejected');
+}

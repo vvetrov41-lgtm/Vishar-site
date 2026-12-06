@@ -25,6 +25,7 @@ import {
   type ClientMobileTab,
 } from '../components/ClientMobileTabs';
 import { useAsync } from '../components/AsyncData';
+import { InternalNoteComposer, InternalNotesList } from '../components/InternalNotes';
 import { visitOutcomeLabel } from '../components/VisitOutcomeCard';
 import type { ClientVisitOutcome } from '../lib/visit-outcome-api';
 import { DetailBackLink } from '../components/DetailContext';
@@ -257,23 +258,17 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
         {can(role, 'viewNotes') ? (
           <Section title={t('client.notes')}>
             {can(role, 'createNotes') ? (
-              <ClientNoteComposer
+              <InternalNoteComposer
+                key={clientId}
+                id="client-note-body"
+                failureKey="client.actionFailed"
                 onSave={async (body) => {
                   await api.createNote(body, { clientId });
                   reload();
                 }}
               />
             ) : null}
-            {notes.length === 0 ? <EmptyState compact title={t('client.noNotes')} /> : (
-              <ul className="timeline">
-                {notes.map((note) => (
-                  <li key={note.id}>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{note.body}</div>
-                    <div className="when">{formatDateTime(note.created_at, language)}</div>
-                  </li>
-                ))}
-              </ul>
-            )}
+            <InternalNotesList notes={notes} emptyTitle={t('client.noNotes')} />
           </Section>
         ) : null}
       </ClientMobileTabPanel>
@@ -319,44 +314,6 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
         </section>
       </ClientMobileTabPanel>
     </>
-  );
-}
-
-function ClientNoteComposer({ onSave }: { onSave: (body: string) => Promise<void> }) {
-  const { t } = useLanguage();
-  const [body, setBody] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-
-  return (
-    <div className="client-note-composer">
-      <label htmlFor="client-note-body">{t('enquiry.addNote')}</label>
-      <textarea
-        id="client-note-body" value={body}
-        onChange={(event) => setBody(event.target.value)}
-        placeholder={t('enquiry.notePlaceholder')}
-      />
-      {failure ? <p className="notice warn" role="alert">{failure}</p> : null}
-      <div className="actions">
-        <button
-          type="button" disabled={busy || body.trim().length === 0}
-          onClick={async () => {
-            setBusy(true);
-            setFailure(null);
-            try {
-              await onSave(body.trim());
-              setBody('');
-            } catch (cause) {
-              setFailure(cause instanceof Error ? cause.message : t('client.actionFailed'));
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          {t('enquiry.saveNote')}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -469,6 +426,7 @@ function ClientStatusHeader({
   const next = snapshot.nextAppointment;
   const deposit = snapshot.depositProject;
   const conversation = snapshot.latestConversation;
+  const replyConversation = snapshot.replyConversation;
   const overdue = snapshot.overdueFollowUps.length;
   const open = snapshot.openFollowUps.length;
 
@@ -541,6 +499,18 @@ function ClientStatusHeader({
             )}
           </dd>
         </div>
+
+        {replyConversation && replyConversation.id !== conversation?.id ? (
+          <div>
+            <dt>{t('clientWorkspace.awaitingReply')}</dt>
+            <dd>
+              <Link to={`/inbox/${replyConversation.id}`} className="client-workspace-fact">
+                {formatDateTime(replyConversation.last_message_at, language)}{' '}
+                <span className="badge warn">{CHANNEL_LABELS[language][replyConversation.channel]}</span>
+              </Link>
+            </dd>
+          </div>
+        ) : null}
 
         {emailArtists.map((artist) => (
           <ClientEmailFact key={artist.id} artistId={artist.id} clientId={client.id}

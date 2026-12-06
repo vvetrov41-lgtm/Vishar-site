@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
+  CONVERSATIONS,
   LINKED_CONVERSATION_ID,
   PROJECT_ID,
   renderWithSession,
@@ -54,6 +55,37 @@ describe('client workspace', () => {
     expect(within(lastMessage).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
   });
 
+  it('shows the older unanswered native thread separately from the latest message', async () => {
+    const answered = CONVERSATIONS.find(row => row.id === LINKED_CONVERSATION_ID)!;
+    const waitingId = '77777777-7777-4777-8777-777777777777';
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`,
+      conversations: [answered, {
+        ...answered, id: waitingId, channel: 'instagram', last_message_at: '2026-08-17T09:00:00Z',
+        last_inbound_at: '2026-08-17T09:00:00Z', last_outbound_at: null,
+        operator_read_at: '2026-08-17T09:01:00Z', latest_direction: 'inbound',
+      }],
+    });
+    const latest = (await screen.findByText('Last WhatsApp / Instagram message')).closest('div')!;
+    expect(within(latest).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+    const waiting = document.querySelector('.client-workspace-state')!;
+    const reply = Array.from(waiting.querySelectorAll('a')).find(a => a.getAttribute('href') === `#/inbox/${waitingId}`);
+    expect(reply).toHaveTextContent('Instagram');
+  });
+
+  it('links to the real last message even if the first thread is empty', async () => {
+    const answered = CONVERSATIONS.find(row => row.id === LINKED_CONVERSATION_ID)!;
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`,
+      conversations: [{
+        ...answered, id: '77777777-7777-4777-8777-777777777778', channel: 'instagram',
+        last_message_at: null, last_inbound_at: null, last_outbound_at: null, latest_direction: null,
+      }, answered],
+    });
+    const latest = (await screen.findByText('Last WhatsApp / Instagram message')).closest('div')!;
+    expect(within(latest).getByRole('link')).toHaveAttribute('href', `#/inbox/${LINKED_CONVERSATION_ID}`);
+  });
+
   it('shows known email activity separately and opens the messages tab', async () => {
     const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
     renderWithSession(<App />, {
@@ -82,6 +114,29 @@ describe('client workspace', () => {
     fireEvent.click(within(fact).getByRole('button', { name: 'Open messages' }));
     expect(screen.getByTestId('client-tab-messages')).toHaveAttribute('data-active', 'true');
     await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'start' }));
+  });
+
+  it('links a known email send failure to the scoped client mailbox without changing the native recommendation', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: `/clients/${CLIENT_ID}`,
+      accessibleArtistIds: [VLADIMIR_ARTIST_ID],
+      emailMessages: [{
+        id: 'email-failed-fixture', artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID,
+        enquiry_id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', project_id: null, subject: 'Test', to_email: 'fixture@example.test',
+        status: 'failed', created_by_kind: 'human', created_at: '2026-08-28T10:00:00Z',
+        sent_at: null, failed_at: '2026-08-28T10:01:00Z', provider: 'resend',
+        provider_delivery_status: 'failed', error_code: 'synthetic_failure',
+      }, {
+        id: 'email-draft-fixture', artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID,
+        enquiry_id: null, project_id: null, subject: 'New draft', to_email: 'fixture@example.test',
+        status: 'draft', created_by_kind: 'human', created_at: '2026-08-29T10:00:00Z',
+        sent_at: null, failed_at: null, provider: 'resend',
+        provider_delivery_status: null, error_code: null,
+      }],
+    });
+    const link = await screen.findByRole('link', { name: 'Email send failed' });
+    expect(link).toHaveAttribute('href', `#/inbox/email/client-${CLIENT_ID}-artist-${VLADIMIR_ARTIST_ID}`);
+    expect(screen.getByRole('link', { name: 'Open the overdue follow-up' })).toBeInTheDocument();
   });
 
   it('recommends one next action rather than a row of equal options', async () => {
