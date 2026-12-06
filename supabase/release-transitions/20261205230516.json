@@ -1,0 +1,6 @@
+{
+  "from": "20261205230516",
+  "to": "20261206141000",
+  "reason": "PR #1525: persist default tariff only on newly booked tattoo sessions after the live filtered activity migration.",
+  "pr": 1525
+}

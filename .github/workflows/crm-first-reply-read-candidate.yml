@@ -23,6 +23,19 @@ jobs:
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: 2.110.0
+      - name: Allocate ordered migration filename using pinned CLI (temporary)
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase migration new gpt_enquiry_reply_state
+          mapfile -t generated < <(git ls-files --others --exclude-standard 'supabase/migrations/*_gpt_enquiry_reply_state.sql')
+          test "${#generated[@]}" -eq 1
+          name="$(basename "${generated[0]}")"
+          [[ "$name" =~ ^[0-9]{14}_gpt_enquiry_reply_state\.sql$ ]]
+          [[ "${name:0:14}" > '20261206152000' ]]
+          printf 'FIRST_REPLY_ALLOCATED_FILENAME=%s\n' "$name"
+          rm -- "${generated[0]}"
+          test -z "$(git status --short)"
       - name: Start disposable local Supabase
         shell: bash
         run: |
