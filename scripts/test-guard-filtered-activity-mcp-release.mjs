@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { candidateFromReceipt, guardedRelease, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-filtered-activity-mcp-release.mjs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { candidateFromReceipt, guardedRelease, runCandidateChecker, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-filtered-activity-mcp-release.mjs';
 
 const candidate = '22222222-2222-4222-8222-222222222222';
 const foreign = '33333333-3333-4333-8333-333333333333';
@@ -95,4 +99,77 @@ test('preflight conflict prevents even attempting deployment',async()=>{
 test('receipt requires one deployment of exact worker and a distinct UUID',()=>{
   assert.equal(candidateFromReceipt(receipt()),candidate);
   for(const value of ['{}','{',receipt()+receipt(),receipt(PREVIOUS_VERSION),receipt('bad'),receipt(candidate,'other-worker')]) assert.throws(()=>candidateFromReceipt(value));
+});
+
+/* Exercise the exact checker materialized by the production workflow, not a
+ * surrogate exit-code stub. The child has synthetic environment values only.
+ * Its fetch is replaced before the checker loads; every unexpected URL fails. */
+function withActualChecker(mode, fn) {
+  const workflow = readFileSync(new URL('../.github/workflows/mcp-production-filtered-activity.yml', import.meta.url), 'utf8');
+  const matches = [...workflow.matchAll(/^          cat > "\$RUNNER_TEMP\/check-worker\.mjs" <<'JS'\n([\s\S]*?)^          JS$/gm)];
+  assert.equal(matches.length, 1, 'extract the actual release checker exactly once');
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-checker-offline-'));
+  const script = join(dir, 'check-worker.mjs');
+  const preload = join(dir, 'mock-fetch.mjs');
+  const calls = join(dir, 'calls.jsonl');
+  writeFileSync(script, matches[0][1].replace(/^          /gm, ''));
+  const deployment = mode === 'foreign' ? state(otherDeployment,foreign)
+    : mode === 'split' ? {id:newDeployment,versions:[{version_id:candidate,percentage:90},{version_id:foreign,percentage:10}]}
+    : mode === 'new-deployment' ? state(otherDeployment,candidate)
+    : state(newDeployment,candidate);
+  const version = {id:candidate,annotations:{'workers/tag':mode==='wrong-tag'?'0'.repeat(40):source,'workers/message':message}};
+  const prefix = 'https://api.cloudflare.com/client/v4/accounts/' + '0'.repeat(32) + '/workers/scripts/' + WORKER;
+  writeFileSync(preload, `
+    import assert from 'node:assert/strict';
+    import {appendFileSync} from 'node:fs';
+    const responses = new Map([
+      [${JSON.stringify(prefix+'/settings')}, {bindings:[]}],
+      [${JSON.stringify(prefix+'/deployments')}, {deployments:[${JSON.stringify(deployment)}]}],
+      [${JSON.stringify(prefix+'/versions/'+candidate)}, ${JSON.stringify(version)}],
+    ]);
+    globalThis.fetch = async (url, options) => {
+      assert.equal(options?.method ?? 'GET', 'GET');
+      assert.ok(responses.has(String(url)), 'unexpected offline request');
+      appendFileSync(${JSON.stringify(calls)}, JSON.stringify(String(url))+'\\n');
+      return Response.json({success:true,result:responses.get(String(url))});
+    };
+  `);
+  const opts = {stdio:'pipe', timeout:10000, env:{
+    NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
+    CLOUDFLARE_ACCOUNT_ID:'0'.repeat(32), CLOUDFLARE_API_TOKEN:'offline-fixture',
+    WORKER_NAME:WORKER, BEFORE_VERSION:PREVIOUS_VERSION, REVIEWED_RUNTIME:PREVIOUS_SOURCE,
+    APPROVED_SHA:source, MCP_RELEASE_MESSAGE:message,
+  }};
+  return Promise.resolve().then(()=>fn({script,opts,calls,prefix})).finally(()=>rmSync(dir,{recursive:true,force:true}));
+}
+
+for (const mode of ['foreign','split','new-deployment','wrong-tag']) {
+  test('actual child '+mode+' conflict survives a return to the candidate with zero restores', async()=>{
+    await withActualChecker(mode, async({script,opts,calls,prefix})=>{
+      const f=fixture();const read=f.hooks.readActive;let parentReads=0;
+      f.hooks.readActive=async()=>{parentReads++;return read();};
+      f.hooks.verifyCandidate=(id,deploymentId)=>runCandidateChecker(script,id,deploymentId,opts);
+      await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+      const observed=readFileSync(calls,'utf8').trim().split('\n').map(JSON.parse);
+      assert.equal(observed.filter(url=>url===prefix+'/deployments').length,1);
+      assert.match(f.status().reports.join(' '),/conflict observed/);
+      assert.equal(parentReads,3,'must stop before any recovery reread');
+      // The parent fixture remained on the candidate, so a generic child
+      // error would have authorized restoration. Explicitly prove that state.
+      assert.deepEqual(await read(),state(newDeployment,candidate));
+      assert.equal(f.status().restores,0);
+      assert.equal(f.status().previousVerified,false);
+    });
+  });
+}
+test('actual child ordinary binding failure still permits one verified restoration',async()=>{
+  await withActualChecker('ordinary',async({script,opts,calls,prefix})=>{
+    const f=fixture();
+    f.hooks.verifyCandidate=(id,deploymentId)=>runCandidateChecker(script,id,deploymentId,opts);
+    await assert.rejects(guardedRelease(f.hooks),/previous_version_restored/);
+    assert.ok(readFileSync(calls,'utf8').includes(prefix+'/versions/'+candidate));
+    assert.equal(f.status().restores,1);
+    assert.deepEqual(f.status().active,state(rollbackDeployment,PREVIOUS_VERSION));
+    assert.equal(f.status().previousVerified,true);
+  });
 });

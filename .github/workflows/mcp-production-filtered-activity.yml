@@ -100,19 +100,23 @@ jobs:
           const dep=await get(prefix+'/deployments');
           const current=(dep.deployments??dep)[0];
           const after=process.argv[2]==='after';
-          assert.equal(current.versions.length,1);
-          assert.equal(current.versions[0].percentage,100);
+          // Reserved exit status: an observed MCP deployment identity conflict
+          // is terminal in the parent, even if a subsequent read shows the candidate.
+          function identity(condition) {
+            if(condition) return;
+            console.error('MCP deployment identity conflict');
+            process.exit(42);
+          }
+          identity(current?.versions?.length===1 && current.versions[0]?.percentage===100);
           if(!after){
-            assert.equal(current.versions[0].version_id,process.env.BEFORE_VERSION);
+            identity(current.versions[0].version_id===process.env.BEFORE_VERSION);
             const version=await get(prefix+'/versions/'+current.versions[0].version_id);
-            assert.equal(version.annotations?.['workers/tag'],process.env.REVIEWED_RUNTIME);
+            identity(version?.id===process.env.BEFORE_VERSION && version.annotations?.['workers/tag']===process.env.REVIEWED_RUNTIME);
           }
           else {
-            assert.equal(current.versions[0].version_id,process.argv[3]);
-            assert.notEqual(current.versions[0].version_id,process.env.BEFORE_VERSION);
+            identity(current.id===process.argv[4] && current.versions[0].version_id===process.argv[3] && current.versions[0].version_id!==process.env.BEFORE_VERSION);
             const version=await get(prefix+'/versions/'+current.versions[0].version_id);
-            assert.equal(version.annotations?.['workers/tag'],process.env.APPROVED_SHA);
-            assert.equal(version.annotations?.['workers/message'],process.env.MCP_RELEASE_MESSAGE);
+            identity(version?.id===process.argv[3] && version.annotations?.['workers/tag']===process.env.APPROVED_SHA && version.annotations?.['workers/message']===process.env.MCP_RELEASE_MESSAGE);
           }
           const vars={MCP_ENABLED:'true',MCP_PLUGIN_TOOLS_ENABLED:'true',MCP_GMAIL_TOOLS_ENABLED:'false',MCP_META_TOOLS_ENABLED:'false',MCP_PLUGIN_OAUTH_CLIENT_ID:process.env.PLUGIN_CLIENT_ID,MCP_PUBLIC_HOST:'mcp.vishartattoo.com',SUPABASE_URL:process.env.SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY:process.env.SUPABASE_PUBLISHABLE_KEY,VISHAR_ENVIRONMENT:'production'};
           vars.MCP_READ_TIMING_DIAGNOSTICS='true';

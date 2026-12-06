@@ -22,6 +22,20 @@ export function candidateFromReceipt(ndjson, previous = PREVIOUS_VERSION) {
 
 class DeploymentConflict extends Error {}
 
+// Only the actual Worker identity checker uses this reserved exit status.
+// Do not infer a conflict from stderr or from the unrelated catalogue probe.
+export function runCandidateChecker(script, candidate, deploymentId, options = {}) {
+  try {
+    execFileSync(process.execPath, [script, 'after', candidate, deploymentId], options);
+  } catch (failure) {
+    if (failure?.status === 42) throw new DeploymentConflict('child_deployment_identity_conflict');
+    // A killed or otherwise incomplete child may have observed a conflict.
+    // Only its normal failure exit is eligible for ordinary recovery.
+    if (failure?.status !== 1 || failure.signal) throw new DeploymentConflict('child_identity_check_unconfirmed');
+    throw failure;
+  }
+}
+
 function soleDeployment(deployment, expected) {
   if (!deployment || !UUID.test(deployment.id) || deployment.versions?.length !== 1
       || deployment.versions[0]?.version_id !== expected || deployment.versions[0]?.percentage !== 100) {
@@ -57,7 +71,7 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
   try {
     observed = soleDeployment(await readActive(), candidate);
     requireAnnotation(await readVersion(candidate), candidate, source, message);
-    await verifyCandidate(candidate);
+    await verifyCandidate(candidate, observed);
     if (soleDeployment(await readActive(), candidate) !== observed) throw new DeploymentConflict('candidate_deployment_changed');
     return { candidate };
   } catch (failure) {
@@ -144,8 +158,10 @@ async function main() {
         assert.equal(id, PREVIOUS_VERSION);
         return request('/deployments?force=false', { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
       },
-      verifyCandidate: id => {
-        run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['after', id]);
+      verifyCandidate: (id, deploymentId) => {
+        runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
+          cwd: root, stdio: 'inherit', timeout: 120000, env: e,
+        });
         run('scripts/probe-mcp-plugin-production.mjs');
       },
       verifyPrevious: () => {
