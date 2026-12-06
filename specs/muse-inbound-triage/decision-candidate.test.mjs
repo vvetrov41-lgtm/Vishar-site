@@ -31,3 +31,10 @@ test('reject malformed or action-bearing outputs',()=>{
 test('price-only lead remains visible',()=>{
   assert.equal(evaluateDecision(candidate({category:'potential_client',reason_code:'price_interest'}),scope).category,'potential_client');
 });
+
+test('null, malformed and inherited context cannot suppress visibility',()=>{
+  for (const context of [null, false, 0, '', [], 'available', Object.create({available:true,current:true}), {available:'true',current:true},{available:true,current:null}]) {
+    assert.equal(evaluateDecision(candidate(),context).state,'pending_review');
+    assert.equal(evaluateDecision(candidate(),context).visible,true);
+  }
+});

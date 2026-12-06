@@ -6,9 +6,13 @@ export const categories = Object.freeze([
 const reasons = new Set(['tattoo_request','price_interest','client_context','business_context','personal_context','promotion','ambiguous','insufficient_context']);
 const keys = ['category','confidence','mixed_intent','reason_code','version'];
 const pending = reason => ({state:'pending_review', reason, visible:true});
-export function evaluateDecision(result, {available = false, current = false} = {}) {
-  if (available !== true) return pending('unavailable');
-  if (current !== true) return pending('stale_or_unverified');
+export function evaluateDecision(result, context) {
+  if (!context || typeof context !== 'object' || Array.isArray(context) ||
+      Object.getPrototypeOf(context) !== Object.prototype ||
+      !Object.hasOwn(context, 'available') || context.available !== true)
+    return pending('unavailable');
+  if (!Object.hasOwn(context, 'current') || context.current !== true)
+    return pending('stale_or_unverified');
   if (!result || typeof result !== 'object' || Array.isArray(result) ||
       Object.getPrototypeOf(result) !== Object.prototype ||
       Object.keys(result).length !== keys.length ||
