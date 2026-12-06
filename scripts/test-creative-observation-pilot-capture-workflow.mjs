@@ -17,7 +17,7 @@ for(const check of [
  'github.sha == inputs.approved_sha','github.run_attempt == 1','inputs.scope_verified == true',
  'environment: creative-observation-readonly','needs: offline','cancel-in-progress: false',
  'persist-credentials: false','npm ci --ignore-scripts','git merge-base --is-ancestor',
- 'verify-worker-import-closure.mjs','test "$registered" = "$(git rev-parse "HEAD:$path")"',
+ 'verify-worker-import-closure.mjs "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" workers/telegram-production-scheduler.js','test "$registered" = "$(git rev-parse "HEAD:$path")"',
  'test "$current" = "$APPROVED_SHA"','ln -s /dev/null','creativePilotCaptureWindow(plan.slot, Date.now())',
  'verifyContext(process.env)','await verifyAuthorization','await runCreativePilotSession',
  "evidence.outcome !== 'accepted'",'path: ${{ runner.temp }}/creative-pilot-evidence.json'

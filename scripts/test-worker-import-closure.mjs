@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {
   changedWorkerImportClosurePaths,
   collectWorkerImportClosure,
@@ -66,4 +67,18 @@ assert.throws(
   /worker_import_outside_boundary/,
 );
 
+// The tracked template's base Worker is replaced by the generator for production.
+const prod='workers/telegram-production-scheduler.js';
+const oldProd={...base,[prod]:"import './telegram-drain-worker.js';\nimport './lib/pilot.js';\n",'workers/lib/pilot.js':'export const slot = 1;\n'};
+const newProd={...oldProd,'workers/lib/pilot.js':'export const slot = 2;\n'};
+const readProd=(ref,file)=>(ref==='base'?oldProd:newProd)[file]??null;
+assert.deepEqual(changedWorkerImportClosurePaths('base','head','workers/telegram-drain-worker.js',readProd),[]);
+assert.deepEqual(changedWorkerImportClosurePaths('base','head',prod,readProd),['workers/lib/pilot.js']);
+newProd['workers/lib/pilot.js']=oldProd['workers/lib/pilot.js'];
+newProd[prod]=oldProd[prod]+'// changed production entrypoint\n';
+assert.deepEqual(changedWorkerImportClosurePaths('base','head',prod,readProd),[prod]);
+const release=readFileSync(new URL('../.github/workflows/backend-auth-scheduler-release.yml',import.meta.url),'utf8');
+const generator=readFileSync(new URL('./generate-telegram-production-deploy-config.mjs',import.meta.url),'utf8');
+assert.ok(generator.includes("'workers/telegram-production-scheduler.js'"));
+assert.ok(release.includes("assertWorkerImportClosureUnchanged(state.source_sha, process.env.APPROVED_SHA, 'workers/telegram-production-scheduler.js')"));
 console.log('Worker import closure verifier tests passed.');

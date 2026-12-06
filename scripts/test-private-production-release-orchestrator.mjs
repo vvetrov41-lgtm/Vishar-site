@@ -135,6 +135,8 @@ expectIncludes(crmOnly, "- 'release/private-crm-rc*-backend-auth-crm-only'", 'CR
 expectIncludes(crmOnly, 'workflow_dispatch:', 'CRM-only emergency/manual path');
 expectIncludes(crmOnly, 'actions: read', 'CRM-only exact-head CI permission');
 expectIncludes(crmOnly, 'PRODUCT_BRANCH: agent/platform-telegram-self-service', 'CRM-only canonical source');
+expectIncludes(crmOnly, "VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED: ${{ vars.CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED || 'false' }}", 'CRM-only persistent creative history read setting');
+expectIncludes(crmOnly, 'node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"', 'CRM-only creative history artifact gate');
 expectIncludes(crmOnly, '^release/private-crm-rc[0-9]+-backend-auth-crm-only$', 'CRM-only anchored release ref');
 expectIncludes(crmOnly, '[ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]', 'CRM-only owner authorization');
 expectIncludes(crmOnly, 'canonical_sha="$(git ls-remote origin "refs/heads/$PRODUCT_BRANCH"', 'CRM-only canonical readback');
