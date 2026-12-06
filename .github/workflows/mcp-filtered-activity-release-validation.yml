@@ -1,0 +1,41 @@
+name: MCP filtered activity release validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mcp-production-filtered-activity.yml'
+      - '.github/workflows/mcp-filtered-activity-release-validation.yml'
+      - 'scripts/verify-filtered-activity-mcp-catalogue.mjs'
+      - 'scripts/guard-filtered-activity-mcp-release.mjs'
+      - 'scripts/test-guard-filtered-activity-mcp-release.mjs'
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact catalogue delta in isolated source checkouts
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          npm ci --ignore-scripts
+          node scripts/build-mcp-plugin-tools.mjs
+          git worktree add --detach "$RUNNER_TEMP/mcp-previous" 508a00055487c1cc4c755b38067e70535a781d4d
+          (
+            cd "$RUNNER_TEMP/mcp-previous"
+            npm ci --ignore-scripts
+            node scripts/build-mcp-plugin-tools.mjs
+          )
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs --self-test
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          node --test scripts/test-guard-filtered-activity-mcp-release.mjs
+          node scripts/check-release-ref-routing.mjs
