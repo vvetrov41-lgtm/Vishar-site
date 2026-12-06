@@ -43,6 +43,8 @@ jobs:
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/meta-capture-test.sql
       - name: Test Gmail lease lifecycle and gap fencing
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-lease-candidate-test.sql
+      - name: Test Gmail RPC authorization boundary
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-rpc-candidate-test.sql
       - name: Checkout exact Gmail worker candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
