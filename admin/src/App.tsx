@@ -177,7 +177,8 @@ function Routes() {
   if (conversationDetail) {
     return (
       <RequireCapability capability="viewEnquiries">
-        <ConversationPage conversationId={conversationDetail.id} />
+        {/* Each conversation owns its composer and in-flight async state. */}
+        <ConversationPage key={conversationDetail.id} conversationId={conversationDetail.id} />
       </RequireCapability>
     );
   }
