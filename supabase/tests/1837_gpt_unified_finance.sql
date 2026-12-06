@@ -17,7 +17,7 @@ select ok(
    where n.nspname = 'public' and p.proname in (
      'gpt_get_deposit_policy', 'gpt_configure_deposit_policy', 'gpt_preview_project_deposit',
      'gpt_set_project_deposit_override', 'gpt_request_project_deposit', 'gpt_confirm_project_deposit_manually',
-     'gpt_request_grouped_session_deposit', 'gpt_list_invoices', 'gpt_get_invoice', 'gpt_create_invoice',
+     'gpt_request_grouped_session_deposit', 'gpt_record_grouped_session_deposit_receipt', 'gpt_list_invoices', 'gpt_get_invoice', 'gpt_create_invoice',
      'gpt_set_invoice_line_item', 'gpt_remove_invoice_line_item', 'gpt_set_invoice_details', 'gpt_issue_invoice',
      'gpt_void_invoice', 'gpt_attach_payment_request_to_invoice', 'gpt_record_invoice_payment',
      'gpt_create_credit_note', 'gpt_attach_monzo_payment_link', 'gpt_list_monzo_destinations',
@@ -102,9 +102,14 @@ select throws_ok(
   'deposit policy reads need the finance ceiling too'
 );
 
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
+ 'grouped receipt stays closed while the OAuth finance ceiling is off');
 select pg_temp.claims('{"sub":"dd011111-1111-4111-8111-111111111111","role":"authenticated"}');
 select public.configure_gpt_full_management('vishar-unified-gpt', true, true, false);
 select pg_temp.claims('{"sub":"dd011111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-unified-finance"}');
+
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
+ 'grouped receipt rejects a missing or foreign session under the active Artist');
 
 -- ------------------------------------------------------------ happy path (V)
 
@@ -183,5 +188,7 @@ select throws_ok(
   'a manager without CRM finance access cannot read invoices through the GPT'
 );
 
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
+ 'grouped receipt refuses a manager without finance capability');
 select * from finish();
 rollback;

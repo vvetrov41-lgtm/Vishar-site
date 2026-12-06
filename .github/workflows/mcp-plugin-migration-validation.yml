@@ -95,3 +95,7 @@ jobs:
           node scripts/test-mcp-production-config.mjs
       - name: MCP production bundle dry-run
         run: npm run check:mcp-production-bundle
+      - name: Test guarded grouped receipt rollout offline
+        run: |
+          node --test scripts/test-guard-grouped-receipt-mcp-release.mjs
+          node scripts/verify-grouped-receipt-mcp-catalogue.mjs --self-test
