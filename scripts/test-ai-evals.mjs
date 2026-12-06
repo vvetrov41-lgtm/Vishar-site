@@ -369,6 +369,72 @@ await test('probe eval mode rejects an unknown fixture and stays closed without 
   assert.equal(closed.status, 404);
 });
 
+// Test-first: the existing guarded probe must support only the compiled
+// draft cases, through the normal production prompt and validator. No caller
+// text, provider override, CRM read, persistence or sending is permitted.
+await test('reply eval probe uses the compiled draft fixture and normal model routing', async () => {
+  const calls = [];
+  const expected = REPLY_QUALITY_CASES.find(row => row.id === 'D02');
+  const env = { AI_ROUTER_PROBE_ENABLED: 'true', AI_ROUTER_PROBE_TOKEN: PROBE_TOKEN,
+    AI: { run: async (model, input) => { calls.push({ model, input }); return { response: JSON.stringify({ draft: expected.ideal }) }; } } };
+  const response = await handleAiRouterProbeRequest(probeRequest({
+    mode: 'eval', task: 'reply_draft', fixture: 'D02',
+  }), env, { fetchImpl: async () => { throw new Error('no network or database call expected'); } });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, true);
+  assert.equal(body.task, 'reply_draft');
+  assert.equal(body.fixture, 'D02');
+  assert.equal(typeof body.promptVersion, 'string');
+  assert.deepEqual(body.answer, { draft: expected.ideal });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, '@cf/google/gemma-4-26b-a4b-it');
+  const payload = JSON.stringify(calls[0].input);
+  assert.ok(payload.includes('Actually I would prefer my back.'));
+  assert.ok(payload.includes('105'), 'fictional artist B rate');
+  assert.ok(!payload.includes('125'), 'fictional artist A rate must not leak');
+});
+
+await test('reply eval rejects unknown and workflow-only fixtures and caller data before model access', async () => {
+  let calls = 0;
+  const env = { AI_ROUTER_PROBE_ENABLED: 'true', AI_ROUTER_PROBE_TOKEN: PROBE_TOKEN,
+    AI: { run: async () => { calls++; return {}; } } };
+  const valid = { mode: 'eval', task: 'reply_draft', fixture: 'P01' };
+  for (const [body, error] of [
+    ...['../etc', 'R02', 'S01', 'S02'].map(fixture => [{ ...valid, fixture }, 'fixture_unknown']),
+    ...[{ input: 'CALLER TEXT' }, { system: 'CALLER SYSTEM' },
+      { variant: { provider: 'openai' } }, { conversation_id: 'synthetic-id' }]
+      .map(extra => [{ ...valid, ...extra }, 'invalid_request']),
+  ]) {
+    const response = await handleAiRouterProbeRequest(probeRequest(body), env);
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).error, error);
+  }
+  const noToken = await handleAiRouterProbeRequest(probeRequest(valid), { ...env, AI_ROUTER_PROBE_TOKEN: undefined });
+  assert.equal(noToken.status, 404);
+  const wrongToken = await handleAiRouterProbeRequest(probeRequest(valid), { ...env, AI_ROUTER_PROBE_TOKEN: 'x'.repeat(40) });
+  assert.equal(wrongToken.status, 401);
+  assert.equal(calls, 0);
+});
+
+await test('reply eval does not expose a rejected draft or use arbitrary provider settings', async () => {
+  const calls = [];
+  const env = { AI_ROUTER_PROBE_ENABLED: 'true', AI_ROUTER_PROBE_TOKEN: PROBE_TOKEN,
+    AI: { run: async (model, input) => {
+      calls.push({ model, input });
+      return { response: JSON.stringify({ draft: 'Send the deposit and you are booked.' }) };
+    } } };
+  const response = await handleAiRouterProbeRequest(probeRequest({
+    mode: 'eval', task: 'reply_draft', fixture: 'P01',
+  }), env, { fetchImpl: async () => { throw new Error('no network or database call expected'); } });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, false);
+  assert.equal(body.answer, null);
+  assert.ok(calls.length > 0);
+  assert.ok(body.attempts.some(row => row.validationFailure === 'unsafe'));
+});
+
 const STAR_ANSWER = {
   image_kind: 'reference_artwork', existing_tattoo_visible: false, body_area: null,
   subjects: ['black five-pointed shape'], composition: 'Centred shape on a white background.',
