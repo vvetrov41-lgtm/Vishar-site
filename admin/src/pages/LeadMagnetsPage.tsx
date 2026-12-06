@@ -227,7 +227,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
     [label('Получатели', 'Recipients'), data.metrics.recipients],
     [label('Активные подписчики', 'Active subscribers'), data.metrics.subscribers],
     [label('Гайд отправлен', 'Guide emails sent'), data.metrics.sent],
-    [label('Выдачи PDF', 'PDF issues'), data.metrics.pdf_issues],
+    [label('Подтверждения по ссылкам на PDF', 'Tracked PDF link confirmations'), data.metrics.pdf_issues],
     [label('Заявки с атрибуцией', 'Attributed enquiries'), data.metrics.enquiries],
     [label('Консультации', 'Consultations'), data.metrics.consultations],
     [label('Записи на тату', 'Tattoo bookings'), data.metrics.bookings],
@@ -275,6 +275,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
             <strong aria-label={label('Нет данных', 'Unavailable')}>—</strong>
           </div>
         </div>
+        <p>{label('Открытия PDF по прямой ссылке не учитываются.', 'Direct PDF opens are not counted.')}</p>
         {data.metrics.receipts?.length ? <>
           <h3>{label('Получено по связанным заявкам', 'Confirmed receipts from attributed enquiries')}</h3>
           <ul className="marketing-list">
