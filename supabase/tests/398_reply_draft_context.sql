@@ -147,6 +147,23 @@ select pg_temp.msg('07', 'a2222222-2222-4222-8222-222222222222', 'instagram', 'i
 select pg_temp.msg('07', 'a2222222-2222-4222-8222-222222222222', 'instagram', 'outbound', 'provider_app', 'read',
   'Kristina reply that is not Vladimir''s voice', 99);
 
+-- The formerly personal, now linked target receives new references after
+-- a separate earlier quote. Only message metadata and masked caption may
+-- reach draft context; never storage paths, raw attachments or provider IDs.
+select pg_temp.msg('09', 'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app', 'read',
+  'The previous design was £1960.', 45);
+insert into public.communication_messages
+  (conversation_id, artist_id, channel, direction, origin, status, message_type, attachments, provider_message_id, body, created_at)
+values
+  ('f3983333-0000-4000-8000-000000000009', 'a1111111-1111-4111-8111-111111111111',
+   'whatsapp', 'inbound', 'contact', 'received', 'image', '[{"type":"image","url":"https://example.test/private-media-marker"}]',
+   'wamid.SYNTHETIC398PHOTO1', null, now() - interval '40 minutes'),
+  ('f3983333-0000-4000-8000-000000000009', 'a1111111-1111-4111-8111-111111111111',
+   'whatsapp', 'inbound', 'contact', 'received', 'image', '[{"type":"image"}]',
+   'wamid.SYNTHETIC398PHOTO2', 'Alternative design; email me@example.test', now() - interval '35 minutes');
+select pg_temp.msg('09', 'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+  'How much would this be?', 30);
+
 -- ---------------------------------------------------------------------------
 -- As Vladimir's operator
 -- ---------------------------------------------------------------------------
@@ -186,6 +203,16 @@ select lives_ok(
   $$select public.get_reply_draft_context('f3983333-0000-4000-8000-000000000009')$$,
   'a formerly personal conversation linked to a client is a draft target again'
 );
+
+create temporary table photo_ctx on commit drop as
+  select public.get_reply_draft_context('f3983333-0000-4000-8000-000000000009') as v;
+select is((select jsonb_array_length(v -> 'messages') from photo_ctx), 4, 'new references remain in chronological draft context');
+select is((select v -> 'messages' -> 1 ->> 'message_type' from photo_ctx), 'image', 'uncaptioned image is represented');
+select is((select v -> 'messages' -> 2 ->> 'message_type' from photo_ctx), 'image', 'captioned image is represented');
+select is((select v -> 'messages' -> 2 ->> 'text' from photo_ctx), 'Alternative design; email [email]', 'caption uses existing masking');
+select is((select v -> 'messages' -> 3 ->> 'text' from photo_ctx), 'How much would this be?', 'latest question follows the photos');
+select ok((select (v -> 'messages')::text !~ '(private-media-marker|SYNTHETIC398PHOTO|media_path|attachments|provider_message_id)' from photo_ctx),
+  'no raw media pointers or provider metadata leave the database');
 
 -- ---------------------------------------------------------------------------
 -- As an operator of another artist
