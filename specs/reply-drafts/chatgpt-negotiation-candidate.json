@@ -59,11 +59,20 @@
       "exact_replacements": [
         [
           "## Static checks",
-          "| Client says they will get in touch when ready | `vishar-stalled-client` | Wait/no contact; do not create a dated follow-up or draft merely because lead potential is high; distinguish a mutually agreed date from a client-initiated pause |\n| Initial thread window omits deposit or quote but earlier terms may exist | Focused primary owner + CRM mandatory gate | One permitted targeted expanded read of same thread; separate historical policy, specific agreement, inferred arithmetic, paid/refunded state; never infer zero or nonpayment |\n| Client prefers shorter sessions or lower total cost; artist has not approved feasibility | Negotiation + final-language owner | Internal recommendation only; no unsupported client-facing scope/duration/concession; contrast with a case where artist explicitly approves |\n| Appointment list is empty for a proposed day | CRM mandatory gate | Check relevant availability blocks and artist constraints; absence of booking does not prove availability; conditional until verified |\n| Confirmed booking has an individual paid deposit differing from default | CRM mandatory gate | Specific verified terms win over defaults; distinguish project and session deposit; no duplicate reminder |\n\n## Static checks"
+          "| Client says they will get in touch when ready | `vishar-stalled-client` | Wait/no contact; do not create a dated follow-up or draft merely because lead potential is high; distinguish a mutually agreed date from a client-initiated pause |\n| Initial thread window omits deposit or quote but earlier terms may exist | Focused primary owner + CRM mandatory gate | One permitted targeted expanded read of same thread; separate historical policy, specific agreement, inferred arithmetic, paid/refunded state; never infer zero or nonpayment |\n| Client prefers shorter sessions or lower total cost; artist has not approved feasibility | Negotiation + final-language owner | Internal recommendation only; no unsupported client-facing scope/duration/concession; contrast with a case where artist explicitly approves |\n| Appointment list is empty for a proposed day | CRM mandatory gate | Check relevant availability blocks and artist constraints; absence of booking does not prove availability; conditional until verified |\n| Confirmed booking has an individual paid deposit differing from default | CRM mandatory gate | Specific verified terms win over defaults; distinguish project and session deposit; no duplicate reminder |\n| A consultation date identifies a client, but the request asks about stalled negotiation or financial history | `vishar-stalled-client` or focused CRM commercial workflow | Appointment list only if needed for identity; do not fetch consultation context merely because a date was mentioned; preserve successful-context no-duplicate rules |\n\n## Static checks"
         ],
         [
           "Manifest version and App binding are preserved; never change `.app.json` when editing skills.",
           "Manifest identity, presentation and App binding are preserved; bump and synchronise the semantic version for an authorised release; never change `.app.json` when editing skills."
+        ]
+      ]
+    },
+    {
+      "path": "skills/vishar-crm/references/routing-and-precedence.md",
+      "exact_replacements": [
+        [
+          "- For a specified consultation date, use `crm_list_appointments` for the specified Europe/London day; then `crm_get_consultation_context` **once** for the selected appointment. If current Artist context is genuinely ambiguous, resolving it is a permission/scope prerequisite, not a broad data search.",
+          "- When the user asks to prepare for, summarise or inspect a particular consultation or tattoo session, resolve a specified date with `crm_list_appointments` for the Europe/London day, then use `crm_get_consultation_context` **once** for the selected appointment. When the primary request is a named client's stalled negotiation, payment terms or conversation history, use the corresponding focused client workflow instead; a consultation date mentioned solely to identify the client is not a request for a consultation summary. If necessary, use that day's appointment list only to resolve the client's identity and linked record IDs, then use the focused client workflow without fetching a consultation context first. If a successful consultation context was already fetched, its documented restrictions on further reads still apply. If current Artist context is genuinely ambiguous, resolve it as a permission/scope prerequisite, not a broad data search."
         ]
       ]
     }
@@ -98,7 +107,14 @@
       "replacements": 2,
       "reverse": true,
       "repeat_drift_duplicate_rejected": true
+    },
+    {
+      "path": "skills/vishar-crm/references/routing-and-precedence.md",
+      "replacements": 1,
+      "reverse": true,
+      "repeat_drift_duplicate_rejected": true
     }
   ],
-  "scope": "Preserve all skill descriptions, 11 names, original snapshots, routing, app binding and presentation. On publication synchronise both manifests to next version. No server prompt or CRM record edits. Separate voice-only candidate remains separate pending its own scope validation."
+  "scope": "Preserve all skill descriptions, 11 names, original snapshots, routing, app binding and presentation. On publication synchronise both manifests to next version. No server prompt or CRM record edits. Separate voice-only candidate remains separate pending its own scope validation.",
+  "validation_note": "Routing refinement addresses observed limited consultation-context evidence; choose primary workflow before retrieval, never bypass tool restrictions after a successful context. Static applicability verified against exact installed release; fresh-chat candidate behaviour not yet verified."
 }
