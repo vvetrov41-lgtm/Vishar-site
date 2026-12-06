@@ -37,7 +37,7 @@ import './AppointmentsPage.css';
 
 export { AppointmentRow, clientResponseLabel, typeLabel } from '../components/AppointmentRow';
 
-type PageData = { artistId: string | null; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; timeOffUnavailable: boolean; };
+type PageData = { artistId: string | null; windowKey: string; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; timeOffUnavailable: boolean; };
 type TypeFilter = AppointmentType | 'all';
 type CalendarView = 'month' | 'week' | 'day';
 const TYPES: AppointmentType[] = ['tattoo_session', 'in_person_consultation', 'video_consultation', 'touch_up'];
@@ -84,6 +84,15 @@ export function AppointmentsPage() {
   const readFrom = view === 'month' ? null : new Date(gridWindow.start).toISOString();
   const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
 
+  // Bind every successful snapshot to the calendar range that requested it.
+  // useAsync deliberately retains data during reloads; a different range must
+  // not interpret that retained data as an authoritative empty calendar.
+  const windowKey = JSON.stringify([
+    view, timeZone,
+    ...(view === 'month' ? [monthWindow.start, monthWindow.end] : [gridWindow.start, gridWindow.end]),
+    [...artistTimeZones.entries()].sort(([left], [right]) => left.localeCompare(right)),
+  ]);
+
   const { data, loading, error, reload } = useAsync<PageData>(async () => {
     const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
       api.listAppointments({
@@ -120,7 +129,7 @@ export function AppointmentsPage() {
       }),
     );
     const timeOff = timeOffResults.flatMap(rows => rows ?? []);
-    return { artistId: selectedArtistId, appointments, projects, enquiries, clients,
+    return { artistId: selectedArtistId, windowKey, appointments, projects, enquiries, clients,
       timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId),
       timeOffUnavailable: timeOffResults.some(rows => rows === null) };
   }, [api, selectedArtistId, artistTimeZones, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
@@ -150,7 +159,7 @@ export function AppointmentsPage() {
   if (!data) return <EmptyState title={copy.none} />;
   // useAsync retains the last successful snapshot during a reload. Never
   // render the previous artist's appointment controls in a new scope.
-  if (data.artistId !== selectedArtistId) return <LoadingState label={copy.loading} />;
+  if (data.artistId !== selectedArtistId || data.windowKey !== windowKey) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones });
