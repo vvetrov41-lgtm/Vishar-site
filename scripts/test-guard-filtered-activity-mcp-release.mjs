@@ -76,6 +76,18 @@ test('missing receipt cannot authorize rollback',async()=>{
 for(const config of [{rollbackFails:true},{previousProbeFails:true},{during:'after-restore'}]) test('unconfirmed restoration remains failed, no second mutation '+JSON.stringify(config),async()=>{
   const f=fixture({fail:'probe',...config});await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);assert.equal(f.status().restores,1);
 });
+test('observed foreign deployment remains terminal even if next read would show candidate',async()=>{
+  const f=fixture();const read=f.hooks.readActive;let reads=0;
+  f.hooks.readActive=async()=>{if(++reads===3)return state(otherDeployment,foreign);return read();};
+  await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+  assert.equal(reads,3);assert.equal(f.status().restores,0);
+  assert.match(f.status().reports.join(' '),/conflict observed/);
+});
+test('preflight detects changed deployment ID even with the same previous version',async()=>{
+  const f=fixture();let reads=0;f.hooks.readActive=async()=>state(++reads===1?oldDeployment:otherDeployment,PREVIOUS_VERSION);
+  f.hooks.deploy=()=>assert.fail('must not deploy');await assert.rejects(guardedRelease(f.hooks),/deployment_conflict/);
+  assert.equal(f.status().restores,0);
+});
 test('preflight conflict prevents even attempting deployment',async()=>{
   const f=fixture();f.hooks.readActive=async()=>state(otherDeployment,foreign);
   f.hooks.deploy=()=>assert.fail('must not deploy');await assert.rejects(guardedRelease(f.hooks),/deployment_conflict/);assert.equal(f.status().restores,0);

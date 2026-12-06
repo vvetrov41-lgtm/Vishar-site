@@ -20,17 +20,19 @@ export function candidateFromReceipt(ndjson, previous = PREVIOUS_VERSION) {
   return record.version_id;
 }
 
+class DeploymentConflict extends Error {}
+
 function soleDeployment(deployment, expected) {
   if (!deployment || !UUID.test(deployment.id) || deployment.versions?.length !== 1
       || deployment.versions[0]?.version_id !== expected || deployment.versions[0]?.percentage !== 100) {
-    throw new Error('deployment_conflict: expected sole active version at 100%; no recovery mutation');
+    throw new DeploymentConflict('deployment_conflict: expected sole active version at 100%; no recovery mutation');
   }
   return deployment.id;
 }
 function requireAnnotation(version, id, tag, message) {
   if (version?.id !== id || version.annotations?.['workers/tag'] !== tag
       || (message !== undefined && version.annotations?.['workers/message'] !== message)) {
-    throw new Error('version_identity_conflict: no recovery mutation');
+    throw new DeploymentConflict('version_identity_conflict: no recovery mutation');
   }
 }
 
@@ -38,9 +40,9 @@ function requireAnnotation(version, id, tag, message) {
 // flow without credentials, network, CLI or a live deployment.
 export async function guardedRelease({ deploy, readActive, readVersion, restore, verifyCandidate, verifyPrevious, source, message, report = () => {} }) {
   // Recheck the pinned rollback target immediately before initiating deployment.
-  soleDeployment(await readActive(), PREVIOUS_VERSION);
+  const previousDeployment = soleDeployment(await readActive(), PREVIOUS_VERSION);
   requireAnnotation(await readVersion(PREVIOUS_VERSION), PREVIOUS_VERSION, PREVIOUS_SOURCE);
-  soleDeployment(await readActive(), PREVIOUS_VERSION);
+  if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== previousDeployment) throw new DeploymentConflict('deployment_conflict: pre-deploy state changed');
   let candidate;
   try {
     candidate = candidateFromReceipt(await deploy());
@@ -56,27 +58,31 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
     observed = soleDeployment(await readActive(), candidate);
     requireAnnotation(await readVersion(candidate), candidate, source, message);
     await verifyCandidate(candidate);
-    if (soleDeployment(await readActive(), candidate) !== observed) throw new Error('candidate_deployment_changed');
+    if (soleDeployment(await readActive(), candidate) !== observed) throw new DeploymentConflict('candidate_deployment_changed');
     return { candidate };
-  } catch {
+  } catch (failure) {
+    if (failure instanceof DeploymentConflict) {
+      report('deployment conflict observed during acceptance; automatic rollback refused');
+      throw new Error('candidate_acceptance_failed_rollback_unconfirmed');
+    }
     report('candidate acceptance failed; evaluating guarded rollback');
     try {
       const current = soleDeployment(await readActive(), candidate);
-      if (observed !== undefined && current !== observed) throw new Error('deployment_conflict: candidate deployment changed');
+      if (observed !== undefined && current !== observed) throw new DeploymentConflict('deployment_conflict: candidate deployment changed');
       requireAnnotation(await readVersion(candidate), candidate, source, message);
       requireAnnotation(await readVersion(PREVIOUS_VERSION), PREVIOUS_VERSION, PREVIOUS_SOURCE);
       // Final read immediately before the only mutation. The Cloudflare
       // deployments API has no documented atomic compare-and-swap condition.
       // All cooperating releases are serialized by the existing workflow group.
-      if (soleDeployment(await readActive(), candidate) !== current) throw new Error('deployment_conflict: state changed before rollback');
+      if (soleDeployment(await readActive(), candidate) !== current) throw new DeploymentConflict('deployment_conflict: state changed before rollback');
       const restored = await restore(PREVIOUS_VERSION);
       const restoredId = soleDeployment(restored, PREVIOUS_VERSION);
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_readback_conflict');
       await verifyPrevious();
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_acceptance_conflict');
       report('previous version and previous catalogue verified after rollback');
-    } catch {
-      report('rollback refused or unconfirmed; inspect deployment conflict/readback; no retry or force');
+    } catch (failure) {
+      report(failure instanceof DeploymentConflict ? 'deployment conflict; automatic recovery stopped' : 'rollback refused or unconfirmed; inspect deployment readback; no retry or force');
       throw new Error('candidate_acceptance_failed_rollback_unconfirmed');
     }
     // Restoration does not turn a failed release into success.
