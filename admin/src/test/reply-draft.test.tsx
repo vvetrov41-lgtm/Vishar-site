@@ -2,11 +2,12 @@
 // artist still edits and presses the existing review-then-send path.
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { App } from '../App';
-import { CONVERSATION_ID, LINKED_CONVERSATION_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
+import { CONVERSATION_ID, LINKED_CONVERSATION_ID, UNANSWERED_CONVERSATION_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 import { createReplyDraftApi, ReplyDraftError } from '../lib/reply-draft-api';
 import type { CrmClient } from '../lib/api';
+import { useRouter } from '../lib/router';
 
 const DRAFT = 'Hey! I charge £140 per hour or £980 for a full day 🙌🏻';
 
@@ -29,6 +30,57 @@ function worker(enabled: boolean, draft: Response = Response.json({ ok: true, dr
     return draft.clone();
   });
 }
+
+// Navigate directly between detail routes (including browser hash navigation).
+// Going through the inbox list would unmount the component and hide the bug.
+function SwitchConversation() {
+  const { navigate } = useRouter();
+  return <>
+    <button onClick={() => navigate(`/inbox/${UNANSWERED_CONVERSATION_ID}`)}>Switch client</button>
+    <button onClick={() => navigate(`/inbox/${LINKED_CONVERSATION_ID}`)}>Return to first client</button>
+    <App />
+  </>;
+}
+
+describe('conversation composer isolation', () => {
+  it('does not carry a generated draft into another conversation', async () => {
+    vi.stubGlobal('fetch', worker(true));
+    const { rpcCalls } = renderWithSession(<SwitchConversation />, {
+      role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}`,
+      conversationAttention: attention(),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest reply' }));
+    await waitFor(() => expect(screen.getByPlaceholderText('Write a reply…')).toHaveValue(DRAFT));
+    fireEvent.click(screen.getByRole('button', { name: 'Switch client' }));
+    await screen.findByRole('heading', { name: 'Second Client' });
+    expect(await screen.findByPlaceholderText('Write a reply…')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Check before sending' })).toBeDisabled();
+    expect(rpcCalls.find(c => c.name === 'queue_communication_message')).toBeUndefined();
+  });
+
+  it('does not apply a late draft after switching clients and returning', async () => {
+    let resolveDraft!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { resolveDraft = resolve; });
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'OPTIONS') return new Response(null, { status: 204 });
+      return pending;
+    }));
+    const { rpcCalls } = renderWithSession(<SwitchConversation />, {
+      role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}`,
+      conversationAttention: attention(),
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Suggest reply' }));
+    await screen.findByRole('button', { name: 'Writing a draft…' });
+    fireEvent.click(screen.getByRole('button', { name: 'Switch client' }));
+    await screen.findByRole('heading', { name: 'Second Client' });
+    fireEvent.click(screen.getByRole('button', { name: 'Return to first client' }));
+    await screen.findByRole('heading', { name: 'Fixture Client' });
+    await act(async () => { resolveDraft(Response.json({ ok: true, draft: DRAFT })); await pending; });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Suggest reply' })).not.toBeDisabled());
+    expect(screen.getByPlaceholderText('Write a reply…')).toHaveValue('');
+    expect(rpcCalls.find(c => c.name === 'queue_communication_message')).toBeUndefined();
+  });
+});
 
 describe('Suggest reply', () => {
   it('fills the composer and never queues a message', async () => {
