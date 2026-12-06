@@ -72,7 +72,7 @@ jobs:
           npm run check:mcp-production-bundle
           npm run scan:secrets
           grep -Fxq 'MCP_META_BOOKING_DIAGNOSTICS_ENABLED = "false"' wrangler.mcp.production.toml
-          # Reproduce the actual active source and its full authenticated tool catalogue.
+          # Reproduce the actual active source and its full discovered tool catalogue.
           git worktree add --detach "$RUNNER_TEMP/mcp-previous" "$REVIEWED_RUNTIME"
           (
             cd "$RUNNER_TEMP/mcp-previous"
@@ -80,25 +80,8 @@ jobs:
             node scripts/build-mcp-plugin-tools.mjs
             MCP_EXPECT_MARKETING_TOOLS=true MCP_EXPECT_TIMING_TOOL=true node scripts/probe-mcp-plugin-production.mjs
           )
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { pathToFileURL } from 'node:url';
-          const load = async root => {
-            const tools = await import(pathToFileURL(root+'/workers/lib/generated/mcp-plugin-tools.js').href);
-            const marketing = await import(pathToFileURL(root+'/workers/lib/mcp-marketing.js').href);
-            const server = await import(pathToFileURL(root+'/workers/lib/mcp-plugin-server.js').href);
-            return [...tools.PLUGIN_MCP_TOOLS.map(t=>t.definition), ...marketing.marketingMcpTools({MCP_MARKETING_READS_ENABLED:'true'}).map(t=>t.definition),server.READ_TIMING_TOOL];
-          };
-          const before=await load(process.env.RUNNER_TEMP+'/mcp-previous');
-          const after=await load(process.cwd());
-          assert.equal(after.length,before.length+1);
-          const added=after.filter(t=>t.name==='crm_list_filtered_activity');
-          assert.equal(added.length,1);
-          assert.equal(added[0].annotations.readOnlyHint,true);
-          assert.equal(added[0].annotations.destructiveHint,false);
-          assert.deepEqual(after.filter(t=>t.name!=='crm_list_filtered_activity'),before);
-          console.log('Verified unchanged previous tool catalogue plus one read-only history tool.');
-          JS
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs --self-test
+          node scripts/verify-filtered-activity-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           git worktree remove --force "$RUNNER_TEMP/mcp-previous"
       - name: Verify current binding topology and deploy only MCP Worker
         run: |
