@@ -39,6 +39,8 @@ jobs:
         run: supabase db reset --local --no-seed
       - name: Test rollback-only candidate
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/queue-candidate-test.sql
+      - name: Test committed Meta inbound discovery
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/meta-capture-test.sql
       - name: Stop local stack
         if: always()
         run: supabase stop --no-backup
