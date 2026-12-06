@@ -70,9 +70,9 @@ where artist_id='a1111111-1111-4111-8111-111111111111' and channel='instagram' a
 select set_config('request.jwt.claims',
  '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
 -- Prove the fixture really selects the intended channel before recording money.
-select results_eq($select channel,outcome from crm_private.resolve_booking_card_channel(
- 'c7121111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')$,
- $values ('instagram'::text,'selected'::text)$,'real latest inbound selects instagram');
+select results_eq($group_test$select channel,outcome from crm_private.resolve_booking_card_channel(
+ 'c7121111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')$group_test$,
+ $group_expected$values ('instagram'::text,'selected'::text)$group_expected$,'real latest inbound selects instagram');
 select lives_ok($select public.record_grouped_session_deposit_receipt(
  'c7151111-1111-4111-8111-111111111111','[{"session_id":"c7141111-1111-4111-8111-111111111111","amount":100},{"session_id":"c7142222-2222-4222-8222-222222222222","amount":120},{"session_id":"c7143333-3333-4333-8333-333333333333","amount":80}]'::jsonb,300,'studio_direct')$$,
  'one grouped receipt is accepted');

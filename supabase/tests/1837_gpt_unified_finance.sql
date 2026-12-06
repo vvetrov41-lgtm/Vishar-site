@@ -102,13 +102,13 @@ select throws_ok(
   'deposit policy reads need the finance ceiling too'
 );
 
-select throws_ok($select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$,'42501',null,
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
  'grouped receipt stays closed while the OAuth finance ceiling is off');
 select pg_temp.claims('{"sub":"dd011111-1111-4111-8111-111111111111","role":"authenticated"}');
 select public.configure_gpt_full_management('vishar-unified-gpt', true, true, false);
 select pg_temp.claims('{"sub":"dd011111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-unified-finance"}');
 
-select throws_ok($select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$,'42501',null,
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
  'grouped receipt rejects a missing or foreign session under the active Artist');
 
 -- ------------------------------------------------------------ happy path (V)
@@ -188,7 +188,7 @@ select throws_ok(
   'a manager without CRM finance access cannot read invoices through the GPT'
 );
 
-select throws_ok($select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$,'42501',null,
+select throws_ok($group_test$select public.gpt_record_grouped_session_deposit_receipt('dd045666-5555-4555-8555-555555555555','[{"session_id":"dd069999-9999-4999-8999-999999999999","amount":100},{"session_id":"dd068888-8888-4888-8888-888888888888","amount":100}]'::jsonb,200,'studio_direct')$group_test$,'42501',null,
  'grouped receipt refuses a manager without finance capability');
 select * from finish();
 rollback;
