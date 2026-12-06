@@ -1,6 +1,6 @@
 {
   "from": "20261206152000",
-  "to": "20261206163230",
-  "reason": "PR #1511: exactly one scoped read-only first-reply evidence function after the live grouped-receipt migration.",
-  "pr": 1511
+  "to": "20261206190000",
+  "reason": "PR #1541: artist-scoped consultation directions after grouped receipts are live.",
+  "pr": 1541
 }

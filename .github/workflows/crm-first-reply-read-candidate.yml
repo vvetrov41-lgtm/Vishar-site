@@ -23,6 +23,24 @@ jobs:
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: 2.110.0
+      - name: Allocate next migration version via pinned CLI (candidate only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Do not modify production or rely on a hand-invented timestamp.
+          # CLI wall-clock allocation is only usable when newer than the
+          # consultation migration already merged on canonical.
+          supabase migration new first_reply_allocation_probe
+          file="$(find supabase/migrations -maxdepth 1 -name '*_first_reply_allocation_probe.sql')"
+          test -f "$file"
+          version="$(basename "$file" | cut -d_ -f1)"
+          printf 'CLI allocated candidate version: %s\n' "$version"
+          rm "$file"
+          if [[ "$version" > "20261206190000" ]]; then
+            echo 'Allocation is newer than merged predecessor'
+          else
+            echo 'Allocation is not newer than merged predecessor; do not admit the migration'
+          fi
       - name: Start disposable local Supabase
         shell: bash
         run: |
