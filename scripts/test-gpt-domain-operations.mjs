@@ -23,6 +23,10 @@ function sample(param) {
     case 'number': return Math.max(param.min ?? 0, Math.min(10, param.max ?? 10));
     case 'boolean': return true;
     case 'enum': return param.values[0];
+    case 'deposit-allocations': return [
+      { session_id: ID, amount: 4 },
+      { session_id: '22222222-2222-4222-8222-222222222222', amount: 6 },
+    ];
     case 'clock-array': return ['10:00'];
     case 'uuid-array': return Array.from({ length: Math.max(1, param.minItems ?? 1) }, (_, i) => `1111111${i}-1111-4111-8111-111111111111`);
     default: throw new Error(`no sample for ${param.type}`);
@@ -187,6 +191,21 @@ for (const entry of DOMAIN_OPERATIONS) {
     const invalid = { ...body, session_ids: ids };
     const r = requestFor(entry, { bodyOverride: invalid });
     assert.throws(() => routeForDomainOperation(r.request, r.url, invalid), /invalid_field:session_ids/);
+  }
+}
+
+{
+  const entry = DOMAIN_OPERATIONS.find((candidate) => candidate.id === 'recordGroupedSessionDepositReceipt');
+  const { body } = requestFor(entry);
+  const good = requestFor(entry);
+  assert.deepEqual(routeForDomainOperation(good.request, good.url, body).payload.p_allocations, body.allocations);
+  for (const allocations of [[], [body.allocations[0]], [body.allocations[0], body.allocations[0]],
+    [{ ...body.allocations[0], artist_id: ID }, body.allocations[1]],
+    [{ ...body.allocations[0], amount: 0.001 }, body.allocations[1]],
+    [{ ...body.allocations[0], amount: '4' }, body.allocations[1]]]) {
+    const invalid = { ...body, allocations };
+    const r = requestFor(entry, { bodyOverride: invalid });
+    assert.throws(() => routeForDomainOperation(r.request, r.url, invalid), /invalid_field:allocations/);
   }
 }
 
