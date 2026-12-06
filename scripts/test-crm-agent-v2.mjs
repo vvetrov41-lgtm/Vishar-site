@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { CLIENT_COMMUNICATION_POLICY } from '../workers/lib/ai/client-communication-policy.js';
-import { processCrmAgentJob, projectClientStateInput, contractVersion } from '../workers/lib/crm-agent.js';
+import { processCrmAgentJob, projectClientStateInput, contractVersion, explicitClientContactBoundary } from '../workers/lib/crm-agent.js';
 import {
   CLIENT_DRAFT_PROMPT_VERSION, CLIENT_DRAFT_SYSTEM, CLIENT_STATE_V2_PROMPT_VERSION, CLIENT_STATE_V2_SYSTEM,
   diagnoseClientStateV2, normalizeClientStateV2,
@@ -147,6 +147,114 @@ await test('an unsafe draft becomes null while the analysis is kept', async () =
   const complete = db.calls.find((c) => c.name === 'service_complete_client_ai_state_job').args;
   assert.equal(complete.p_next_action.draft_reply, null);
   assert.equal(db.telemetry[1].outcome, 'failed');
+});
+
+// Explicit inbound boundaries are distinct from a rejected design/price option.
+// Force a plausible but wrong state-model recommendation, even though SQL
+// allows follow_up in this synthetic attention state. The real V2 processor
+// must not request a sales draft or persist that recommendation.
+for (const [label, message] of [
+  ['explicit no contact', 'Please do not contact me again.'],
+  ['client will initiate contact', 'I will get back to you when I am ready.'],
+]) {
+  await test('v2 respects ' + label + ' despite an allowed but incorrect follow-up recommendation', async () => {
+    const db = recorder();
+    const tasks = [];
+    const candidate = answer({
+      summary: 'Client closed the discussion.',
+      brief: { ...answer().brief, project_summary: null, last_interaction: message },
+      reply_state: 'no_reply_needed',
+      next_action: { action_type: 'follow_up', reason: 'Check whether the client is still interested.', priority: 'normal', missing_information: [] },
+    });
+    const base = runTaskWith(candidate, { draft_reply: 'Just checking whether you are still interested.' });
+    const outcome = await processCrmAgentJob(env, job({
+      attention: { ...attention, workflow_stage: 'gathering_information', deposit_state: 'none',
+        has_future_tattoo_session: false, next_session_at: null,
+        waiting_on_candidate: 'nobody', allowed_actions: ['artist_review','follow_up','await_client','no_action'] },
+      timeline: [
+        { source: 'communication', direction: 'inbound', text: message, occurred_at: '2026-09-23T10:00:00Z' },
+        { source: 'communication', direction: 'outbound', text: 'Would you like to continue with your tattoo?', occurred_at: '2026-09-23T09:00:00Z' },
+      ],
+    }), { supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); } });
+    const stored = db.calls.find(c => c.name === 'service_complete_client_ai_state_job')?.args?.p_next_action;
+    assert.ok(!tasks.includes('crm_draft_reply'), 'no sales draft model call after explicit contact boundary');
+    assert.ok(!stored || (['no_action','await_client','artist_review'].includes(stored.action_type) && stored.draft_reply === null),
+      'no stored sales recommendation or text');
+    assert.ok(['succeeded','failed'].includes(outcome.outcome));
+    assert.equal(db.calls.some(c => /send|queue/.test(c.name)), false);
+  });
+}
+
+await test('v2 does not treat a rejected option as a request for no contact after a renewed question', async () => {
+  const db = recorder();
+  const tasks = [];
+  const candidate = answer({
+    summary: 'Client reopened the price discussion.',
+    brief: { ...answer().brief, project_summary: null, last_interaction: 'Can we discuss a different design?' },
+    reply_state: 'reply_required',
+    next_action: { action_type: 'artist_review', reason: 'Respond to the new question.', priority: 'normal', missing_information: [] },
+  });
+  const base = runTaskWith(candidate, { draft_reply: 'Of course, what other idea did you have in mind?' });
+  const outcome = await processCrmAgentJob(env, job({
+    timeline: [
+      { source: 'communication', direction: 'inbound', text: 'Can we discuss a different design?' },
+      { source: 'communication', direction: 'inbound', text: 'No, not that design.' },
+      { source: 'communication', direction: 'outbound', text: 'Would you like a skull design?' },
+    ],
+  }), { supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); } });
+  assert.equal(outcome.outcome, 'succeeded');
+  assert.ok(tasks.includes('crm_draft_reply'));
+  const stored = db.calls.find(c => c.name === 'service_complete_client_ai_state_job').args.p_next_action;
+  assert.equal(stored.draft_reply, 'Of course, what other idea did you have in mind?');
+});
+
+await test('contact boundary matcher is narrow and only uses newest inbound communication', () => {
+  const inbound = text => ({ source: 'communication', direction: 'inbound', text });
+  for (const text of ['Please do not contact me again.', 'No thanks. Please don’t message me again!', 'DON’T TEXT ME AGAIN.']) {
+    assert.equal(explicitClientContactBoundary([inbound(text)]), 'no_contact');
+  }
+  for (const text of ["I'll get back to you when I'm ready.", 'I will contact you when I am ready.']) {
+    assert.equal(explicitClientContactBoundary([inbound(text)]), 'client_initiates');
+  }
+  for (const text of ['No, not that design.', 'Please do not contact me again about that design.',
+    'My friend said "please do not contact me again".', 'Please do not contact me again. Can I still book?',
+    'I am not ready yet.']) assert.equal(explicitClientContactBoundary([inbound(text)]), null);
+  assert.equal(explicitClientContactBoundary([inbound('Can we discuss a new design?'), inbound('Please do not contact me again.')]), null);
+  assert.equal(explicitClientContactBoundary([inbound(null), inbound('Please do not contact me again.')]), null);
+  assert.equal(explicitClientContactBoundary([{ ...inbound('Please do not contact me again.'), source: 'note' }]), null);
+});
+
+await test('contact boundary falls back to allowed internal review without drafting or inventing permissions', async () => {
+  const db = recorder(), tasks = [];
+  const message = 'Please do not contact me again.';
+  const candidate = answer({ summary: 'Client requested no contact.', reply_state: 'no_reply_needed',
+    next_action: { action_type: 'artist_review', reason: 'Review the client message.', priority: 'normal', missing_information: [] } });
+  const base = runTaskWith(candidate);
+  const outcome = await processCrmAgentJob(env, job({
+    artist: { display_name: 'Studio', output_language: 'ru' },
+    attention: { ...attention, allowed_actions: ['artist_review','follow_up'] },
+    timeline: [{ source: 'communication', direction: 'inbound', text: message }],
+  }), { supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); } });
+  assert.equal(outcome.outcome, 'succeeded');
+  assert.deepEqual(tasks, ['crm_client_state']);
+  const stored = db.calls.find(c => c.name === 'service_complete_client_ai_state_job').args.p_next_action;
+  assert.equal(stored.action_type, 'artist_review');
+  assert.equal(stored.draft_reply, null);
+  assert.match(stored.reason, /Клиент/);
+});
+
+await test('contact boundary cannot invent an action if the SQL allow-list contains only follow-up', async () => {
+  const db = recorder(), tasks = [];
+  const candidate = answer({ summary: 'Client requested no contact.', reply_state: 'no_reply_needed' });
+  const base = runTaskWith(candidate);
+  const outcome = await processCrmAgentJob(env, job({
+    attention: { ...attention, allowed_actions: ['follow_up'] },
+    timeline: [{ source: 'communication', direction: 'inbound', text: 'Please do not contact me again.' }],
+  }), { supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); } });
+  assert.equal(outcome.outcome, 'failed');
+  assert.deepEqual(tasks, ['crm_client_state']);
+  assert.equal(db.calls.some(c => c.name === 'service_complete_client_ai_state_job'), false);
+  assert.equal(outcome.errorCode, 'output_invalid');
 });
 
 await test('no draft is requested for a non-draftable action; no mark for unclear', async () => {
