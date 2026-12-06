@@ -229,6 +229,7 @@ SET search_path TO 'pg_catalog', 'public', 'crm_private'
 AS $function$
   SELECT string_agg(
     to_char(b.start_at AT TIME ZONE b.timezone,'FMDD Mon YYYY HH24:MI')
+      || '–' || to_char(b.end_at AT TIME ZONE b.timezone,'HH24:MI')
       || ': price ' || crm_private.booking_card_money(b.session_price,b.currency)
       || ', deposit ' || crm_private.booking_card_money(b.deposit_paid,b.currency)
       || ', due ' || crm_private.booking_card_money(b.remaining_balance,b.currency),
@@ -361,6 +362,8 @@ begin
     if v_grouped then
       v_breakdown := crm_private.booking_group_card_compact_money(v_card.id);
       if v_breakdown is null then return null; end if;
+      -- Group breakdown already contains dates and time ranges; avoid repeating them.
+      v_when := '';
       v_money := E'\n\nPayment per session: ' || v_breakdown
         || E'\nTotal deposit received: ' || crm_private.booking_card_money(v_group.total_deposit,v_card.currency)
         || E'\nTotal remaining across all dates: ' || crm_private.booking_card_money(v_group.total_remaining,v_card.currency);
@@ -538,6 +541,8 @@ begin
     if v_grouped then
       v_breakdown := crm_private.booking_group_card_compact_money(v_card.id);
       if v_breakdown is null then return null; end if;
+      -- Group breakdown already contains dates and time ranges; avoid repeating them.
+      v_when := '';
       v_money := E'\n\nPayment per session: ' || v_breakdown
         || E'\nTotal deposit received: ' || crm_private.booking_card_money(v_group.total_deposit,v_card.currency)
         || E'\nTotal remaining across all dates: ' || crm_private.booking_card_money(v_group.total_remaining,v_card.currency);
