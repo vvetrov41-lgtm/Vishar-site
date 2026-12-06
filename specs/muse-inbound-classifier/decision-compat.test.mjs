@@ -12,11 +12,14 @@
 // are the ones named "compat ...". Counts in compat-report.md separate them.
 //
 // Sections:
-//   (a) all 120 harness outputs (classifyMessage over fixtures.jsonl) through
-//       the REAL evaluateDecision, cross-checked against the phase-1 mirror;
-//   (b) all held-out classification outputs from /tmp/heldout-c/heldout-results.jsonl
-//       (file does not exist yet: the section SKIPS with an explicit warning,
-//       it never fails silently and never passes silently);
+//   (a) all harness outputs (classifyMessage over fixtures.jsonl — 132 after
+//       the phase-3 additions, 120 in phase 2) through the REAL
+//       evaluateDecision, cross-checked against the phase-1 mirror;
+//   (b) all held-out classification outputs from ./heldout-results.jsonl
+//       (resolved relative to this file — phase 3, F5). The file MUST exist
+//       with EXACTLY 40 records; if it is missing the section FAILS loudly,
+//       it never skips (the old /tmp/heldout-c path and its skip path were
+//       removed: Codex reproduced the skip on a clean checkout);
 //   (c) adversarial inputs: every one must fail open to visible pending_review.
 
 import { createHash } from 'node:crypto';
@@ -97,11 +100,12 @@ function assertVisiblePending(decision, reason, label) {
 }
 
 // ---------------------------------------------------------------------------
-// (a) All 120 harness outputs through the REAL evaluateDecision.
+// (a) All harness outputs through the REAL evaluateDecision.
 // ---------------------------------------------------------------------------
 
-test('compat (a): 120 harness outputs through REAL evaluateDecision match the phase-1 mirror', () => {
-  assert.equal(fixtures.length, 120, `expected 120 fixtures, got ${fixtures.length}`);
+test('compat (a): harness outputs through REAL evaluateDecision match the phase-1 mirror', () => {
+  assert.ok(fixtures.length >= 100, `expected >= 100 fixtures, got ${fixtures.length}`);
+  const total = fixtures.length;
   let shadow = 0;
   let pending = 0;
   const pendingIds = [];
@@ -114,7 +118,7 @@ test('compat (a): 120 harness outputs through REAL evaluateDecision match the ph
     const real = evaluateDecision(got, FRESH);
     const mirror = applyGate(got, FRESH);
     // Strongest compat assertion: the REAL module and the phase-1 mirror
-    // agree exactly on every one of the 120 outputs.
+    // agree exactly on every one of the harness outputs.
     assert.deepEqual(real, mirror, `${f.id}: REAL evaluateDecision diverged from phase-1 mirror: real=${JSON.stringify(real)} mirror=${JSON.stringify(mirror)}`);
     assert.equal(real.visible, true, `${f.id}: decision must always be visible`);
     if (real.state === 'shadow_suggestion') {
@@ -143,11 +147,11 @@ test('compat (a): 120 harness outputs through REAL evaluateDecision match the ph
       assert.ok(got.confidence < 0.90, `${f.id}: uncertain fixture got confident output ${got.confidence}`);
     }
   }
-  console.log(`  (a) 120 outputs through REAL evaluateDecision: ${shadow} shadow_suggestion, ${pending} pending_review`);
+  console.log(`  (a) ${total} outputs through REAL evaluateDecision: ${shadow} shadow_suggestion, ${pending} pending_review`);
   console.log(`  (a) pending: ${pendingIds.join(', ') || '(none)'}`);
 });
 
-test('compat (a): nothing hidden — visible is true on all 120 real decisions', () => {
+test('compat (a): nothing hidden — visible is true on all real decisions', () => {
   for (const f of fixtures) {
     const decision = evaluateDecision(classifyMessage(f), FRESH);
     assert.equal(decision.visible, true, `${f.id}: decision must be visible, got ${JSON.stringify(decision)}`);
@@ -155,16 +159,27 @@ test('compat (a): nothing hidden — visible is true on all 120 real decisions',
 });
 
 // ---------------------------------------------------------------------------
-// (b) Held-out classification outputs (file does not exist yet — SKIPS loudly).
+// (b) Held-out classification outputs — phase 3, F5.
+// Resolved relative to this file (new URL('./heldout-results.jsonl',
+// import.meta.url)), so the section runs identically from a clean checkout
+// of the staging tree. The file MUST exist with EXACTLY 40 records: a
+// missing file FAILS loudly here (no skip path — the old /tmp/heldout-c
+// author-local path and its t.skip() were removed after Codex reproduced
+// the skip on a clean checkout of exact head 425cb957).
 // ---------------------------------------------------------------------------
 
-const HELDOUT_PATH = '/tmp/heldout-c/heldout-results.jsonl';
+const HELDOUT_URL = new URL('./heldout-results.jsonl', import.meta.url);
 
 function loadHeldout() {
-  if (!existsSync(HELDOUT_PATH)) return null;
-  const lines = readFileSync(HELDOUT_PATH, 'utf8')
+  // Fail loudly, never skip: a missing held-out file is a broken checkout,
+  // not an absent optional input.
+  assert.ok(existsSync(HELDOUT_URL),
+    `held-out file missing: ${HELDOUT_URL.pathname} — section (b) cannot run; copy heldout-results.jsonl next to this test file`);
+  const lines = readFileSync(HELDOUT_URL, 'utf8')
     .split('\n')
     .filter((line) => line.trim().length > 0);
+  assert.equal(lines.length, 40,
+    `heldout-results.jsonl must contain EXACTLY 40 records, got ${lines.length}`);
   return lines.map((line, i) => {
     let row;
     try {
@@ -191,13 +206,8 @@ function loadHeldout() {
 
 const heldoutRows = loadHeldout();
 
-test('compat (b): held-out outputs through REAL evaluateDecision', (t) => {
-  if (heldoutRows === null) {
-    console.warn(`WARNING: held-out file not found, section (b) SKIPPED: ${HELDOUT_PATH} does not exist yet (expected: created by the held-out stream). No held-out assertions ran.`);
-    t.skip('held-out file /tmp/heldout-c/heldout-results.jsonl not present yet');
-    return;
-  }
-  assert.ok(heldoutRows.length > 0, 'held-out file is empty');
+test('compat (b): held-out outputs through REAL evaluateDecision', () => {
+  assert.equal(heldoutRows.length, 40, `expected exactly 40 held-out rows, got ${heldoutRows.length}`);
   let shadow = 0;
   let pending = 0;
   for (const { result, line } of heldoutRows) {

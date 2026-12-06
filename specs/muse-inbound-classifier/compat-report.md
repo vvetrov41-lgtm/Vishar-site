@@ -2,26 +2,35 @@
 
 **Stream D, phase 2 — Muse Inbound Message Classifier for Vishar CRM (issue #1554, PR #1564)**
 **Date:** 2026-12-06 (fetch ~22:22 UTC). **Author:** Muse (stream D).
+**Phase-3 update (Stream A, Codex P2 F1/F5):** 2026-12-06 ~23:00 UTC — see §7.
 **Scope:** read-only. Synthetic data only. No GitHub writes, no production changes.
 
 ## 0. Summary
 
 - The phase-1 harness (`classifier-eval.test.mjs`) and rules (`classifier-rules.md`)
   match the **actual** `evaluateDecision` from PR #1555 head **exactly on every
-  behavioural point checked**. The new compat test runs all 120 harness outputs
+  behavioural point checked**. The new compat test runs all harness outputs
   through the real module and asserts `deepEqual` against the phase-1 mirror on
-  each one: **120/120 agree (98 `shadow_suggestion`, 22 `pending_review`, 0 hidden)**.
+  each one: **132/132 agree (103 `shadow_suggestion`, 29 `pending_review`, 0 hidden)**
+  after the phase-3 fixture growth (120/120, 98 shadow / 22 pending in phase 2).
 - **One real discrepancy was found, and it is in the PR #1555 body, not in the
   phase-1 package:** the blob SHAs cited in the PR body are the blobs at the
   branch's **first** commit, not at head. The live head blob for
   `decision-candidate.mjs` is `9a53e810b92fd8319e351fc3a13c46d0ef7c93b1` — which
   the phase-1 files already cite correctly.
 - Held-out section (b) is **now verified** (assembly re-run 2026-12-06 ~22:31 UTC):
-  `/tmp/heldout-c/heldout-results.jsonl` exists (40 rows); through the real
+  `./heldout-results.jsonl` exists (40 rows); through the real
   module: **16 `shadow_suggestion`, 24 `pending_review`, 0 hidden** — matching
   the held-out evaluation's gate distribution exactly. A test bug found during
   that re-run is documented in §2.2 (extra record keys were passed to the
   strict 5-key gate; fixed by stripping to the 5 contract keys).
+- **Phase 3 (F5):** section (b) no longer reads an author-local `/tmp` path and no
+  longer skips — it resolves `./heldout-results.jsonl` relative to the test file,
+  requires exactly 40 records, and FAILS loudly if the file is missing (verified
+  by a missing-file run, §2.3). Section (a) no longer hardcodes 120 fixtures.
+  **Phase 3 (F1):** the harness mirror is deliberately KEPT (not replaced by an
+  import of the real module); this compat suite is the parity proof — differential
+  132/132 + 40/40 (§7).
 
 ## 1. What was checked, against what
 
@@ -110,40 +119,48 @@ from `classifier-eval.test.mjs` — both are exported there, so no fallback from
 Command: `node --test decision-compat.test.mjs` (from the staging directory).
 Stream-D run 2026-12-06 ~22:30 UTC: 16 pass / 1 skipped (section b absent).
 Assembly re-run 2026-12-06 ~22:31 UTC, after the §2.2 fix: **17 pass / 0 skipped**.
+Phase-3 run 2026-12-06 ~23:00 UTC (staging tree, 132 fixtures, 8 harness tests):
+**18 pass / 0 skipped**.
 
 | | Count |
 |---|---|
-| Total tests reported | 17 |
-| Pass | **17** |
+| Total tests reported | 18 |
+| Pass | **18** |
 | Fail | **0** |
 | Skipped | **0** |
 
-Breakdown: 7 imported harness tests (registered as a side effect of importing
-`classifier-eval.test.mjs`) all pass; 10 compat tests pass, 0 skipped.
+Breakdown: 8 imported harness tests (registered as a side effect of importing
+`classifier-eval.test.mjs` — 7 in phase 2, +1 phase-3 regression test) all pass;
+10 compat tests pass, 0 skipped.
 
-### 2.1 Section (a) — all 120 harness outputs through the REAL module
+### 2.1 Section (a) — all 132 harness outputs through the REAL module
 
-- `classifyMessage` (imported from the harness) run over all 120 fixtures;
+- `classifyMessage` (imported from the harness) run over all 132 fixtures;
   each output fed to the **real** `evaluateDecision` with fresh context
   `{available: true, current: true}`.
-- **Result: 98 `shadow_suggestion`, 22 `pending_review`, 0 hidden
-  (`visible: true` on all 120).** This reproduces the phase-1 counts exactly
-  (contract-crosscheck §1: "98/120 clear it", "22/120 land in pending_review").
-- Pending (all reason `uncertain`): UN-001…UN-016 (16), MA-001…MA-006 (6).
-- Strongest assertion: `assert.deepEqual(real, mirror)` for **all 120** — the
+- **Result: 103 `shadow_suggestion`, 29 `pending_review`, 0 hidden
+  (`visible: true` on all 132).** Phase-2 counts were 98 shadow / 22 pending on
+  120 fixtures; the 7 extra pending items are the phase-3 rules-correct ones
+  (3 mixed `new_enquiry` NE-024/025/026, 4 relabelled compliments UN-003/004/011/012
+  at 0.70, 2 mixed `potential_client` PC-021/PC-022) — see `eval-report.md` §3.
+- Pending (all reason `uncertain`): UN-001…UN-016 except UN-003/004/011/012 are
+  still uncertain (12: UN-001, UN-002, UN-005–UN-010, UN-013–UN-016), MA-001…MA-006 (6),
+  plus UN-003/004/011/012, NE-024–NE-028, PC-021/PC-022 (11) = 29 in total.
+- Strongest assertion: `assert.deepEqual(real, mirror)` for **all 132** — the
   real module and the phase-1 `applyGate` mirror return byte-identical decision
   objects on every harness output.
 - Shadow-only-under-rules asserted per output: shadow implies confidence
   ≥ 0.90, `mixed_intent === false`, non-`uncertain` category, valid
   category→reason pair, and the exact shadow shape
   `{state, category, confidence, reason_code, visible: true}`.
-- All 22 expected-`uncertain` fixtures land in `pending_review` with
+- All 20 expected-`uncertain` fixtures land in `pending_review` with
   confidence < 0.90.
 
 ### 2.2 Section (b) — held-out outputs: VERIFIED (assembly re-run)
 
-`/tmp/heldout-c/heldout-results.jsonl` exists (40 rows, the blind
-classifications from the held-out stream). **Result: 16 `shadow_suggestion`,
+`./heldout-results.jsonl` exists (40 rows, the blind
+classifications from the held-out stream; resolved relative to the test file
+since phase 3, F5). **Result: 16 `shadow_suggestion`,
 24 `pending_review`, 0 hidden (`visible: true` on all 40)** — exactly the gate
 distribution in `heldout-eval.md` (16 shadow / 24 pending). Real module and
 phase-1 mirror agree on all 40 (`deepEqual`, no divergence). Shadow rows are
@@ -164,6 +181,23 @@ is kept for reference. Re-run after the fix: **16 shadow / 24 pending**,
 matching the held-out evaluation. The lesson is recorded here, not hidden:
 a passing compat test can still mis-measure if its input shape drifts from
 the strict 5-key contract — the strip is now part of the test.
+
+### 2.3 Section (b) — F5: the skip is gone, verified by a missing-file run
+
+Phase 3 removed the author-local path (`/tmp/heldout-c/heldout-results.jsonl`)
+and the `t.skip()` path entirely. `loadHeldout()` now resolves
+`new URL('./heldout-results.jsonl', import.meta.url)`, asserts the file exists,
+and asserts exactly 40 records — before any test runs, at module load time.
+Verification (2026-12-06 ~23:00 UTC): a copy of the staging tree with
+`heldout-results.jsonl` deleted was run with `node --test
+decision-compat.test.mjs`. Result: the file fails at load with
+`AssertionError: held-out file missing: …/heldout-results.jsonl — section (b)
+cannot run; copy heldout-results.jsonl next to this test file` — **1 test file
+failed, 0 passed, 0 skipped**. The Codex reproduction scenario (clean checkout
+of exact head 425cb957, where the old suite silently skipped section (b)) can no
+longer pass silently: a missing held-out file is a loud failure. The same clean
+copy WITH the file present passes 18/18 with section (b) running (see §7 /
+final verification in `eval-report.md`).
 
 ### 2.3 Section (c) — adversarial inputs: all fail open, visible
 
@@ -199,7 +233,7 @@ Checked sources: `classifier-eval.test.mjs` (`applyGate`, header comment),
 |---|---|---|---|
 | 1 | 7 categories, frozen, in order `new_enquiry, potential_client, existing_client, business_operations, personal, marketing_spam, uncertain` | Same 7, same order (`CATEGORIES`); rules §1.1; fixtures | MATCH |
 | 2 | 8 reason codes (Set): `tattoo_request, price_interest, client_context, business_context, personal_context, promotion, ambiguous, insufficient_context` | Same 8 (`REASON_CODES`); rules §1.3 | MATCH |
-| 3 | Strict output: exactly 5 keys `category, confidence, mixed_intent, reason_code, version`; `version === 1` | Same; harness asserts exactly-5-keys on all 120 outputs | MATCH |
+| 3 | Strict output: exactly 5 keys `category, confidence, mixed_intent, reason_code, version`; `version === 1` | Same; harness asserts exactly-5-keys on all 132 outputs | MATCH |
 | 4 | Context gate first: non-object / array / non-plain-prototype / missing or non-`true` `available` → `pending_review`/`unavailable` | `applyGate` identical, same order, same reason | MATCH |
 | 5 | `current` missing or non-`true` → `pending_review`/`stale_or_unverified` | `applyGate` identical | MATCH |
 | 6 | Malformed result (bad shape, bad version, unknown category/reason, non-finite or out-of-[0,1] confidence, non-boolean `mixed_intent`) → `pending_review`/`invalid_result` | `applyGate` identical, including prototype and key-count checks | MATCH |
@@ -208,8 +242,8 @@ Checked sources: `classifier-eval.test.mjs` (`applyGate`, header comment),
 | 9 | Allowed pairs: `new_enquiry:[tattoo_request]`, `potential_client:[price_interest,tattoo_request]`, `existing_client:[client_context]`, `business_operations:[business_context]`, `personal:[personal_context]`, `marketing_spam:[promotion]`; anything else → `pending_review`/`inconsistent_result` | Same pairs everywhere; harness asserts valid pairs on all fixtures | MATCH |
 | 10 | `uncertain` has **no** entry in the module's `allowedReasons` map | Harness `ALLOWED_REASONS` adds `uncertain: ['ambiguous','insufficient_context']` — see §4.3 (unreachable in the gate; fixture-validation use only) | MATCH (behaviourally; one structural note) |
 | 11 | Shadow return is exactly `{state:'shadow_suggestion', category, confidence, reason_code, visible:true}` (no `mixed_intent`/`version` echoed) | `applyGate` returns the identical shape | MATCH |
-| 12 | Every return path sets `visible: true` — fail-open, never hide | Rules §1.4/§4 ("NEVER hide"), README, harness; compat test asserts `visible` on all 120 + all adversarial cases | MATCH |
-| 13 | Check order: context → result validity → uncertain/mixed/low-conf → pair check → shadow | `applyGate` same order (reason strings therefore agree, verified by 120/120 `deepEqual`) | MATCH |
+| 12 | Every return path sets `visible: true` — fail-open, never hide | Rules §1.4/§4 ("NEVER hide"), README, harness; compat test asserts `visible` on all 132 + all adversarial cases | MATCH |
+| 13 | Check order: context → result validity → uncertain/mixed/low-conf → pair check → shadow | `applyGate` same order (reason strings therefore agree, verified by 132/132 `deepEqual` (120/120 in phase 2)) | MATCH |
 | 14 | `uncertain` routes to review **before** the pair check, so `uncertain`+any reason (even `tattoo_request`) is `uncertain`, never `inconsistent_result` | Rules §7 note 1 states this explicitly; compat test pins `uncertain`+`tattoo_request` → `uncertain` | MATCH |
 | 15 | Confidence bands / reason split for `uncertain` are **not** in the module (it accepts any of the 8 codes for `uncertain` via the pre-pair-check route) | Rules §2 bands and §4.2 `ambiguous` vs `insufficient_context` split are labelled guidance/convention only; contract-crosscheck §3.1 documents the split as intentional | MATCH (extension, not contradiction) |
 | 16 | Head blob SHA `9a53e810…` | Cited in harness header and contract-crosscheck | MATCH |
@@ -230,7 +264,7 @@ Non-behavioural notes (for the record, not contradictions):
 3. **Harness `ALLOWED_REASONS` has an extra `uncertain` entry** (§3 row 10).
    It is unreachable inside `applyGate` (the `uncertain` check fires first,
    exactly as in the real module), so it changes no gate decision — verified by
-   the 120/120 `deepEqual`. Its only effect is in the harness's
+   the 132/132 `deepEqual`. Its only effect is in the harness's
    fixture-validation test, where it enforces the documented phase-1 convention
    that `uncertain` fixtures use `ambiguous` or `insufficient_context`. This is
    already documented in `contract-crosscheck.md` §3.1 and
@@ -267,3 +301,49 @@ Non-behavioural notes (for the record, not contradictions):
 - `~/workspace/integrations/muse-inbound-classifier/compat-report.md` — **new**; this file.
 - No existing file was modified. No GitHub writes were made. All fetches were
   read-only (`get_file_contents`, `pull_request_read`, `list_commits`).
+
+### Phase-3 changes to this package (Stream A, 2026-12-06, staging tree only)
+
+- `decision-compat.test.mjs` — section (b) path/skip fix (F5): resolves
+  `./heldout-results.jsonl` relative to `import.meta.url`, requires exactly 40
+  records, fails loudly when missing; section (a) no longer hardcodes 120
+  fixtures (132 after the phase-3 additions). No change to the vendor module,
+  the (c) adversarial cases, or the blob-SHA check.
+- `compat-report.md` — this update: §0, §2 (18 tests, 132/132, 103/29), §2.3
+  (F5 missing-file verification), §3 rows 3/12/13, §7 (F1 decision).
+- `classifier-eval.test.mjs` / `fixtures.jsonl` / `eval-report.md` — phase-3
+  F2/F3/F4 fixes; see `eval-report.md` §3, §7, §10. The `heldout-results.jsonl`
+  (original 40) and `vendor/` copies in staging are byte-identical to the
+  phase-2 source; the original 40 records were not touched.
+
+## 7. Phase-3 decision — F1: mirror kept, this suite is the parity proof
+
+**Decision (Stream A, phase 3): `classifier-eval.test.mjs` keeps its in-file
+`applyGate` mirror and does NOT import the real `evaluateDecision`.** This compat
+suite is the named parity proof, and the decision is recorded identically in
+`eval-report.md` §10.2.
+
+**Why the mirror is kept.** The harness must run standalone from a clean copy
+with no vendor file and no PR #1555 checkout — it is also the file this suite
+imports for `classifyMessage`, so importing the real module into it would make
+the harness depend on the artifact it is meant to check. The harness tests the
+*classifier*; this suite tests the *contract*. The mirror is not trusted on
+faith: this suite asserts `deepEqual(real, mirror)` on every output it gates.
+
+**What the pinned P0 gate is exercised on, directly (exact counts, phase-3 runs
+2026-12-06 ~23:00 UTC, Node v24.22.1, staging tree):**
+
+| Check | Inputs through REAL `evaluateDecision` (blob `9a53e810…`) | Real-vs-mirror agreement |
+|---|---|---|
+| Section (a) — all harness outputs | 132 (`fixtures.jsonl`) | **132/132** `deepEqual` — 103 `shadow_suggestion`, 29 `pending_review`, 0 hidden |
+| Section (b) — all held-out outputs | 40 (`heldout-results.jsonl`) | **40/40** `deepEqual` — 16 `shadow_suggestion`, 24 `pending_review`, 0 hidden |
+| Section (c) — adversarial inputs | ~70 malformed/extra-field/pair/context cases | all fail open to visible `pending_review` (real module only; no mirror involved) |
+| Held-out2 (informational, not a compat test) | 15 (`heldout2-results.jsonl`, stripped to 5 keys) | **15/15** real-vs-mirror agreement — 4 shadow, 11 pending (see `heldout2-eval.md` §6) |
+
+The vendor module's git blob SHA-1 is re-verified on every run of this suite
+(`compat: vendor module body hashes to the live-fetched blob SHA`), so the
+"differential" claim is anchored to the exact pinned P0 revision
+(`9a53e810b92fd8319e351fc3a13c46d0ef7c93b1`), not to a copy that could have
+drifted. **What is not claimed:** the harness alone proves parity — it does not.
+If the mirror ever diverges from the real module, this suite fails even while
+the harness stays green; that is the point of keeping the two separate.

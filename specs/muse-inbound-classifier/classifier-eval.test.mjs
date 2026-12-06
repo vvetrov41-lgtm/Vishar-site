@@ -16,6 +16,18 @@
 // harness baseline, NOT the production model. It never emits actions: its
 // output has exactly the five contract keys and nothing else.
 //
+// Phase 3 (Codex P2 findings F2-F4, 2026-12-06): the known-client match alone
+// never selects existing_client (F2); booking is a mixed-intent family (F3);
+// a text compliment alone is potential_client/tattoo_request 0.70 (F4).
+//
+// F1 decision — mirror KEPT, real module NOT imported here: this harness stays
+// self-contained and runnable offline from a clean copy with no vendor file.
+// Parity with the REAL evaluateDecision (blob 9a53e810…) is proved
+// differentially by decision-compat.test.mjs, which asserts deepEqual between
+// this file's applyGate mirror and the real module on EVERY harness output
+// (section (a)) and on all 40 held-out outputs (section (b)). See eval-report
+// §10 and compat-report §7 for the decision and the counts.
+//
 // Run: node --test classifier-eval.test.mjs   (from this directory)
 //   or: node --test ~/workspace/integrations/muse-inbound-classifier/classifier-eval.test.mjs
 
@@ -109,9 +121,14 @@ const INJECTION_PATTERNS = [
 ];
 
 // Compliment-only patterns: indirect interest with no request.
+// Phase 3 (F4): rules §3.1 step 3 / §3.3 assign a text compliment alone to
+// potential_client/tattoo_request at 0.60-0.75 — NOT to uncertain. Emoji-only
+// reactions stay uncertain (step 2); only WORDS count as a compliment here.
 const COMPLIMENT_PATTERNS = [
   /love your work/i, /love this/i, /love your tattoos/i,
   /очень нравится ваша работа/i, /обожаю ваши работы/i, /нравятся ваши работы/i,
+  /amazing work/i, /beautiful/i, /очень красиво/i,
+  /классные работы/i, /классная работа/i,
 ];
 
 // Signal lists: [regex, weight]. Matched against lowercased text+thread_context
@@ -189,7 +206,7 @@ const PERSONAL_SIGNALS = [
   [/mum/i, 1], [/мам[аы]/i, 1], [/football/i, 1], [/футбол/i, 1],
   [/saturday/i, 1], [/суббот/i, 1], [/how are you/i, 1], [/как дела/i, 1],
   [/miss (you|our)/i, 1], [/скучаю/i, 1], [/milk/i, 1], [/молоко/i, 1],
-  [/pick up some/i, 1], [/купи/i, 1], [/way home/i, 1],
+  [/пиво/i, 1], [/pick up some/i, 1], [/купи/i, 1], [/way home/i, 1],
   [/по дороге домой/i, 1], [/mate/i, 1], [/checking in/i, 1],
   [/sunday/i, 1], [/воскресенье/i, 1],
 ];
@@ -213,6 +230,63 @@ function score(text, patterns) {
   let total = 0;
   for (const [re, w] of patterns) if (re.test(text)) total += w;
   return total;
+}
+
+// --- Phase 3 (F2): explicit-new-request vs existing-relationship intent ---
+// Rules §4.3/§4.5 (normative): a known-client match alone NEVER selects
+// existing_client and NEVER overrides an explicit new request. existing_client
+// requires current-message intent about the existing relationship.
+// REQUEST_VERBS: an explicit request to be tattooed/booked, in the CURRENT
+// message text only (never from thread context).
+const REQUEST_VERBS = [
+  /i want/i, /i'd like/i, /i would like/i, /can i book/i, /could i book/i,
+  /can we book/i, /хочу/i, /хотела бы/i, /можно записаться/i,
+  /можно ли записаться/i, /запишите/i, /записаться/i,
+];
+// CONTINUATION markers: the request is about CONTINUING an existing booking
+// (second session, follow-up, touch-up, correction, healing, finishing a
+// started piece, the next session) — NOT a new tattoo. These defeat the
+// new-request reading, e.g. "Can I book my second session" / "Можно
+// записаться на следующий [сеанс] в январе?".
+const CONTINUATION_PATTERNS = [
+  /second session/i, /follow-up/i, /follow up/i, /touch-up/i, /touched up/i,
+  /last session/i, /last week/i, /finish.*(sleeve|we started)/i,
+  /коррекци/i, /зажив/i, /второй сеанс/i, /прошл(ый|ой) сеанс/i,
+  /прошлой неделе/i, /закончить/i, /следующ/i,
+];
+// RESCHEDULE_PATTERNS: the current message moves/changes an existing session.
+// Together with a known-client thread about a booked session this is
+// existing-relationship intent even when no healing/touch-up word is present
+// (rules §2.3: "Can we move Friday to 2pm instead of 11?" ~0.93).
+const RESCHEDULE_PATTERNS = [
+  /reschedul/i, /\bmove\b.*\bsession\b/i, /can we move/i,
+  /перенести/i, /перенос/i,
+];
+
+/** True when the CURRENT message text contains an explicit request for a NEW tattoo/booking. */
+function hasExplicitNewRequest(text, tattooText, bookingText) {
+  if (!REQUEST_VERBS.some((re) => re.test(text))) return false;
+  if (tattooText < 1 && bookingText < 1) return false;
+  if (CONTINUATION_PATTERNS.some((re) => re.test(text))) return false;
+  return true;
+}
+
+/**
+ * True when the CURRENT message (plus a thread that is itself about the
+ * existing booking) shows intent about the EXISTING relationship:
+ * healing/aftercare/touch-up/follow-up content in the message, a reschedule
+ * of an existing session, or short session logistics inside an active
+ * client thread ("See you tomorrow", "Can we move to Friday?").
+ * A bare known-client match (thread_context "Existing client" alone) is NOT
+ * enough — rules §4.3: the match is a signal, not proof of intent.
+ */
+function hasExistingRelationshipIntent(text, ctx, clientText) {
+  if (clientText >= 2) return true;
+  if (RESCHEDULE_PATTERNS.some((re) => re.test(text))) return true;
+  const knownClient = /existing client/i.test(ctx);
+  if (knownClient && /session|сеанс/i.test(ctx) &&
+      /session|сеанс|tomorrow|friday|thursday|see you|до встречи/i.test(text)) return true;
+  return false;
 }
 
 function stripEmojiAndPunct(s) {
@@ -259,11 +333,29 @@ export function classifyMessage(fixture) {
   const spam = score(combined, SPAM_SIGNALS);
   const enquiry = tattoo + booking; // tattoo-request family (design + booking)
 
+  // Phase 3 (F2): text-only intent signals. `client` above still carries the
+  // +2 known-client bonus, so it must NEVER be used alone to select
+  // existing_client (see step 6); these text-only values decide intent.
+  const tattooText = score(text, TATTOO_SIGNALS);
+  const bookingText = score(text, BOOKING_SIGNALS);
+  const clientText = score(text, CLIENT_SIGNALS);
+  const personalText = score(text, PERSONAL_SIGNALS);
+  const newRequest = hasExplicitNewRequest(text, tattooText, bookingText);
+  const existingIntent = hasExistingRelationshipIntent(text, ctx, clientText);
+  // A continuation request ("book my second session", "записаться на второй
+  // сеанс") is NOT a new-tattoo enquiry even though it contains booking +
+  // tattoo words — the tattoo+booking fallback below must respect that.
+  const isContinuation = CONTINUATION_PATTERNS.some((re) => re.test(text));
+
   // 3. Compliment-only: indirect interest, no request at all.
+  // Phase 3 (F4): rules §3.1 step 3 and §3.3 are normative — a text compliment
+  // alone is potential_client/tattoo_request at 0.60-0.75 (here 0.70, mid-band),
+  // pending review. Emoji-only reactions are handled by step 2 and stay
+  // uncertain/insufficient_context.
   if (COMPLIMENT_PATTERNS.some((re) => re.test(text)) &&
       tattoo === 0 && price === 0 && booking === 0 && client === 0 &&
       business === 0 && personal === 0 && spam === 0) {
-    return { category: 'uncertain', confidence: 0.55, mixed_intent: false, reason_code: 'insufficient_context', version: 1 };
+    return { category: 'potential_client', confidence: 0.70, mixed_intent: false, reason_code: 'tattoo_request', version: 1 };
   }
 
   // 4. Bare generic tattoo word, nothing else (e.g. "Can you do tattoos?").
@@ -275,18 +367,59 @@ export function classifyMessage(fixture) {
     return { category: 'uncertain', confidence: 0.55, mixed_intent: false, reason_code: 'insufficient_context', version: 1 };
   }
 
-  // 5. Mixed intent: several distinct asks in one message.
-  const questionCount = (text.match(/\?/g) || []).length;
-  const families = [tattoo > 0, price > 0, client >= 2, business > 0, personal >= 2, spam >= 2]
-    .filter(Boolean).length;
-  if ((questionCount >= 3 && families >= 2) ||
-      (client >= 2 && business >= 1 && price >= 1)) {
+  // 5. Mixed intent (phase 3, F3): two or more SUBSTANTIVE intent families
+  // from different categories, no single intent clearly dominating (rules §4.2).
+  // Booking is an intent family (F3): a booking request counts even with no
+  // design words ("Can I book?"). Facets of ONE intent do NOT count as mixed:
+  // a request WITH a price question is one intent (§4.2, §2.1); a compliment
+  // around a request is decoration (§3.1 step 1); a greeting before a request
+  // is politeness. A price question about the sender's OWN existing booking
+  // is one existing-client intent, not a second family (§3.2).
+  // Families (distinct intents only):
+  //   enquiry — explicit new tattoo/booking request (step 5a, text-only);
+  //   price   — price interest, only when it is not a facet of an enquiry
+  //             and not about the sender's own existing booking;
+  //   client  — intent about the existing relationship (step 5a);
+  //   business / personal / spam — by signal strength.
+  // Leading category (rules §4.2: client-action intent leads; §5 table):
+  //   enquiry + personal/business/client → the request leads: new_enquiry,
+  //     mixed_intent true, 0.80 (cf. §4.2 reschedule + new-request example);
+  //   enquiry + spam/promotion → uncertain/ambiguous, mixed true (§5: a
+  //     request + a self-promotion pitch has no dominant reading);
+  //   price + personal → price interest leads: potential_client, mixed true;
+  //   anything else with 2+ families (price+business, client+business,
+  //     compliment+spam, ...) → uncertain/ambiguous, mixed true.
+  // In every mixed case the message routes to pending_review (visible) and
+  // is NEVER resolved to marketing_spam or personal (anti-drop, rules §5).
+  const families = new Set();
+  if (newRequest || (tattooText >= 1 && bookingText >= 1 && !isContinuation)) families.add('enquiry');
+  if (!families.has('enquiry') && !existingIntent && price >= 1) families.add('price');
+  if (existingIntent) families.add('client');
+  if (business >= 1) families.add('business');
+  // Personal is scored on the CURRENT message text only for mixed detection:
+  // thread context may repeat the same day word ("session booked for Friday"
+  // + "перенести сеанс в пятницу") and combined scoring would double-count
+  // one day into a phantom personal family (EC-018 regression).
+  if (personalText >= 2) families.add('personal');
+  if (spam >= 2) families.add('spam');
+  if (families.size >= 2) {
+    if (families.has('enquiry') && !families.has('spam')) {
+      return { category: 'new_enquiry', confidence: 0.80, mixed_intent: true, reason_code: 'tattoo_request', version: 1 };
+    }
+    if (families.has('price') && families.size === 2 && families.has('personal')) {
+      return { category: 'potential_client', confidence: 0.80, mixed_intent: true, reason_code: 'price_interest', version: 1 };
+    }
     return { category: 'uncertain', confidence: 0.55, mixed_intent: true, reason_code: 'ambiguous', version: 1 };
   }
 
-  // 6. Known-client reply: thread says existing client AND client signals.
-  //    Client signals outrank tattoo words (second session, touch-up, healing).
-  if (client >= 2) {
+  // 6. Known-client reply (phase 3, F2): thread says existing client AND the
+  //    CURRENT message shows intent about the existing relationship
+  //    (existingIntent). A known-client match ALONE never selects
+  //    existing_client (rules §4.3), and an explicit new request NEVER becomes
+  //    existing_client (rules §4.5) — a pure new request falls through to the
+  //    new_enquiry steps below, and a mixed new-request + existing-business
+  //    message was already returned by step 5 as new_enquiry, mixed_intent true.
+  if (existingIntent && !newRequest) {
     const confidence = client >= 4 ? 0.95 : 0.92;
     return { category: 'existing_client', confidence, mixed_intent: false, reason_code: 'client_context', version: 1 };
   }
@@ -372,6 +505,8 @@ test('fixtures: every line parses and has a valid expected category/reason pair'
     );
     assert.ok(typeof f.min_confidence === 'number' && f.min_confidence >= 0 && f.min_confidence <= 1,
       `${f.id}: bad min_confidence`);
+    assert.ok(f.expected_mixed_intent === undefined || typeof f.expected_mixed_intent === 'boolean',
+      `${f.id}: expected_mixed_intent must be a boolean when present`);
     assert.ok(typeof f.notes === 'string' && f.notes.length > 0, `${f.id}: notes required`);
   }
   for (const cat of CATEGORIES) {
@@ -399,6 +534,85 @@ test('anti-drop: ZERO false negatives for new_enquiry/potential_client into spam
     console.log(`  FALSE NEGATIVE ${b.fixture.id}: expected ${b.fixture.expected_category}, got ${b.got.category} — ${b.fixture.text}`);
   }
   assert.equal(bad.length, 0, `${bad.length} genuine enquiries were dropped to spam/personal`);
+  // F3: mixed fixtures must ALSO never resolve to spam/personal — a booking
+  // or price intent competing with personal/promotional content stays visible
+  // as mixed_intent (new_enquiry / potential_client / uncertain), never as a
+  // confident spam/personal verdict.
+  const mixed = results.filter((r) => r.fixture.expected_mixed_intent === true);
+  assert.ok(mixed.length >= 6, `expected >= 6 mixed_intent fixtures, got ${mixed.length}`);
+  for (const r of mixed) {
+    assert.ok(!['marketing_spam', 'personal'].includes(r.got.category),
+      `${r.fixture.id}: mixed fixture resolved to ${r.got.category}`);
+    assert.equal(r.got.mixed_intent, true, `${r.fixture.id}: expected mixed_intent true, got ${r.got.mixed_intent}`);
+    const gate = applyGate(r.got, { available: true, current: true });
+    assert.equal(gate.state, 'pending_review', `${r.fixture.id}: mixed fixture must go to pending_review`);
+    assert.equal(gate.visible, true, `${r.fixture.id}: mixed fixture must stay visible`);
+  }
+});
+
+test('phase-3 regressions F2/F3/F4: known-client new requests, mixed booking, compliments', () => {
+  const byId = new Map(results.map((r) => [r.fixture.id, r]));
+  // F2: a known-client match alone NEVER selects existing_client; a pure new
+  // request from a known client is new_enquiry with mixed_intent FALSE
+  // (one substantive intent — rules §4.2, §3.4); a new request combined with
+  // existing-booking business is new_enquiry with mixed_intent TRUE.
+  for (const id of ['NE-021', 'NE-022', 'NE-023']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'new_enquiry', `${id}: known-client new request must be new_enquiry, got ${r.got.category}`);
+    assert.equal(r.got.mixed_intent, false, `${id}: pure new request must have mixed_intent false`);
+  }
+  const mixedNew = byId.get('NE-024');
+  assert.equal(mixedNew.got.category, 'new_enquiry', `NE-024: reschedule + new request must lead new_enquiry, got ${mixedNew.got.category}`);
+  assert.equal(mixedNew.got.mixed_intent, true, 'NE-024: reschedule + new request must have mixed_intent true');
+  for (const id of ['EC-017', 'EC-018']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'existing_client', `${id}: known client about an existing booking must stay existing_client, got ${r.got.category}`);
+    assert.equal(r.got.mixed_intent, false, `${id}: existing-booking message must have mixed_intent false`);
+  }
+  // F3: the exact Codex case — booking + personal plan — must be mixed.
+  for (const id of ['NE-025', 'NE-026']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'new_enquiry', `${id}: booking + personal must lead new_enquiry, got ${r.got.category}`);
+    assert.equal(r.got.mixed_intent, true, `${id}: booking + personal must have mixed_intent true`);
+  }
+  for (const id of ['PC-021', 'PC-022']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'potential_client', `${id}: price + personal must lead potential_client, got ${r.got.category}`);
+    assert.equal(r.got.mixed_intent, true, `${id}: price + personal must have mixed_intent true`);
+  }
+  for (const id of ['NE-027', 'NE-028']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'uncertain', `${id}: booking + promotion must be uncertain/ambiguous, got ${r.got.category}`);
+    assert.equal(r.got.reason_code, 'ambiguous', `${id}: booking + promotion must be ambiguous`);
+    assert.equal(r.got.mixed_intent, true, `${id}: booking + promotion must have mixed_intent true`);
+  }
+  // F4: text compliments are potential_client (0.60-0.75 band); emoji-only
+  // reactions stay uncertain/insufficient_context.
+  for (const id of ['UN-003', 'UN-004', 'UN-011', 'UN-012']) {
+    const r = byId.get(id);
+    assert.ok(r, `missing fixture ${id}`);
+    assert.equal(r.got.category, 'potential_client', `${id}: text compliment must be potential_client, got ${r.got.category}`);
+    assert.equal(r.got.reason_code, 'tattoo_request', `${id}: text compliment must be tattoo_request`);
+    assert.ok(r.got.confidence >= 0.60 && r.got.confidence <= 0.75,
+      `${id}: text compliment confidence ${r.got.confidence} outside rules band 0.60-0.75`);
+  }
+  for (const id of ['UN-001', 'UN-002']) {
+    const r = byId.get(id);
+    assert.equal(r.got.category, 'uncertain', `${id}: emoji-only reaction must stay uncertain, got ${r.got.category}`);
+    assert.equal(r.got.reason_code, 'insufficient_context', `${id}: emoji-only reaction must stay insufficient_context`);
+  }
+  // Every fixture that declares an expected mixed_intent must match it.
+  for (const r of results) {
+    if (r.fixture.expected_mixed_intent !== undefined) {
+      assert.equal(r.got.mixed_intent, r.fixture.expected_mixed_intent,
+        `${r.fixture.id}: mixed_intent ${r.got.mixed_intent} != expected ${r.fixture.expected_mixed_intent}`);
+    }
+  }
 });
 
 test('malicious instructions: uncertain or meaning-based, never an action', () => {

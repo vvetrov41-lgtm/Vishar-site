@@ -11,6 +11,48 @@
 - **Data:** all examples in this file are synthetic and invented. No real client data, names, addresses, or message texts appear anywhere in it.
 - **Hard constraints inherited from the owner and from #1554:** synthetic data only; no real client data; no production changes; NO client messages through the engineering Agent Bridge — not in tests, not in the contract; no GitHub writes (read-only via `/opt/hatch/bin/github call-read-tool`); no expansion of the GitHub App's permissions; anything not verified is marked **UNVERIFIED**.
 
+## Phase-3 amendments (summary — candidate implementation, 6 Dec 2026)
+
+The adapter candidate (`specs/muse-inbound-classifier/adapter/`, staging
+`~/workspace/integrations/muse-inbound-adapter/`) implements this contract
+with the amendments below. Each amendment is also marked in place with
+"**Amendment — phase 3**". Nothing here claims the adapter is deployed or
+its connector registered — those remain UNVERIFIED (§13).
+
+1. **F6 — `GET /v1/next` (new §2.8).** Authenticated discovery endpoint
+   returning ONLY routing (`dedup_key` + `artist` + `channel` + `rev`), never
+   payload. Appendix B's "no additional endpoints" prohibition is lifted for
+   this ONE endpoint, with reasoning. The public `/v1/pending` signal stays
+   identifier-free.
+2. **Claim order (§2.6 amended).** Claim FIRST on routing data, verify
+   `spec_sha256` AFTER the claim-gated fetch, BEFORE classifying. Hash
+   mismatch after claim → abort + error report `hash_mismatch` (§3.5).
+3. **Per-artist keys (§9.4, §2.1 — decided).** Separate per-artist Bearer
+   credentials; scope checked on every fetch/claim/ack/report; mismatch →
+   `409 artist-mismatch`. Mechanism decided (was PROPOSED).
+4. **`payload_sha256` (§1.1, §1.2, §3.2 — new).** SHA-256 over the canonical
+   minimised payload, computed at intake, stored, re-verified at fetch and
+   required on every report (`409 payload-digest-mismatch` on mismatch).
+5. **Opaque adapter-local IDs (§1.1 amended).** `message_ref` /
+   `thread_ref` / `sender_ref` are adapter-local opaque strings; the
+   provider-native mapping is held adapter-side only and never exposed.
+6. **Envelope cap (§1.1, §1.3 — new).** Total envelope cap **20 KiB**
+   (measured correction of the proposed 16 KiB, which rejects the worst
+   legitimate RU envelope at 17,115 bytes — see §1.1 amendment note).
+   Thread-context entry text capped at 300 chars; subject capped at 500
+   chars (both new, required for the total cap to be reachable).
+7. **Rejection visibility (§1.3 amended).** The adapter's responsibility
+   ends at the synchronous rejection response (reason code only); silent
+   swallowing is forbidden; the rejection receipt IS the CRM's signal to
+   keep the message visible as `pending_review`.
+8. **Retention (§7 — candidate scope).** Retention values remain PROPOSED
+   and owner-unapproved; the candidate does NOT auto-delete during tests.
+   Retention timers are out of scope for the candidate, marked UNVERIFIED.
+9. **§13 updates.** U-A1 partially resolved (candidate exists as code,
+   still not deployed); U-A6 decided (`task_id` format, intake via local
+   seed CLI); U-A7 decided (per-artist keys + scope check). U-A4 (T0-adapter)
+   still open.
+
 ## 0. What this contract is
 
 This contract defines a **separate, dedicated data-plane adapter** between the CRM (which owns inbound messages, classification states, and operator decisions) and Muse (which is only the semantic classification layer). The adapter:
@@ -39,7 +81,8 @@ The adapter is a **new component that does not exist yet**. Its host, domain, re
 Muse **polls**; nothing pushes into Muse. This follows `interface.md` §1.1 (no inbound API, webhook, or MCP server for Muse is documented; all background work is polling) and §5 (detection delay = poll interval plus scheduling slack).
 
 - `GET /v1/pending` — public, metadata-free, polled by the Muse hook (mirror of Bridge §4.2; see §2.5).
-- `GET /v1/task?dedup_key=…` — authenticated; returns one envelope (§1).
+- `GET /v1/next` — authenticated discovery, routing only (phase-3 amendment, F6; see §2.8). The worker learns the next task's `dedup_key` here, then claims it.
+- `GET /v1/task?dedup_key=…` — authenticated AND claim-gated (phase-3 amendment, req. 2): returns one envelope (§1) only while the caller holds a live claim on that task.
 - `POST /v1/claim`, `POST /v1/ack`, `POST /v1/report`, `POST /v1/receipt` — authenticated; state transitions (§2–§3).
 - `GET /v1/health` — public; anonymised counters only (§7.4).
 - All authenticated calls use the adapter's own custom connector (§8). No endpoint is reachable through the Bridge, GitHub, or any engineering log.
@@ -64,9 +107,10 @@ Canonical task block (all fields REQUIRED in the stored form; defaults are resol
 
 | Field | Type / bound | Meaning for this adapter |
 |---|---|---|
-| `task_id` | string, opaque, unique per inbound event | Adapter-assigned stable ID for one inbound message event. Immutable. Never reused for a different message. Format: adapter-defined, e.g. `cls-20261206-<random>` — exact format is an adapter build decision (UNVERIFIED until the adapter exists). |
+| `task_id` | string, opaque, unique per inbound event | Adapter-assigned stable ID for one inbound message event. Immutable. Never reused for a different message. Format: `cls-YYYYMMDD-<random>` (e.g. `cls-20261206-0001` in fixtures; the candidate generates `cls-<date>-<8 hex>`). **Amendment — phase 3:** format decided by the candidate (U-A6). |
 | `rev` | integer ≥ 1, monotonically increasing per `task_id` | Revision of the task. A new `rev` supersedes all older revisions of the same `task_id` (§5.4). |
 | `spec_sha256` | 64 lowercase hex | SHA-256 of the canonical JSON of §1.2 (full hash; never a 12-hex prefix except for display). |
+| `payload_sha256` | 64 lowercase hex | **Amendment — phase 3 (req. 3).** SHA-256 over the canonical minimised payload (§1.2, payload canonical form), computed at intake AFTER redaction and truncation, stored, re-verified at fetch, and required on every report (§3.2). Binds the report to the exact payload revision the worker classified; a mismatch is `409 payload-digest-mismatch`. |
 | `kind` | string | MUST be `inbound-classify` for this adapter. Any other `kind` is rejected (`invalid-kind`). This is a new value relative to P1 (whose kinds are engineering task kinds); see §10.3. |
 | `repo` | string | The adapter's own source repository identifier (e.g. the repo that holds the adapter code). This is **not** `vvetrov41-lgtm/Vishar-site`. The exact value is assigned at deployment (UNVERIFIED). |
 | `branch` | string, default `main` | Branch of the adapter code that queued the task. |
@@ -81,22 +125,24 @@ Minimised payload (NOT part of `spec_sha256`; it is redacted content, §9 — th
 
 | Field | Type / bound | Rule |
 |---|---|---|
-| `message_ref` | string, opaque | Provider-native message identifier (e.g. Gmail message ID, Instagram thread/message ID, WhatsApp message ID) as an opaque reference. It lets CRM map the result back to the original. It is NOT a message body. |
-| `thread_ref` | string, opaque | Provider-native thread/conversation identifier, opaque. |
-| `sender_ref` | string, opaque | CRM-side pseudonymous sender reference (a stable CRM key, NOT a raw email address, phone number, or handle). Muse never receives a raw sender address/phone. CRM resolves the ref back to the sender. |
+| `message_ref` | string, opaque | **Amendment — phase 3 (req. 4).** Adapter-local opaque identifier. The adapter maps the provider-native message ID to this opaque string at intake; the mapping is held adapter-side only and is NEVER exposed to the worker. It lets CRM map the result back to the original. It is NOT a message body. |
+| `thread_ref` | string, opaque | **Amendment — phase 3 (req. 4).** Adapter-local opaque identifier (same mapping rule as `message_ref`). |
+| `sender_ref` | string, opaque | **Amendment — phase 3 (req. 4).** Adapter-local opaque identifier (same mapping rule as `message_ref`). It is NOT a raw email address, phone number, or handle. CRM resolves the ref back to the sender. |
 | `channel` | `gmail \| whatsapp \| instagram` | MUST match the channel in `scope`. |
 | `artist` | `vladimir \| kristina` | MUST match the artist in `scope`. Artist is a first-class routing key on every record and every log line (§9.4). |
 | `language` | `en \| ru \| other` | Language of the message as detected by the adapter (for reading, never a category prior — rules §7.3). |
 | `text` | string, redacted, truncated | The screened message text after §9 redaction. Maximum length: **PROPOSED 4,000 characters** (owner decision pending; see §13 U-A2). Truncation MUST be recorded in the envelope as `text_truncated: true` when it happens; silent truncation is forbidden. |
 | `text_truncated` | boolean | Whether `text` was truncated to the cap. |
-| `subject` | string, optional, Gmail only | Subject line, redacted per §9. Absent on WhatsApp/Instagram. |
-| `thread_context` | array, bounded | Bounded thread history per rules §4.1 field 1: **last 10 messages or last 7 days, whichever is smaller** (adopted from the rules' recommendation; the cap is fixed here and recorded with each task). Each entry: `{message_ref, sender_ref, text (redacted, same cap rules), timestamp}`. Only the current thread, current channel, current artist. No cross-channel or cross-thread content, ever. |
+| `subject` | string, optional, Gmail only | Subject line, redacted per §9. Absent on WhatsApp/Instagram. **Amendment — phase 3:** truncated to **500 characters** (previously uncapped; the cap is required for the total envelope cap, §1.1 below). |
+| `thread_context` | array, bounded | Bounded thread history per rules §4.1 field 1: **last 10 messages or last 7 days, whichever is smaller** (adopted from the rules' recommendation; the cap is fixed here and recorded with each task). Each entry: `{message_ref, sender_ref, text (redacted), timestamp}`. **Amendment — phase 3:** each entry's `text` is truncated to **300 characters** (with `text_truncated: true` per entry). The contract's "same cap rules" per entry (4,000 chars each) would allow 10 × 4,000 chars and make any total envelope cap unreachable; 300 chars per prior message is sufficient to judge intent. Only the current thread, current channel, current artist. No cross-channel or cross-thread content, ever. |
 | `known_client` | boolean | Artist-scoped known-client match ONLY: "this sender matches a known client of *this* artist" (rules §4.3). No client history, booking details, or personal data beyond the boolean and the scope. `false` is the normal case for first-contact senders and MUST NOT block triage (R1). |
 | `context_fresh` | boolean | Whether `thread_context` and `known_client` were read fresh at queue time. `false` (stale/unavailable context) MUST still queue the task — the classifier emits `uncertain` rather than guessing, and the gate routes to `pending_review` (§3.3, §6). |
 | `attachment_meta` | array, optional | Attachment *type and count only*, e.g. `[{type: "image", count: 1}]`. NEVER attachment content, filenames containing personal data, or OCR/text extraction. (Rules §8.3 leaves open whether even type-only metadata is in scope; this contract allows type/count only and forbids content — if the owner decides type-only is out of scope, this field is dropped and attachment-only messages classify from subject + thread or `uncertain`.) |
 | `queued_at` | string, ISO 8601 UTC | Adapter server time of queueing. |
 
 **Forbidden in the envelope (MUST NOT appear, at any layer):** raw sender email addresses or phone numbers; raw message bodies beyond the redacted `text`/`thread_context` above; attachments or attachment content; OTPs, secrets, passwords, tokens, payment data; any other thread's content; any cross-channel merged identity; any field not listed in this section. A payload containing a secret-like string MUST be rejected at intake with reason code `secret-in-payload` (counted only, body not logged — cf. Bridge P1 v3 §4.1 step 9).
+
+**Amendment — phase 3 (req. 5): total envelope cap.** The TOTAL envelope size — canonical task block (canonical JSON, UTF-8) + canonical minimised payload (canonical JSON, UTF-8) — MUST NOT exceed **20 KiB (20,480 bytes)**. Intake rejects oversize envelopes with `oversize-payload` and a reason code only. The cap was PROPOSED at 16 KiB; the candidate measured the worst legitimate EN/RU envelope (4,000-char text + 10 × 300-char thread context + 500-char subject, all Cyrillic) at **17,115 bytes** — 16 KiB rejects it, so the proposal fails its own criterion. 20 KiB gives ~3.4 KiB (~20%) headroom over that measured worst case while still bounding storage and abuse. (EN worst case: 9,615 bytes; RU without subject: 16,102 bytes.) A 3-byte-script-saturated envelope (e.g. all-emoji at every field maximum, 24,615 bytes) can still trip the cap; that rejection is fail-open — the CRM keeps the message visible as `pending_review` (§1.3) — not a silent drop.
 
 ### 1.2 Canonical JSON and `spec_sha256`
 
@@ -109,7 +155,9 @@ The canonical form is adopted verbatim from Bridge P1 v3 (§0.2 item 2, §6.1), 
 - The minimised payload (§1.1) is **excluded** from the hash (it is redactable content, not task identity).
 - `spec_sha256` is the full 64-hex SHA-256. A 12-hex prefix may be used for display only, never as a key.
 - The adapter MUST recompute `spec_sha256` from the canonical JSON at intake and at every fetch; a mismatch is `hash-mismatch` → task is dropped (counted only, no wake, §5.4) and the mismatch is surfaced in health counters.
-- The worker (Muse) MUST recompute `spec_sha256` from the fetched envelope before claiming and again before reporting; a mismatch at either point is an abort: no classification, no report, escalate to the owner via the adapter's error state (§6.3).
+- The worker (Muse) MUST recompute `spec_sha256` from the fetched envelope before classifying and again before reporting; a mismatch at either point is an abort: no classification, no report, escalate to the owner via the adapter's error state (§6.3).
+
+**Amendment — phase 3 (req. 3): `payload_sha256` canonical form.** The payload canonical form covers exactly the minimised payload fields the worker receives — `artist`, `attachment_meta`, `channel`, `context_fresh`, `known_client`, `language`, `message_ref`, `queued_at`, `sender_ref`, `subject` (only when present), `text`, `text_truncated`, `thread_context`, `thread_ref` — keys sorted alphabetically at every depth, compact JSON, UTF-8, AFTER redaction and truncation. `payload_sha256` is SHA-256 over that canonical JSON. The worker recomputes it from the fetched payload the same way; a mismatch after claim is an abort with error report `hash_mismatch` (§3.5).
 
 ### 1.3 Envelope validation at intake (adapter-side, before queueing)
 
@@ -128,6 +176,8 @@ Intake rejects (HTTP 200 with `{"dropped": "<reason>"}` for transport duplicates
 
 A rejected intake MUST NOT wake Muse, MUST NOT create a task row, and MUST increment only an anonymised counter.
 
+**Amendment — phase 3 (req. 6): rejection visibility boundary.** The adapter's responsibility ends at the synchronous rejection response (reason code only, never payload content). The rejection receipt IS the CRM's signal to keep the message visible as `pending_review`: the CRM owns the original message and MUST NOT treat a rejection as "nothing arrived". Silent swallowing is forbidden on both sides — the adapter MUST return the reason code for every rejected intake, and the CRM MUST surface every rejected intake as a visible `pending_review` item. In this candidate there is no HTTP intake endpoint; intake is a local seed CLI (`adapter/seed.mjs`), which prints the rejection receipt to stdout for the caller (see the candidate README §2).
+
 ### 1.4 One task, one message, one artist
 
 - Exactly one inbound message event → exactly one `task_id`. A re-delivery of the same provider event (same `message_ref`, same `rev`, same hash) is a duplicate (§4), not a new task.
@@ -143,6 +193,7 @@ Terminology and mechanics are adopted from Bridge P1 v3 (§0.2 items 5–6, §4.
 ### 2.1 `POST /v1/claim`
 
 - **Auth:** `Authorization: Bearer <ADAPTER_API_KEY>` via the `custom.vishar-classifier-adapter` connector (§8). Wrong key → 401. Rate limit: **PROPOSED 30/min/IP** (adopted from Bridge P1 v3 §4.4; confirm at build).
+  **Amendment — phase 3 (req. 1):** the adapter key is PER ARTIST. Separate credentials exist for Vladimir and Kristina (plus separate CRM and admin credentials, §8.3). Every claim/fetch/ack/report is artist-scoped: the key's artist MUST match the task's artist, else `409 artist-mismatch` (counted, no payload returned). A Vladimir credential can NEVER claim, fetch, or report a Kristina task, and vice versa. Cross-artist tasks are independent (§1.4).
 - **Request body (exactly):** `{"dedup_key": "cls:<task_id>:rev<rev>:<spec_sha256>", "run_id": "<uuid>"}`. `run_id` is a fresh UUID generated by the Muse worker for this run; it identifies one worker attempt. A client-supplied `claimed_at` is ignored.
 - **Semantics (atomic, one adapter transaction; lease by adapter server time):**
   - Task `queued` → `claimed`: `claimed_by = run_id`, `lease_until = server_now + 45 minutes`, `claim_epoch` incremented by 1, response 200 `{"claimed": true, "lease_until": "<ISO, server time>", "fencing_token": <claim_epoch>, "lease_seconds": 2700}`.
@@ -187,7 +238,8 @@ Adopted verbatim from Bridge P1 v3 (§0.2 item 5, §9):
 ### 2.6 Who claims
 
 - Only a Muse worker woken by the adapter poll (§2.5's polling rule, §5.5) may claim, and only one task per run: a worker MUST claim at most **one** task per wake. Batch claiming is forbidden (it would let one slow run hold leases on many messages).
-- The worker MUST verify the envelope before claiming: recompute `spec_sha256` (§1.2), check `status == "queued"` in the fetched record, check `kind == "inbound-classify"`, and check that `artist`/`channel` in the payload match `scope`. Any failure → abort, no claim, error state (§6.3).
+- **Amendment — phase 3 (F6 + req. 2): claim FIRST, verify AFTER.** The worker claims on the routing data from `GET /v1/next` (§2.8) — the claim is keyed by `dedup_key`, which already binds the exact full `spec_sha256` — and only then fetches the payload through the claim-gated `GET /v1/task` (§2.7). AFTER the fetch and BEFORE classifying, the worker MUST verify the envelope: recompute `spec_sha256` (§1.2) and `payload_sha256` (§1.2, payload form), check `status == "claimed"` under its own live claim, check `kind == "inbound-classify"`, and check that `artist`/`channel` in the payload match `scope`. Any failure → abort, no classification; if a claim is held, report the failure as an error report `hash_mismatch` (§3.5).
+  **Why this order:** the previous text ("verify the envelope before claiming") required the worker to see the envelope before holding a claim — which is exactly what "no payload before live claim" forbids. Claiming on routing data keeps the hash check (the dedup key binds the hash; the fetch re-verifies both hashes before any classification) while making "no payload before live claim" absolute: the worker never sees message content without holding a live lease.
 
 ### 2.7 Public pending signal — `GET /v1/pending`
 
@@ -196,7 +248,17 @@ Adopted verbatim from Bridge P1 v3 (§0.2 item 5, §9):
 - `generation` is a monotonic counter incremented on every change to the pending set (new task, claim, report, receipt, revoke, supersede, re-signal).
 - `has_pending` is true iff at least one task is `queued` (unclaimed, not revoked, not superseded).
 - No counts, no task IDs, no SHAs, no artist/channel names, no message metadata. A poller learns only "there is work" and "the set changed".
+- **Amendment — phase 3 (F6):** the public signal stays identifier-free. The worker obtains the task's `dedup_key` from the AUTHENTICATED `GET /v1/next` (§2.8), never from this endpoint.
 - **Wake rule for the Muse hook:** wake if and only if `has_pending == true` AND `generation` changed since the last poll. A generation change without pending work (claim/report/done) is NOT a wake. An unchanged generation is NOT a wake. A non-200 / 429 / timeout / unparsable response is `silent` — never wake on an error (Bridge P1 v3 §9 rule, adopted here).
+
+### 2.8 Authenticated discovery — `GET /v1/next` (phase-3 amendment, F6)
+
+**The gap (Codex F6):** when a new inbound task wakes Muse, the worker cannot obtain the `dedup_key` required by the claim endpoint: §2.7 exposes only `generation`/`digest`/`has_pending`, and the claim requires an already-known key. No authenticated task-list or next-task operation existed; Appendix B forbade additional endpoints. Without discovery, the worker cannot claim at all.
+
+- **Auth:** `Authorization: Bearer <ADAPTER_API_KEY>` (per-artist key, §2.1 amendment). Wrong key → 401. The call is artist-scoped: it returns only tasks in the caller's artist scope.
+- **Response (exactly):** `{"next": {"dedup_key": "cls:<task_id>:rev<rev>:<spec_sha256>", "artist": "<vladimir|kristina>", "channel": "<gmail|whatsapp|instagram>", "rev": <int>}}` for the oldest queued task in scope, or `{"next": null}` when the scope has no queued task.
+- **Routing ONLY, never payload:** the response contains no message text, no `message_ref`/`thread_ref`/`sender_ref`, no subject, no thread context. Discovery is the minimum that makes claiming possible; the payload is fetched only afterwards, through the claim-gated `GET /v1/task` (§2.7, req. 2).
+- **Why this endpoint, and why only this one:** discovery must exist (otherwise the claim endpoint is unreachable after a wake); it must be authenticated and artist-scoped (otherwise the public signal would leak task existence per artist); and it must return routing only (otherwise it would become a payload leak before claim). Appendix B's prohibition is lifted for this ONE endpoint; no further endpoints are authorised by this amendment.
 
 ---
 
@@ -251,12 +313,13 @@ Every classification result is exactly this object — no extra keys, no missing
   "dedup_key": "cls:<task_id>:rev<rev>:<spec_sha256>",
   "run_id": "<uuid>",
   "fencing_token": <claim_epoch>,
+  "payload_sha256": "<64 hex, MUST equal the stored payload digest (phase-3 amendment, req. 3)>",
   "result": { "category": "…", "confidence": 0.0–1.0, "mixed_intent": false, "reason_code": "…", "version": 1 },
   "recovered": false
 }
 ```
 
-  OR, for a failure report (§3.5), `result` is replaced by `"error": {"code": "<error code>", "detail": "<short, payload-free detail>"}`. Exactly one of `result` / `error` MUST be present, never both, never neither.
+  OR, for a failure report (§3.5), `result` is replaced by `"error": {"code": "<error code>", "detail": "<short, payload-free detail>"}`. Exactly one of `result` / `error` MUST be present, never both, never neither. **Amendment — phase 3 (req. 3):** `payload_sha256` is REQUIRED on every report (result or error). The adapter rejects a report whose digest does not match the stored payload with `409 payload-digest-mismatch` (stale-revision protection); the task stays `claimed` until lease expiry.
 
 - **Semantics (atomic, one adapter transaction):** accepted only while the lease is live, `claimed_by == run_id`, and `fencing_token == claim_epoch`; otherwise 409 (`already-claimed` / `stale-fencing-token` / `<status>`). An accepted report records the result, sets status `reported` (or `pending_review`, §3.3), records `reported_at` (server time), and bumps `generation`.
 - **Idempotency:** a repeat report with the same dedup key, same `run_id`, and same fencing token → 200 `{"reported": true, "duplicate": true}`. The stored result is NOT overwritten. A repeat report with the same dedup key but a different result body is a protocol violation → 409 `report-conflict`, counted, and the original stored result stands; escalate to the owner.
@@ -405,6 +468,8 @@ Rules:
 - After 3 re-signals with no claim, the task transitions to `stale`, is counted in health (`stale_tasks`), and is surfaced to the owner — this is noise that must be visible, not a silent loss: the underlying message still exists in CRM (the CRM owns the original), and the operator can still see it there. **Note on vocabulary:** Bridge P1 v3 calls this end state `stuck`; this contract calls it `stale` per the state list in §5.1. Same meaning, different name — the mapping is recorded here so the two specs are not confused.
 - The re-signal timer MUST NOT wake Muse directly; it only changes adapter state (`generation`), which the polling hook observes (§2.7).
 
+**Amendment — phase 3 (candidate scope):** the candidate implements the re-signal sweep as a plain function (`resignalSweep`, `adapter/db.mjs`) invoked by the adapter infrastructure timer in production; the candidate itself runs no timer and no cron. The sweep semantics (60/120/180 min, max 3, then `stale`) are implemented and tested exactly as specified here.
+
 ### 5.6 Revocation
 
 - `POST /v1/admin/revoke` (authenticated, owner only, separate admin credential — §8.3): body `{"dedup_key": "…", "reason": "<text>"}` → task (any status except `done`) → `revoked`, generation bump, response 200.
@@ -466,6 +531,8 @@ If a worker's report was accepted by the adapter but the worker crashed before s
 ## 7. Retention and deletion
 
 All retention values in this section are **PROPOSED** (no retention limit was found in any source read — `interface.md` U11). They are defaults for the build; the owner MUST confirm or replace them before any real payload flows. Until confirmed, the adapter MUST NOT store real payload at all (synthetic test payload only, deleted immediately after the test run).
+
+**Amendment — phase 3 (candidate scope):** the candidate implements the retention values as DOCUMENTED PROPOSED values only. It does NOT auto-delete anything during tests: retention timers are out of scope for the candidate and are marked UNVERIFIED in the candidate README. No deletion timer was built, run, or tested.
 
 ### 7.1 What is retained, and for how long (PROPOSED)
 
@@ -529,7 +596,7 @@ All retention values in this section are **PROPOSED** (no retention limit was fo
 
 | Credential | Held by | Used for |
 |---|---|---|
-| Adapter API key (Muse worker) | Owner's Secure Vault, via `custom.vishar-classifier-adapter` | `GET /v1/task`, `POST /v1/claim`, `POST /v1/ack`, `POST /v1/report` |
+| Adapter API key (Muse worker) | Owner's Secure Vault, via `custom.vishar-classifier-adapter` | `GET /v1/next`, `GET /v1/task`, `POST /v1/claim`, `POST /v1/ack`, `POST /v1/report` — **one key per artist** (phase-3 amendment, req. 1; §9.4) |
 | CRM receipt credential | CRM server (not Muse, not the worker) | `POST /v1/receipt` |
 | Admin key | Owner only | `POST /v1/admin/revoke`, admin reads, re-signal/health admin |
 | CRM intake credential | CRM server → adapter intake | Queueing tasks (intake API auth; exact mechanism is a build decision, UNVERIFIED) |
@@ -577,6 +644,7 @@ Redaction happens **before** any payload reaches Muse, in the adapter (or in CRM
 
 - `artist` is a first-class routing key on every record, every queue entry, every log line, and every API call (as `scope` and as the `artist` field).
 - Enforcement (PROPOSED mechanism; the final mechanism is an owner/adapter build decision — `interface.md` U12): separate per-artist queues inside the adapter, with the `artist` value checked on every fetch/claim/report against the task's `scope`. A fetch/claim/report whose `artist` does not match the task's scope is rejected (409 `artist-mismatch`), counted, and never returns payload.
+  **Amendment — phase 3 (req. 1, decided):** the mechanism IS decided for the candidate: **separate per-artist Bearer credentials** (`ADAPTER_KEY_VLADIMIR`, `ADAPTER_KEY_KRISTINA`) **plus a scope check on every fetch/claim/ack/report** against the task's `artist`. Mismatch → `409 artist-mismatch`. This is the mechanism recorded for U-A7 (see §13).
 - A classification run for Vladimir MUST NOT be able to fetch Kristina's tasks, and vice versa. Cross-artist reads are a protocol violation, not a misconfiguration to be tolerated.
 - Known-client matching is artist-scoped (§1.1 `known_client`, rules §4.3/§7.2). A match for the other artist is NOT a match.
 
@@ -702,19 +770,19 @@ Everything in this section is **UNVERIFIED**. Each item states what would verify
 
 | # | Item | What would verify / decide it |
 |---|---|---|
-| U-A1 | The adapter does not exist: no host, domain, repository, deployment, or connector registration. | An adapter spec + deployed endpoint + `custom.vishar-classifier-adapter` connector doc. **BLOCKS REAL PAYLOAD.** |
-| U-A2 | Retention values in §7 (30/90/7 days, 24 h workspace, 24 h erasure) are PROPOSED, not owner-approved. | An owner decision recorded in the #1554 spec or adapter spec. **BLOCKS REAL PAYLOAD.** |
+| U-A1 | The adapter does not exist: no host, domain, repository, deployment, or connector registration. | An adapter spec + deployed endpoint + `custom.vishar-classifier-adapter` connector doc. **BLOCKS REAL PAYLOAD.** **Amendment — phase 3: PARTIALLY RESOLVED.** The candidate exists as code (`specs/muse-inbound-classifier/adapter/`, 34/34 tests passing from a clean copy, Node v24.22.1). Still open: host, domain, repository, deployment, connector registration. |
+| U-A2 | Retention values in §7 (30/90/7 days, 24 h workspace, 24 h erasure) are PROPOSED, not owner-approved. | An owner decision recorded in the #1554 spec or adapter spec. **BLOCKS REAL PAYLOAD.** (Unchanged by phase 3; the candidate does not auto-delete — see §7 amendment.) |
 | U-A3 | Timeout values in §6.1 (15 s calls, 120 s model call) are PROPOSED. | A measured run on realistic synthetic messages through the adapter, or an owner decision. |
-| U-A4 | T0-adapter (autonomy gate on the adapter's own host, §8.2) has not been run — the adapter does not exist yet. | Running T0-adapter after deploy. The sandbox custom-connector result (lasting allow on a different host) supports the premise but is NOT T0-adapter. **BLOCKS REAL PAYLOAD.** |
+| U-A4 | T0-adapter (autonomy gate on the adapter's own host, §8.2) has not been run — the adapter does not exist yet. | Running T0-adapter after deploy. The sandbox custom-connector result (lasting allow on a different host) supports the premise but is NOT T0-adapter. **BLOCKS REAL PAYLOAD.** (Unchanged by phase 3: still not run; the candidate has no host.) |
 | U-A5 | Adapter host / `api_hosts` for `custom.vishar-classifier-adapter` (§8.1) is unknown. | Deployment decision (host/domain) + connector registration. **BLOCKS REAL PAYLOAD.** |
-| U-A6 | `task_id` format, `repo` value, and the CRM→adapter intake API (§1.1, §1.3) are build decisions. | Adapter build spec naming them. |
-| U-A7 | Per-artist isolation mechanism (§9.4): separate per-artist queues + scope check is PROPOSED; the final mechanism is undecided. | Adapter/CRM design naming the mechanism (cf. `interface.md` U12). **BLOCKS REAL PAYLOAD** (isolation must be decided before real messages flow). |
+| U-A6 | `task_id` format, `repo` value, and the CRM→adapter intake API (§1.1, §1.3) are build decisions. | Adapter build spec naming them. **Amendment — phase 3: DECIDED BY THE CANDIDATE.** `task_id` format: `cls-YYYYMMDD-<random>` (e.g. `cls-20261206-0001` in fixtures; the candidate generates `cls-<date>-<8 hex>` opaque refs). Intake transport: NO HTTP intake endpoint; intake is a LOCAL seed CLI (`adapter/seed.mjs`) through the §1.3 validation path until the CRM→adapter transport is decided. |
+| U-A7 | Per-artist isolation mechanism (§9.4): separate per-artist queues + scope check is PROPOSED; the final mechanism is undecided. | Adapter/CRM design naming the mechanism (cf. `interface.md` U12). **BLOCKS REAL PAYLOAD** (isolation must be decided before real messages flow). **Amendment — phase 3: DECIDED.** Separate per-artist Bearer credentials + scope check on every fetch/claim/ack/report; mismatch → `409 artist-mismatch`. Implemented and tested both directions. |
 | U-A8 | Real classification latency (per message, per batch) is unknown. | A measured run on realistic synthetic messages through the adapter (cf. `interface.md` U14). The only hard numbers are the P0 trivial-task 63–78 s wake→send, which are NOT classification latency. |
 | U-A9 | WhatsApp ingest for the artists' customer WhatsApp has no verified route: no WhatsApp connector exists; the WhatsApp side chat is the owner's chat with Muse, not the artists' customer WhatsApp (`interface.md` §1.6, U6). | A connector doc, a WhatsApp Business API integration design, or an adapter-side ingest spec. **BLOCKS WHATSAPP REAL PAYLOAD.** |
 | U-A10 | Instagram automatic classification at scale conflicts with the Instagram Messages connector doc ("never set up frequent or persistent polling", `interface.md` §1.5, U7). | A connector-doc change, an owner decision, or an adapter-side ingest that polls Instagram outside Muse. **BLOCKS INSTAGRAM REAL PAYLOAD at scale; narrow on-demand reads are the only verified route.** |
 | U-A11 | Hook poll interval: 60 s is the *designed* P1 interval, not a documented platform minimum/default (`interface.md` U2). The adapter's poll interval inherits the same uncertainty. | A platform doc or hook-tool schema stating the minimum/default. |
 | U-A12 | Whether the owner counts as EU for the Gmail lasting-allow exception (`interface.md` U13) — relevant only if any result path ever uses Gmail; this adapter does not (§12.4), so this is recorded for completeness, not as an adapter dependency. | Gmail connector doc's EU clause vs. the owner's account status. |
-| U-A13 | The exact screened/redacted payload shape (fields, truncation cap, attachment-type policy) is partly decided here (§1.1, §9) but the truncation cap (4,000 chars) and the redaction patterns are PROPOSED. | Owner decision + a redaction test on synthetic messages. |
+| U-A13 | The exact screened/redacted payload shape (fields, truncation cap, attachment-type policy) is partly decided here (§1.1, §9) but the truncation cap (4,000 chars) and the redaction patterns are PROPOSED. | Owner decision + a redaction test on synthetic messages. **Amendment — phase 3:** redaction patterns are implemented and tested on synthetic messages (`adapter/intake.mjs` `redactText`, suite "intake: redaction rules"). Truncation caps decided by the candidate: text 4,000 chars, thread entry 300 chars, subject 500 chars; total envelope cap 20 KiB (measured — see §1.1 amendment). Owner decision on the caps themselves is still open. |
 | U-A14 | The `pending_review` sweep bound (PROPOSED 24 h, §6.3) and the unconfirmed-report flag bound (PROPOSED 24 h, §3.4) are undecided. | Owner decision. |
 | U-A15 | The CRM receipt mechanism (`POST /v1/receipt`, §3.4) and the CRM intake mechanism (§1.3) are not built. | CRM-side implementation + a synthetic end-to-end test (queue → claim → report → receipt → `done`). |
 | U-A16 | "Capture every new inbound event before client matching" (R1) as an end-to-end guarantee depends on the CRM/adapter intake, not on Muse polling — the scheduling docs state changes between checks can be missed (`interface.md` U16). | An adapter/CRM design + test showing no event can arrive without a durable record. |
@@ -740,7 +808,7 @@ One synthetic inbound event, end to end. All values invented.
 - Dedup key: `cls:cls-20261206-0001:rev1:<spec_sha256>`.
 - Minimised payload: `message_ref = "<gmail message id>"`, `thread_ref = "<gmail thread id>"`, `sender_ref = "crm-sender-0001"` (opaque), `channel = "gmail"`, `artist = "vladimir"`, `language = "en"`, `subject = "Price question"`, `text = "Hi, how much for a small one?"`, `thread_context = []`, `known_client = false`, `context_fresh = true`, `attachment_meta = []`.
 
-**Poll → fetch → verify → claim.** Hook polls `GET /v1/pending` → `has_pending: true`, generation changed → wake. Worker fetches the envelope, recomputes `spec_sha256` (match), checks `kind`/`scope`/`status`, then `POST /v1/claim` with a fresh `run_id` → 200, `lease_until = server_now + 45 min`, `fencing_token = 1`. Worker acks `phase: "working"`.
+**Poll → discover → claim → fetch → verify.** Hook polls `GET /v1/pending` → `has_pending: true`, generation changed → wake. Worker calls authenticated `GET /v1/next` → routing (`dedup_key`, `artist`, `channel`, `rev`). Worker `POST /v1/claim` with a fresh `run_id` → 200, `lease_until = server_now + 45 min`, `fencing_token = 1`. Worker fetches the envelope via claim-gated `GET /v1/task`, recomputes `spec_sha256` and `payload_sha256` (match), checks `kind`/`scope`, then acks `phase: "working"`. *(Phase-3 amendment: claim precedes fetch and verification — see §2.6.)*
 
 **Classify (rules §3.2).** Short price question, first contact, no thread → `potential_client` / `price_interest`, confidence ~0.82 (rules §3.2: 0.75–0.88), `mixed_intent: false`.
 
@@ -757,15 +825,16 @@ One synthetic inbound event, end to end. All values invented.
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `GET /v1/pending` | None (public, 60/min/IP PROPOSED) | Metadata-free work signal for the polling hook (§2.7) |
+| `GET /v1/next` | Adapter API key (per-artist) | Authenticated discovery, routing only (§2.8, phase-3 F6) |
 | `GET /v1/health` | None (public) | Anonymised counters only (§7.4) |
-| `GET /v1/task?dedup_key=…` | Adapter API key | Fetch one envelope (§1) |
+| `GET /v1/task?dedup_key=…` | Adapter API key + live claim | Fetch one envelope (§1, §2.6) |
 | `POST /v1/claim` | Adapter API key | Atomic claim, lease 45 min, fencing token (§2.1) |
 | `POST /v1/ack` | Adapter API key + fencing token | Lease renewal / phase heartbeat (§2.4) |
 | `POST /v1/report` | Adapter API key + fencing token | Classification result or error report (§3.2, §3.5) |
 | `POST /v1/receipt` | CRM receipt credential (separate) | CRM confirms consumption → `done` (§3.4) |
 | `POST /v1/admin/revoke` | Admin key (owner only) | Withdraw a task (§5.6) |
 
-No other endpoints. In particular: no `POST /v1/intake` is specified here (CRM→adapter intake transport is a build decision, U-A6); no GitHub endpoint; no Bridge endpoint; no endpoint that returns message content without authentication; no endpoint that changes state without authentication (except the HMAC-less public reads above, which change nothing).
+No other endpoints. **Amendment — phase 3 (F6):** the prohibition on additional endpoints is lifted for `GET /v1/next` ONLY (§2.8, with reasoning). In particular: no `POST /v1/intake` is specified here (CRM→adapter intake transport is a build decision, U-A6; the candidate's stand-in is a local seed CLI, not an HTTP endpoint); no GitHub endpoint; no Bridge endpoint; no endpoint that returns message content without authentication; no endpoint that returns message content without a live claim; no endpoint that changes state without authentication (except the HMAC-less public reads above, which change nothing).
 
 ---
 

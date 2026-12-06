@@ -316,3 +316,13 @@ files; results:
   classified by meaning, with no action fields and no hiding.
 - The set is clean to ship as held-out fixtures: disjoint from phase 1, full
   schema, blind labelling, and an honest (not 100%) score.
+
+## 11. Phase-3 pointer (added 2026-12-06; the numbers above do NOT change)
+
+A second, independent held-out set for the Codex P2 findings F2/F3/F4 was built
+in phase 3: `heldout2-fixtures.jsonl` (15 cases), `heldout2-results.jsonl`,
+`heldout2-eval.md` (same directory). Its headline result is category 15/15,
+reason 15/15, mixed-intent 14/15 (one miss, H2-004), zero false negatives,
+gate 4 shadow / 11 pending through the REAL `evaluateDecision`. See
+`heldout2-eval.md` for the full report. Nothing in §§1–10 of this file was
+changed: the original 40 fixtures and 40 results are exactly as evaluated above.
