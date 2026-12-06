@@ -46,7 +46,7 @@ insert into public.communication_messages
 values
 ('f1554001-0000-4000-8000-000000000005','f1554000-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','text','Synthetic late message','synthetic-1554-late',now()-interval '2 days');
 
-do $
+do $$
 declare
  n integer;
 begin
