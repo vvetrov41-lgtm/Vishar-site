@@ -559,7 +559,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 .timeline { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .timeline li { border-left: 2px solid var(--border); padding-left: 12px; }
-.timeline .when { color: var(--faint); font-size: 0.75rem; }
+.timeline .when { color: var(--muted); font-size: 0.75rem; }
 
 /* An anchor that has to read as a primary action. Matches `button` so the
    recommended next action on the client workspace is the same size and weight
@@ -732,7 +732,7 @@ a.client-workspace-fact { min-height: var(--tap); }
   display: block;
   margin: 0 0 4px;
   padding-inline: 12px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.68rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -1185,7 +1185,7 @@ button.booking-slot .title { font-variant-numeric: tabular-nums; }
   padding: 12px;
   border: 1px dashed var(--border);
   border-radius: 9px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.8rem;
 }
 .enquiry-board-card {
