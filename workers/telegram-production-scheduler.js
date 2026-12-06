@@ -1,7 +1,7 @@
 import { observedDeliveryOutages, MARKETING_SPEND_INCIDENT_URL } from './lib/marketing-spend-incident.mjs';
 import telegramWorker from './telegram-drain-worker.js';
 import { drainMetaConversionOutbox } from './lib/meta-ads.js';
-import { PILOT_EXPECTED, validPilotSlot, pilotSummary, pilotRecord } from './lib/creative-observation-pilot-evidence.mjs';
+import { PILOT_EXPECTED, matchesPilotScheduledTime, pilotSummary, pilotRecord } from './lib/creative-observation-pilot-evidence.mjs';
 
 const MAX_AI_JOBS_PER_TICK = 3;
 const AI_DRAIN_URL = 'https://tattooai.internal/internal/enquiry-ai/drain';
@@ -333,8 +333,8 @@ export function creativeObservationPilotEligible(env, scheduledTime, now = Date.
       typeof pinned !== 'string' || !/^[1-9][0-9]{12}$/.test(pinned) ||
       !Number.isSafeInteger(scheduledTime) || !Number.isSafeInteger(now)) return false;
   const target = Number(pinned);
-  return target === scheduledTime && validPilotSlot(target) &&
-    now >= target && now - target < 300000;
+  return matchesPilotScheduledTime(target,scheduledTime) &&
+    now >= scheduledTime && now - target < 300000;
 }
 
 function emitPilotRecord(slot,outcome,counts=null) {
@@ -343,6 +343,7 @@ function emitPilotRecord(slot,outcome,counts=null) {
 }
 export async function runSharedCreativeObservationRefresh(env, { scheduledTime, now = Date.now() } = {}) {
   const pilot=creativeObservationPilotEligible(env,scheduledTime,now);
+  const pilotSlot=pilot?Number(env.MARKETING_CREATIVE_OBSERVATION_PILOT_AT):null;
   let evidence=null;
   try {
     if (env?.VISHAR_ENVIRONMENT !== 'production' ||
@@ -362,7 +363,7 @@ export async function runSharedCreativeObservationRefresh(env, { scheduledTime, 
         throw Error('creative_observation_pilot_invalid');
       }
       const outcome=evidence.accepted===PILOT_EXPECTED?'accepted':'limited';
-      emitPilotRecord(scheduledTime,outcome,evidence);
+      emitPilotRecord(pilotSlot,outcome,evidence);
       return {accepted:evidence.accepted,throttled:evidence.throttled};
     }
     const keys=['status','accepted','failed','throttled'];
@@ -376,7 +377,7 @@ export async function runSharedCreativeObservationRefresh(env, { scheduledTime, 
     if(value.accepted) console.log('creative observation refresh',JSON.stringify({accepted:value.accepted,throttled:value.throttled}));
     return {accepted:value.accepted,throttled:value.throttled};
   } catch {
-    if(pilot)emitPilotRecord(scheduledTime,'error',evidence);
+    if(pilot)emitPilotRecord(pilotSlot,'error',evidence);
     // Fixed code, no account IDs, keys, raw payload or provider errors.
     console.error('creative observation refresh failed');
     throw failure('creative_observation_refresh_failed','creative observation refresh failed');
@@ -470,10 +471,12 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       const pilotTick = creativeObservationPilotEligible(env, historyTick, historyNow);
       // Report an explicitly seen but ineligible pinned slot. Missing frames
       // are unknown, not evidence of a skipped run.
+      const configuredPilot=env?.MARKETING_CREATIVE_OBSERVATION_PILOT_AT;
+      const pinnedSlot=typeof configuredPilot==='string'&&/^[1-9][0-9]{12}$/.test(configuredPilot)
+        ?Number(configuredPilot):NaN;
       if (env?.VISHAR_ENVIRONMENT === 'production' &&
-          validPilotSlot(historyTick) &&
-          env?.MARKETING_CREATIVE_OBSERVATION_PILOT_AT === String(historyTick) && !pilotTick) {
-        emitPilotRecord(historyTick,'skipped');
+          matchesPilotScheduledTime(pinnedSlot,historyTick) && !pilotTick) {
+        emitPilotRecord(pinnedSlot,'skipped');
       }
       if (ordinaryHistoryTick || pilotTick) {
         tasks.push(runSharedCreativeObservationRefresh(env, { scheduledTime: historyTick, now: historyNow }));

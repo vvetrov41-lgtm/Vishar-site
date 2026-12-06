@@ -85,6 +85,11 @@ describe('the schedule as a month calendar', () => {
     expect(screen.getByRole('link', { name: /Client: Fixture Client/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Confirm:/ })).toBeInTheDocument();
     expect(SESSION.start_at).toBe('2026-09-01T10:00:00Z');
+    const day = screen.getByRole('heading', { level: 2, name: /1 Sept/ }).closest('section') as HTMLElement;
+    expect(within(day).getByText(/1 Sept 2026, 11:00/)).toBeInTheDocument();
+    fireEvent.click(within(day).getByRole('button', { name: 'Reschedule' }));
+    expect(within(day).getByLabelText('New start')).toHaveValue('2026-09-01T11:00');
+    expect(within(day).getByText('Time zone: Europe/London')).toBeInTheDocument();
   });
 
   it('keeps known bookings visible and marks unavailable time off with a retry', async () => {

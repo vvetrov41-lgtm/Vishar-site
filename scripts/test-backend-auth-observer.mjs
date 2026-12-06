@@ -153,6 +153,14 @@ const pilotLog={event:'creative_observation_pilot_v1',slot,expected:2,outcome:'a
 const pilotFrame={scriptName:WORKER,scriptVersion:{id:version},event:{cron:'*/5 * * * *',scheduledTime:slot,private:pii},logs:[{message:[JSON.stringify(pilotLog)]}],exceptions:[{message:pii}]};
 const acceptedRows=extractCreativePilotEvidence(pilotFrame,version,slot);
 assert.equal(acceptedRows.length,1);
+for(const offset of [10000,29999]){
+ const delayed={...pilotFrame,event:{...pilotFrame.event,scheduledTime:slot+offset}};
+ assert.deepEqual(extractCreativePilotEvidence(delayed,version,slot),acceptedRows);
+}
+for(const offset of [-1,30000,299999,300000,310000]){
+ const wrong={...pilotFrame,event:{...pilotFrame.event,scheduledTime:slot+offset}};
+ assert.deepEqual(extractCreativePilotEvidence(wrong,version,slot),[]);
+}
 assert.equal(summarizeCreativePilotEvidence(acceptedRows,version,slot).outcome,'accepted');
 assert.ok(!JSON.stringify(acceptedRows).includes(pii));
 for(const [outcome,accepted,throttled,failed] of [['limited',1,1,0],['limited',0,2,0],['skipped',null,null,null],['error',null,null,null],['error',1,0,1]]){
