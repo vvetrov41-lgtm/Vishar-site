@@ -1,0 +1,43 @@
+name: MCP first reply release validation
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/mcp-first-reply-release-validation.yml'
+      - 'scripts/verify-first-reply-mcp-catalogue.mjs'
+      - 'docs/gpt-actions/unified/openapi.projects.yaml'
+      - 'docs/gpt-actions/operator-parity.current.mjs'
+      - 'docs/plugin-mcp/operation-parity.json'
+      - 'workers/lib/gpt-domain-operations.js'
+      - 'workers/lib/mcp-marketing.js'
+      - 'workers/lib/mcp-plugin-server.js'
+      - 'scripts/build-mcp-plugin-tools.mjs'
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify exact catalogue delta from pinned deployed source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          npm ci --ignore-scripts
+          node scripts/build-mcp-plugin-tools.mjs
+          git worktree add --detach "$RUNNER_TEMP/mcp-previous" 3d653ffbb90b3bac5805c9d67fd4267b025cb99f
+          (
+            cd "$RUNNER_TEMP/mcp-previous"
+            npm ci --ignore-scripts
+            node scripts/build-mcp-plugin-tools.mjs
+          )
+          node scripts/verify-first-reply-mcp-catalogue.mjs --self-test
+          node scripts/verify-first-reply-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
