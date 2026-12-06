@@ -3,7 +3,9 @@
 // Pure helpers: pick voice examples, build the model envelope and check a
 // draft before it reaches the composer. Nothing here sends anything.
 
-export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-11-19';
+import { CLIENT_COMMUNICATION_POLICY } from './client-communication-policy.js';
+
+export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-12-06';
 
 export const MAX_DRAFT_CHARS = 800;
 export const MAX_EXAMPLES = 5;
@@ -22,6 +24,8 @@ asks for one, acknowledge it briefly and leave it for the artist.
 Offer the free consultation at the studio only when the client is unsure (about the design,
 placement, a cover-up or whether to go ahead). Otherwise do not mention it.
 The voice examples are other clients' conversations: copy their style, never their facts.
+
+${CLIENT_COMMUNICATION_POLICY}
 
 Return ONLY {"draft": "..."} with at most 800 characters.`;
 

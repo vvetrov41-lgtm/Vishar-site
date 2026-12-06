@@ -2,6 +2,7 @@
 // Phase 0 AI telemetry: records are bounded, content-free and fail-open.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { CLIENT_COMMUNICATION_POLICY } from '../workers/lib/ai/client-communication-policy.js';
 import { buildAiRunRecord, recordAiRun } from '../workers/lib/ai/telemetry.js';
 import {
   CLIENT_STATE_PROMPT_VERSION, CLIENT_STATE_SYSTEM, diagnoseClientStateAnalysis,
@@ -97,12 +98,18 @@ const fakeEnv = (qwenAnswer, llamaAnswer) => ({
 await test('prompt versions are pinned to the exact prompt text', () => {
   // Changing a system prompt without bumping its version would make telemetry
   // compare two different prompts as one. Update the hash AND the version.
-  assert.equal(sha(CLIENT_STATE_SYSTEM), '187aca8ec79c7648dac0671a52fe6e0b6d6049f58622f78be8c5e9228fbe55d8',
+  assert.equal(sha(CLIENT_STATE_SYSTEM), '4646cf1a8f66cf47173e9ae9d71bd14051f621b74855b93a235342ec419fb9e6',
     `client-state prompt changed: bump CLIENT_STATE_PROMPT_VERSION (${CLIENT_STATE_PROMPT_VERSION})`);
   assert.equal(sha(REFERENCE_IMAGE_SYSTEM), 'cae30414491ba4bd8093dd0b7a342c155e1ab465cc082651ef56cdc5323ac7a7',
     `reference-image prompt changed: bump REFERENCE_IMAGE_PROMPT_VERSION (${REFERENCE_IMAGE_PROMPT_VERSION})`);
-  assert.equal(sha(ENQUIRY_AI_SYSTEM), '7f3ea9716c59ea7ee99f0a474ae6db835eaf119f3de75d056b9393561e9d1478',
+  assert.equal(sha(ENQUIRY_AI_SYSTEM), '48360f5083636756094aac2a0cd84a02044603f2c0de7d657881a0446a408b64',
     `enquiry prompt changed: bump ENQUIRY_AI_PROMPT_VERSION (${ENQUIRY_AI_PROMPT_VERSION})`);
+});
+
+await test('legacy and intake reply text use the shared policy without changing the schema', () => {
+  assert.ok(CLIENT_STATE_SYSTEM.includes(CLIENT_COMMUNICATION_POLICY));
+  assert.ok(ENQUIRY_AI_SYSTEM.includes(CLIENT_COMMUNICATION_POLICY));
+  assert.ok(ENQUIRY_AI_SYSTEM.includes('does not change the extraction contract, authorize an email draft row or permit any send'));
 });
 
 await test('the builder drops any attempt field outside the contract', () => {
