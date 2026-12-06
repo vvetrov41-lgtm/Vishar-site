@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Phase 3 narrow client-state contract (CRM_AGENT_CONTRACT=v2).
 import assert from 'node:assert/strict';
+import { REPLY_QUALITY_CASES } from '../workers/lib/ai/reply-quality-fixtures.js';
 import { createHash } from 'node:crypto';
 import { CLIENT_COMMUNICATION_POLICY } from '../workers/lib/ai/client-communication-policy.js';
 import { processCrmAgentJob, projectClientStateInput, contractVersion, explicitClientContactBoundary } from '../workers/lib/crm-agent.js';
@@ -255,6 +256,49 @@ await test('contact boundary cannot invent an action if the SQL allow-list conta
   assert.deepEqual(tasks, ['crm_client_state']);
   assert.equal(db.calls.some(c => c.name === 'service_complete_client_ai_state_job'), false);
   assert.equal(outcome.errorCode, 'output_invalid');
+});
+
+// S01: use the actual compiled acceptance fixture, not a duplicate transcript.
+// SQL's synthetic waiting-on-client allow-list intentionally excludes another
+// follow-up before it is due. Exercise both the safe answer and a stale draft
+// recommendation at the real V2 processor boundary.
+await test('S01 silence after artist follow-up does not answer the old inbound message', async () => {
+  const fixture = REPLY_QUALITY_CASES.find(row => row.id === 'S01');
+  assert.equal(fixture.outcome, 'no_reply_needed');
+  const timeline = fixture.context.messages.map(({ direction, text }) => ({
+    source: 'communication', direction, text,
+  })).reverse();
+  assert.equal(timeline[0].direction, 'outbound');
+  assert.equal(timeline[1].direction, 'outbound');
+  const waiting = { ...attention, last_speaker: 'artist', reply_state: 'no_reply_needed',
+    workflow_stage: 'gathering_information', deposit_state: 'none',
+    has_future_tattoo_session: false, next_session_at: null,
+    sla_reason: 'waiting_on_client', waiting_on_candidate: 'client',
+    allowed_actions: ['await_client','no_action'] };
+  for (const action_type of ['await_client','follow_up']) {
+    const db = recorder(), tasks = [];
+    const candidate = answer({
+      summary: 'Artist followed up; no new client response.',
+      brief: { ...answer().brief, project_summary: null, last_interaction: timeline[0].text },
+      reply_state: 'no_reply_needed',
+      next_action: { action_type, reason: 'Client has not replied.', priority: 'normal', missing_information: [] },
+    });
+    const base = runTaskWith(candidate, { draft_reply: 'Just checking whether you are still interested.' });
+    const outcome = await processCrmAgentJob(env, job({ timeline, attention: waiting }), {
+      supabase: db, runTask: async (...args) => { tasks.push(args[1]); return base(...args); },
+    });
+    assert.deepEqual(tasks, ['crm_client_state']);
+    assert.equal(db.calls.some(c => /send|queue/.test(c.name)), false);
+    const stored = db.calls.find(c => c.name === 'service_complete_client_ai_state_job')?.args?.p_next_action;
+    if (action_type === 'await_client') {
+      assert.equal(outcome.outcome, 'succeeded');
+      assert.equal(stored?.action_type, 'await_client');
+      assert.equal(stored?.draft_reply, null);
+    } else {
+      assert.equal(outcome.outcome, 'failed');
+      assert.equal(stored, undefined);
+    }
+  }
 });
 
 await test('no draft is requested for a non-draftable action; no mark for unclear', async () => {
