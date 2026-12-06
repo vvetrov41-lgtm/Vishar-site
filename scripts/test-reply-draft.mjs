@@ -122,6 +122,35 @@ await test('the same trusted communication policy reaches both artist contexts, 
   }
 });
 
+await test('new image metadata survives the real route without exposing media or old quote as a new estimate', async () => {
+  const scoped = { ...context, channel: 'instagram', messages: [
+    { direction: 'inbound', text: 'I have a budget of £1000.' },
+    { direction: 'outbound', text: 'The previous design needs two sessions.' },
+    { direction: 'inbound', message_type: 'image', text: '', media_path: 'PRIVATE-MEDIA-DO-NOT-PROJECT', attachments: [{url: 'PRIVATE-URL-DO-NOT-PROJECT'}] },
+    { direction: 'inbound', message_type: 'image', text: 'An alternative design' },
+    { direction: 'inbound', text: 'How much would this be?' },
+  ] };
+  const res = await handleReplyDraft(req({ conversation_id: conversation }), env, {
+    fetchImpl: okFetch(scoped),
+    runTask: async (_env, task, payload, options) => {
+      assert.equal(task, 'reply_draft');
+      const data = JSON.parse(payload.input).untrusted_data;
+      assert.equal(data.conversation.length, 5);
+      assert.equal(data.conversation[2].message_type, 'image');
+      assert.equal(data.conversation[3].message_type, 'image');
+      assert.equal(data.conversation[3].text, 'An alternative design');
+      assert.ok(!payload.input.includes('PRIVATE-MEDIA-DO-NOT-PROJECT'));
+      assert.ok(!payload.input.includes('PRIVATE-URL-DO-NOT-PROJECT'));
+      assert.notEqual(options.validateJson({ draft: '£1000 would cover about 7 hours of work at my £140 hourly rate.' }), true);
+      assert.notEqual(options.validateJson({ draft: 'The new design will cost £1000.' }), true);
+      const json = { draft: 'I would need to review the new reference before estimating the cost.' };
+      assert.equal(options.validateJson(json), true);
+      return { ok: true, json };
+    },
+  });
+  assert.equal(res.status, 200);
+});
+
 await test('numbers that only an example carries are rejected', async () => {
   assert.equal(diagnoseDraft({ draft: 'We could do 14 and 15 November' }, context), 'ungrounded_number');
   assert.equal(diagnoseDraft({ draft: 'Around 3 sessions I think' }, context), 'ungrounded_number');
