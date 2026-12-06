@@ -594,7 +594,6 @@ insert into expected_function_acl values
   ('public.transition_enquiry_status(uuid,public.enquiry_status)', false, true, false),
   ('public.set_enquiry_reply_outside_crm(uuid,text,boolean)', false, true, false),
   ('public.get_enquiry_reply_state(uuid)', false, true, false),
-  ('public.gpt_get_enquiry_reply_state(uuid)', false, true, false),
   ('public.assign_enquiry(uuid,uuid)', false, true, false),
   ('public.convert_enquiry_to_project(uuid,text,text)', false, true, false),
   ('public.schedule_session(uuid,timestamptz,timestamptz,public.session_status,text)', false, true, false),
