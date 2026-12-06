@@ -1,0 +1,6 @@
+{
+  "from": "20261205013000",
+  "to": "20261205230516",
+  "reason": "PR #1509: exactly one additive artist-scoped history read after the live creative schema.",
+  "pr": 1509
+}
