@@ -2,7 +2,7 @@ name: Creative observation read-only authorization
 
 on:
   pull_request:
-    branches: [agent/platform-telegram-self-service]
+    branches: [main, agent/platform-telegram-self-service]
     paths:
       - '.github/workflows/creative-observation-readonly-auth.yml'
       - 'scripts/verify-creative-observation-readonly-auth.mjs'
@@ -58,6 +58,21 @@ jobs:
           test -z "$(git status --porcelain)"
           current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/agent/platform-telegram-self-service" --jq '.object.sha')"
           test "$current" = "$APPROVED_SHA"
+          # Pin main once, then compare each executable blob at that immutable commit.
+          registration_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          [[ "$registration_sha" =~ ^[a-f0-9]{40}$ ]]
+          for path in \
+            .github/workflows/creative-observation-readonly-auth.yml \
+            scripts/verify-creative-observation-readonly-auth.mjs \
+            scripts/test-creative-observation-readonly-auth.mjs
+          do
+            registered="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$registration_sha" --jq '.sha')"
+            [[ "$registered" =~ ^[a-f0-9]{40}$ ]]
+            test "$registered" = "$(git rev-parse "HEAD:$path")" || {
+              echo 'Default registration differs from approved authorization source.' >&2
+              exit 1
+            }
+          done
       - name: Verify isolated token identity and metadata GET authorization
         env:
           APPROVED_SHA: ${{ inputs.approved_sha }}
