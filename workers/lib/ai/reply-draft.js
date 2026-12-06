@@ -5,7 +5,7 @@
 
 import { CLIENT_COMMUNICATION_POLICY } from './client-communication-policy.js';
 
-export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-12-06';
+export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-12-06-reference-v2';
 
 export const MAX_DRAFT_CHARS = 800;
 export const MAX_EXAMPLES = 5;
@@ -24,6 +24,11 @@ asks for one, acknowledge it briefly and leave it for the artist.
 Offer the free consultation at the studio only when the client is unsure (about the design,
 placement, a cover-up or whether to go ahead). Otherwise do not mention it.
 The voice examples are other clients' conversations: copy their style, never their facts.
+A conversation item with message_type "image" only indicates a photo was sent.
+You cannot see the photo itself; text is the sender's caption, if any. Do not describe or claim to have reviewed it.
+If new client images arrived after the artist's last message, do not give numbers, costs, hours or estimates;
+acknowledge the reference and leave assessment to the artist. Do not carry an old quote or budget to a different design.
+If a question is ambiguous, ask one relevant clarification rather than guess.
 
 ${CLIENT_COMMUNICATION_POLICY}
 
@@ -58,7 +63,19 @@ export function selectExamples(examples, latestClientText, limit = MAX_EXAMPLES)
     .map(({ example }) => ({ client: example.client.slice(0, 240), reply: example.reply.slice(0, 400) }));
 }
 
-/** The newest inbound text, or null when the client has said nothing. */
+// A recent image is a context boundary, not proof of what the image depicts.
+// A number in earlier text or the rate card cannot substantiate a new quote.
+export function hasUnansweredClientImage(messages) {
+  if (!Array.isArray(messages)) return false;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.direction === 'outbound') return false;
+    if (m?.direction === 'inbound' && m.message_type === 'image') return true;
+  }
+  return false;
+}
+
+/** The newest inbound text/caption, or null when there is no written question. */
 export function latestClientText(messages) {
   if (!Array.isArray(messages)) return null;
   for (let i = messages.length - 1; i >= 0; i--) {
@@ -78,7 +95,8 @@ export function buildDraftInput(context, maxChars = 11_000) {
   const messages = (Array.isArray(context?.messages) ? context.messages : []).slice(-20).map((m) => ({
     from: m?.direction === 'inbound' ? 'client' : 'artist',
     text: typeof m?.text === 'string' ? m.text.slice(0, 600) : '',
-  })).filter((m) => m.text);
+    ...(m?.message_type === 'image' ? { message_type: 'image' } : {}),
+  })).filter((m) => m.text || m.message_type === 'image');
   const rates = context?.rates && typeof context.rates === 'object' ? {
     currency: typeof context.rates.currency === 'string' ? context.rates.currency.slice(0, 3) : null,
     hourly_rate: rateNumber(context.rates.hourly_rate),
@@ -90,6 +108,7 @@ export function buildDraftInput(context, maxChars = 11_000) {
       channel: context?.channel === 'instagram' ? 'instagram' : 'whatsapp',
       client_first_name: typeof context?.client_first_name === 'string' ? context.client_first_name.slice(0, 40) : null,
       rates,
+      ...(hasUnansweredClientImage(context?.messages) ? { unanswered_image: true } : {}),
       studio: typeof context?.studio?.name === 'string' ? context.studio.name.slice(0, 80) : null,
       conversation,
       voice_examples: selectExamples(context?.examples, latestClientText(context?.messages)),
@@ -128,6 +147,9 @@ export function diagnoseDraft(value, context) {
   const draft = value.draft;
   if (typeof draft !== 'string' || !draft.trim() || draft.length > MAX_DRAFT_CHARS) return 'length';
   if (FORBIDDEN.test(draft)) return 'unsafe';
+  // Conservative gate: even grounded numbers can become an unsupported quote
+  // after an unreviewed reference. Leave all numeric details to the artist.
+  if (hasUnansweredClientImage(context?.messages) && /\p{N}/u.test(draft)) return 'unreviewed_reference_number';
   const known = new Set();
   for (const m of Array.isArray(context?.messages) ? context.messages : []) {
     for (const t of (typeof m?.text === 'string' ? m.text : '').match(NUMBER_TOKEN) ?? []) known.add(normalizeNumber(t));

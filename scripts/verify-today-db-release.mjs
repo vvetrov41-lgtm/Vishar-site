@@ -206,6 +206,8 @@ export function verifyTodayLineage(source) {
     ['20261205013000', '20261205230516'],
     // PR #1525: persist default tariff only on newly booked tattoo sessions after the live filtered activity migration.
     ['20261205230516', '20261206141000'],
+    // PR #1526: only the reviewed masked reply image context after the live booking-price migration.
+    ['20261206141000', '20261206142000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
