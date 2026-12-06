@@ -19,8 +19,8 @@ jobs:
       APPROVED_SHA: ${{ github.event.before }}
       SOURCE_SHA: ${{ github.event.before }}
       CANONICAL: agent/platform-telegram-self-service
-      REVIEWED_RUNTIME: 3d653ffbb90b3bac5805c9d67fd4267b025cb99f
-      BEFORE_VERSION: a9a5a23d-4c82-4c0f-897d-73770fd9848e
+      REVIEWED_RUNTIME: 59dc1254aa495422a2ce002155f266f26ba87dcb
+      BEFORE_VERSION: 23de5824-3b89-4b60-8d0b-a9523a0e26c4
       RELEASE_MARKER: .release/mcp-first-reply.txt
       WORKER_NAME: vishar-mcp-production
       SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}

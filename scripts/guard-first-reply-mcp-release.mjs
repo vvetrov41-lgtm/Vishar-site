@@ -7,8 +7,8 @@ import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const WORKER = 'vishar-mcp-production';
-export const PREVIOUS_VERSION = 'a9a5a23d-4c82-4c0f-897d-73770fd9848e';
-export const PREVIOUS_SOURCE = '3d653ffbb90b3bac5805c9d67fd4267b025cb99f';
+export const PREVIOUS_VERSION = '23de5824-3b89-4b60-8d0b-a9523a0e26c4';
+export const PREVIOUS_SOURCE = '59dc1254aa495422a2ce002155f266f26ba87dcb';
 
 export function candidateFromReceipt(ndjson, previous = PREVIOUS_VERSION) {
   const records = ndjson.trim().split('\n').map(line => JSON.parse(line));
