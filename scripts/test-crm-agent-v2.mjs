@@ -2,6 +2,7 @@
 // Phase 3 narrow client-state contract (CRM_AGENT_CONTRACT=v2).
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { CLIENT_COMMUNICATION_POLICY } from '../workers/lib/ai/client-communication-policy.js';
 import { processCrmAgentJob, projectClientStateInput, contractVersion } from '../workers/lib/crm-agent.js';
 import {
   CLIENT_DRAFT_PROMPT_VERSION, CLIENT_DRAFT_SYSTEM, CLIENT_STATE_V2_PROMPT_VERSION, CLIENT_STATE_V2_SYSTEM,
@@ -95,6 +96,39 @@ await test('v2 stores deterministic stage and waiting side, a separate draft and
     [['crm_client_state', 'client-state.v2'], ['crm_draft_reply', 'client-draft.v1']]);
 });
 
+await test('background draft receives bounded chronological history and shared policy, not raw job fields', async () => {
+  const db = recorder();
+  const history = [
+    { direction: 'inbound', source: 'communication', text: 'Can you get closer to my budget?', hidden: 'never-project' },
+    { direction: 'outbound', source: 'communication', text: 'No worries.' },
+    { direction: 'inbound', source: 'communication', text: 'No.' },
+    { direction: 'outbound', source: 'communication', text: 'We could split the project.' },
+    { direction: 'inbound', source: 'communication', text: 'I have a limited budget.' },
+  ];
+  const base = runTaskWith(answer(), { draft_reply: 'I understand. I would not want to rush the work to fit the budget.' });
+  let seen = false;
+  const outcome = await processCrmAgentJob(env, job({ timeline: history, secret: 'raw-job-secret' }), {
+    supabase: db,
+    runTask: async (...args) => {
+      if (args[1] === 'crm_draft_reply') {
+        seen = true;
+        assert.ok(args[2].system.includes(CLIENT_COMMUNICATION_POLICY));
+        assert.ok(args[2].input.length <= 11000);
+        const data = JSON.parse(args[2].input).untrusted_client_data;
+        assert.equal(data.latest_client_message, history[0].text);
+        assert.deepEqual(data.recent_client_history, history.map(({ source, direction, text }) => ({ source, direction, text })).reverse());
+        assert.ok(!args[2].input.includes('never-project'));
+        assert.ok(!args[2].input.includes('raw-job-secret'));
+      }
+      return base(...args);
+    },
+  });
+  assert.equal(outcome.outcome, 'succeeded');
+  assert.equal(seen, true);
+  assert.equal(db.telemetry[1].prompt_version, CLIENT_DRAFT_PROMPT_VERSION);
+  assert.equal(db.calls.some(c => /send|queue/.test(c.name)), false);
+});
+
 await test('an action outside allowed_actions is rejected before anything is stored', async () => {
   const db = recorder();
   const outcome = await processCrmAgentJob(env, job(), { supabase: db,
@@ -158,7 +192,7 @@ await test('v2 and draft prompt versions are pinned to the prompt text', () => {
   const sha = (t) => createHash('sha256').update(t).digest('hex');
   assert.equal(sha(CLIENT_STATE_V2_SYSTEM), 'fc3ffda7ac92800423fa361c6660856603fe9d98838c9789a24301f088d22c4a',
     `v2 prompt changed: bump CLIENT_STATE_V2_PROMPT_VERSION (${CLIENT_STATE_V2_PROMPT_VERSION})`);
-  assert.equal(sha(CLIENT_DRAFT_SYSTEM), '3eef5743c982374f5a1b8619ae08c8caea199cf54661e62a7d14673790079e0b',
+  assert.equal(sha(CLIENT_DRAFT_SYSTEM), '654b29721ef2d3962cdd1b5b08954cbed55c817ebce139863492a6bd9146422c',
     `draft prompt changed: bump CLIENT_DRAFT_PROMPT_VERSION (${CLIENT_DRAFT_PROMPT_VERSION})`);
 });
 
