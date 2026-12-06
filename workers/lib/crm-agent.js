@@ -257,6 +257,24 @@ function latestInboundText(input) {
   return newest ? newest.text.slice(0, 800) : null;
 }
 
+// Narrow, high-precision guard for explicit standalone English contact
+// boundaries. Not a general opt-out classifier or a persistent preference.
+// Look at the newest inbound item, never search older text after a new reply.
+// Don't treat refusal of a design, quoted language, or a longer mixed request
+// as withdrawal of contact. Human review remains authoritative.
+export function explicitClientContactBoundary(timeline) {
+  if (!Array.isArray(timeline)) return null;
+  const latest = timeline.find(item => item?.direction === 'inbound');
+  if (!latest || !['communication', 'email'].includes(latest.source) ||
+      typeof latest.text !== 'string' || latest.text.length > 800) return null;
+  const text = latest.text.normalize('NFKC').toLowerCase()
+    .replace(/[‘’]/g, "'").replace(/\s+/g, ' ').trim().replace(/[.!]+$/, '').trim();
+  const statement = text.replace(/^(?:no(?:,? thanks|,? thank you)|no thank you)[.! ,]+/, '');
+  if (/^(?:please )?(?:do not|don't) (?:contact|message|text) me again(?:,? please)?$/.test(statement)) return 'no_contact';
+  if (/^(?:i will|i'll) (?:get back to you|contact you|message you) when (?:i am|i'm) ready$/.test(statement)) return 'client_initiates';
+  return null;
+}
+
 async function processClientStateJobV2(env, job, supabase, runTask) {
   const record = (routed, outcome, errorCode = null, inputChars = null, task = STATE_TASK) => buildAiRunRecord({
     task, jobKind: 'client_state', jobId: job.job_id,
@@ -288,10 +306,26 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
 
   const stored = toStoredClientState(answer, facts);
   const runs = [];
+  // Server-owned contact guard applies to advisory text only. Keep the SQL
+  // action allow-list intact and don't change booking facts or reply marks.
+  const contactBoundary = explicitClientContactBoundary(job.input?.timeline);
+  const suppressDraft = Boolean(contactBoundary && DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type));
+  if (suppressDraft) {
+    const preferred = contactBoundary === 'no_contact'
+      ? ['no_action', 'artist_review'] : ['await_client', 'no_action', 'artist_review'];
+    const action = preferred.find(value => allowed.includes(value));
+    if (!action) return { outcome: 'failed', errorCode: 'output_invalid',
+      aiRun: record(model, 'failed', 'contact_boundary_no_safe_action', input.length) };
+    const ru = outputLanguage(job.input) === 'ru';
+    const reason = contactBoundary === 'no_contact'
+      ? (ru ? 'Клиент прямо попросил больше не писать. Не предлагать повторный контакт.' : 'Client explicitly requested no further contact. Do not propose a follow-up.')
+      : (ru ? 'Клиент сказал, что напишет сам, когда будет готов. Не предлагать повторный контакт.' : 'Client said they will contact the studio when ready. Do not propose a follow-up.');
+    stored.next_action = { action_type: action, reason, priority: 'normal', missing_information: [], draft_reply: null };
+  }
 
   // A short, separate draft only where the action may carry client text. A
   // rejected or failed draft leaves draft_reply null; the analysis stands.
-  if (DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type)) {
+  if (!suppressDraft && DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type)) {
     // Reuse only the already-projected, bounded client timeline from the state
     // request (newest first). No raw job object, other client, new DB read or
     // new provider is introduced; send the relevant text fields oldest first.
