@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'specs/muse-inbound-postgres/**'
+      - 'supabase/migrations/*_muse_inbound_queue.sql'
       - '.github/workflows/muse-inbound-postgres-candidate.yml'
 permissions:
   contents: read
@@ -43,8 +44,6 @@ jobs:
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/meta-capture-test.sql
       - name: Test Gmail lease lifecycle and gap fencing
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-lease-candidate-test.sql
-      - name: Test Gmail RPC authorization boundary
-        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-rpc-candidate-test.sql
       - name: Checkout exact Gmail worker candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -58,12 +57,10 @@ jobs:
           MUSE_INBOUND_LOCAL_CI: 'true'
           MUSE_GMAIL_CHECKOUT: ${{ github.workspace }}/pinned-gmail-worker
         run: node --test specs/muse-inbound-postgres/gmail-postgres-integration.test.mjs
-      - name: Generate canonical migration with pinned Supabase CLI
+      - name: Verify exact committed migration and prepare installed RPC test
         env:
           MUSE_MIGRATION_LOCAL_CI: 'true'
-        run: python3 specs/muse-inbound-postgres/prepare-migration.py
-      - name: Apply generated migration with complete local history
-        run: supabase db reset --local --no-seed
+        run: python3 specs/muse-inbound-postgres/verify-migration.py
       - name: Verify installed migration and backend permissions
         shell: bash
         run: |
