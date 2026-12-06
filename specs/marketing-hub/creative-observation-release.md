@@ -41,9 +41,13 @@ acceptance. The existing natural five-minute scheduler may perform a separate
 one-slot pilot with `MARKETING_CREATIVE_OBSERVATION_PILOT_AT` set to one exact
 13-digit UTC epoch millisecond boundary divisible by 300000. It is configuration
 only; never commit a live timestamp or a secret. The ordinary history flag must
-be literal false. The pilot accepts only that scheduledTime and only within
-the five minutes beginning at that instant. A missing, malformed or expired
-value is inert; no catch-up or retry loop. The provider's existing durable
+be literal false. The configured timestamp is the canonical UTC slot boundary.
+RC1517 production evidence showed scheduledTime +10 seconds on two natural
+ticks. Accept only a forward offset of less than 30 seconds from that boundary,
+and require actual time at or after the event and before slot + 300000 ms.
+All terminal records retain the canonical slot. A missing, malformed or expired
+value is inert; no catch-up or retry loop. Ordinary hourly scheduling is unchanged
+and remains disabled until separately verified against real scheduledTime. The provider's existing durable
 per-ad six-hour cooldown and idempotent storage still apply.
 
 Deploy this code dormant through the protected scheduler release first. Before
@@ -78,7 +82,8 @@ with unchanged exact version and pilot binding before/after. It writes only
 sanitized terminal records and a closed capture status. No automatic retry,
 arming or configuration mutation. The dedicated mode selects the exact scheduler version
 and the fixed `creative_observation_pilot_v1` event. Match the worker name,
-explicit scriptVersion ID, cron and scheduledTime to the pinned slot; reject
+explicit scriptVersion ID, cron and scheduledTime (same bounded forward offset)
+to the pinned slot; reject
 missing identity, adjacent ticks, duplicate terminal records and malformed or
 extra fields. The terminal outcomes are accepted (2/2), limited (1/2 or 0/2
 accepted with the remainder throttled), skipped (an observed pinned tick did
