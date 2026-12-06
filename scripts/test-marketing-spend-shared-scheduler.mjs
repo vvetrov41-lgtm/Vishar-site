@@ -87,8 +87,13 @@ const pilotEnv = {...historyEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_EN
   MARKETING_CREATIVE_OBSERVATION_PILOT_AT:String(pilotAt)};
 assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt,pilotAt),true);
 assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt,pilotAt+299999),true);
+assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt+10000,pilotAt+10000),true);
+assert.equal(creativeObservationPilotEligible(pilotEnv,pilotAt+29999,pilotAt+299999),true);
 for(const [e,tickAt,now] of [
  [pilotEnv,pilotAt,pilotAt-1], [pilotEnv,pilotAt,pilotAt+300000],
+ [pilotEnv,pilotAt+10000,pilotAt+9999], [pilotEnv,pilotAt+30000,pilotAt+30000],
+ [pilotEnv,pilotAt-1,pilotAt], [pilotEnv,pilotAt+300000+10000,pilotAt+300000+10000],
+ [pilotEnv,pilotAt+10000,pilotAt+300000],
  [pilotEnv,pilotAt+300000,pilotAt+300000], [pilotEnv,pilotAt-300000,pilotAt],
  [pilotEnv,undefined,pilotAt], [pilotEnv,pilotAt,NaN],
  [{...pilotEnv,VISHAR_ENVIRONMENT:'staging'},pilotAt,pilotAt],
@@ -107,12 +112,12 @@ assert.deepEqual(await runSharedCreativeObservationRefresh(pilotEnv,{scheduledTi
 assert.equal(historyCalls.length,1);
 const realNow=Date.now;
 try {
- Date.now=()=>pilotAt+1000;
+ Date.now=()=>pilotAt+10000;
  historyCalls.length=0;
  await historyTick(pilotEnv,pilotAt-300000);
  await historyTick(pilotEnv,pilotAt+300000);
  await historyTick({...pilotEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:'true'},pilotAt);
- await historyTick(pilotEnv,pilotAt);
+ await historyTick(pilotEnv,pilotAt+10000);
  assert.equal(historyCalls.length,1);
  Date.now=()=>pilotAt+300000;
  await historyTick(pilotEnv,pilotAt);
@@ -127,7 +132,7 @@ const previousLog=console.log;
 try {
  console.log=(...args)=>{if(args.length===1&&typeof args[0]==='string'&&args[0].includes(PILOT_EVENT))emitted.push(JSON.parse(args[0]));};
  const run=async (summary,status=200)=>runSharedCreativeObservationRefresh({...pilotEnv,
-   META_ANALYTICS_SERVICE:{fetch:async()=>Response.json(summary,{status})}},{scheduledTime:pilotAt,now:pilotAt});
+   META_ANALYTICS_SERVICE:{fetch:async()=>Response.json(summary,{status})}},{scheduledTime:pilotAt+10000,now:pilotAt+10000});
  for(const [accepted,throttled,outcome] of [[2,0,'accepted'],[1,1,'limited'],[0,2,'limited']]){
    assert.deepEqual(await run({status:'ok',accepted,failed:0,throttled}),{accepted,throttled});
    assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome,accepted,throttled,failed:0});
@@ -155,7 +160,7 @@ try {
   historyCalls.length=0;
   await historyTick(pilotEnv,pilotAt-300000);
   assert.equal(emitted.length,0);
-  await historyTick(pilotEnv,pilotAt);
+  await historyTick(pilotEnv,pilotAt+10000);
   assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome:'skipped',accepted:null,throttled:null,failed:null});
   assert.equal(historyCalls.length,0);
  } finally {Date.now=saved;}

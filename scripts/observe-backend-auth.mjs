@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { writeFile, lstat, readlink } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { DIAGNOSTIC_EVENT, sanitizeBackendDiagnostic } from '../workers/lib/supabase-diagnostics.js';
-import { PILOT_EVENT, validPilotSlot, sanitizePilotRecord } from '../workers/lib/creative-observation-pilot-evidence.mjs';
+import { PILOT_EVENT, validPilotSlot, matchesPilotScheduledTime, sanitizePilotRecord } from '../workers/lib/creative-observation-pilot-evidence.mjs';
 
 export const WORKER = 'vishar-telegram-drain-production';
 export const OBSERVE_MS = 20 * 60 * 1000;
@@ -109,7 +109,7 @@ export function extractGmailDiagnostics(envelope, version) {
 export function extractCreativePilotEvidence(envelope,version,slot) {
   if(!validPilotSlot(slot)||!UUID.test(version)||envelope?.scriptName!==WORKER||
       envelope?.scriptVersion?.id!==version||envelope?.event?.cron!=='*/5 * * * *'||
-      envelope.event.scheduledTime!==slot)return [];
+      !matchesPilotScheduledTime(slot,envelope.event.scheduledTime))return [];
   const result=[];
   for(const entry of (Array.isArray(envelope.logs)?envelope.logs:[]).slice(0,500)){
     if(!Array.isArray(entry?.message)||entry.message.length!==1||

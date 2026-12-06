@@ -172,7 +172,7 @@ jobs:
           }
           // Observer tooling may advance without a redeploy only when the actual scheduler import closure is byte-identical.
           execFileSync('git', ['merge-base', '--is-ancestor', state.source_sha, process.env.APPROVED_SHA]);
-          assertWorkerImportClosureUnchanged(state.source_sha, process.env.APPROVED_SHA, 'workers/telegram-drain-worker.js');
+          assertWorkerImportClosureUnchanged(state.source_sha, process.env.APPROVED_SHA, 'workers/telegram-production-scheduler.js');
           execFileSync('git', ['diff', '--quiet', state.source_sha, process.env.APPROVED_SHA, '--',
             'package.json', 'package-lock.json', 'wrangler.telegram-drain.production.toml',
             'scripts/generate-telegram-production-deploy-config.mjs', 'scripts/preflight-telegram-production.mjs']);

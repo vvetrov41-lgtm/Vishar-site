@@ -96,3 +96,29 @@ Exactly two acknowledgements, unchanged scope and positive fresh facts for
 both intended ads are still required. If the dedicated authorization, tail
 connectivity, exact version, slot or per-ad provenance is unavailable, leave
 acceptance blocked. No retry or permanent activation in this runbook.
+
+## Protected GitHub runner candidate
+
+The metadata-only credential verification succeeded on 2026-12-06
+([run 47682103209](https://github.com/vvetrov41-lgtm/Vishar-site/actions/runs/47682103209)).
+It did not exercise live tail. The separate
+`creative-observation-pilot-capture.yml` candidate uses the existing isolated
+environment and secret, not the release credential. Review and register the
+identical workflow on main before dispatch; the job runs only from canonical
+on the exact reviewed SHA after its required push CI and protected approval.
+The default-branch registration supplies workflow discovery, not a second
+executable source. The canonical job checks registration parity, deployment
+lineage and unchanged scheduler import closure before credential access.
+
+Only dispatch after the independent private scope and zero-before-facts
+readback, current dedicated token policy verification, and guarded
+configuration-only arming with exact participant version pins. The scope
+checkbox is an operator attestation, not proof of these prerequisites.
+Never enter account/ad/artist IDs or secret values in workflow inputs.
+Allow for runner setup and environment approval before the 2–10 minute
+capture window: if the time window is missed the observation fails closed.
+Do not rearm/retry automatically. No arming, permanent activation,
+campaign mutation or data write is performed by this runner.
+The only uploaded file is the sanitized evidence JSON. A completed
+capture with limited/ambiguous/missing/error outcome fails the job;
+even a successful 2/2 capture is not per-ad fact acceptance.
