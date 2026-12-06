@@ -131,7 +131,41 @@ try {
       });
       if (shots) await page.screenshot({ path: join(shots, `statistics-${device.width}x${device.height}-${language}.png`) });
 
+      // Statistics text is operational information, including caveats and zeroes.
+      // Measure the rendered cascade, compositing the real ancestor backgrounds.
+      const contrast = await page.evaluate(() => {
+        const selectors = ['.stats-kpi-detail', '.stats-change.flat', '.stats-change-previous',
+          '.stats-caveat', '.stats-chart-tick', '.stats-funnel-rate', '.stats-money-none', '.stats-diary-tick'];
+        const rgba = value => {
+          if (value === 'transparent') return [0, 0, 0, 0];
+          const match = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+          if (!match) throw new Error('Unsupported computed color: ' + value);
+          return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+        };
+        const over = (front, back) => front.slice(0, 3).map((v, i) => v * front[3] + back[i] * (1 - front[3]));
+        const linear = n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+        const lum = rgb => .2126 * linear(rgb[0]) + .7152 * linear(rgb[1]) + .0722 * linear(rgb[2]);
+        return selectors.map(selector => {
+          const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length && el.textContent.trim());
+          return { selector, ratios: elements.map(el => {
+            const chain = [];
+            for (let node = el; node; node = node.parentElement) chain.unshift(getComputedStyle(node));
+            let background = [255, 255, 255];
+            for (const style of chain) {
+              if (style.backgroundImage !== 'none' || Number(style.opacity) !== 1) throw new Error('Complex statistics background needs explicit contrast review');
+              background = over(rgba(style.backgroundColor), background);
+            }
+            const foreground = over(rgba(getComputedStyle(el).color), background);
+            const l1 = lum(foreground), l2 = lum(background);
+            return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
+          }) };
+        });
+      });
       const problems = [];
+      if (!contrast.find(x => x.selector === '.stats-kpi-detail')?.ratios.length) problems.push('statistics contrast fixture has no KPI details');
+      for (const { selector, ratios } of contrast) {
+        if (ratios.some(r => r < 4.5)) problems.push(selector + ' text contrast below 4.5:1: ' + Math.min(...ratios).toFixed(2));
+      }
       if (m.attentionHeading !== attentionHeading) problems.push(`rendered "${m.attentionHeading}", not the ${language} screen`);
       if (!m.tabbarVisible) problems.push('the bottom tab bar is not shown');
       if (m.kpiCount !== 4) problems.push(`${m.kpiCount} headline figures instead of 4`);
