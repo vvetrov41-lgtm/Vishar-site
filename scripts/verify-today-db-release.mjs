@@ -210,6 +210,8 @@ export function verifyTodayLineage(source) {
     ['20261206141000', '20261206142000'],
     // PR #1529: atomically introduce explicit grouped receipts and per-date confirmations after the live reply reference context migration.
     ['20261206142000', '20261206152000'],
+    // PR #1541: artist-scoped consultation directions after grouped receipts are live.
+    ['20261206152000', '20261206190000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.

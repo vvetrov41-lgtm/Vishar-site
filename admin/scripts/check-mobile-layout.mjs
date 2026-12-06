@@ -238,7 +238,7 @@ try {
             if (mobile) {
               const links = await page.locator('.nav-sheet-link').evaluateAll(items => items.map(el => el.getBoundingClientRect().height));
               if (links.length === 0 || links.some(height => height < 44)) problems.push('More menu link below 44px tap height');
-              await page.getByRole('button', { name: language === 'ru' ? 'Закрыть меню' : 'Close menu' }).click();
+              await page.keyboard.press('Escape');
               await page.locator('.nav-sheet').waitFor({ state: 'hidden' });
             }
           }
@@ -256,6 +256,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${m.display}, ${m.columns}, ${Math.round(m.height)}px tap height`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
@@ -306,6 +307,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${metrics.rows.length} rows, min height ${Math.round(Math.min(...metrics.rows.map(row => row.height)))}px`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
@@ -394,6 +396,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
