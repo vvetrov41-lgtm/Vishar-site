@@ -214,5 +214,26 @@ SELECT ok(html LIKE '%video call you on WhatsApp%' AND html NOT LIKE '%Exhibitio
  AND html NOT LIKE '%York House%' AND html NOT LIKE '%Get directions%',
  'Kristina video reminder remains remote') FROM payload;
 
+-- Read actual confirmation renderer without invoking a delivery.
+WITH payload AS (
+ SELECT r.* FROM crm_private.booking_cards b
+ CROSS JOIN LATERAL crm_private.render_booking_card_email(b.id,repeat('a',64),repeat('b',64)) r
+ WHERE b.session_id='ff206666-6666-4666-8666-666666666666' AND b.superseded_at IS NULL
+)
+SELECT ok((SELECT count(*)=1 AND coalesce(bool_and(body LIKE '%16 Exhibition House%'
+ AND html_body LIKE '%16 Exhibition House%' AND body NOT LIKE '%York House%'
+ AND html_body NOT LIKE '%York House%'),false) FROM payload),
+ 'Kristina booking confirmation text and HTML both use Private');
+
+WITH payload AS (
+ SELECT r.* FROM crm_private.booking_cards b
+ CROSS JOIN LATERAL crm_private.render_booking_card_email(b.id,repeat('a',64),repeat('b',64)) r
+ WHERE b.session_id='ff207777-7777-4777-8777-777777777777' AND b.superseded_at IS NULL
+)
+SELECT ok((SELECT count(*)=1 AND coalesce(bool_and(body NOT LIKE '%Exhibition House%'
+ AND html_body NOT LIKE '%Exhibition House%' AND body NOT LIKE '%York House%'
+ AND html_body NOT LIKE '%York House%'),false) FROM payload),
+ 'Kristina video booking confirmation has no physical studio');
+
 SELECT * FROM finish(true);
 ROLLBACK;
