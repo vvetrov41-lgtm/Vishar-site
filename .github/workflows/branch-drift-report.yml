@@ -1,0 +1,72 @@
+name: Branch drift report
+
+# Roadmap L4 step 2 (Vishar-Engineering audits/vishar-site-pages-and-integration-branch-2026-12-04.md).
+# Read-only report: counts commits that exist only on main or only on the integration branch and
+# lists main-only changes under build/CI paths. It updates one tracking issue. No pushes, no merges,
+# no model calls, no secrets beyond the job's own GITHUB_TOKEN.
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: branch-drift-report
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      INTEGRATION: agent/platform-telegram-self-service
+      TITLE: 'Branch drift: main vs agent/platform-telegram-self-service'
+    steps:
+      - name: Compare branches
+        run: |
+          set -euo pipefail
+          enc=$(printf '%s' "$INTEGRATION" | sed 's#/#%2F#g')
+          gh api "repos/$REPO/compare/$enc...main" > compare.json
+          ahead=$(jq -r .ahead_by compare.json)
+          behind=$(jq -r .behind_by compare.json)
+          base=$(jq -r '.merge_base_commit.sha[0:7]' compare.json)
+          base_date=$(jq -r '.merge_base_commit.commit.committer.date' compare.json)
+          # The compare API lists at most 300 files; say so instead of reporting a partial list as complete.
+          nfiles=$(jq '.files | length' compare.json)
+          paths=$(jq -r '.files[].filename | select(test("^(\\.github/|scripts/build|package(-lock)?\\.json$|wrangler|_headers$|_redirects$)"))' compare.json | sort | head -50)
+          {
+            echo "Automated weekly report. Read-only: this workflow never pushes or merges."
+            echo
+            echo "| | Commits |"
+            echo "|---|---|"
+            echo "| Only on \`main\` | $ahead |"
+            echo "| Only on \`$INTEGRATION\` | $behind |"
+            echo
+            echo "Merge base: \`$base\` ($base_date)."
+            echo
+            echo "Build/CI paths changed on \`main\` since the merge base (first 50):"
+            echo
+            if [ -n "$paths" ]; then echo "$paths" | sed 's/^/- `/; s/$/`/'; else echo "- none"; fi
+            if [ "$nfiles" -ge 300 ]; then echo; echo "The compare API returned its 300-file limit, so this list may be incomplete."; fi
+            echo
+            echo "Updated $(date -u +%Y-%m-%dT%H:%MZ) by run ${{ github.run_id }}. Plan: Vishar-Engineering roadmap item L4."
+          } > body.md
+          cat body.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update tracking issue
+        run: |
+          set -euo pipefail
+          num=$(gh api "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq "map(select(.title == \"$TITLE\" and (.pull_request | not))) | .[0].number // empty")
+          if [ -n "$num" ]; then
+            gh api -X PATCH "repos/$REPO/issues/$num" -F body=@body.md > /dev/null
+            echo "Updated issue #$num"
+          else
+            gh api "repos/$REPO/issues" -f title="$TITLE" -F body=@body.md --jq '"Created issue #" + (.number|tostring)'
+          fi
