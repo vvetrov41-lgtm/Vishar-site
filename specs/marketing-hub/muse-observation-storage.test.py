@@ -45,6 +45,19 @@ def admit(db, scope, batch, *, inject_failure=False):
         if existing:
             db.rollback()
             return (200, "duplicate") if existing[0] == payload else (409, "batch-conflict")
+        # Even separately authorized weekly windows must not overlap for the
+        # same logical metric. Half-open civil periods permit adjacent weeks.
+        for obs in batch["observations"]:
+            overlap = db.execute(
+                """SELECT 1 FROM observations WHERE provider=? AND artist=? AND account=?
+                   AND source=? AND coverage=? AND timezone=? AND metric=?
+                   AND definition_id=? AND unit=? AND period_start<? AND period_end>? LIMIT 1""",
+                (*scope, batch["source_surface"], batch["coverage"], batch["timezone"],
+                 obs["metric"], obs["definition_id"], obs["unit"], batch["period_end"], batch["period_start"])
+            ).fetchone()
+            if overlap:
+                db.rollback()
+                return (409, "observation-conflict")
         db.execute("INSERT INTO receipts VALUES (?,?,?,?,?)", (*key, payload))
         for index, obs in enumerate(batch["observations"]):
             logical = (*scope, batch["source_surface"], batch["coverage"],
@@ -151,6 +164,13 @@ class StorageTests(unittest.TestCase):
         b.update(period_start="2026-12-06", period_end="2026-12-13")
         self.assertEqual(admit(self.db, self.scope, b), (201, "accepted"))
         self.assertEqual(self.counts(), (3, 6))
+
+    def test_overlapping_week_rejected_atomically(self):
+        self.seed()
+        b = self.second()
+        b.update(period_start="2026-11-30", period_end="2026-12-07")
+        self.assertEqual(admit(self.db, self.scope, b), (409, "observation-conflict"))
+        self.assertEqual(self.counts(), (1, 2))
 
     def test_collision_preserves_original_bytes(self):
         self.seed()

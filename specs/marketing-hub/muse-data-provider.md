@@ -31,3 +31,6 @@ The [offline SQLite candidate](muse-observation-storage.test.py) exercises actua
 5. Separate reviewed CRM projection/storage design and promotion, exact-head CI, artist isolation, release/readback/rollback gates. Reuse existing Agent Bridge only after its own independent review and live acceptance (including T0); no dependency on Dot wake or workaround that bypasses approvals. Production activation and automated requests each require separate owner approval.
 
 Do not introduce a parallel authoritative spend or conversion store. Existing engineering and marketing release gates apply.
+
+## Offline policy boundary follow-up
+The synthetic pilot validator now rejects missing/malformed server policy, noncanonical time-zone aliases, non-seven-day civil intervals, mismatched local midnight (including British Summer Time) and unknown source/metric definitions. It copies scope fields from the validated server policy rather than external input. The SQLite candidate additionally rejects overlapping half-open weeks for the same scoped logical metric within its transaction, while adjacent weeks remain valid. These are local contract safeguards; actual staging policy resolution, validator-to-storage integration, concurrency and durable receipt semantics remain separate and unverified. No production integration, endpoint or promotion authorized.

@@ -82,3 +82,27 @@ function exercise(validate, f, check) {
   for(const [name,mutate,code] of cases){const b=copy();mutate(b);const r=run(b);check(name,!r.ok&&r.code===code);}
 }
 test('M08 synthetic validation contract',()=>exercise(validateMuseBatch,fixture,(name,pass)=>assert.ok(pass,name)));
+
+// The policy is rejected even if an untrusted batch matches its invalid values.
+test('M08 server policy and civil-time boundaries',()=>{
+ const f=structuredClone(fixture);
+ for(const change of [null,{}, {...f.policy,timezone:"GB"}, {...f.policy,timezone:"Europe/London "},
+   {...f.policy,period_start:"2026-11-30"}, {...f.policy,period_end:"2026-02-30"},
+   {...f.policy,period_end_at:"2026-12-06T01:00:00.000Z"},
+   {...f.policy,definitions:{Views:"views-v1"}},
+   {...f.policy,source_surface:"unknown"}]){
+   assert.deepEqual(validateMuseBatch(f.batch,change,f.nowMs),{ok:false,code:"policy"});
+ }
+ const start={...f.batch,observed_at:f.policy.period_end_at};
+ assert.equal(validateMuseBatch(start,f.policy,f.nowMs).ok,true);
+ const end={...f.batch,observed_at:new Date(f.nowMs).toISOString()};
+ assert.equal(validateMuseBatch(end,f.policy,f.nowMs).ok,true);
+ for(const observed_at of [new Date(Date.parse(f.policy.period_end_at)-1).toISOString(),new Date(f.nowMs+1).toISOString()]){
+   assert.equal(validateMuseBatch({...f.batch,observed_at},f.policy,f.nowMs).code,"observation-time");
+ }
+ // Summer local midnight is 23:00 UTC on the preceding civil date.
+ const p={...f.policy,period_start:"2026-07-01",period_end:"2026-07-08",period_end_at:"2026-07-07T23:00:00.000Z"};
+ const b={...f.batch,period_start:p.period_start,period_end:p.period_end,observed_at:p.period_end_at};
+ assert.equal(validateMuseBatch(b,p,f.nowMs).ok,true);
+ assert.equal(validateMuseBatch(b,{...p,period_end_at:"2026-07-08T00:00:00.000Z"},f.nowMs).code,"policy");
+});
