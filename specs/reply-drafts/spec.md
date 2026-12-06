@@ -76,8 +76,14 @@ The offline route test checks the policy and scoped context supplied to the
 model; actual model compliance and production activation require separate
 verification.
 
-This increment covers the CRM composer only. The background client AI and
-email flow remain subject to the existing separate scope and release gates.
+The first increment covers the CRM composer. The follow-up connects the same
+policy to client-state v1 draft text, the v2 background draft, and the existing
+enquiry intake draft text (including email-derived intake). V2 reuses only the
+already-projected bounded client history, not new sources or raw job fields;
+the history may span channels and must not be treated as a single thread.
+The existing automatic email draft cancellation policy remains unchanged.
+Explicit operator/GPT email drafts remain separately authorised. No new
+automatic follow-up or send is introduced.
 ChatGPT account-specific plugin releases are separate; this server prompt does
 not automatically install or update a plugin in another account.
 

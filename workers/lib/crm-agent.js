@@ -292,11 +292,25 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
   // A short, separate draft only where the action may carry client text. A
   // rejected or failed draft leaves draft_reply null; the analysis stands.
   if (DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type)) {
-    const draftInput = JSON.stringify({ untrusted_client_data: {
+    // Reuse only the already-projected, bounded client timeline from the state
+    // request (newest first). No raw job object, other client, new DB read or
+    // new provider is introduced; send the relevant text fields oldest first.
+    const recent = JSON.parse(input).untrusted_crm_data.timeline
+      .filter(item => ['inbound', 'outbound'].includes(item.direction) && typeof item.text === 'string' && item.text.trim())
+      .slice(0, 8).map(item => ({
+        source: item.source, direction: item.direction, text: item.text.slice(0, 600),
+      })).reverse();
+    const draftData = {
       latest_client_message: latestInboundText(job.input),
       purpose: stored.next_action.action_type,
       missing_information: stored.next_action.missing_information,
-    } });
+      recent_client_history: recent,
+    };
+    let draftInput = JSON.stringify({ untrusted_client_data: draftData });
+    while (draftInput.length > MAX_CONTEXT_CHARS && recent.length) {
+      recent.shift();
+      draftInput = JSON.stringify({ untrusted_client_data: draftData });
+    }
     const drafted = await runTask(env, DRAFT_TASK, { system: CLIENT_DRAFT_SYSTEM, input: draftInput },
       { validateJson: (json) => diagnoseClientDraft(json) ?? true });
     if (drafted?.ok && !diagnoseClientDraft(drafted.json)) stored.next_action.draft_reply = drafted.json.draft_reply;
