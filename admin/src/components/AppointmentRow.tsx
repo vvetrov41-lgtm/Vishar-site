@@ -5,6 +5,7 @@ import { VisitOutcomePanel } from './VisitOutcomeCard';
 import { CancelledSlotPanel } from './CancelledSlotPanel';
 import { AppointmentAttendanceBadge } from './AppointmentAttendanceBadge';
 import { formatDateTime } from '../lib/format';
+import { diaryDateTime, diaryInputValue, diaryInputIso } from '../lib/calendar-diary-time';
 import type { Language } from '../lib/i18n';
 import { Link } from '../lib/router';
 import type { Client, Enquiry, Project, SessionStatus } from '../lib/types';
@@ -24,6 +25,7 @@ export function AppointmentRow({
   onReschedule,
   outcomeOpen = false,
   onOutcomeSaved,
+  timeZone,
 }: {
   appointment: Appointment;
   client: Client | null;
@@ -39,20 +41,24 @@ export function AppointmentRow({
   /** The focused appointment page opens the visit outcome directly. */
   outcomeOpen?: boolean;
   onOutcomeSaved?: () => void;
+  /** The calendar supplies its diary zone; other consumers keep their existing convention. */
+  timeZone?: string;
 }) {
   const copy = COPY[language];
-  const appointmentName = `${typeLabel(appointment.appointment_type, language)} · ${formatDateTime(appointment.start_at, language)}`;
+  const displayTime = timeZone ? diaryDateTime(appointment.start_at, language, timeZone) : formatDateTime(appointment.start_at, language);
+  const appointmentName = `${typeLabel(appointment.appointment_type, language)} · ${displayTime}`;
   const isActive = ['draft', 'proposed', 'confirmed'].includes(appointment.status);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
-  const [nextStartAt, setNextStartAt] = useState(toDateTimeLocal(new Date(appointment.start_at)));
-  const [nextEndAt, setNextEndAt] = useState(toDateTimeLocal(new Date(appointment.end_at)));
-  const nextStartIso = inputToIso(nextStartAt);
-  const nextEndIso = inputToIso(nextEndAt);
+  const inputValue = (value: string) => timeZone ? diaryInputValue(value, timeZone) : toDateTimeLocal(new Date(value));
+  const [nextStartAt, setNextStartAt] = useState(() => inputValue(appointment.start_at));
+  const [nextEndAt, setNextEndAt] = useState(() => inputValue(appointment.end_at));
+  const nextStartIso = timeZone ? diaryInputIso(nextStartAt, timeZone, appointment.start_at) : inputToIso(nextStartAt);
+  const nextEndIso = timeZone ? diaryInputIso(nextEndAt, timeZone, appointment.end_at) : inputToIso(nextEndAt);
   const rescheduleValid = Boolean(nextStartIso && nextEndIso && nextEndIso > nextStartIso);
 
   return (
     <div className="row">
-      <div className="title">{formatDateTime(appointment.start_at, language)}</div>
+      <div className="title">{displayTime}</div>
       <div className="meta">
         <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
         <AppointmentAttendanceBadge appointment={appointment} language={language} lifecycleLabel={statusLabel} />{' '}
@@ -86,7 +92,7 @@ export function AppointmentRow({
       {mayManage && isActive ? (
         <>
           <div className="actions">
-            <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => setRescheduleOpen((open) => !open)}>{copy.reschedule}</button>
+            <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => { if (!rescheduleOpen && timeZone) { setNextStartAt(inputValue(appointment.start_at)); setNextEndAt(inputValue(appointment.end_at)); } setRescheduleOpen((open) => !open); }}>{copy.reschedule}</button>
             {['draft', 'proposed'].includes(appointment.status) ? (
               <button type="button" disabled={changing} aria-label={`${copy.confirm}: ${appointmentName}`} onClick={() => onStatus('confirmed')}>{copy.confirm}</button>
             ) : null}
@@ -100,6 +106,8 @@ export function AppointmentRow({
           </div>
           {rescheduleOpen ? (
             <div className="notice" style={{ marginTop: 12 }}>
+              {timeZone ? <p className="meta">{language === 'ru' ? 'Часовой пояс: ' : 'Time zone: '}{timeZone}</p> : null}
+              {timeZone && ((nextStartAt && !nextStartIso) || (nextEndAt && !nextEndIso)) ? <p role="alert">{language === 'ru' ? 'Это время не существует или неоднозначно. Выбери другое время.' : 'This time does not exist or is ambiguous. Choose another time.'}</p> : null}
               <div className="form-grid">
                 <label><span>{copy.newStart}</span><input type="datetime-local" value={nextStartAt} onChange={(event) => setNextStartAt(event.target.value)} /></label>
                 <label><span>{copy.newEnd}</span><input type="datetime-local" value={nextEndAt} onChange={(event) => setNextEndAt(event.target.value)} /></label>
