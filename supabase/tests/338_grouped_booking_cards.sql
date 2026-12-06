@@ -42,11 +42,11 @@ insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,s
  ('c7142222-2222-4222-8222-222222222222','c7121111-1111-4111-8111-111111111111',
  'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
  'tattoo_session','confirmed',date_trunc('day',now())+interval '81 days 11 hours',
- date_trunc('day',now())+interval '81 days 18 hours',7,980,'GBP'),
+ date_trunc('day',now())+interval '81 days 18 hours',7,910,'GBP'),
  ('c7143333-3333-4333-8333-333333333333','c7121111-1111-4111-8111-111111111111',
  'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
  'tattoo_session','confirmed',date_trunc('day',now())+interval '82 days 11 hours',
- date_trunc('day',now())+interval '82 days 18 hours',7,980,'GBP');
+ date_trunc('day',now())+interval '82 days 18 hours',7,560,'GBP');
 
 select is((select count(*)::int from crm_private.booking_cards where
  project_id='c7131111-1111-4111-8111-111111111111'),0,
@@ -95,17 +95,36 @@ select is((select session_count from crm_private.booking_group_card_summary(
 select is((select total_remaining from crm_private.booking_group_card_summary(
  (select anchor_card_id from crm_private.booking_card_groups g
  join public.session_deposit_groups pg on pg.id=g.group_id
- where pg.project_id='c7131111-1111-4111-8111-111111111111'))),2190::numeric,
- 'group shows £730 remaining per day, £2,190 total');
+ where pg.project_id='c7131111-1111-4111-8111-111111111111'))),1700::numeric,
+ 'group shows the sum of unequal remaining balances');
 select ok((select m.body like '%sessions are booked%'
  from public.email_messages m join group_cards b on b.id=m.booking_card_id),
  'the client receives plural group confirmation text');
-select ok((select m.body like '%Remaining balance across the booked dates: £2,190%'
+select ok((select m.body like '%Remaining balance across the booked dates: £1,700%'
     and m.body not like '%Confirm all sessions:%'
     and m.html_body like '%Get directions%'
  from public.email_messages m join group_cards b on b.id=m.booking_card_id),
  'grouped Email shows verified aggregate balance and no redundant attendance button');
 
+-- The group copy must render immutable, unequal member money in date order.
+select ok((select m.body like '%session price £980, deposit £250, due at this session £730%'
+    and m.body like '%session price £910, deposit £250, due at this session £660%'
+    and m.body like '%session price £560, deposit £250, due at this session £310%'
+    and m.html_body like '%Payment per session:%'
+    and m.html_body like '%due at this session £730%'
+    and m.html_body like '%due at this session £660%'
+    and m.html_body like '%due at this session £310%'
+ from public.email_messages m join group_cards b on b.id=m.booking_card_id),
+ 'one email contains each distinct session price, paid share and payable balance');
+select ok(not has_function_privilege('authenticated','crm_private.booking_group_card_money_breakdown(uuid)','EXECUTE')
+   and not has_function_privilege('anon','crm_private.booking_group_card_money_breakdown(uuid)','EXECUTE'),
+ 'per-date snapshot helper is not directly exposed to operators or anonymous callers');
+
+select ok((select crm_private.booking_group_card_compact_money(g.anchor_card_id) like '%price £980, deposit £250, due £730;%price £910, deposit £250, due £660;%price £560, deposit £250, due £310%'
+ and crm_private.booking_group_card_compact_money(g.anchor_card_id) !~ E'[\n\r\t]'
+ from crm_private.booking_card_groups g join public.session_deposit_groups pg on pg.id=g.group_id
+ where pg.project_id='c7131111-1111-4111-8111-111111111111'),
+ 'compact provider breakdown contains exact unequal amounts in chronological order, without line breaks');
 -- The link may be resolved and used by the same public appointment action route.
 create temporary table confirmed_token(raw_token text);
 insert into confirmed_token(raw_token)

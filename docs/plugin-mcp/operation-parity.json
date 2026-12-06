@@ -1,11 +1,11 @@
 {
   "source": "13 current Unified GPT OpenAPI schemas and operator-parity.current.mjs",
   "summary": {
-    "currentGptOperations": 212,
-    "mcpTools": 212,
-    "semanticParityThroughAdapter": 212,
+    "currentGptOperations": 213,
+    "mcpTools": 213,
+    "semanticParityThroughAdapter": 213,
     "directHandlerWithoutAdapter": 0,
-    "requiringActionAdapter": 212,
+    "requiringActionAdapter": 213,
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
@@ -6009,6 +6009,90 @@
       "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
       "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
       "sourceSchema": "openapi.projects.yaml"
+    },
+    {
+      "operationId": "recordGroupedSessionDepositReceipt",
+      "mcpTool": "crm_record_grouped_session_deposit_receipt",
+      "domain": "Project Finance",
+      "description": "Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. Do not assume allocations or request a new payment. Reuse the same request ID on identical retries.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Fresh UUID for this intended action. Reuse it only to retry the identical request."
+          },
+          "allocations": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 12,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "session_id",
+                "amount"
+              ],
+              "properties": {
+                "session_id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0.01,
+                  "maximum": 100000
+                }
+              }
+            }
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01,
+            "maximum": 100000
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "studio_direct",
+              "bank_transfer",
+              "card",
+              "other"
+            ]
+          },
+          "occurred_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "request_id",
+          "allocations",
+          "amount",
+          "method"
+        ]
+      },
+      "outputShape": null,
+      "outputNote": "Legacy Action JSON; exact output schema is not declared in this OpenAPI operation.",
+      "method": "POST",
+      "path": "/v1/sessions/grouped-deposit-receipt",
+      "readWrite": "write",
+      "destructive": true,
+      "permission": "manage_finance",
+      "scopes": [
+        "email"
+      ],
+      "handler": [
+        "public.gpt_record_grouped_session_deposit_receipt",
+        "public.record_grouped_session_deposit_receipt"
+      ],
+      "compatibility": "existing_action_adapter",
+      "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
+      "securityConcern": "Verify amount, idempotency and actor capability server-side.",
+      "sourceSchema": "openapi.project-finance.yaml"
     },
     {
       "operationId": "recordInvoicePayment",
