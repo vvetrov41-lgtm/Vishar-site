@@ -64,25 +64,31 @@ export async function verifyAuthorization({token,expectedId,fetchImpl=fetch,now=
 // API filter and trace-v1 protocol match the pinned Wrangler implementation.
 const scheduler='/accounts/'+ACCOUNT+'/workers/scripts/vishar-telegram-drain-production/';
 const fixedEvent='creative_observation_pilot_v1';
-export function handshakeWithoutLogs(url,{WebSocketImpl=globalThis.WebSocket,timeoutMs=8000}={}){
+// Mirror the pinned Wrangler trace-v1 transport: use the lockfile-resolved
+// ws implementation and send its initial debug=false control frame. Do
+// not wait for a peer close acknowledgement; always terminate the socket.
+export async function handshakeWithoutLogs(url,{WebSocketImpl,timeoutMs=8000}={}){
+ const Socket=WebSocketImpl??(await import('ws')).default;
  return new Promise((resolve,reject)=>{
-  let socket,opened=false,finished=false,timer;
+  let socket,finished=false,timer;
   const done=ok=>{
    if(finished)return;
    finished=true;clearTimeout(timer);
-   if(!ok){try{socket?.close();}catch{}reject(Error('tail_handshake_failed'));}
-   else resolve();
+   try{socket?.terminate();}catch{ok=false;}
+   if(ok)resolve();else reject(Error('tail_handshake_failed'));
   };
   try{
-   socket=new WebSocketImpl(url,'trace-v1');
+   socket=new Socket(url,'trace-v1',{handshakeTimeout:timeoutMs,followRedirects:false});
+   // Keep the error listener through terminate(), including failed upgrade.
+   socket.on('error',()=>done(false));
+   socket.once('close',()=>done(false));
    timer=setTimeout(()=>done(false),timeoutMs);
-   socket.addEventListener('open',()=>{
+   socket.once('open',()=>{
     if(socket.protocol!=='trace-v1'){done(false);return;}
-    opened=true;try{socket.close(1000);}catch{done(false);}
-   },{once:true});
-   socket.addEventListener('close',event=>done(opened&&event.wasClean===true&&event.code===1000),{once:true});
-   socket.addEventListener('error',()=>done(false),{once:true});
-   // Deliberately no message handler; no payload is interpreted or retained.
+    try{socket.send(JSON.stringify({debug:false}),{binary:false,compress:false,mask:false,fin:true},error=>done(!error));}
+    catch{done(false);}
+   });
+   // No message listener, no log payload or signed URL is retained.
   }catch{done(false);}
  });
 }

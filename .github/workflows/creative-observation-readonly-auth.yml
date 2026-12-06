@@ -62,6 +62,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
+      - name: Install reviewed lockfile transport before credential access
+        if: inputs.tail_connectivity == true
+        run: |
+          npm ci --ignore-scripts
+          test "$(node -p 'require(\"ws/package.json\").version')" = '8.23.1'
       - name: Verify exact current canonical SHA and clean checkout
         env:
           GH_TOKEN: ${{ github.token }}

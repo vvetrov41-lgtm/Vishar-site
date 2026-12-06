@@ -105,20 +105,45 @@ for(const [options,reason] of [[{armed:true},'tail_scheduler_drift'],[{drift:tru
  if(options.armed)assert.ok(t.calls.every(c=>c.method==='GET'));
  else assert.equal(t.calls.filter(c=>c.method==='DELETE').length,1);
 }
-class MockSocket extends EventTarget{
- constructor(url,protocol){super();this.protocol=protocol;queueMicrotask(()=>this.dispatchEvent(new Event('open')));}
- addEventListener(name,fn,options){assert.notEqual(name,'message');super.addEventListener(name,fn,options);}
- close(){const e=new Event('close');Object.defineProperties(e,{wasClean:{value:true},code:{value:1000}});queueMicrotask(()=>this.dispatchEvent(e));}
+// Real transport contract, using only an in-memory EventEmitter double.
+class MockSocket {
+ static instances=[];
+ constructor(url,protocol,options){
+  assert.equal(url,tailUrl);assert.equal(protocol,'trace-v1');
+  assert.equal(options.followRedirects,false);assert.ok(options.handshakeTimeout>0);
+  this.protocol=protocol;this.handlers=new Map();this.terminated=0;
+  MockSocket.instances.push(this);queueMicrotask(()=>this.emit('open'));
+ }
+ on(name,fn){assert.notEqual(name,'message');this.handlers.set(name,fn);}
+ once(name,fn){this.on(name,fn);}
+ emit(name,...args){this.handlers.get(name)?.(...args);}
+ send(message,options,callback){
+  assert.equal(message,'{"debug":false}');
+  assert.deepEqual(options,{binary:false,compress:false,mask:false,fin:true});
+  callback();
+ }
+ terminate(){this.terminated++;this.emit('close');this.emit('error',Error('synthetic shutdown'));}
 }
 await handshakeWithoutLogs(tailUrl,{WebSocketImpl:MockSocket,timeoutMs:50});
-class BadSocket extends MockSocket{constructor(url,protocol){super(url,protocol);this.protocol='wrong';}}
-await assert.rejects(handshakeWithoutLogs(tailUrl,{WebSocketImpl:BadSocket,timeoutMs:50}),/tail_handshake_failed/);
+assert.equal(MockSocket.instances.at(-1).terminated,1);
+class BadSocket extends MockSocket{constructor(...args){super(...args);this.protocol='wrong';}}
+class SendFailure extends MockSocket{send(message,options,callback){callback(Error('synthetic send failure'));}}
+class HangingSocket extends MockSocket{emit(name,...args){if(name!=='open')super.emit(name,...args);}}
+class EarlyClose extends MockSocket{emit(name,...args){super.emit(name==='open'?'close':name,...args);}}
+for(const Socket of [BadSocket,SendFailure,HangingSocket,EarlyClose]){
+ await assert.rejects(handshakeWithoutLogs(tailUrl,{WebSocketImpl:Socket,timeoutMs:25}),/tail_handshake_failed/);
+ assert.equal(MockSocket.instances.at(-1).terminated,1);
+}
 const wf=readFileSync(new URL('../.github/workflows/creative-observation-readonly-auth.yml',import.meta.url),'utf8');
 assert.equal((wf.match(/secrets\.CREATIVE_OBSERVATION_READ_TOKEN/g)||[]).length,1);
 assert.equal((wf.match(/environment: creative-observation-readonly/g)||[]).length,1);
 assert.ok(wf.includes("github.event_name == 'workflow_dispatch'")&&wf.includes("github.sha == inputs.approved_sha"));
 assert.ok(wf.includes("github.run_attempt == 1")&&wf.includes("needs: offline"));
 assert.ok(wf.includes('persist-credentials: false'));
+assert.ok(wf.includes('npm ci --ignore-scripts'));
+assert.ok(wf.includes('8.23.1'));
+assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('secrets.CREATIVE_OBSERVATION_READ_TOKEN'));
+assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('Verify exact current canonical SHA and clean checkout'));
 assert.ok(wf.includes('branches: [main, agent/platform-telegram-self-service]'));
 assert.ok(wf.includes('git/ref/heads/main'));
 assert.ok(wf.includes('contents/$path?ref=$registration_sha'));
