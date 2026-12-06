@@ -47,7 +47,7 @@ jobs:
           awk '{if ($0 == "select * from finish();") print sprintf("%c",92) "i specs/unified-crm-interface/first-reply-read-test.sql"; print}' supabase/tests/323_canonical_enquiry_reply_evidence.sql > "$RUNNER_TEMP/first-reply.sql"
           grep -Fqx '\i specs/unified-crm-interface/first-reply-read-test.sql' "$RUNNER_TEMP/first-reply.sql"
           PGPASSWORD=postgres psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f "$RUNNER_TEMP/first-reply.sql" | tee "$RUNNER_TEMP/activity.tap"
-          test "$(grep -Ec '^ok [0-9]+ - first reply:' "$RUNNER_TEMP/activity.tap")" -eq 13
+          test "$(grep -Ec '^ok [0-9]+ - first reply:' "$RUNNER_TEMP/activity.tap")" -eq 19
           # TAP parser must reject incomplete plans, failed assertions and bail-outs.
           command -v prove >/dev/null
           printf '%s\n' '1..2' 'ok 1 - first' 'ok 2 - second' > "$RUNNER_TEMP/complete.tap"
