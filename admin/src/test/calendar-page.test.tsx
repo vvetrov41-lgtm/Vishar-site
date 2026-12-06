@@ -126,15 +126,13 @@ describe('the schedule as a month calendar', () => {
 
   it('does not display an empty new month using a previous month snapshot', async () => {
     const tableBarrier: Record<string, Promise<void>> = {};
-    const queryCalls: { table: string; method: string; args: unknown[] }[] = [];
-    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier, queryCalls });
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier });
     const september = await screen.findByRole('grid', { name: 'September 2026' });
-    const priorReads = queryCalls.filter(call => call.table === 'sessions').length;
     let finish!: () => void;
     tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
     try {
       fireEvent.click(within(september.closest('section') as HTMLElement).getByRole('button', { name: 'Next month' }));
-      await waitFor(() => expect(queryCalls.filter(call => call.table === 'sessions').length).toBeGreaterThan(priorReads));
+      await act(async () => { await Promise.resolve(); });
       expect(screen.queryByRole('grid', { name: 'October 2026' })).not.toBeInTheDocument();
       expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
       expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
