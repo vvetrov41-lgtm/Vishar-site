@@ -9,3 +9,13 @@
 - [ ] M07 Verify exact-head CI, staged acceptance, release lineage, deployments and production readback.
 
 Local evidence includes TypeScript/build, navigation and permission tests, 39 guide Worker tests, an isolated Postgres fixture for scope and deduplication, and a 390 px browser check with fixture data. Exact-head CI, staging and production remain open. Three unrelated calendar/statistics failures reproduce on the verified base.
+
+## M08 — External Data Providers (Muse)
+
+- [x] M08-P0 Verify outbound authenticated JSON transport and durable idempotency in an isolated synthetic sandbox (2026-12-06; two exact receipt rows independently verified). This is not live CRM integration or autonomous wake.
+- [ ] M08-P1 Inventory direct-source coverage and approve [the provider contract](muse-data-provider.md), offline validation candidate and synthetic regressions. No overlap with M05–M07.
+- [ ] M08-P2 Separate scoped staging ingestion, atomic receipts, replay/conflict tests, credential expiry and isolation; independent review and separate owner approval before deployment.
+- [ ] M08-P3 One owner-authorized seven-day aggregate Instagram pilot in staging; compare exact source definitions, periods and counts independently; no personal data, no production writes.
+- [ ] M08-P4 Review artist-scoped read projection, provenance/freshness, direct API precedence and guarded promotion; production release and automation each need separate approval. Agent Bridge integration only after its own acceptance.
+
+M08 is complementary, not an alternative authority for paid spend, creative history, CRM leads, bookings or payments. Existing M01–M07 status is intentionally unchanged. See [contract and gates](muse-data-provider.md).
