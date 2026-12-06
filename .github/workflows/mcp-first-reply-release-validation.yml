@@ -2,6 +2,9 @@ name: MCP first reply release validation
 on:
   pull_request:
     paths:
+      - '.github/workflows/mcp-production-first-reply.yml'
+      - 'scripts/guard-first-reply-mcp-release.mjs'
+      - 'scripts/test-guard-first-reply-mcp-release.mjs'
       - '.github/workflows/mcp-first-reply-release-validation.yml'
       - 'scripts/verify-first-reply-mcp-catalogue.mjs'
       - 'docs/gpt-actions/unified/openapi.projects.yaml'
@@ -41,3 +44,5 @@ jobs:
           )
           node scripts/verify-first-reply-mcp-catalogue.mjs --self-test
           node scripts/verify-first-reply-mcp-catalogue.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          node --test scripts/test-guard-first-reply-mcp-release.mjs
+          node scripts/check-release-ref-routing.mjs
