@@ -236,6 +236,27 @@ paths:
                 method: {type: "string", enum: ["cash", "studio_direct", "bank_transfer", "card", "other"], default: "other"}
                 occurred_at: {type: "string", format: "date-time"}
       responses: {'200': {description: "Result of the CRM action"}, '400': {description: 'Invalid request'}, '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}}
+  /v1/sessions/grouped-deposit-receipt:
+    post:
+      operationId: recordGroupedSessionDepositReceipt
+      summary: "Record one received deposit across several tattoo sessions"
+      x-openai-isConsequential: true
+      description: "Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. Do not assume allocations or request a new payment. Reuse the same request ID on identical retries."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: ["request_id", "allocations", "amount", "method"]
+              properties:
+                request_id: {type: "string", format: "uuid", description: "Fresh UUID for this intended action. Reuse it only to retry the identical request."}
+                allocations: {type: "array", minItems: 2, maxItems: 12, items: {type: "object", additionalProperties: false, required: ["session_id", "amount"], properties: {session_id: {type: "string", format: "uuid"}, amount: {type: "number", minimum: 0.01, maximum: 100000}}}}
+                amount: {type: "number", minimum: 0.01, maximum: 100000}
+                method: {type: "string", enum: ["cash", "studio_direct", "bank_transfer", "card", "other"]}
+                occurred_at: {type: "string", format: "date-time"}
+      responses: {'200': {description: "Result of the CRM action"}, '400': {description: 'Invalid request'}, '403': {description: 'Not permitted for this CRM user, GPT client or active artist'}}
   /v1/payments/requests/{payment_request_id}/manual-payment:
     post:
       operationId: recordManualPayment

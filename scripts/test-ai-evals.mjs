@@ -24,6 +24,9 @@ import { ENQUIRY_AI_RESPONSE_SCHEMA, ENQUIRY_AI_TRANSPORT_SCHEMA } from '../work
 import { REPLY_QUALITY_CASES } from './ai-evals/reply-quality-fixtures.mjs';
 import { buildDraftInput, diagnoseDraft } from '../workers/lib/ai/reply-draft.js';
 
+import { REPLY_BATCHES, replyBatchPlan, runReplyBatch, selectReplyBatch } from './ai-evals/reply-live-runner.mjs';
+import { REPLY_DRAFT_PROMPT_VERSION } from '../workers/lib/ai/reply-draft.js';
+
 let passes = 0;
 async function test(name, fn) {
   try { await fn(); passes += 1; }
@@ -494,6 +497,68 @@ await test('probe eval runs the v2 contract with the fixture facts', async () =>
   assert.ok(JSON.stringify(calls[0]).includes('crm_workflow_facts'));
   assert.equal(body.attempts[0].validationFailure, 'top_level.keys');
   assert.equal(diagnoseClientStateV2({}, []), 'top_level.keys');
+});
+
+await test('reply production workflow selects only explicit batches and gates before mint', () => {
+  assert.equal(selectReplyBatch('probe/ai-model-eval-reply-A-20261206'), 'A');
+  assert.equal(selectReplyBatch('probe/ai-model-eval-reply-C-final'), 'C');
+  assert.equal(selectReplyBatch('probe/ai-model-eval-standard'), null);
+  for (const bad of ['probe/ai-model-eval-reply-','probe/ai-model-eval-reply-D-1','probe/ai-model-eval-reply-A','probe/ai-model-eval-reply-A-x/y']) {
+    assert.throws(() => selectReplyBatch(bad));
+  }
+  const yaml = readFileSync(new URL('../.github/workflows/ai-model-eval-production.yml', import.meta.url), 'utf8');
+  const gate = yaml.indexOf('name: Verify exact serving reply evaluation snapshot');
+  const mint = yaml.indexOf('name: Mint an ephemeral probe token');
+  assert.ok(gate > 0 && gate < mint);
+  assert.ok(yaml.includes('origin/agent/platform-telegram-self-service)'));
+  assert.ok(yaml.includes('.result.annotations["workers/tag"] == $sha'));
+  assert.ok(yaml.includes("steps.mint_probe_token.outputs.attempted == 'true'"));
+  assert.ok(yaml.includes('node scripts/ai-evals/run-live-eval.mjs --preflight'));
+  assert.ok(yaml.includes('node scripts/ai-evals/reply-live-runner.mjs "$REPLY_BATCH" --preflight'));
+});
+
+await test('reply eval batches cover each draft fixture once and never exceed existing five request limit', () => {
+  const ids = Object.values(REPLY_BATCHES).flat();
+  assert.deepEqual([...ids].sort(), REPLY_QUALITY_CASES.filter(row => row.outcome === 'draft').map(row => row.id).sort());
+  assert.equal(new Set(ids).size, 12);
+  for (const batch of ['A','B','C']) assert.ok(replyBatchPlan(batch).calls <= 5);
+  for (const bad of ['all','A,B','__proto__','',undefined]) assert.throws(() => replyBatchPlan(bad));
+});
+
+await test('reply batch is paced, records synthetic outputs without claiming semantic pass', async () => {
+  const requests = [], pauses = [];
+  const result = await runReplyBatch({ batch: 'C', sourceSha: 'a'.repeat(40),
+    pause: async ms => { pauses.push(ms); },
+    call: async body => {
+      requests.push(body);
+      const row = REPLY_QUALITY_CASES.find(item => item.id === body.fixture);
+      return { ok: true, task: 'reply_draft', fixture: row.id, promptVersion: REPLY_DRAFT_PROMPT_VERSION,
+        provider: 'workers_ai', model: 'synthetic-model', answer: { draft: row.ideal }, attempts: [] };
+    } });
+  assert.deepEqual(requests, ['C02','A01'].map(fixture => ({ mode: 'eval', task: 'reply_draft', fixture })));
+  assert.deepEqual(pauses, [3500]);
+  assert.equal(result.requests, 2);
+  assert.equal(result.stopped, null);
+  assert.equal(result.semanticReviewComplete, false);
+  assert.ok(result.rows.every(row => row.status === 'needs_semantic_review' && row.semanticScore === null));
+});
+
+await test('reply eval stops on any provider quota signal, stale prompt or transport error without retry', async () => {
+  for (const [response, expected] of [
+    [{ ok: true, attempts: [{}, { errorCode: 'provider_rate_limited' }] }, 'provider_rate_limited'],
+    [{ httpStatus: 429 }, 'provider_rate_limited'],
+    [{ httpStatus: 404 }, 'transport_failed'],
+    [{ ok: true, task: 'reply_draft', fixture: 'D01', promptVersion: 'old-version' }, 'response_contract_or_version_mismatch'],
+  ]) {
+    let calls = 0;
+    const result = await runReplyBatch({ batch: 'A', sourceSha: 'b'.repeat(40),
+      pause: async () => { throw Error('must not proceed'); },
+      call: async () => { calls++; return response; } });
+    assert.equal(result.stopped, expected);
+    assert.equal(calls, 1);
+    assert.equal(result.rows[0].draft, null);
+  }
+  await assert.rejects(runReplyBatch({ batch: 'A', sourceSha: 'unknown', call: async () => { throw Error('must not call'); } }), /source SHA/);
 });
 
 console.log(`ai evals (offline): ${passes} tests passed`);

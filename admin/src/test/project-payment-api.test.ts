@@ -47,6 +47,30 @@ describe('project payment API boundary', () => {
     expect(payload).not.toHaveProperty('p_project_id');
   });
 
+  it('records one actual received deposit with explicit allocations and a stable receipt key', async () => {
+    const { client, rpc } = clientWithRpc();
+    const api = createPaymentApi(client);
+    const requestId = '44444444-4444-4444-8444-444444444444';
+    const input = {
+      requestId,
+      allocations: [{ sessionId: 'appointment-1', amount: 100 }, { sessionId: 'appointment-2', amount: 200 }],
+      amount: 300,
+      method: 'bank_transfer' as const,
+    };
+    await api.recordGroupedSessionDepositReceipt(input);
+    await api.recordGroupedSessionDepositReceipt(input);
+    const expected = {
+      p_request_id: requestId,
+      p_allocations: [{ session_id: 'appointment-1', amount: 100 }, { session_id: 'appointment-2', amount: 200 }],
+      p_amount: 300,
+      p_method: 'bank_transfer',
+      p_occurred_at: null,
+    };
+    expect(rpc).toHaveBeenCalledTimes(2);
+    expect(rpc).toHaveBeenNthCalledWith(1, 'record_grouped_session_deposit_receipt', expected);
+    expect(rpc).toHaveBeenNthCalledWith(2, 'record_grouped_session_deposit_receipt', expected);
+  });
+
   it('attaches a one-off Monzo URL without allowing the browser to supply artist or amount', async () => {
     const { client, rpc } = clientWithRpc();
     const api = createPaymentApi(client);
