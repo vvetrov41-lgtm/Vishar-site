@@ -113,7 +113,7 @@ jobs:
           registered="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$registration_sha" --jq '.sha')"
           test "$registered" = "$(git rev-parse "HEAD:$path")"
           git merge-base --is-ancestor "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA"
-          node scripts/verify-worker-import-closure.mjs "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" workers/telegram-drain-worker.js
+          node scripts/verify-worker-import-closure.mjs "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" workers/telegram-production-scheduler.js
           git diff --quiet "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" -- package.json package-lock.json wrangler.telegram-drain.production.toml scripts/generate-telegram-production-deploy-config.mjs scripts/preflight-telegram-production.mjs
           for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation'; do
             gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&per_page=100" --jq '.workflow_runs[] | {name,head_sha,status,conclusion,event}' | jq -s . > "$RUNNER_TEMP/pilot-ci.json"
