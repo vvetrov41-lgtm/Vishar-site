@@ -1,0 +1,121 @@
+name: Shadow CRM parallel CI (not a gate)
+on:
+  pull_request:
+    types: [opened, synchronize]
+    paths: ['.github/workflows/crm-parallel-shadow.yml']
+
+permissions:
+  contents: read
+
+env:
+  BENCHMARK_SHA: a7d458b95c252a0c5a26c45d26c59caad1a3789e
+  TZ: UTC
+
+jobs:
+  bench:
+    if: github.head_ref == 'dot/crm-parallel-ci-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Shadow ${{ matrix.lane }} / ${{ matrix.pair }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [1, 2, 3]
+        lane: [control, unit, mobile]
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BENCHMARK_SHA }}
+          persist-credentials: false
+      - name: Check exact source
+        run: test "$(git rev-parse HEAD)" = "$BENCHMARK_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Dependency audit, tests and typecheck
+        if: matrix.lane != 'mobile'
+        run: |
+          set -euo pipefail
+          node ../scripts/audit-root-dependencies.mjs --self-test
+          node ../scripts/audit-root-dependencies.mjs --audit-level=moderate
+          npm test
+          npm run typecheck
+      - name: Build, Chromium layout and artifact checks
+        if: matrix.lane != 'unit'
+        run: |
+          set -euo pipefail
+          npm run build
+          npm run check:mobile-layout
+          cd ..
+          node scripts/check-private-crm-artifact.mjs admin/dist
+  report:
+    if: always() && github.head_ref == 'dot/crm-parallel-ci-shadow' && github.event.pull_request.head.repo.full_name == github.repository
+    name: Shadow comparison summary (not a gate)
+    needs: [bench]
+    permissions:
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Compare outcomes, queue and wall times
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BENCH_RESULT: ${{ needs.bench.result }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" > "$RUNNER_TEMP/shadow-jobs.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > "$RUNNER_TEMP/shadow-run.json"
+          python3 - "$RUNNER_TEMP/shadow-jobs.json" "$RUNNER_TEMP/shadow-run.json" <<'PY'
+          import datetime as dt
+          import json, os, re, sys
+
+          def ts(value):
+              return dt.datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+          with open(sys.argv[1], encoding='utf-8') as f:
+              jobs = json.load(f)['jobs']
+          with open(sys.argv[2], encoding='utf-8') as f:
+              fallback = ts(json.load(f)['created_at'])
+
+          by_key = {}
+          valid = os.environ.get('BENCH_RESULT') == 'success'
+          for job in jobs:
+              match = re.fullmatch(r'Shadow (control|unit|mobile) / ([123])', job['name'])
+              if not match:
+                  continue
+              key = (int(match[2]), match[1])
+              if key in by_key:
+                  valid = False
+              by_key[key] = job
+
+          lines = ['| Pair | Control wait/run/total (s) | Split unit wait/run (s) | Split mobile wait/run (s) | Split total (s) | Saved (s) |',
+                   '|---:|---:|---:|---:|---:|---:|']
+          for pair in (1, 2, 3):
+              group = [by_key.get((pair, lane)) for lane in ('control','unit','mobile')]
+              if any(not j or j['conclusion'] != 'success' or not j.get('started_at') or not j.get('completed_at') for j in group):
+                  valid = False
+                  lines.append(f'| {pair} | incomplete or failed | — | — | — | — |')
+                  continue
+              ready = [ts(j['created_at']) if j.get('created_at') else fallback for j in group]
+              origin = min(ready)
+              starts = [ts(j['started_at']) for j in group]
+              ends = [ts(j['completed_at']) for j in group]
+              wait = [round((start-queued).total_seconds()) for start, queued in zip(starts,ready)]
+              run = [round((end-start).total_seconds()) for end,start in zip(ends,starts)]
+              old = round((ends[0]-origin).total_seconds())
+              new = round((max(ends[1:])-origin).total_seconds())
+              lines.append(f'| {pair} | {wait[0]}/{run[0]}/{old} | {wait[1]}/{run[1]} | {wait[2]}/{run[2]} | {new} | {old-new} |')
+          out = '\n'.join(lines) + '\n\nQueue = job creation to start; if job creation is missing, workflow creation is used (first-attempt benchmark only). No production, approvals or release actions.\n'
+          print(out)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+              summary.write(out)
+          sys.exit(0 if valid else 1)
+          PY
