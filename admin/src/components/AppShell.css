@@ -15,7 +15,7 @@
 
 .nav-sheet-group h3 {
   margin: 0 2px;
-  color: var(--faint);
+  color: var(--muted);
   font-size: 0.7rem;
   line-height: 1.2;
   font-weight: 650;

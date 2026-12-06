@@ -200,6 +200,48 @@ try {
           if (m.scrollWidth > m.innerWidth + 1 || m.left < -1 || m.right > m.innerWidth + 1) {
             problems.push('row/page overflows viewport');
           }
+          // Scoped readable navigation labels, using the actual browser cascade.
+          // Composite translucent text and transparent ancestors on the real
+          // page background. This is not a full accessibility conformance audit.
+          if (screen === 'clients') {
+            const mobile = width < 900;
+            const more = page.getByRole('button', { name: language === 'ru' ? 'Ещё' : 'More', exact: true });
+            if (mobile) await more.click();
+            const labels = page.locator(mobile ? '.nav-sheet-group h3' : '.sidebar-group-heading');
+            await labels.first().waitFor({ state: 'visible' });
+            const ratios = await labels.evaluateAll(elements => {
+              const rgba = value => {
+                if (value === 'transparent') return [0, 0, 0, 0];
+                const match = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+                if (!match) throw new Error('Unsupported computed color: ' + value);
+                return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+              };
+              const over = (front, back) => front.slice(0, 3).map((v, i) => v * front[3] + back[i] * (1 - front[3]));
+              const linear = n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+              const luminance = rgb => .2126 * linear(rgb[0]) + .7152 * linear(rgb[1]) + .0722 * linear(rgb[2]);
+              return elements.filter(el => el.getClientRects().length).map(el => {
+                const chain = [];
+                for (let node = el; node; node = node.parentElement) chain.unshift(getComputedStyle(node));
+                let background = [255, 255, 255];
+                for (const style of chain) {
+                  if (style.backgroundImage !== 'none' || Number(style.opacity) !== 1) throw new Error('Complex background needs explicit contrast review');
+                  background = over(rgba(style.backgroundColor), background);
+                }
+                const foreground = over(rgba(getComputedStyle(el).color), background);
+                const light = luminance(foreground), dark = luminance(background);
+                return (Math.max(light, dark) + .05) / (Math.min(light, dark) + .05);
+              });
+            });
+            if (ratios.length === 0 || ratios.some(ratio => ratio < 4.5)) {
+              problems.push('navigation heading contrast below 4.5:1: ' + ratios.map(ratio => ratio.toFixed(2)).join(', '));
+            }
+            if (mobile) {
+              const links = await page.locator('.nav-sheet-link').evaluateAll(items => items.map(el => el.getBoundingClientRect().height));
+              if (links.length === 0 || links.some(height => height < 44)) problems.push('More menu link below 44px tap height');
+              await page.getByRole('button', { name: language === 'ru' ? 'Закрыть меню' : 'Close menu' }).click();
+              await page.locator('.nav-sheet').waitFor({ state: 'hidden' });
+            }
+          }
           if (shots) await page.screenshot({ path: join(shots, `${screen}-${width}-${language}.png`) });
           await row.click();
           await page.locator(screen === 'clients' ? '.client-workspace-header' : '.enquiry-summary').waitFor({ state: 'visible' });
