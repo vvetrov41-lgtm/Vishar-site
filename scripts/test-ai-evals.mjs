@@ -416,6 +416,24 @@ await test('reply eval rejects unknown and workflow-only fixtures and caller dat
   assert.equal(calls, 0);
 });
 
+await test('reply eval does not expose a rejected draft or use arbitrary provider settings', async () => {
+  const calls = [];
+  const env = { AI_ROUTER_PROBE_ENABLED: 'true', AI_ROUTER_PROBE_TOKEN: PROBE_TOKEN,
+    AI: { run: async (model, input) => {
+      calls.push({ model, input });
+      return { response: JSON.stringify({ draft: 'Send the deposit and you are booked.' }) };
+    } } };
+  const response = await handleAiRouterProbeRequest(probeRequest({
+    mode: 'eval', task: 'reply_draft', fixture: 'P01',
+  }), env, { fetchImpl: async () => { throw new Error('no network or database call expected'); } });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.ok, false);
+  assert.equal(body.answer, null);
+  assert.ok(calls.length > 0);
+  assert.ok(body.attempts.some(row => row.validationFailure === 'unsafe'));
+});
+
 const STAR_ANSWER = {
   image_kind: 'reference_artwork', existing_tattoo_visible: false, body_area: null,
   subjects: ['black five-pointed shape'], composition: 'Centred shape on a white background.',
