@@ -13,7 +13,7 @@ jobs:
   rollout:
     if: github.actor == github.repository_owner && github.event.before != '0000000000000000000000000000000000000000'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     environment: crm-production
     env:
       APPROVED_SHA: ${{ github.event.before }}
@@ -30,6 +30,10 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
     steps:
+      # Begin before checkout/setup. Internal 24-minute deadline leaves six
+      # minutes for runner startup/cleanup outside the controlled release.
+      - name: Establish bounded release and recovery deadline
+        run: echo "MCP_RELEASE_DEADLINE_MS=$(( $(date +%s) * 1000 + 1440000 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}

@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { candidateFromReceipt, guardedRelease, runCandidateChecker, verifyCatalogueConvergence, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
+import { candidateFromReceipt, guardedRelease, runCandidateChecker, verifyCatalogueConvergence, requireMutationBudget, remainingTimeout, RECOVERY_RESERVE_MS, CONVERGENCE_MS, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
 
 const candidate = '22222222-2222-4222-8222-222222222222';
 const foreign = '33333333-3333-4333-8333-333333333333';
@@ -267,4 +267,42 @@ test('actual production probe distinguishes exact predecessor from other catalog
     assert.equal(status('old',false),1);
     for(const mode of ['changed','missing','reordered'])assert.equal(status(mode),1,mode);
   } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('insufficient job budget refuses mutation after preflight', async()=>{
+  const f=fixture();
+  f.hooks.beforeMutation=()=>requireMutationBudget(749999,()=>0);
+  f.hooks.deploy=()=>assert.fail('must not deploy');
+  await assert.rejects(guardedRelease(f.hooks),/insufficient_release_recovery_budget/);
+  assert.equal(f.status().restores,0);
+});
+test('slow predecessor stops inside shared acceptance deadline and preserves recovery time',async()=>{
+  const f=fixture();let clock=0, probes=0, recovery=false;
+  const releaseDeadline=CONVERGENCE_MS+RECOVERY_RESERVE_MS;
+  f.hooks.beginRecovery=()=>{recovery=true;assert.ok(releaseDeadline-clock>=RECOVERY_RESERVE_MS);};
+  f.hooks.verifyCandidate=()=>verifyCatalogueConvergence({
+    now:()=>clock, deadline:CONVERGENCE_MS,
+    checkIdentity:limit=>{assert.ok(limit<=60000);clock+=Math.min(55000,limit);},
+    probe:limit=>{probes++;clock+=Math.min(55000,limit);throw Object.assign(Error('old'),{status:43});},
+    wait:ms=>{clock+=ms;},
+  });
+  await assert.rejects(guardedRelease(f.hooks),/previous_version_restored/);
+  assert.equal(probes,1);assert.equal(recovery,true);assert.equal(f.status().restores,1);
+  assert.ok(clock<=CONVERGENCE_MS);
+});
+test('shared timeout reserves time for subsequent identity read',()=>{
+  assert.equal(remainingTimeout(100000,()=>70000,60000,15000),15000);
+  assert.throws(()=>remainingTimeout(100000,()=>85000,60000,15000),/deadline_exhausted/);
+});
+test('incomplete actual identity subprocess remains terminal',async()=>{
+  await withActualChecker('foreign',async({script,opts})=>{
+    const f=fixture();
+    f.hooks.verifyCandidate=(id,deploymentId)=>verifyCatalogueConvergence({
+      checkIdentity:()=>runCandidateChecker(script,id,deploymentId,{...opts,timeout:1}),
+      probe:()=>assert.fail('incomplete identity cannot probe'),
+    });
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(f.status().restores,0);
+  });
 });
