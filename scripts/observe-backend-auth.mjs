@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { writeFile, lstat, readlink } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { DIAGNOSTIC_EVENT, sanitizeBackendDiagnostic } from '../workers/lib/supabase-diagnostics.js';
+import { PILOT_EVENT, validPilotSlot, sanitizePilotRecord } from '../workers/lib/creative-observation-pilot-evidence.mjs';
 
 export const WORKER = 'vishar-telegram-drain-production';
 export const OBSERVE_MS = 20 * 60 * 1000;
@@ -103,6 +104,29 @@ export function extractGmailDiagnostics(envelope, version) {
   return result;
 }
 
+// Separate pilot observer: no inference from a missing script name/version,
+// an adjacent tick, or the outcome of an unrelated backend task.
+export function extractCreativePilotEvidence(envelope,version,slot) {
+  if(!validPilotSlot(slot)||!UUID.test(version)||envelope?.scriptName!==WORKER||
+      envelope?.scriptVersion?.id!==version||envelope?.event?.cron!=='*/5 * * * *'||
+      envelope.event.scheduledTime!==slot)return [];
+  const result=[];
+  for(const entry of (Array.isArray(envelope.logs)?envelope.logs:[]).slice(0,500)){
+    if(!Array.isArray(entry?.message)||entry.message.length!==1||
+        typeof entry.message[0]!=='string'||entry.message[0].length>512)continue;
+    let value;try{value=sanitizePilotRecord(JSON.parse(entry.message[0]));}catch{continue;}
+    if(value?.slot===slot)result.push({...value,worker:WORKER,worker_version:version});
+  }
+  return result;
+}
+export function summarizeCreativePilotEvidence(records,version,slot) {
+  if(!validPilotSlot(slot)||!UUID.test(version)||!Array.isArray(records))throw Error('pilot_evidence_invalid');
+  if(records.length!==1)return {outcome:records.length?'ambiguous':'unobserved',record:null};
+  const {worker,worker_version,...raw}=records[0]??{};
+  const record=sanitizePilotRecord(raw);
+  if(worker!==WORKER||worker_version!==version||record?.slot!==slot)return {outcome:'unobserved',record:null};
+  return {outcome:record.outcome,record:{...record,worker,worker_version}};
+}
 export function hasMixed401(records) {
   return records.some(a => a.status === 401 && records.some(b => b.status === 200
     && a.scheduled_at === b.scheduled_at && a.worker_version === b.worker_version
@@ -146,6 +170,9 @@ export async function snapshot(env, fetchImpl = fetch) {
 export const tailArguments = version => ['node_modules/wrangler/bin/wrangler.js', 'tail', WORKER,
   '--config', 'wrangler.telegram-drain.production.toml', '--format', 'json', '--version-id', version,
   '--search', DIAGNOSTIC_EVENT];
+export const creativePilotTailArguments = version => ['node_modules/wrangler/bin/wrangler.js', 'tail', WORKER,
+  '--config', 'wrangler.telegram-drain.production.toml', '--format', 'json', '--version-id', version,
+  '--search', PILOT_EVENT];
 
 // CLI errors get only fixed categories; raw stderr is never forwarded or saved.
 export function classifyTailError(chunk) {

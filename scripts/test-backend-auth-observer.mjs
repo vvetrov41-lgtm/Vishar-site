@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
+import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
 const version = '12345678-abcd-4abc-8abc-123456789012';
 const sha = 'a'.repeat(40);
 const pii = 'private-customer@example.test';
@@ -147,3 +147,33 @@ assert.ok(observer.includes('source_sha: deployedSource, observer_source_sha: en
 
 assert.ok(!workflow.split('    steps:')[0].includes('runner.temp'), 'runner context is unavailable in job-level env');
 assert.ok(workflow.includes('echo "WRANGLER_LOG_PATH=$WRANGLER_LOG_PATH" >> "$GITHUB_ENV"'));
+
+const slot=Date.parse('2026-12-05T01:05:00Z');
+const pilotLog={event:'creative_observation_pilot_v1',slot,expected:2,outcome:'accepted',accepted:2,throttled:0,failed:0};
+const pilotFrame={scriptName:WORKER,scriptVersion:{id:version},event:{cron:'*/5 * * * *',scheduledTime:slot,private:pii},logs:[{message:[JSON.stringify(pilotLog)]}],exceptions:[{message:pii}]};
+const acceptedRows=extractCreativePilotEvidence(pilotFrame,version,slot);
+assert.equal(acceptedRows.length,1);
+assert.equal(summarizeCreativePilotEvidence(acceptedRows,version,slot).outcome,'accepted');
+assert.ok(!JSON.stringify(acceptedRows).includes(pii));
+for(const [outcome,accepted,throttled,failed] of [['limited',1,1,0],['limited',0,2,0],['skipped',null,null,null],['error',null,null,null],['error',1,0,1]]){
+ const frame={...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,outcome,accepted,throttled,failed})]}]};
+ assert.equal(summarizeCreativePilotEvidence(extractCreativePilotEvidence(frame,version,slot),version,slot).outcome,outcome);
+}
+for(const frame of [
+ {...pilotFrame,scriptName:undefined}, {...pilotFrame,scriptVersion:undefined},
+ {...pilotFrame,scriptName:'other'}, {...pilotFrame,scriptVersion:{id:'different'}},
+ {...pilotFrame,event:{cron:'*/5 * * * *',scheduledTime:slot+300000}},
+ {...pilotFrame,event:{cron:'* * * * *',scheduledTime:slot}},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,slot:slot+300000})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,private:pii})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,accepted:3})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,accepted:1,throttled:1})]}]},
+ {...pilotFrame,logs:[{message:['creative observation refresh',JSON.stringify({accepted:2,throttled:0})]}]},
+])assert.deepEqual(extractCreativePilotEvidence(frame,version,slot),[]);
+assert.equal(summarizeCreativePilotEvidence([],version,slot).outcome,'unobserved');
+assert.equal(summarizeCreativePilotEvidence([...acceptedRows,...acceptedRows],version,slot).outcome,'ambiguous');
+assert.equal(summarizeCreativePilotEvidence(acceptedRows,version,slot+300000).outcome,'unobserved');
+assert.ok(creativePilotTailArguments(version).includes('creative_observation_pilot_v1'));
+assert.ok(creativePilotTailArguments(version).includes(version));
+assert.ok(!creativePilotTailArguments(version).includes('supabase_backend_response'));
+console.log('Creative pilot observer: exact version/slot, sanitized outcomes, absent and duplicate frames verified.');

@@ -51,11 +51,49 @@ arming, prove the exact deployed code, both enabled Worker versions and
 dedicated secret binding metadata, unchanged spend/other bindings, current
 account/epoch and at most two verified ads. Set the slot by a separately
 authorized, audited configuration-only operation, preserving all other
-settings. Do not create a new cron or public route. Read only aggregate
-accepted/failed/throttled results and scoped stored-fact counts. Require
-positive signed acknowledgement and live database readback before permanent
-activation; zero accepted (including throttled-only) is not acceptance.
+settings. Do not create a new cron or public route. Read only sanitized aggregate terminal evidence and scoped stored-fact counts.
+This initial two-ad pilot requires exactly two results: two positive signed
+acknowledgements and zero failed/throttled, plus per-ad readback. Ordinary
+collection retains its separate four-ad bound. A mixed or all-throttled result
+is limited, not accepted. An empty fact set cannot demonstrate a per-ad write.
 Restore the prior config or clear the pilot binding after readback; never
 delete facts on rollback. Ordinary deployment preflight must not silently
 remove a live pilot binding; clear it by the same guarded config operation
 before another release. A missed slot expires without invoking Meta.
+
+## Exact-slot evidence and acceptance (read-only)
+
+Use the dedicated pilot observer, not the backend-auth observer's normal
+Supabase search filter. The dedicated mode selects the exact scheduler version
+and the fixed `creative_observation_pilot_v1` event. Match the worker name,
+explicit scriptVersion ID, cron and scheduledTime to the pinned slot; reject
+missing identity, adjacent ticks, duplicate terminal records and malformed or
+extra fields. The terminal outcomes are accepted (2/2), limited (1/2 or 0/2
+accepted with the remainder throttled), skipped (an observed pinned tick did
+not dispatch), and error. Missing/ambiguous evidence is unverified, never a
+skipped or accepted result. A generic green cron outcome is insufficient.
+
+Before arming, record the intended two distinct string ad IDs, account, artist,
+registry epoch and timezone privately from the authoritative provisioning
+record and provider membership. The dedicated secret is write-only: never
+attempt to extract it from Cloudflare. Tie the verified provisioned scope to
+its unchanged producer version/secret binding; if scope provenance cannot be
+established, stop. Read back exact active/latest producer and receiver versions,
+expected flags and secret metadata before and after the slot; require unchanged
+versions, configuration and registry identity. Read back the exact scheduler
+version and pinned slot with the ordinary history flag false. Do not publish
+account/ad/artist identifiers, keys, raw log frames, or provider payloads in CI.
+
+For private database readback, query `crm_private.marketing_creative_observation_facts`
+using the verified artist, unprefixed account, registry epoch, timezone and
+both intended ad IDs as bound parameters. Group by ad_id and filter
+`last_observed_at >= slot AND last_observed_at < slot + interval '5 minutes'`.
+Include explicit zero rows for missing ads using a left join on the two
+expected IDs. Before the slot require zero scoped rows in that future window;
+after it require a positive count for EACH intended ad. A zero-event snapshot
+can legitimately receive an acknowledgement without creating facts: do not
+pretend that it establishes an individual persisted import. No synthetic facts,
+no writes or retries to manufacture acceptance. The offline acceptance helper
+requires the exact scope, unchanged before/after readbacks, a unique 2/2
+terminal record and nonzero per-ad counts in the exact slot. Failure to obtain
+any one of these leaves permanent activation blocked.

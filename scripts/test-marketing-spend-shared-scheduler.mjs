@@ -119,3 +119,49 @@ try {
  assert.equal(historyCalls.length,1);
 } finally {Date.now=realNow;}
 console.log('Creative observation pilot: exact production slot, expiry, dormant ordinary switch and no adjacent-tick calls verified');
+
+// Capture terminal records without forwarding any raw payloads.
+const {PILOT_EVENT}=await import('../workers/lib/creative-observation-pilot-evidence.mjs');
+const emitted=[];
+const previousLog=console.log;
+try {
+ console.log=(...args)=>{if(args.length===1&&typeof args[0]==='string'&&args[0].includes(PILOT_EVENT))emitted.push(JSON.parse(args[0]));};
+ const run=async (summary,status=200)=>runSharedCreativeObservationRefresh({...pilotEnv,
+   META_ANALYTICS_SERVICE:{fetch:async()=>Response.json(summary,{status})}},{scheduledTime:pilotAt,now:pilotAt});
+ for(const [accepted,throttled,outcome] of [[2,0,'accepted'],[1,1,'limited'],[0,2,'limited']]){
+   assert.deepEqual(await run({status:'ok',accepted,failed:0,throttled}),{accepted,throttled});
+   assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome,accepted,throttled,failed:0});
+ }
+ for(const bad of [
+   {status:'ok',accepted:3,failed:0,throttled:0},
+   {status:'ok',accepted:4,failed:0,throttled:0},
+   {status:'ok',accepted:1,failed:0,throttled:0},
+   {status:'ok',accepted:0,failed:0,throttled:0},
+   {status:'ok',accepted:2,failed:0,throttled:0,private:'not safe'},
+   {status:'ok',accepted:'2',failed:0,throttled:0},
+ ]) {
+   await assert.rejects(run(bad),/creative observation refresh failed/);
+   assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome:'error',accepted:null,throttled:null,failed:null});
+ }
+ await assert.rejects(run({status:'partial_failure',accepted:1,failed:1,throttled:0},503),/creative observation refresh failed/);
+ assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome:'error',accepted:1,throttled:0,failed:1});
+ await assert.rejects(run({status:'ok',accepted:2,failed:0,throttled:0},503),/creative observation refresh failed/);
+ assert.equal(emitted.pop().outcome,'error');
+ await assert.rejects(runSharedCreativeObservationRefresh({...pilotEnv,META_ANALYTICS_SERVICE:{fetch:async()=>{throw Error('private error')}}},{scheduledTime:pilotAt,now:pilotAt}),/creative observation refresh failed/);
+ assert.equal(emitted.pop().outcome,'error');
+ const saved=Date.now;
+ try {
+  Date.now=()=>pilotAt+300000;
+  historyCalls.length=0;
+  await historyTick(pilotEnv,pilotAt-300000);
+  assert.equal(emitted.length,0);
+  await historyTick(pilotEnv,pilotAt);
+  assert.deepEqual(emitted.pop(),{event:PILOT_EVENT,slot:pilotAt,expected:2,outcome:'skipped',accepted:null,throttled:null,failed:null});
+  assert.equal(historyCalls.length,0);
+ } finally {Date.now=saved;}
+ assert.equal(emitted.length,0);
+ // Existing ordinary four-ad capacity is unchanged.
+ assert.deepEqual(await runSharedCreativeObservationRefresh({...historyEnv,META_ANALYTICS_SERVICE:{fetch:async()=>Response.json({status:'ok',accepted:4,failed:0,throttled:0})}}),{accepted:4,throttled:0});
+ assert.equal(emitted.length,0);
+} finally {console.log=previousLog;}
+console.log('Creative observation pilot: strict two-ad totals, accepted/limited/skipped/error terminal evidence verified');
