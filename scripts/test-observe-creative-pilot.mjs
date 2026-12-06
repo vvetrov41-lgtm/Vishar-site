@@ -18,7 +18,7 @@ const env={
   CREATIVE_OBSERVATION_READ_ACCOUNT_ID:'b'.repeat(32),
   CREATIVE_OBSERVATION_SESSION_HOME:'/isolated-test-home',
   WRANGLER_LOG_PATH:'/isolated-test-home/discard.log',
-  CLOUDFLARE_API_TOKEN:'synthetic-release-token',DEPLOY_ENABLED:'true',GH_TOKEN:privateText,
+  CLOUDFLARE_API_TOKEN:'example-release-token',DEPLOY_ENABLED:'true',GH_TOKEN:privateText,
 };
 const plan=createCreativePilotSession(env);
 assert.equal(plan.slot,slot);
