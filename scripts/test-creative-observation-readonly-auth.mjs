@@ -74,5 +74,15 @@ assert.equal((wf.match(/environment: creative-observation-readonly/g)||[]).lengt
 assert.ok(wf.includes("github.event_name == 'workflow_dispatch'")&&wf.includes("github.sha == inputs.approved_sha"));
 assert.ok(wf.includes("github.run_attempt == 1")&&wf.includes("needs: offline"));
 assert.ok(wf.includes('persist-credentials: false'));
+assert.ok(wf.includes('branches: [main, agent/platform-telegram-self-service]'));
+assert.ok(wf.includes('git/ref/heads/main'));
+assert.ok(wf.includes('contents/$path?ref=$registration_sha'));
+assert.ok(wf.includes('test "$registered" = "$(git rev-parse "HEAD:$path")"'));
+const gate=wf.slice(wf.indexOf('Verify exact current canonical SHA and clean checkout'),
+  wf.indexOf('Verify isolated token identity and metadata GET authorization'));
+for(const path of ['.github/workflows/creative-observation-readonly-auth.yml',
+ 'scripts/verify-creative-observation-readonly-auth.mjs','scripts/test-creative-observation-readonly-auth.mjs'])
+ assert.ok(gate.includes(path));
+assert.doesNotMatch(gate,/secrets\.|CREATIVE_OBSERVATION_READ_TOKEN/);
 assert.doesNotMatch(wf,/crm-production|CLOUDFLARE_API_TOKEN|pull_request_target|workflow_run|\n  push:|\n  schedule:|wrangler|upload-artifact/);
 console.log('Creative observation authorization-only synthetic checks passed.');
