@@ -47,6 +47,20 @@ jobs:
           git merge-base --is-ancestor origin/agent/platform-telegram-self-service "$GITHUB_SHA"
           echo 'Eval snapshot descends from the canonical branch.'
 
+      - name: Select explicit reply batch
+        id: reply_mode
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF_NAME" != probe/ai-model-eval-reply-* ]]; then exit 0; fi
+          if [[ ! "$GITHUB_REF_NAME" =~ ^probe/ai-model-eval-reply-([ABC])-[a-z0-9][a-z0-9-]{0,63}$ ]]; then
+            echo 'Invalid reply evaluation branch.' >&2
+            exit 1
+          fi
+          batch="${BASH_REMATCH[1]}"
+          test "$(git rev-parse origin/agent/platform-telegram-self-service)" = "$GITHUB_SHA"
+          echo "batch=$batch" >> "$GITHUB_OUTPUT"
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
@@ -58,7 +72,32 @@ jobs:
 
       - name: Validate synthetic production AI budget before opening probe
         shell: bash
-        run: node scripts/ai-evals/run-live-eval.mjs --preflight
+        env:
+          REPLY_BATCH: ${{ steps.reply_mode.outputs.batch }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REPLY_BATCH" ]]; then
+            node scripts/ai-evals/reply-live-runner.mjs "$REPLY_BATCH" --preflight
+          else
+            node scripts/ai-evals/run-live-eval.mjs --preflight
+          fi
+
+      - name: Verify exact serving reply evaluation snapshot
+        if: steps.reply_mode.outputs.batch != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tattooai"
+          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          deployments="$(curl -fsS "${auth[@]}" "$api/deployments")"
+          jq -e '.success == true' <<<"$deployments" >/dev/null
+          version="$(jq -er '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end)
+            | select((.versions|length)==1 and .versions[0].percentage==100) | .versions[0].version_id' <<<"$deployments")"
+          [[ "$version" =~ ^[0-9a-f-]{36}$ ]]
+          curl -fsS "${auth[@]}" "$api/versions/$version" |
+            jq -e --arg sha "$GITHUB_SHA" '.success == true and .result.annotations["workers/tag"] == $sha' >/dev/null
+          echo 'Exact tagged Worker version serves 100% before probe activation.'
 
       - name: Confirm the endpoint is closed before the probe window opens
         shell: bash
@@ -70,12 +109,14 @@ jobs:
           echo 'Probe endpoint is closed, as expected.'
 
       - name: Mint an ephemeral probe token
+        id: mint_probe_token
         shell: bash
         run: |
           set -euo pipefail
           token="$(openssl rand -hex 24)"
           echo "::add-mask::$token"
           echo "PROBE_TOKEN=$token" >> "$GITHUB_ENV"
+          echo 'attempted=true' >> "$GITHUB_OUTPUT"
           printf '%s' "$token" | npx wrangler secret put AI_ROUTER_PROBE_TOKEN --name tattooai
           echo 'Ephemeral probe token installed.'
 
@@ -93,10 +134,20 @@ jobs:
 
       - name: Run the live synthetic eval
         shell: bash
-        run: node scripts/ai-evals/run-live-eval.mjs
+        env:
+          REPLY_BATCH: ${{ steps.reply_mode.outputs.batch }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$REPLY_BATCH" ]]; then
+            node scripts/ai-evals/reply-live-runner.mjs "$REPLY_BATCH"
+          else
+            node scripts/ai-evals/run-live-eval.mjs
+          fi
 
       - name: Close the probe window
-        if: always()
+        # A refused reply preflight did not open a window; do not delete
+        # a token belonging to another operation. An attempted mint is always cleaned.
+        if: always() && (!startsWith(github.ref_name, 'probe/ai-model-eval-reply-') || steps.mint_probe_token.outputs.attempted == 'true')
         shell: bash
         run: |
           set -uo pipefail

@@ -17,6 +17,16 @@ const EXPECTED_ENDPOINT = 'https://tattooai.vvetrov41.workers.dev/internal/ai-ro
 const PACE_MS = 3500;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// Only a dedicated, explicit probe branch selects a reply batch. Invalid
+// reply-prefixed refs must not fall through to the legacy eval.
+export function selectReplyBatch(refName) {
+  const prefix = 'probe/ai-model-eval-reply-';
+  if (typeof refName !== 'string' || !refName.startsWith(prefix)) return null;
+  const match = /^probe\/ai-model-eval-reply-([ABC])-[a-z0-9][a-z0-9-]{0,63}$/.exec(refName);
+  if (!match) throw new Error('Invalid reply evaluation branch');
+  return match[1];
+}
+
 export function replyBatchPlan(batch) {
   if (!Object.hasOwn(REPLY_BATCHES, batch)) throw new Error('Select exactly one reply batch: A, B or C');
   const fixtures = REPLY_BATCHES[batch];

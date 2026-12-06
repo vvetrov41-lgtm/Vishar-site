@@ -24,7 +24,7 @@ import { ENQUIRY_AI_RESPONSE_SCHEMA, ENQUIRY_AI_TRANSPORT_SCHEMA } from '../work
 import { REPLY_QUALITY_CASES } from './ai-evals/reply-quality-fixtures.mjs';
 import { buildDraftInput, diagnoseDraft } from '../workers/lib/ai/reply-draft.js';
 
-import { REPLY_BATCHES, replyBatchPlan, runReplyBatch } from './ai-evals/reply-live-runner.mjs';
+import { REPLY_BATCHES, replyBatchPlan, runReplyBatch, selectReplyBatch } from './ai-evals/reply-live-runner.mjs';
 import { REPLY_DRAFT_PROMPT_VERSION } from '../workers/lib/ai/reply-draft.js';
 
 let passes = 0;
@@ -496,6 +496,24 @@ await test('probe eval runs the v2 contract with the fixture facts', async () =>
   assert.ok(JSON.stringify(calls[0]).includes('crm_workflow_facts'));
   assert.equal(body.attempts[0].validationFailure, 'top_level.keys');
   assert.equal(diagnoseClientStateV2({}, []), 'top_level.keys');
+});
+
+await test('reply production workflow selects only explicit batches and gates before mint', () => {
+  assert.equal(selectReplyBatch('probe/ai-model-eval-reply-A-20261206'), 'A');
+  assert.equal(selectReplyBatch('probe/ai-model-eval-reply-C-final'), 'C');
+  assert.equal(selectReplyBatch('probe/ai-model-eval-standard'), null);
+  for (const bad of ['probe/ai-model-eval-reply-','probe/ai-model-eval-reply-D-1','probe/ai-model-eval-reply-A','probe/ai-model-eval-reply-A-x/y']) {
+    assert.throws(() => selectReplyBatch(bad));
+  }
+  const yaml = readFileSync(new URL('../.github/workflows/ai-model-eval-production.yml', import.meta.url), 'utf8');
+  const gate = yaml.indexOf('name: Verify exact serving reply evaluation snapshot');
+  const mint = yaml.indexOf('name: Mint an ephemeral probe token');
+  assert.ok(gate > 0 && gate < mint);
+  assert.ok(yaml.includes('origin/agent/platform-telegram-self-service)'));
+  assert.ok(yaml.includes('.result.annotations["workers/tag"] == $sha'));
+  assert.ok(yaml.includes("steps.mint_probe_token.outputs.attempted == 'true'"));
+  assert.ok(yaml.includes('node scripts/ai-evals/run-live-eval.mjs --preflight'));
+  assert.ok(yaml.includes('node scripts/ai-evals/reply-live-runner.mjs "$REPLY_BATCH" --preflight'));
 });
 
 await test('reply eval batches cover each draft fixture once and never exceed existing five request limit', () => {
