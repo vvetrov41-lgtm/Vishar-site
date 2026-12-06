@@ -1,4 +1,5 @@
-// Authorization-only probe. No tail, no deployment, no config or data writes.
+// Authorization-only probe. Optional fixed transient tail handshake while dormant.
+// No log processing, Worker invocation, deployment, config or data writes.
 import { pathToFileURL } from 'node:url';
 const ROOT='https://api.cloudflare.com/client/v4';
 const ACCOUNT='787a19ac4890ba7a114d44cabf085588';
@@ -58,15 +59,94 @@ export async function verifyAuthorization({token,expectedId,fetchImpl=fetch,now=
   // Only a fixed aggregate, never any token, response body, ID or binding.
   return {status:'metadata_authorized',requests:count,tail_tested:false};
 }
+// Authenticate with metadata first. The only non-GET operations here create
+// and delete ONE transient subscription; no script/settings/secret changes.
+// API filter and trace-v1 protocol match the pinned Wrangler implementation.
+const scheduler='/accounts/'+ACCOUNT+'/workers/scripts/vishar-telegram-drain-production/';
+const fixedEvent='creative_observation_pilot_v1';
+export function handshakeWithoutLogs(url,{WebSocketImpl=globalThis.WebSocket,timeoutMs=8000}={}){
+ return new Promise((resolve,reject)=>{
+  let socket,opened=false,finished=false,timer;
+  const done=ok=>{
+   if(finished)return;
+   finished=true;clearTimeout(timer);
+   if(!ok){try{socket?.close();}catch{}reject(Error('tail_handshake_failed'));}
+   else resolve();
+  };
+  try{
+   socket=new WebSocketImpl(url,'trace-v1');
+   timer=setTimeout(()=>done(false),timeoutMs);
+   socket.addEventListener('open',()=>{
+    if(socket.protocol!=='trace-v1'){done(false);return;}
+    opened=true;try{socket.close(1000);}catch{done(false);}
+   },{once:true});
+   socket.addEventListener('close',event=>done(opened&&event.wasClean===true&&event.code===1000),{once:true});
+   socket.addEventListener('error',()=>done(false),{once:true});
+   // Deliberately no message handler; no payload is interpreted or retained.
+  }catch{done(false);}
+ });
+}
+export async function verifyDormantTail({token,expectedVersion,expectedSource,fetchImpl=fetch,connectImpl=handshakeWithoutLogs,now=Date.now()}){
+ check(typeof token==='string'&&token.length>0&&token===token.trim()&&UUID.test(expectedVersion||'')&&SHA.test(expectedSource||''),'tail_pins_invalid');
+ let count=0;
+ async function request(method,path,body){
+  let response;
+  try{response=await fetchImpl(ROOT+path,{method,redirect:'error',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(10000)});}
+  catch{throw Error('tail_request_failed');}
+  check(response?.ok===true,'tail_request_failed');
+  let envelope;try{envelope=await response.json();}catch{throw Error('tail_response_invalid');}
+  check(envelope?.success===true,'tail_response_invalid');
+  count++;return envelope.result;
+ }
+ function dormant(bindings){
+  if(!Array.isArray(bindings))return false;
+  const ordinary=bindings.filter(b=>b?.name==='MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED');
+  return ordinary.length===1&&ordinary[0].type==='plain_text'&&ordinary[0].text==='false'&&
+   !bindings.some(b=>b?.name==='MARKETING_CREATIVE_OBSERVATION_PILOT_AT');
+ }
+ async function verifyState(){
+  const d=await request('GET',scheduler+'deployments');
+  const active=(Array.isArray(d)?d:d?.deployments)?.[0];
+  check(UUID.test(active?.id||'')&&active.versions?.length===1&&active.versions[0].percentage===100&&active.versions[0].version_id===expectedVersion,'tail_scheduler_drift');
+  const list=await request('GET',scheduler+'versions');
+  const settings=await request('GET',scheduler+'settings');
+  const version=await request('GET',scheduler+'versions/'+expectedVersion);
+  check(list?.items?.[0]?.id===expectedVersion&&version?.id===expectedVersion&&version.annotations?.['workers/tag']===expectedSource&&dormant(settings?.bindings)&&dormant(version.resources?.bindings),'tail_scheduler_drift');
+  return active.id;
+ }
+ const before=await verifyState();
+ const record=await request('POST',scheduler+'tails',{filters:[{query:fixedEvent},{scriptVersion:expectedVersion}]});
+ // Valid provider-issued ID only. Never echo the signed WebSocket URL or ID.
+ check(HEX.test(record?.id||''),'tail_response_invalid');
+ try{
+  let url;try{url=new URL(record.url);}catch{throw Error('tail_response_invalid');}
+  check(url.protocol==='wss:'&&!url.username&&!url.password&&!url.port&&!url.hash&&
+   (url.hostname.endsWith('.cloudflare.com')||url.hostname.endsWith('.workers.dev'))&&
+   Number.isFinite(Date.parse(record.expires_at||''))&&Date.parse(record.expires_at)>now,'tail_response_invalid');
+  try{await connectImpl(url.href);}catch{throw Error('tail_handshake_failed');}
+ }finally{
+  try{await request('DELETE',scheduler+'tails/'+record.id);}catch{throw Error('tail_cleanup_failed');}
+ }
+ check(await verifyState()===before,'tail_scheduler_drift');
+ return {status:'tail_connectivity_verified',requests:count,tail_tested:true,pilot_armed:false};
+}
 const SAFE_ERRORS=new Set(['context_rejected','credential_missing_or_invalid','metadata_network_failure',
   'metadata_http_failure','metadata_invalid_response','token_identity_mismatch','token_expiry_invalid',
-  'token_not_yet_valid','active_version_unavailable','version_identity_mismatch']);
+  'token_not_yet_valid','active_version_unavailable','version_identity_mismatch','tail_pins_invalid',
+  'tail_scheduler_drift','tail_request_failed','tail_response_invalid','tail_handshake_failed','tail_cleanup_failed']);
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   try{
     verifyContext(process.env);
     const result=await verifyAuthorization({token:process.env.CREATIVE_OBSERVATION_READ_TOKEN,
       expectedId:process.env.EXPECTED_TOKEN_ID});
-    console.log(JSON.stringify(result));
+    if(process.env.TAIL_CONNECTIVITY==='true'){
+      const tail=await verifyDormantTail({token:process.env.CREATIVE_OBSERVATION_READ_TOKEN,
+        expectedVersion:process.env.EXPECTED_SCHEDULER_VERSION,expectedSource:process.env.EXPECTED_SCHEDULER_SOURCE});
+      console.log(JSON.stringify({...tail,requests:result.requests+tail.requests}));
+    }else{
+      check(process.env.TAIL_CONNECTIVITY===undefined||process.env.TAIL_CONNECTIVITY==='false','tail_pins_invalid');
+      console.log(JSON.stringify(result));
+    }
   }catch(error){
     console.error(SAFE_ERRORS.has(error?.message)?error.message:'authorization_probe_failed');
     process.exitCode=1;

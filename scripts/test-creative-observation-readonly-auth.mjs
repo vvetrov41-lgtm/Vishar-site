@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verifyAuthorization,verifyContext} from './verify-creative-observation-readonly-auth.mjs';
+import {verifyAuthorization,verifyContext,verifyDormantTail,handshakeWithoutLogs} from './verify-creative-observation-readonly-auth.mjs';
 const id='a'.repeat(32),sha='b'.repeat(40),version='11111111-1111-4111-8111-111111111111';
 const now=Date.parse('2026-12-06T00:00:00Z');
 const ctx={GITHUB_REPOSITORY:'vvetrov41-lgtm/Vishar-site',GITHUB_EVENT_NAME:'workflow_dispatch',
@@ -68,6 +68,51 @@ for(const [token,expectedId] of [['',id],[' x ',id],['example-observer-token','i
  f=fake();await assert.rejects(verifyAuthorization({token,expectedId,now,fetchImpl:f.fetchImpl}),/credential_missing_or_invalid/);
  assert.equal(f.calls.length,0);
 }
+// Dormant-only transport test. Exact API methods, two filters, cleanup, no
+// output of signed connection URLs. Every dependency is synthetic.
+const scheduler=root+account+'vishar-telegram-drain-production/';
+const deployment='22222222-2222-4222-8222-222222222222';
+const tailId='d'.repeat(32), tailUrl='wss://tail.developers.workers.dev/example';
+const dormant=[{name:'MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED',type:'plain_text',text:'false'}];
+function fakeTail({armed=false,drift=false,failConnect=false,failDelete=false,badUrl=false}={}){
+ const calls=[];let connects=0;
+ const fetchImpl=async(url,opts)=>{
+  calls.push({url,method:opts.method,body:opts.body});
+  assert.equal(opts.headers.Authorization,'Bearer example-observer-token');
+  assert.equal(opts.redirect,'error');
+  let result;
+  if(url===scheduler+'deployments')result={deployments:[{id:deployment,versions:[{version_id:version,percentage:100}]}]};
+  else if(url===scheduler+'versions')result={items:[{id:version}]};
+  else if(url===scheduler+'settings')result={bindings:armed||drift&&calls.length>6?[...dormant,{name:'MARKETING_CREATIVE_OBSERVATION_PILOT_AT',type:'plain_text',text:'example'}]:dormant};
+  else if(url===scheduler+'versions/'+version)result={id:version,annotations:{'workers/tag':sha},resources:{bindings:dormant}};
+  else if(url===scheduler+'tails'&&opts.method==='POST'){
+   assert.deepEqual(JSON.parse(opts.body),{filters:[{query:'creative_observation_pilot_v1'},{scriptVersion:version}]});
+   result={id:tailId,url:badUrl?'https://example.invalid':tailUrl,expires_at:'2026-12-06T00:20:00Z'};
+  }else if(url===scheduler+'tails/'+tailId&&opts.method==='DELETE'){
+   if(failDelete)return {ok:false};result={};
+  }else throw Error('unexpected synthetic request');
+  return {ok:true,json:async()=>({success:true,result})};
+ };
+ const run=()=>verifyDormantTail({token:'example-observer-token',expectedVersion:version,expectedSource:sha,now,fetchImpl,connectImpl:async url=>{connects++;assert.equal(url,tailUrl);if(failConnect)throw Error('example failure');}});
+ return {calls,run,connects:()=>connects};
+}
+let t=fakeTail();
+assert.deepEqual(await t.run(),{status:'tail_connectivity_verified',requests:10,tail_tested:true,pilot_armed:false});
+assert.deepEqual(t.calls.map(c=>c.method),['GET','GET','GET','GET','POST','DELETE','GET','GET','GET','GET']);
+assert.equal(t.connects(),1);
+for(const [options,reason] of [[{armed:true},'tail_scheduler_drift'],[{drift:true},'tail_scheduler_drift'],[{failConnect:true},'tail_handshake_failed'],[{failDelete:true},'tail_cleanup_failed'],[{badUrl:true},'tail_response_invalid']]){
+ t=fakeTail(options);await assert.rejects(t.run(),new RegExp(reason));
+ if(options.armed)assert.ok(t.calls.every(c=>c.method==='GET'));
+ else assert.equal(t.calls.filter(c=>c.method==='DELETE').length,1);
+}
+class MockSocket extends EventTarget{
+ constructor(url,protocol){super();this.protocol=protocol;queueMicrotask(()=>this.dispatchEvent(new Event('open')));}
+ addEventListener(name,fn,options){assert.notEqual(name,'message');super.addEventListener(name,fn,options);}
+ close(){const e=new Event('close');Object.defineProperties(e,{wasClean:{value:true},code:{value:1000}});queueMicrotask(()=>this.dispatchEvent(e));}
+}
+await handshakeWithoutLogs(tailUrl,{WebSocketImpl:MockSocket,timeoutMs:50});
+class BadSocket extends MockSocket{constructor(url,protocol){super(url,protocol);this.protocol='wrong';}}
+await assert.rejects(handshakeWithoutLogs(tailUrl,{WebSocketImpl:BadSocket,timeoutMs:50}),/tail_handshake_failed/);
 const wf=readFileSync(new URL('../.github/workflows/creative-observation-readonly-auth.yml',import.meta.url),'utf8');
 assert.equal((wf.match(/secrets\.CREATIVE_OBSERVATION_READ_TOKEN/g)||[]).length,1);
 assert.equal((wf.match(/environment: creative-observation-readonly/g)||[]).length,1);
