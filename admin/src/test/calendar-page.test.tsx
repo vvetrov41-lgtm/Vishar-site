@@ -154,7 +154,7 @@ describe('the schedule as a month calendar', () => {
     let finish!: () => void;
     tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Next', exact: true }));
+      fireEvent.click(screen.getByRole('button', { name: /^Next$/ }));
       await waitFor(() => expect(queryCalls.filter(call => call.table === 'sessions').length).toBeGreaterThan(priorReads));
       expect(container.querySelector('.week-grid')).not.toBeInTheDocument();
       expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
