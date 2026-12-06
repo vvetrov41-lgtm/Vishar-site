@@ -1,0 +1,112 @@
+name: Creative observation read-only authorization
+
+# The canonical-branch path trigger is the bootstrap for a repository whose
+# default branch is main. It runs only when this reviewed workflow is changed.
+# Secret access still requires manual owner approval in the isolated environment.
+# No schedule, pilot activation, deployment or automatic recurring observation.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/creative-observation-readonly-authorization.yml'
+      - 'scripts/test-creative-observation-readonly-authorization.mjs'
+  push:
+    branches:
+      - agent/platform-telegram-self-service
+    paths:
+      - '.github/workflows/creative-observation-readonly-authorization.yml'
+
+permissions: {}
+
+concurrency:
+  group: creative-observation-readonly-authorization-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  offline:
+    name: Authorization boundary synthetic tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node scripts/test-creative-observation-readonly-authorization.mjs
+
+  authorize:
+    name: Protected credential GET verification
+    needs: offline
+    if: github.event_name == 'push' && github.ref == 'refs/heads/agent/platform-telegram-self-service' && github.actor == github.repository_owner && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: creative-observation-readonly
+    permissions:
+      contents: read
+    steps:
+      - name: Verify immutable canonical head after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_REF" = 'refs/heads/agent/platform-telegram-self-service' ]
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          actual="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/agent/platform-telegram-self-service" --jq '.object.sha')"
+          [ "$actual" = "$GITHUB_SHA" ]
+      - name: Verify dedicated credential without opening tail
+        env:
+          CREATIVE_OBSERVATION_READ_TOKEN: ${{ secrets.CREATIVE_OBSERVATION_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'NODE'
+          import { createHash } from 'node:crypto';
+          // BEGIN AUTHORIZATION CORE
+          async function verify({fetchImpl,env,timeout,digest,emit}) {
+            const token=env.CREATIVE_OBSERVATION_READ_TOKEN;
+            if(typeof token!=='string'||!token.trim()||token.trim()!==token) throw Error('credential_missing');
+            const api='https://api.cloudflare.com/client/v4';
+            const root=api+'/accounts/787a19ac4890ba7a114d44cabf085588/workers/scripts/';
+            const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+            const record=async(url)=>{
+              const response=await fetchImpl(url,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+token,Accept:'application/json'},signal:timeout()});
+              if(!response.ok) throw Error('api_denied');
+              const body=await response.json();
+              if(body?.success!==true||!body.result||typeof body.result!=='object') throw Error('api_invalid');
+              return body.result;
+            };
+            const identity=await record(api+'/user/tokens/verify');
+            if(identity.status!=='active'||!/^[0-9a-f]{32}$/.test(identity.id||'')) throw Error('token_inactive');
+            const scheduler='vishar-telegram-drain-production';
+            for(const [worker,paths] of [
+              [scheduler,['/settings','/secrets','/schedules','/subdomain','/tails']],
+              ['vishar-meta-analytics',['/settings','/versions']],
+              ['tattooai',['/settings','/versions']],
+            ]){
+              const workerRoot=root+worker;
+              for(const path of paths) await record(workerRoot+path);
+              const deployments=await record(workerRoot+'/deployments');
+              const active=(Array.isArray(deployments)?deployments:deployments.deployments)?.[0];
+              const versions=active?.versions;
+              if(!Array.isArray(versions)||versions.length!==1||versions[0]?.percentage!==100||!uuid.test(versions[0]?.version_id||'')) throw Error('version_unpinned');
+              const version=await record(workerRoot+'/versions/'+versions[0].version_id);
+              if(version.id!==versions[0].version_id) throw Error('version_mismatch');
+            }
+            // Fingerprint the non-secret token ID, never the credential. Compare with
+            // separately verified policy metadata; successful GETs alone prove neither
+            // absence of write authority nor successful live tail delivery.
+            const fingerprint=await digest(identity.id);
+            if(!/^[a-f0-9]{64}$/.test(fingerprint)) throw Error('identity_invalid');
+            emit('Authorization metadata GETs passed; token ID SHA-256: '+fingerprint);
+          }
+          // END AUTHORIZATION CORE
+          try {
+            await verify({fetchImpl:fetch,env:process.env,timeout:()=>AbortSignal.timeout(10000),
+              digest:id=>createHash('sha256').update(id).digest('hex'),emit:line=>console.log(line)});
+          } catch {
+            console.error('Authorization verification failed; no response body or credential logged.');
+            process.exitCode=1;
+          }
+          NODE
