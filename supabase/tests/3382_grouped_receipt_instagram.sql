@@ -31,7 +31,7 @@ insert into public.projects(id,client_id,enquiry_id,artist_id,title,status,curre
 insert into crm_private.gmail_thread_contexts(artist_id,client_id,enquiry_id,provider_thread_id,subject,created_at,updated_at)
 values ('a1111111-1111-4111-8111-111111111111',
  'c7121111-1111-4111-8111-111111111111',
- 'c7171111-1111-4111-8111-111111111111','group-card-synthetic-thread','Tattoo booking',now(),now());
+ 'c7171111-1111-4111-8111-111111111111','group-card-synthetic-thread','Tattoo booking',now()-interval '2 days',now()-interval '2 days');
 
 insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,status,
  start_at,end_at,duration_hours,price,currency) values
@@ -69,7 +69,11 @@ where artist_id='a1111111-1111-4111-8111-111111111111' and channel='instagram' a
 
 select set_config('request.jwt.claims',
  '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
-select lives_ok($$select public.record_grouped_session_deposit_receipt(
+-- Prove the fixture really selects the intended channel before recording money.
+select results_eq($select channel,outcome from crm_private.resolve_booking_card_channel(
+ 'c7121111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')$,
+ $values ('instagram'::text,'selected'::text)$,'real latest inbound selects instagram');
+select lives_ok($select public.record_grouped_session_deposit_receipt(
  'c7151111-1111-4111-8111-111111111111','[{"session_id":"c7141111-1111-4111-8111-111111111111","amount":100},{"session_id":"c7142222-2222-4222-8222-222222222222","amount":120},{"session_id":"c7143333-3333-4333-8333-333333333333","amount":80}]'::jsonb,300,'studio_direct')$$,
  'one grouped receipt is accepted');
 select set_config('request.jwt.claims','{"role":"service_role"}',true);

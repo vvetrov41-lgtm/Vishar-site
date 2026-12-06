@@ -204,3 +204,44 @@ REVOKE ALL ON FUNCTION public.record_grouped_session_deposit_receipt(uuid,jsonb,
   FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)
   TO authenticated;
+
+-- GPT adapter: derive Artist from the authenticated OAuth context, never the
+-- caller. Lock the same receipt key and sessions in the same order as the
+-- canonical finance operation, so transfer/replay cannot cross artist scope.
+CREATE OR REPLACE FUNCTION public.gpt_record_grouped_session_deposit_receipt(
+  p_request_id uuid, p_allocations jsonb, p_amount numeric, p_method text,
+  p_occurred_at timestamptz DEFAULT NULL
+)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER
+SET search_path TO 'pg_catalog', 'public', 'crm_private'
+AS $function$
+DECLARE
+  v_ctx record;
+  v_id uuid;
+  v_artist uuid;
+  v_existing_artist uuid;
+BEGIN
+  SELECT * INTO v_ctx FROM crm_private.require_gpt_domain_context('finance','manage_finance');
+  IF p_request_id IS NULL OR jsonb_typeof(p_allocations) IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'invalid grouped receipt details' USING errcode='22023';
+  END IF;
+  IF jsonb_array_length(p_allocations) NOT BETWEEN 2 AND 12 THEN
+    RAISE EXCEPTION 'provide 2 to 12 explicit session allocations' USING errcode='22023';
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('grouped-manual-receipt:'||p_request_id::text,0));
+  SELECT g.artist_id INTO v_existing_artist FROM public.session_deposit_groups g
+    WHERE g.idempotency_key=p_request_id;
+  IF FOUND THEN
+    PERFORM crm_private.require_gpt_record_artist(v_existing_artist,v_ctx.artist_id,'deposit group');
+  END IF;
+  FOR v_id IN SELECT DISTINCT a.session_id FROM jsonb_to_recordset(p_allocations) a(session_id uuid) ORDER BY 1 LOOP
+    SELECT s.artist_id INTO v_artist FROM public.sessions s WHERE s.id=v_id FOR UPDATE;
+    PERFORM crm_private.require_gpt_record_artist(v_artist,v_ctx.artist_id,'session');
+  END LOOP;
+  RETURN public.record_grouped_session_deposit_receipt(p_request_id,p_allocations,p_amount,p_method,p_occurred_at);
+END;
+$function$;
+REVOKE ALL ON FUNCTION public.gpt_record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)
+  FROM PUBLIC, anon, authenticated, service_role;
+GRANT EXECUTE ON FUNCTION public.gpt_record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)
+  TO authenticated;
