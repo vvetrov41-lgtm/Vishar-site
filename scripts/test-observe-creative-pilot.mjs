@@ -72,8 +72,9 @@ const unrelated=frame(log,{logs:[{message:[JSON.stringify({event:'supabase_backe
 const wrongVersion=frame(log,{scriptVersion:{id:versions.producer}});
 const wrongSlot=frame({...log,slot:slot+300000},{event:{cron:'*/5 * * * *',scheduledTime:slot+300000}});
 const output='/isolated-test-home/evidence.json';
-async function simulate(frames,{earlyClose=false,drift=false,stderr='',clock=slot-180000,overrideEnv=env}={}){
- const data=fixtures(),calls=[],writes=[],launches=[];let time=clock,timerCount=0;
+async function simulate(frames,{earlyClose=false,earlyExit=false,exitCode=0,exitSignal=null,
+ forceStop=false,interruptFails=false,drift=false,stderr='',clock=slot-180000,overrideEnv=env}={}){
+ const data=fixtures(),calls=[],writes=[],launches=[],signals=[];let time=clock,timerCount=0;
  const fetchImpl=async(url,init)=>{
   assert.equal(init.method,'GET');assert.equal(init.redirect,'error');
   assert.equal(init.headers.Authorization,'Bearer '+env.CREATIVE_OBSERVATION_READ_TOKEN);
@@ -87,19 +88,29 @@ async function simulate(frames,{earlyClose=false,drift=false,stderr='',clock=slo
   assert.equal(options.shell,false);assert.deepEqual(options.env,plan.childEnv);
   const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();
   child.stdout.setEncoding=encoding=>assert.equal(encoding,'utf8');
-  child.kill=signal=>{assert.ok(['SIGINT','SIGKILL'].includes(signal));queueMicrotask(()=>child.emit('close',0));return true;};
+  child.kill=signal=>{
+   assert.ok(['SIGINT','SIGKILL'].includes(signal));signals.push(signal);
+   if(signal==='SIGINT'&&forceStop)return true; // ignore until watchdog
+   queueMicrotask(()=>{child.emit('exit',exitCode,exitSignal);child.emit('close',exitCode,exitSignal);});
+   return !interruptFails;
+  };
   queueMicrotask(()=>{
    for(const f of frames){const raw=JSON.stringify(f,null,2);for(let i=0;i<raw.length;i+=13)child.stdout.emit('data',raw.slice(i,i+13));}
    if(stderr)child.stderr.emit('data',stderr);
    if(drift)data['tattooai']['/settings']={bindings:receiverBindings.slice(1)};
-   if(earlyClose)child.emit('close',1);
+   if(earlyClose){child.emit('exit',exitCode,exitSignal);child.emit('close',exitCode,exitSignal);}
+   if(earlyExit){
+    // Exit before the deadline; close arrives later after pipes drain.
+    child.emit('exit',exitCode,exitSignal);
+    queueMicrotask(()=>child.emit('close',exitCode,exitSignal));
+   }
   });
   return child;
  };
  const timers=new Map();
  const setTimer=(fn,ms)=>{const id=++timerCount;timers.set(id,true);
   if(ms===OBSERVE_MS)queueMicrotask(()=>{if(timers.get(id)&&!earlyClose){time=clock+OBSERVE_MS;fn();}});
-  else assert.equal(ms,5000);
+  else {assert.equal(ms,5000);if(forceStop)queueMicrotask(()=>{if(timers.get(id))fn();});}
   return id;};
  const run=runCreativePilotSession(overrideEnv,output,{
   now:()=>time,fetchImpl,
@@ -115,6 +126,7 @@ async function simulate(frames,{earlyClose=false,drift=false,stderr='',clock=slo
  assert.equal(writes.length,1);assert.deepEqual(JSON.parse(writes[0]),result);
  for(const value of [privateText,env.CREATIVE_OBSERVATION_READ_TOKEN,env.CLOUDFLARE_API_TOKEN,'supabase_backend_response'])assert.ok(!writes[0].includes(value));
  assert.equal(result.worker_version,versions.scheduler);assert.equal(result.participants.producer.version,versions.producer);assert.equal(result.participants.receiver.version,versions.receiver);
+ assert.deepEqual(signals,earlyClose||earlyExit?[]:forceStop?['SIGINT','SIGKILL']:['SIGINT']);
  return result;
 }
 const accepted=await simulate([unrelated,wrongVersion,wrongSlot,frame()]);
@@ -124,8 +136,30 @@ for(const [outcome,accepted,throttled,failed] of [['limited',1,1,0],['limited',0
 }
 assert.equal((await simulate([unrelated,wrongSlot,wrongVersion])).outcome,'unobserved');
 assert.equal((await simulate([frame(),frame()])).outcome,'ambiguous');
-const incomplete=await simulate([frame()],{earlyClose:true});assert.equal(incomplete.capture_complete,false);assert.equal(incomplete.outcome,'unobserved');assert.deepEqual(incomplete.records,[]);
+const incomplete=await simulate([frame()],{earlyClose:true,exitCode:1});assert.equal(incomplete.capture_complete,false);assert.equal(incomplete.outcome,'unobserved');assert.deepEqual(incomplete.records,[]);
+const normalInterrupt=await simulate([frame()],{exitCode:null,exitSignal:'SIGINT'});
+assert.equal(normalInterrupt.capture_complete,true);assert.equal(normalInterrupt.outcome,'accepted');assert.equal(normalInterrupt.records.length,1);
+assert.equal(normalInterrupt.stop_reason,'window_complete');
+for(const [options,reason] of [
+ [{exitCode:1},'tail_abnormal_exit'],
+ [{exitCode:130},'tail_abnormal_exit'],
+ [{exitCode:137},'tail_abnormal_exit'],
+ [{exitCode:null,exitSignal:'SIGTERM'},'tail_abnormal_exit'],
+ [{exitCode:null,exitSignal:'SIGKILL'},'tail_abnormal_exit'],
+ [{exitCode:null,exitSignal:null},'tail_abnormal_exit'],
+ [{exitCode:0,exitSignal:'SIGINT'},'tail_abnormal_exit'],
+ [{forceStop:true,exitCode:null,exitSignal:'SIGKILL'},'tail_forced_stop'],
+ [{forceStop:true,exitCode:0},'tail_forced_stop'],
+ [{interruptFails:true,exitCode:0},'tail_interrupt_failed'],
+ [{earlyClose:true,exitCode:0},'tail_closed'],
+ [{earlyExit:true,exitCode:0},'tail_closed'],
+ [{earlyClose:true,exitCode:null,exitSignal:'SIGINT'},'tail_closed'],
+]){
+ const r=await simulate([frame()],options);
+ assert.equal(r.stop_reason,reason);
+ assert.equal(r.capture_complete,false);assert.equal(r.outcome,'unobserved');assert.deepEqual(r.records,[]);
+}
 const disconnected=await simulate([frame()],{stderr:'Network connection lost '+privateText});assert.equal(disconnected.capture_complete,false);assert.deepEqual(disconnected.records,[]);
 await simulate([frame()],{drift:true});
 await simulate([frame()],{clock:slot});
-console.log('Dedicated pilot entrypoint offline: fixed tail, four pins, GET-only metadata, 2/2, limited, skipped, error, missing/duplicate/interrupted evidence and drift verified.');
+console.log('Dedicated pilot entrypoint offline: fixed tail, four pins, GET-only metadata, 2/2, limited, skipped, error, missing/duplicate/interrupted evidence, exact shutdown forms, watchdog force and drift verified.');

@@ -77,12 +77,20 @@ export async function captureCreativePilotTail(plan,{
 }={}){
   const records=[];
   const child=spawnImpl(execPath,plan.args,{stdio:['ignore','pipe','pipe'],env:plan.childEnv,shell:false});
-  let reason='window_complete',requested=false,force,tailError='unknown';
+  let reason='tail_closed',requested=false,interruptSent=false,exited=false,force,tailError='unknown';
   const stop=why=>{
-    if(requested)return;
+    // Exit can precede close while stdout/stderr are still draining. An
+    // already-exited process cannot become a successful deadline stop.
+    if(requested||exited)return;
     requested=true;reason=why;
-    child.kill('SIGINT');
-    force=setTimer(()=>child.kill('SIGKILL'),5000);
+    try{interruptSent=child.kill('SIGINT')===true;}catch{interruptSent=false;}
+    if(!interruptSent&&reason==='window_complete')reason='tail_interrupt_failed';
+    force=setTimer(()=>{
+      // Any watchdog escalation invalidates the observation, even if the
+      // wrapper subsequently reports exit code zero.
+      reason='tail_forced_stop';
+      try{child.kill('SIGKILL');}catch{/* preserve incomplete outcome */}
+    },5000);
   };
   const consume=jsonFrames(frame=>{
     for(const record of extractCreativePilotEvidence(frame,plan.version,plan.slot)){
@@ -97,7 +105,18 @@ export async function captureCreativePilotTail(plan,{
   const deadline=setTimer(()=>stop('window_complete'),OBSERVE_MS);
   await new Promise(resolve=>{
     child.on('error',()=>{reason='tail_start_failed';resolve();});
-    child.on('close',()=>{if(!requested)reason='tail_closed';resolve();});
+    child.on('exit',()=>{exited=true;if(!requested)reason='tail_closed';});
+    child.on('close',(code,signal)=>{
+      // Wrangler 4.153.0 (workers-sdk commit 1b3bde19708ba82fbbfaeaaab8691ffa148d7d02):
+      // tail's intentional shutdown resolves; its bin wrapper forwards the
+      // child exit code. Accept a clean zero exit or the OS-reported SIGINT
+      // from our own successful deadline interrupt, never numeric 130 or
+      // another signal. This is process-exit evidence, not proof of delivery.
+      const normal=(code===0&&signal===null)||(code===null&&signal==='SIGINT');
+      if(!requested)reason='tail_closed';
+      else if(reason==='window_complete'&&(!interruptSent||!normal))reason='tail_abnormal_exit';
+      resolve();
+    });
   });
   clearTimer(deadline);clearTimer(force);
   return {records,reason,tailError};
