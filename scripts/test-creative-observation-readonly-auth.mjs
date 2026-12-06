@@ -142,6 +142,12 @@ assert.ok(wf.includes("github.run_attempt == 1")&&wf.includes("needs: offline"))
 assert.ok(wf.includes('persist-credentials: false'));
 assert.ok(wf.includes('npm ci --ignore-scripts'));
 assert.ok(wf.includes('8.23.1'));
+// Execute the exact shell-quoted Node expression syntax without loading ws.
+const dependencyAssertion=wf.split('\n').find(line=>line.includes('ws/package.json'));
+assert.ok(dependencyAssertion);
+const expression=dependencyAssertion.match(/node -p '([^']+)'/)[1];
+assert.equal(expression,'require("ws/package.json").version');
+assert.equal(Function('require','return '+expression)(name=>{assert.equal(name,'ws/package.json');return {version:'8.23.1'};}),'8.23.1');
 assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('secrets.CREATIVE_OBSERVATION_READ_TOKEN'));
 assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('Verify exact current canonical SHA and clean checkout'));
 assert.ok(wf.includes('branches: [main, agent/platform-telegram-self-service]'));
