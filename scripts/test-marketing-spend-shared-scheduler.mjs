@@ -111,6 +111,7 @@ try {
  historyCalls.length=0;
  await historyTick(pilotEnv,pilotAt-300000);
  await historyTick(pilotEnv,pilotAt+300000);
+ await historyTick({...pilotEnv,MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED:'true'},pilotAt);
  await historyTick(pilotEnv,pilotAt);
  assert.equal(historyCalls.length,1);
  Date.now=()=>pilotAt+300000;

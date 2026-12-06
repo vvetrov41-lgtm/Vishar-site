@@ -441,8 +441,8 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
         tasks.push(runSharedMarketingSpendRefresh(env));
       }
 
-      // Only the hourly tick is eligible; the provider additionally enforces
-      // a real rolling six-hour per-ad cooldown across all invocations.
+      // Ordinary collection uses the hourly tick; the explicit pilot allows one
+      // separate slot. The provider enforces a rolling six-hour per-ad cooldown.
       const historyTick = controller?.scheduledTime;
       const historyNow = Date.now();
       const ordinaryHistoryTick = env?.VISHAR_ENVIRONMENT === 'production'
