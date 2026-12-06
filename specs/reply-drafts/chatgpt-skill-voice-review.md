@@ -40,3 +40,16 @@ Use synthetic evidence with different fictional rates and voices. Do not expose 
 - Two short follow-up requests: "Покороче", "Сделай теплее". Preserve verified facts and prior refusals; no new concessions or send.
 
 Release candidate remains unapproved pending fresh-chat evidence. Do not publish solely because the static edit appears obvious. Kristina's own package remains a separate authorised verification task.
+
+## Additional live application checks: second artist
+
+Same authorised shared connector, switched to Vladimir only after the user explicitly confirmed. Re-read active artist and dedicated pricing in the new scope. Distinct hourly, daily, duration and deposit configurations confirmed by the respective artist pricing reads; no prices or policies changed. Do not treat the absence of a configured deposit field for the other artist as proof that no deposit applies.
+
+Three additional read-only cases, anonymised here:
+- L04: complex cover-up discussion includes an explicit rejection of one motif, earlier estimate and a later separate design constraint (laser first). Stored AI brief omitted material commercial history and the later refusal. Latest communication is outbound; no new question from the client. A due follow-up, if artist approves, should address only the unresolved choice and preserve the earlier technical recommendation. No repeated rejected motif, new design promise, invented estimate or assumption that price was the reason for silence.
+- L05: full sleeve enquiry already received a detailed email with rate, estimate, design scope and proposed dates. Stored AI draft asks for information already provided and misses the latest outbound email. No future booking found in focused AI-state read. WhatsApp lookup returned not_found; current evidence supports an optional low-pressure check of continued interest, not reusing previously offered dates without checking availability. Do not claim all channels were exhaustively verified.
+- L06: latest WhatsApp exchange ends with the client saying they want to think, then both sides closing politely. The CRM marks a follow-up due; no need to send a redundant draft or infer a permanent refusal. Treat the pause as a communication decision, not a global opt-out. A future artist-approved contact can be considered separately.
+
+Add these to fresh-chat regression: test when an operational attention rule conflicts with the conversationally appropriate action; test the latest chronological evidence against stale/partial AI briefs even when the stale flag is false; test that the model does not classify silence as a budget objection unless the actual client said so. These are current-chat application checks and observed stored-draft discrepancies, not evidence of failure or success of automatic skill invocation. No client names, message bodies, identifiers, appointments, or individual commercial terms copied to GitHub. No production records changed except explicitly authorised active artist selection. No messages sent.
+
+The skill release stays 1.0.10 pending fresh-chat behavioural validation. Candidate change remains a scoped documentation proposal, not a published skill update.
