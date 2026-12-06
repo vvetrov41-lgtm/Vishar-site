@@ -174,12 +174,16 @@ SELECT ok(
 UPDATE crm_private.booking_card_artist_settings
  SET email_enabled=true, appointment_start_from=null
  WHERE artist_id='a2222222-2222-4222-8222-222222222222';
+INSERT INTO public.clients(id,full_name,email,workspace_id)
+SELECT 'ff208888-8888-4888-8888-888888888888','Private Venue Fixture',
+ 'private-venue-fixture@example.test',workspace_id
+ FROM public.artists WHERE id='a2222222-2222-4222-8222-222222222222';
 INSERT INTO public.sessions(id,client_id,artist_id,appointment_type,status,start_at,end_at,duration_hours,currency)
 VALUES
- ('ff206666-6666-4666-8666-666666666666','ff201111-1111-4111-8111-111111111111',
+ ('ff206666-6666-4666-8666-666666666666','ff208888-8888-4888-8888-888888888888',
  'a2222222-2222-4222-8222-222222222222','in_person_consultation','confirmed',
  date_trunc('hour',now())+interval '39 days',date_trunc('hour',now())+interval '39 days 30 minutes',0.5,'GBP'),
- ('ff207777-7777-4777-8777-777777777777','ff201111-1111-4111-8111-111111111111',
+ ('ff207777-7777-4777-8777-777777777777','ff208888-8888-4888-8888-888888888888',
  'a2222222-2222-4222-8222-222222222222','video_consultation','confirmed',
  date_trunc('hour',now())+interval '40 days',date_trunc('hour',now())+interval '40 days 30 minutes',0.5,'GBP');
 
