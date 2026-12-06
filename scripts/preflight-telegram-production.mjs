@@ -242,6 +242,9 @@ export function evaluatePreflight({
   // of the existing Meta CAPI drain. Keep the binding on rollback.
   // Ordinary releases may preserve a verified enabled history state, but
   // cannot activate or roll it back. A separate protected operation is needed.
+  if (Object.hasOwn(desired.vars, 'MARKETING_CREATIVE_OBSERVATION_PILOT_AT')) {
+    failures.push('ordinary release must not set a creative observation pilot slot');
+  }
   const historyFlag=desired.vars.MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED??'false';
   try {
     const liveHistory=creativeObservationReleaseValue(live.bindings||[]);
