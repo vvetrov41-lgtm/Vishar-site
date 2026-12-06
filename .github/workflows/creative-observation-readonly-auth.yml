@@ -17,6 +17,19 @@ on:
         description: Non-secret token ID from current independently reviewed Cloudflare policy
         required: true
         type: string
+      tail_connectivity:
+        description: Explicitly test transient tail handshake while scheduler is dormant
+        required: true
+        default: false
+        type: boolean
+      scheduler_version:
+        description: Exact active dormant scheduler version UUID (only for tail test)
+        required: false
+        type: string
+      scheduler_source:
+        description: Verified deployed scheduler source SHA (only for tail test)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -29,6 +42,9 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
       - name: Synthetic authorization tests (no secret)
         run: node scripts/test-creative-observation-readonly-auth.mjs
 
@@ -43,6 +59,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
       - name: Verify exact current canonical SHA and clean checkout
         env:
           GH_TOKEN: ${{ github.token }}
@@ -77,5 +96,8 @@ jobs:
         env:
           APPROVED_SHA: ${{ inputs.approved_sha }}
           EXPECTED_TOKEN_ID: ${{ inputs.expected_token_id }}
+          TAIL_CONNECTIVITY: ${{ inputs.tail_connectivity }}
+          EXPECTED_SCHEDULER_VERSION: ${{ inputs.scheduler_version }}
+          EXPECTED_SCHEDULER_SOURCE: ${{ inputs.scheduler_source }}
           CREATIVE_OBSERVATION_READ_TOKEN: ${{ secrets.CREATIVE_OBSERVATION_READ_TOKEN }}
         run: node scripts/verify-creative-observation-readonly-auth.mjs
