@@ -120,6 +120,11 @@ select ok(not has_function_privilege('authenticated','crm_private.booking_group_
    and not has_function_privilege('anon','crm_private.booking_group_card_money_breakdown(uuid)','EXECUTE'),
  'per-date snapshot helper is not directly exposed to operators or anonymous callers');
 
+select ok((select crm_private.booking_group_card_compact_money(g.anchor_card_id) like '%price £980, deposit £250, due £730;%price £910, deposit £250, due £660;%price £560, deposit £250, due £310%'
+ and crm_private.booking_group_card_compact_money(g.anchor_card_id) !~ E'[\n\r\t]'
+ from crm_private.booking_card_groups g join public.session_deposit_groups pg on pg.id=g.group_id
+ where pg.project_id='c7131111-1111-4111-8111-111111111111'),
+ 'compact provider breakdown contains exact unequal amounts in chronological order, without line breaks');
 -- The link may be resolved and used by the same public appointment action route.
 create temporary table confirmed_token(raw_token text);
 insert into confirmed_token(raw_token)

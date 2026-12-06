@@ -9,7 +9,7 @@
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
-    "excludedStage2Candidates": 14,
+    "excludedStage2Candidates": 15,
     "unresolved": 0
   },
   "operations": [
@@ -9585,6 +9585,11 @@
       "operationId": "setProjectArchiveState",
       "status": "excluded_initial_release",
       "reason": "Owner-only project soft archive and restore with an appointment guard. GPT access is not enabled or routed. Not in the current 13 OpenAPI schemas."
+    },
+    {
+      "operationId": "recordGroupedSessionDepositReceipt",
+      "status": "excluded_initial_release",
+      "reason": "One received grouped deposit with explicit validated allocations and stable idempotency key. GPT exposure still owed. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "linkMonzoRecordedReceipt",
