@@ -866,3 +866,39 @@ test('CRM port stores no arbitrary model output or error detail; replay remains 
   }
  }finally{await a.close();}
 });
+
+test('scoped receipt scrubs payload immediately, retention expires only scoped unconfirmed work',async()=>{
+ const {sweepScopedRetention}=await import('./retention.mjs');
+ const keys={vladimir:{key:'synthetic-crm-vladimir-port-0001',testOnly:true},kristina:{key:'synthetic-crm-kristina-port-0002',testOnly:true}};
+ const a=createAdapter({dbPath:':memory:',keys:KEYS,syntheticCrmPort:true,crmArtistKeys:keys,crmHeadSha:HEAD_SHA});
+ const info=await a.listen(0);
+ const send=async(method,path,key,body)=>{
+  const res=await fetch(info.url+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:res.status,json:await res.json()};
+ };
+ const v=keys.vladimir.key,w=KEYS.vladimir.key;
+ try{
+  const event_id='a1111111-1111-4111-8111-111111111119';
+  const input={event_id,channel:'gmail',text:'Synthetic private body for deletion',known_client:false,context_fresh:true};
+  const admission=(await send('POST','/v1/crm/intake',v,input)).json;
+  const {dedup_key,payload_sha256}=admission,run_id='retention-test';
+  const c=await send('POST','/v1/claim',w,{dedup_key,run_id});
+  await send('POST','/v1/report',w,{dedup_key,run_id,payload_sha256,fencing_token:c.json.fencing_token,result:{category:'new_enquiry',confidence:.95,mixed_intent:false,reason_code:'tattoo_request',version:1}});
+  const result=(await send('GET','/v1/crm/result?event_id='+event_id,v)).json;
+  assert.equal((await send('POST','/v1/crm/receipt',v,{event_id,result_sha256:result.result_sha256})).json.done,true);
+  const stored=a.db.prepare('SELECT payload_json,redactions_json FROM tasks WHERE dedup_key=?').get(dedup_key);
+  assert.deepEqual(JSON.parse(stored.payload_json),{context_fresh:true});assert.equal(stored.redactions_json,null);
+  assert.equal(a.db.prepare('SELECT count(*) n FROM provider_map WHERE dedup_key=?').get(dedup_key).n,0);
+  assert.equal((await send('GET','/v1/crm/result?event_id='+event_id,v)).json.result_sha256,result.result_sha256);
+  assert.equal((await send('POST','/v1/crm/intake',v,input)).json.duplicate,true);
+  const pending_id='a1111111-1111-4111-8111-111111111118';
+  const pending=(await send('POST','/v1/crm/intake',v,{...input,event_id:pending_id})).json;
+  a.db.prepare('UPDATE tasks SET created_at=? WHERE dedup_key=?').run(new Date(Date.now()-48*3600000).toISOString(),pending.dedup_key);
+  assert.throws(()=>sweepScopedRetention(a.db,{maxAgeHours:0}));
+  assert.deepEqual(sweepScopedRetention(a.db,{maxAgeHours:24,limit:1}),{scrubbed:1,stale:1});
+  assert.equal((await send('GET','/v1/crm/result?event_id='+pending_id,v)).json.status,'stale');
+  assert.equal(a.db.prepare('SELECT payload_json FROM tasks WHERE dedup_key=?').get(pending.dedup_key).payload_json,'{"context_fresh":true}');
+  assert.deepEqual(sweepScopedRetention(a.db,{maxAgeHours:24}),{scrubbed:0,stale:0});
+  assert.equal((await send('POST','/v1/crm/intake',v,{...input,event_id:pending_id})).json.status,'stale');
+ }finally{await a.close();}
+});

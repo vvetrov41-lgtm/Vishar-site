@@ -4,6 +4,7 @@
 import {canonicalJson,sha256Hex,validateIntake,insertTask,bumpGeneration} from './intake.mjs';
 import {applyGate} from './gate.mjs';
 import {nowIso,audit} from './db.mjs';
+import {scrubScopedPayload} from './retention.mjs';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HASH=/^[0-9a-f]{64}$/;
 const channels=new Set(['gmail','whatsapp','instagram']);
@@ -76,6 +77,7 @@ export function receiptCrmResult(db,artist,input){
  try{
   db.prepare('INSERT INTO receipts(dedup_key,received_by,received_at) VALUES(?,?,?)').run(t.dedup_key,'crm:'+artist,nowIso());
   db.prepare("UPDATE tasks SET status='done',updated_at=? WHERE dedup_key=?").run(nowIso(),t.dedup_key);
+  scrubScopedPayload(db,t.dedup_key);
   audit(db,t.dedup_key,t.status,'done','crm:'+artist);
   bumpGeneration(db);db.exec('COMMIT');
  }catch(e){db.exec('ROLLBACK');throw e;}
