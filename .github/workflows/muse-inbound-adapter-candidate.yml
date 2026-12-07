@@ -1,0 +1,26 @@
+name: Muse inbound classifier and adapter candidate
+on:
+  pull_request:
+    paths:
+      - 'specs/muse-inbound-classifier/**'
+      - '.github/workflows/muse-inbound-adapter-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify exact head
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Run classifier, held-out compatibility and HTTP SQLite adapter
+        run: node --test specs/muse-inbound-classifier/classifier-eval.test.mjs specs/muse-inbound-classifier/decision-compat.test.mjs specs/muse-inbound-classifier/adapter/adapter.test.mjs

@@ -220,6 +220,40 @@ export function validateIntake(input, { db = null } = {}) {
   if (payload.thread_context !== undefined && !Array.isArray(payload.thread_context)) return drop('invalid-json');
   if (payload.attachment_meta !== undefined && !Array.isArray(payload.attachment_meta)) return drop('invalid-json');
 
+  // Server time, not an untrusted queued_at supplied by intake. Validate
+  // every history timestamp before selecting the most recent seven days/ten.
+  const now = Date.now();
+  const cutoff = now - 7 * 24 * 60 * 60 * 1000;
+  const recent = [];
+  const sourceHistory = payload.thread_context ?? [];
+  if (sourceHistory.length > 1000) return drop('invalid-json');
+  for (const entry of sourceHistory) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        typeof entry.text !== 'string' || typeof entry.timestamp !== 'string' ||
+        !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(entry.timestamp))
+      return drop('invalid-json');
+    const time = Date.parse(entry.timestamp);
+    if (!Number.isFinite(time) || time > now ||
+        new Date(time).toISOString() !== entry.timestamp.replace(/(?<=:\d\d)Z$/, '.000Z'))
+      return drop('invalid-json');
+    if (time >= cutoff) recent.push({ entry, time });
+  }
+  recent.sort((a,b) => a.time - b.time);
+  const selectedHistory = recent.slice(-THREAD_MAX_ENTRIES).map(({entry,time}) => ({
+    text: entry.text, timestamp: new Date(time).toISOString()
+  }));
+  const attachmentMeta = [];
+  const attachmentTypes = new Set(['image','audio','video','document','file','sticker','other']);
+  if ((payload.attachment_meta ?? []).length > 32) return drop('invalid-json');
+  for (const item of payload.attachment_meta ?? []) {
+    if (!item || typeof item !== 'object' || Array.isArray(item) ||
+        Object.keys(item).sort().join(',') !== 'count,type' ||
+        !attachmentTypes.has(item.type) || !Number.isSafeInteger(item.count) ||
+        item.count < 1 || item.count > 1000) return drop('invalid-json');
+    attachmentMeta.push({type:item.type,count:item.count});
+  }
+  if (payload.subject !== undefined && typeof payload.subject !== 'string') return drop('invalid-json');
+
   // Redaction (contract §9.1) on text + thread context, before hashing/size.
   const red = redactText(payload.text);
   if (red.unredactable) return drop('secret-in-payload');
@@ -235,7 +269,7 @@ export function validateIntake(input, { db = null } = {}) {
     subject = r.text.slice(0, SUBJECT_CAP_CHARS);
   }
   const threadContext = [];
-  for (const entry of (payload.thread_context ?? []).slice(0, THREAD_MAX_ENTRIES)) {
+  for (const entry of selectedHistory) {
     if (!entry || typeof entry !== 'object') return drop('invalid-json');
     const r = redactText(entry.text ?? '');
     if (r.unredactable) return drop('secret-in-payload');
@@ -293,13 +327,13 @@ export function validateIntake(input, { db = null } = {}) {
 
   const cleanPayload = {
     artist: payload.artist,
-    attachment_meta: payload.attachment_meta ?? [],
+    attachment_meta: attachmentMeta,
     channel: payload.channel,
     context_fresh: payload.context_fresh,
     known_client: payload.known_client,
     language: payload.language ?? 'other',
     message_ref: messageRef,
-    queued_at: payload.queued_at ?? new Date().toISOString(),
+    queued_at: new Date(now).toISOString(),
     sender_ref: senderRef,
     text,
     text_truncated: textTruncated,

@@ -179,8 +179,10 @@ test('intake: rejection codes — hash-mismatch, ambiguous-spec', () => {
 
 test('intake: rejection codes — secret-in-payload (unredactable secrets)', () => {
   const db = openDb(':memory:');
-  assert.equal(validateIntake(makeInput({ text: 'here is the key -----BEGIN RSA PRIVATE KEY----- MIIE...' }), { db }).dropped, 'secret-in-payload');
-  assert.equal(validateIntake(makeInput({ text: 'token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3AAAA' }), { db }).dropped, 'secret-in-payload');
+  const privateMarker = ['-----BEGIN RSA', ' PRIVATE KEY-----'].join('');
+  assert.equal(validateIntake(makeInput({ text: 'here is the key '+privateMarker+' synthetic' }), { db }).dropped, 'secret-in-payload');
+  const syntheticJwt = ['eyJ'+'a'.repeat(20),'b'.repeat(20),'c'.repeat(20)].join('.');
+  assert.equal(validateIntake(makeInput({ text: 'token '+syntheticJwt }), { db }).dropped, 'secret-in-payload');
   assert.equal(validateIntake(makeInput({ text: 'use this a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4' }), { db }).dropped, 'secret-in-payload');
   db.close();
 });
@@ -244,7 +246,7 @@ test('intake: envelope cap 20 KiB boundary — just under, exactly at, just over
   // exactly 1 byte (3 vs 2 bytes UTF-8).
   const build = (euroCount) => {
     const text = '€'.repeat(euroCount) + 'я'.repeat(4000 - euroCount);
-    const thread = Array.from({ length: 10 }, () => ({ message_ref: 'x', sender_ref: 'y', text: '€'.repeat(300), timestamp: '2026-12-05T10:00:00.000Z' }));
+    const thread = Array.from({ length: 10 }, () => ({ message_ref: 'x', sender_ref: 'y', text: '€'.repeat(300), timestamp: new Date(Date.now()-3600000).toISOString() }));
     return makeInput({ text, thread_context: thread });
   };
   const base = validateIntake(build(0), { db });
@@ -269,7 +271,7 @@ test('intake: text truncated at 4000 chars with flag; thread entries at 300', ()
   const db = openDb(':memory:');
   const v = validateIntake(makeInput({
     text: 'a'.repeat(5000),
-    thread_context: [{ message_ref: 'x', sender_ref: 'y', text: 'b'.repeat(900), timestamp: '2026-12-05T10:00:00.000Z' }],
+    thread_context: [{ message_ref: 'x', sender_ref: 'y', text: 'b'.repeat(900), timestamp: new Date(Date.now()-3600000).toISOString() }],
   }), { db });
   assert.equal(v.ok, true);
   assert.equal(v.payload.text.length, 4000);
@@ -749,4 +751,37 @@ test('full flow: next -> claim -> fetch -> report -> receipt, no provider IDs an
   seen.push(['health', h]);
   for (const [label, r] of seen) assertNoProviderIds(r.json, `full-flow/${label}`);
   assert.equal(h.json.counters.done, 1);
+});
+
+test('intake: attachment metadata is closed type/count shape, never arbitrary content', async () => {
+  for (const bad of [
+    {type:'image',count:1,filename:'synthetic-private',content:'synthetic-body'},
+    {type:'synthetic-address@example.test',count:1},
+    {type:'image',count:'1'}, {type:'image',count:0}, {type:'image',count:1.5}
+  ]) {
+    const input=makeInput({payloadExtra:{attachment_meta:[bad]}});
+    assert.deepEqual(validateIntake(input),{ok:false,dropped:'invalid-json'});
+  }
+  const v=seedTask(adapter.db,makeInput({payloadExtra:{attachment_meta:[{type:'image',count:1}]}}));
+  const c=await claimTask(v.dedup_key);
+  const f=await fetchTask(v.dedup_key,c.runId,c.token);
+  assert.deepEqual(f.payload.attachment_meta,[{type:'image',count:1}]);
+});
+
+test('intake: recent history is latest ten, chronological, digest survives persistence', async () => {
+  const now=Date.now();
+  const prior=Array.from({length:12},(_,i)=>({text:'recent '+i,timestamp:new Date(now-(12-i)*60000).toISOString()}));
+  const history=[...prior].reverse().concat({text:'too old',timestamp:new Date(now-8*86400000).toISOString()});
+  const v=seedTask(adapter.db,makeInput({thread_context:history,payloadExtra:{queued_at:'2020-01-01T00:00:00.000Z'}}));
+  const c=await claimTask(v.dedup_key);
+  const f=await fetchTask(v.dedup_key,c.runId,c.token);
+  assert.deepEqual(f.payload.thread_context.map(x=>x.text),prior.slice(-10).map(x=>x.text));
+  assert.equal(computePayloadSha256(f.payload),v.payload_sha256);
+  assert.ok(Date.parse(f.payload.queued_at)>=now);
+});
+
+test('intake: missing, malformed, impossible or future history timestamps are refused before hashing',()=>{
+ for(const timestamp of [undefined,null,'yesterday','2026-02-30T00:00:00.000Z',new Date(Date.now()+86400000).toISOString()]){
+  assert.deepEqual(validateIntake(makeInput({thread_context:[{text:'synthetic',timestamp}]})),{ok:false,dropped:'invalid-json'});
+ }
 });
