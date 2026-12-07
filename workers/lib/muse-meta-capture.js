@@ -1,5 +1,5 @@
-// Bounded scheduler candidate, not mounted. The caller must use the
-// existing trusted backend RPC client after the follow-up migration is installed.
+// Bounded scheduler port; uses the trusted backend RPC client. Activation
+// requires the installed migration, explicit flags and database policy.
 // No provider API, payload read, classification, send or retry in this module.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CHANNELS=['whatsapp','instagram'];

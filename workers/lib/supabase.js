@@ -78,6 +78,9 @@ export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity',
 /** Consent-gated attribution stays outside the pinned intake allow-list. */
 export const TOUCH_ATTRIBUTION_RPCS = new Set(['service_record_enquiry_touch_attribution']);
 
+/** Inbound review capture only; no payload reads or classifier dispatch. */
+export const MUSE_META_CAPTURE_RPCS = new Set(['service_capture_muse_meta_refs']);
+
 /** Meta Ads is deliberately separate from the legacy intake RPC surface. */
 export const META_ADS_RPCS = new Set([
   'service_record_meta_attribution',
@@ -281,6 +284,7 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
     if (
       !ALLOWED_RPCS.has(name)
       && !META_ADS_RPCS.has(name)
+      && !MUSE_META_CAPTURE_RPCS.has(name)
       && !META_DIAGNOSTIC_RPCS.has(name)
       && !META_FUNNEL_RPCS.has(name)
       && !MARKETING_SPEND_RPCS.has(name)
