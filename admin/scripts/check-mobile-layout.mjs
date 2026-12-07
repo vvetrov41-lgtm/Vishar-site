@@ -481,6 +481,19 @@ try {
           }
         }
         await verify('.calendar-day.outside-month .calendar-day-number');
+        if (width < 640) {
+          const switchTargets = await page.locator('.calendar-view-switch button').evaluateAll(buttons =>
+            buttons.map(button => {
+              const { width, height } = button.getBoundingClientRect();
+              return { width, height };
+            }),
+          );
+          if (switchTargets.length !== 3 || switchTargets.some(target => target.width < 44 || target.height < 44)) {
+            const message = label + ': Calendar view controls must all be at least 44×44 CSS px';
+            console.error(message);
+            failures.push(message);
+          }
+        }
         await page.locator('.calendar-view-switch button').filter({hasText: language==='ru'?'Неделя':'Week'}).click();
         await verify('.week-gutter-slot');
       } catch(error) {
