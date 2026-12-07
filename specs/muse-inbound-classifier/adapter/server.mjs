@@ -367,10 +367,14 @@ export function createAdapter(options = {}) {
           sendJson(res, 409, { error: 'payload-digest-mismatch' });
           return;
         }
+        // Scoped deliveries retain no arbitrary model output or error detail.
+        const scoped = Boolean(db.prepare('SELECT 1 FROM crm_admissions WHERE dedup_key=?').get(dedupKey));
+        const reportDigest = scoped ? createHash('sha256').update(canonicalJson(
+          hasResult ? {result} : {error}),'utf8').digest('hex') : null;
         // Idempotent repeat / conflict handling for already-reported tasks.
         if (raw.status === 'reported' || raw.status === 'pending_review') {
           const stored = raw.result_json ? JSON.parse(raw.result_json) : null;
-          const sameBody = stored && JSON.stringify(stored.body) === JSON.stringify(hasResult ? result : error)
+          const sameBody = stored && (scoped ? stored.report_digest === reportDigest : JSON.stringify(stored.body) === JSON.stringify(hasResult ? result : error))
             && stored.run_id === runId && stored.fencing_token === Number(token);
           if (sameBody) {
             sendJson(res, 200, { reported: true, duplicate: true, routing: raw.routing, reason: raw.routing_reason ?? undefined });
@@ -402,7 +406,7 @@ export function createAdapter(options = {}) {
             routing = 'pending_review';
             reason = verdict.reason;
           }
-          storedBody = result;
+          storedBody = scoped && routing !== 'shadow_suggestion' ? null : result;
         } else {
           if (!error || typeof error !== 'object' || !ERROR_CODES.includes(error.code)) {
             sendJson(res, 400, { error: 'invalid-report' });
@@ -410,7 +414,7 @@ export function createAdapter(options = {}) {
           }
           routing = 'pending_review';
           reason = error.code;
-          storedBody = error;
+          storedBody = scoped ? {code:error.code} : error;
         }
         const toStatus = routing === 'shadow_suggestion' ? 'reported' : 'pending_review';
         const reportedAt = nowIso();
@@ -418,7 +422,7 @@ export function createAdapter(options = {}) {
         try {
           db.prepare(`UPDATE tasks SET status = ?, result_json = ?, routing = ?, routing_reason = ?,
             reported_at = ?, lease_until = NULL, phase = NULL, updated_at = ? WHERE dedup_key = ?`)
-            .run(toStatus, JSON.stringify({ body: storedBody, run_id: runId, fencing_token: Number(token), recovered: recovered === true }),
+            .run(toStatus, JSON.stringify({ body: storedBody, ...(scoped ? {report_digest:reportDigest} : {}), run_id: runId, fencing_token: Number(token), recovered: recovered === true }),
               routing, reason ?? null, reportedAt, nowIso(), dedupKey);
           audit(db, dedupKey, 'claimed', toStatus, runId);
           // Two-part completion (§3.4): a stored receipt completes the task now.

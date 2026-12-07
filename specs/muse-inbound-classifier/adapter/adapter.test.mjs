@@ -832,3 +832,37 @@ test('CRM port: scoped admission, replay, result recovery and digest-bound recei
 test('CRM port disabled in existing adapter by default',async()=>{
  assert.equal((await call('GET','/v1/crm/result?event_id=a1111111-1111-4111-8111-111111111111',{key:K_CRM})).status,404);
 });
+
+test('CRM port stores no arbitrary model output or error detail; replay remains exact',async()=>{
+ const keys={vladimir:{key:'synthetic-crm-vladimir-port-0001',testOnly:true},kristina:{key:'synthetic-crm-kristina-port-0002',testOnly:true}};
+ const a=createAdapter({dbPath:':memory:',keys:KEYS,syntheticCrmPort:true,crmArtistKeys:keys,crmHeadSha:HEAD_SHA});
+ const info=await a.listen(0);
+ const send=async(method,path,key,body)=>{
+  const res=await fetch(info.url+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:res.status,json:await res.json()};
+ };
+ try{
+  const w=KEYS.vladimir.key,v=keys.vladimir.key;
+  for(const [n,output,reason] of [
+    [1,{result:{category:'new_enquiry',confidence:.95,mixed_intent:false,reason_code:'tattoo_request',version:1,extra:'synthetic-private-detail'}},'invalid_result'],
+    [2,{error:{code:'model_timeout',detail:'synthetic-private-detail'}},'model_timeout']
+  ]){
+   const event_id='a1111111-1111-4111-8111-11111111111'+n;
+   const admission=await send('POST','/v1/crm/intake',v,{event_id,channel:'gmail',text:'Synthetic enquiry',known_client:false,context_fresh:true});
+   assert.equal(admission.status,200);
+   const {dedup_key,payload_sha256}=admission.json,run_id='synthetic-output-'+n;
+   const claim=await send('POST','/v1/claim',w,{dedup_key,run_id});
+   const body={dedup_key,run_id,payload_sha256,fencing_token:claim.json.fencing_token,...output};
+   const report=await send('POST','/v1/report',w,body);assert.equal(report.status,200);
+   assert.equal(report.json.routing,'pending_review');
+   const stored=a.db.prepare('SELECT result_json FROM tasks WHERE dedup_key=?').get(dedup_key).result_json;
+   assert.ok(!stored.includes('synthetic-private-detail'));
+   assert.match(JSON.parse(stored).report_digest,/^[0-9a-f]{64}$/);
+   const again=await send('POST','/v1/report',w,body);assert.equal(again.json.duplicate,true);
+   const conflict=await send('POST','/v1/report',w,{...body,...(n===1?{result:{...output.result,extra:'changed'}}:{error:{...output.error,detail:'changed'}})});
+   assert.equal(conflict.status,409);
+   const result=await send('GET','/v1/crm/result?event_id='+event_id,v);
+   assert.deepEqual(result.json.decision,{state:'pending_review',reason,visible:true});
+  }
+ }finally{await a.close();}
+});
