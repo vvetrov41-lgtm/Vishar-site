@@ -31,7 +31,10 @@ begin
  begin perform public.get_muse_inbound_review_snapshot('a2222222-2222-4222-8222-222222222222');
  exception when insufficient_privilege then denied:=true; end;
  if not denied then raise exception 'cross artist read allowed'; end if;
- if has_schema_privilege('authenticated','muse_inbound','USAGE') or has_table_privilege('authenticated','muse_inbound.messages','SELECT')
+ if has_schema_privilege('authenticated','muse_inbound','USAGE') or exists(
+   select 1 from pg_class c join pg_namespace n on n.oid=c.relnamespace
+   where n.nspname='muse_inbound' and c.relname='messages'
+     and has_table_privilege('authenticated',c.oid,'SELECT'))
  then raise exception 'direct table bypass'; end if;
 end;
 $$;
