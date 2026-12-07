@@ -4,7 +4,7 @@
 // rule. It is exercised here directly against records so the ordering cannot
 // drift silently behind a rendering change.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { summariseToday, type TodayInput } from '../lib/today-workspace';
 import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
@@ -198,6 +198,45 @@ describe("today's schedule", () => {
     }));
 
     expect(snapshot.today).toHaveLength(0);
+  });
+});
+
+
+describe('operator-local civil day boundaries at UK clock changes', () => {
+  // The existing Today contract uses the operator's timezone. Do not change it
+  // to an artist or UTC zone: only distinguish civil days from 24-hour spans.
+  it.each([
+    { name: 'spring', month: 2, day: 29, before: 0, after: -60 },
+    { name: 'autumn', month: 9, day: 25, before: -60, after: 0 },
+  ])('keeps today and seven subsequent dates separate at $name transition', ({ month, day, before, after }) => {
+    vi.stubEnv('TZ', 'Europe/London');
+    try {
+      const midnight = new Date(2026, month, day);
+      const tomorrow = new Date(2026, month, day + 1);
+      const horizon = new Date(2026, month, day + 8);
+      // Fail rather than silently exercise a UTC-only environment.
+      expect(midnight.getTimezoneOffset()).toBe(before);
+      expect(tomorrow.getTimezoneOffset()).toBe(after);
+      const at = (id: string, instant: number) => appointment({
+        id, start_at: new Date(instant).toISOString(),
+        end_at: new Date(instant + 3600000).toISOString(),
+      });
+      const snapshot = summariseToday(input({
+        now: new Date(2026, month, day, 12),
+        appointments: [
+          at('previous-day', midnight.getTime() - 1),
+          at('today-start', midnight.getTime()),
+          at('today-end', tomorrow.getTime() - 1),
+          at('tomorrow-start', tomorrow.getTime()),
+          at('seventh-day-end', horizon.getTime() - 1),
+          at('outside-horizon', horizon.getTime()),
+        ],
+      }));
+      expect(snapshot.today.map(row => row.id)).toEqual(['today-start', 'today-end']);
+      expect(snapshot.ahead.map(row => row.id)).toEqual(['tomorrow-start', 'seventh-day-end']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
