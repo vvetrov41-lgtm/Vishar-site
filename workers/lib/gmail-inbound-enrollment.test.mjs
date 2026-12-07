@@ -41,3 +41,10 @@ test('provider refusal, redirect, malformed and overlarge response fail closed',
   assert.deepEqual(await prove(fixture(identity,profile,{fetchImpl:f}).args),{state:'review_required',reason:'identity_unavailable'});
  }
 });
+
+test('canonical Google email scope is equivalent to shorthand; no scope expansion',async()=>{
+ const {args,calls}=fixture(identity,profile,{stored:{...stored,scope:'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly'}});
+ assert.equal((await prove(args)).state,'identity_verified');assert.equal(calls.length,2);
+ const denied=fixture(identity,profile,{stored:{...stored,scope:'openid https://www.googleapis.com/auth/gmail.readonly'}});
+ assert.equal((await prove(denied.args)).reason,'identity_scope_unverified');assert.equal(denied.calls.length,0);
+});

@@ -23,7 +23,7 @@ export async function proveGmailEnrollmentIdentity({mailbox,stored,accessToken,e
   typeof accessToken!=='string'||!/^[\x21-\x7e]{1,8192}$/.test(accessToken)||
   (expectedSubject!==null&&!subject(expectedSubject)))return review('mailbox_binding_unverified');
  const scopes=new Set(typeof stored.scope==='string'?stored.scope.split(/\s+/):[]);
- if(!scopes.has('openid')||!scopes.has('email')||!scopes.has('https://www.googleapis.com/auth/gmail.readonly'))
+ if(!scopes.has('openid')||!(scopes.has('email')||scopes.has('https://www.googleapis.com/auth/userinfo.email'))||!scopes.has('https://www.googleapis.com/auth/gmail.readonly'))
   return review('identity_scope_unverified');
  try{
   const identity=await read(USERINFO,accessToken,fetchImpl);
