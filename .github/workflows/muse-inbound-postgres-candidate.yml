@@ -78,6 +78,8 @@ jobs:
           supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test durable recovery inventory fencing against installed queue
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-inventory-test.sql
+      - name: Test explicit backend Meta capture policies
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/meta-route-test.sql
       - name: Test pinned Worker recovery against durable PostgreSQL inventory
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
