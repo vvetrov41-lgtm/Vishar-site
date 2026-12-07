@@ -9,6 +9,7 @@ on:
       - 'scripts/test-muse-meta-shared-scheduler.mjs'
       - 'supabase/migrations/*_muse_inbound_queue.sql'
       - 'supabase/migrations/*_muse_inbound_recovery_projection.sql'
+      - 'supabase/migrations/*_muse_inbound_delivery_enrollment.sql'
       - '.github/workflows/muse-inbound-postgres-candidate.yml'
 permissions:
   contents: read
@@ -103,20 +104,18 @@ jobs:
       - name: Checkout exact Muse CRM port candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 41d3feaeb7d21cd1cfd697894b4cedec778f11f4
+          ref: e67ba913664530efb793200a52666fdc1d73ea53
           path: pinned-muse-adapter
           persist-credentials: false
       - name: Verify Muse candidate revision
-        run: test "$(git -C pinned-muse-adapter rev-parse HEAD)" = "41d3feaeb7d21cd1cfd697894b4cedec778f11f4"
+        run: test "$(git -C pinned-muse-adapter rev-parse HEAD)" = "e67ba913664530efb793200a52666fdc1d73ea53"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
-      - name: Generate third ordered migration in disposable CI
+      - name: Verify committed third migration
         env:
           MUSE_MIGRATION_LOCAL_CI: 'true'
-        run: python3 specs/muse-inbound-postgres/prepare-delivery-migration.py
-      - name: Install delivery and enrollment with full local history
-        run: supabase db reset --local --no-seed
+        run: python3 specs/muse-inbound-postgres/verify-delivery-migration.py
       - name: Verify private empty installation and gap-fenced initial enrollment
         shell: bash
         run: |
