@@ -293,6 +293,8 @@ export const OPERATOR_PARITY = Object.freeze([
   row('email.reply_draft.create', 'Communications', 'manage_communications', 'write', A, 'createGmailReplyDraft', ['public.gpt_create_gmail_reply_draft']),
   row('email.client_history.search', 'Communications', 'manage_communications', 'read', A, 'searchClientEmailHistory', ['gmail-operator:/v1/operator/clients/{client_id}/gmail/history?artist_id']),
   row('email.inbox.list', 'Communications', 'manage_communications', 'read', A, 'listGmailInbox', ['gmail-operator:/v1/operator/artists/{artist_id}/gmail/inbox']),
+  row('communications.inbound_review.snapshot', 'Communications', 'view_crm', 'read', N, 'getMuseInboundReviewSnapshot', ['public.get_muse_inbound_review_snapshot'],
+    { note: 'Default-off artist-scoped inbound review projection. Counts are provisional; no content, provider IDs, classification or mutation. GPT wrapper owed after the server contract is installed and authorized; no GPT route or operation is enabled here.' }),
   row('communications.conversations.list', 'Communications', 'view_communications', 'read', A, 'listCommunicationConversations', ['public.gpt_list_communication_conversations', 'public.list_communication_conversations']),
   row('communications.conversation.get', 'Communications', 'view_communications', 'read', A, 'getCommunicationConversation', ['public.gpt_get_communication_conversation']),
   row('communications.messages.list', 'Communications', 'view_communications', 'read', A, 'listCommunicationMessages', ['public.gpt_list_communication_messages']),
