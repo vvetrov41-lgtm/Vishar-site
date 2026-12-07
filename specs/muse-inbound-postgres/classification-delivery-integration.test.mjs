@@ -39,6 +39,10 @@ test('real HTTP/SQLite adapter and PostgreSQL receipt: lost persist response, lo
   const fencing_token=c.fencing_token;
   const fetched=await call('GET','/v1/task?dedup_key='+encodeURIComponent(dedup_key)+'&run_id='+run_id+'&fencing_token='+fencing_token,keys.vladimir.key);
   await call('POST','/v1/report',keys.vladimir.key,{dedup_key,run_id,fencing_token,payload_sha256:fetched.payload_sha256,result:{category:'new_enquiry',confidence:.95,mixed_intent:false,reason_code:'tattoo_request',version:1}});
+  for(const invalid of [{state:'pending_review',reason:null,visible:true},{state:'pending_review',reason:'uncertain',visible:true,body:'synthetic'}]){
+    assert.throws(()=>sql("select muse_inbound.persist_delivery_result(:'artist',:'event',:'key',:'payload',:'result',:'decision'::jsonb);",{...vars,key:admission.dedup_key,payload:admission.payload_sha256,result:'0'.repeat(64),decision:JSON.stringify(invalid)}));
+  }
+  assert.equal(sql("select count(*) from muse_inbound.classification_delivery where result_digest is not null;"),'0');
   const options={artistId:artist,eventId:event,admission,transport,store};
   assert.equal((await reconcileMuseDelivery(options)).reason,'persistence_unconfirmed');assert.equal(receipts,0);
   assert.equal((await transport.read(event)).status,'reported');

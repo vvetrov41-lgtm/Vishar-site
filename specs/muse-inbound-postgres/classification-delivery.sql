@@ -61,7 +61,7 @@ begin
  or p_decision->'visible' is distinct from 'true'::jsonb then raise exception 'invalid_decision'; end if;
  if p_decision->>'state'='pending_review' then
  if not(p_decision?'reason') or (p_decision-'state'-'reason'-'visible')<>'{}'::jsonb or
- p_decision->>'reason' not in ('unavailable','stale_or_unverified','invalid_result','uncertain','inconsistent_result','model_timeout','invalid_output','muse_unavailable','context_stale','hash_mismatch','claim_unknown')
+ not coalesce(p_decision->>'reason' in ('unavailable','stale_or_unverified','invalid_result','uncertain','inconsistent_result','model_timeout','invalid_output','muse_unavailable','context_stale','hash_mismatch','claim_unknown'),false)
  then raise exception 'invalid_decision'; end if;
  elsif p_decision->>'state'='shadow_suggestion' then
  if not(p_decision?'category' and p_decision?'confidence' and p_decision?'reason_code') or
