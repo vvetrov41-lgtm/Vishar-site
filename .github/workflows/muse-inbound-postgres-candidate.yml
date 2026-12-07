@@ -54,11 +54,11 @@ jobs:
       - name: Checkout exact Gmail worker candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 27d461b111e272049c2efc1940e76c0e0032f6d3
+          ref: d79b5676992d38a3586937aedc884f1e7d5ef4c7
           path: pinned-gmail-worker
           persist-credentials: false
       - name: Verify pinned Gmail worker revision
-        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "27d461b111e272049c2efc1940e76c0e0032f6d3"
+        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "d79b5676992d38a3586937aedc884f1e7d5ef4c7"
       - name: Test real Worker and PostgreSQL candidate together
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
@@ -100,6 +100,24 @@ jobs:
           grep -E '^(public[.](service_capture_muse_meta_refs|get_muse_inbound_review_snapshot)|crm_private[.]muse_inbound_review_snapshot)[(]' "$RUNNER_TEMP/muse-followup-manifest.tsv"
           supabase migration list --local
           supabase db lint --local --schema muse_inbound --level error --fail-on error
+      - name: Checkout exact Muse CRM port candidate
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 41d3feaeb7d21cd1cfd697894b4cedec778f11f4
+          path: pinned-muse-adapter
+          persist-credentials: false
+      - name: Verify Muse candidate revision
+        run: test "$(git -C pinned-muse-adapter rev-parse HEAD)" = "41d3feaeb7d21cd1cfd697894b4cedec778f11f4"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Test real adapter HTTP result and durable PostgreSQL receipt
+        env:
+          MUSE_INBOUND_LOCAL_CI: 'true'
+          MUSE_ADAPTER_CHECKOUT: ${{ github.workspace }}/pinned-muse-adapter
+        run: node --test specs/muse-inbound-postgres/classification-delivery-integration.test.mjs
+      - name: Reset local receipt test fixtures
+        run: supabase db reset --local --no-seed
       - name: Test pinned Worker recovery against installed follow-up migration
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
