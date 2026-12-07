@@ -85,6 +85,27 @@ jobs:
           MUSE_INBOUND_LOCAL_CI: 'true'
           MUSE_GMAIL_CHECKOUT: ${{ github.workspace }}/pinned-gmail-worker
         run: node --test specs/muse-inbound-postgres/recovery-postgres-integration.test.mjs
+      - name: Reset local database before migration generation
+        run: supabase db reset --local --no-seed
+      - name: Generate ordered follow-up migration with pinned CLI
+        env:
+          MUSE_MIGRATION_LOCAL_CI: 'true'
+        run: python3 specs/muse-inbound-postgres/prepare-followup-migration.py
+      - name: Apply full local history with generated follow-up migration
+        run: supabase db reset --local --no-seed
+      - name: Verify installed recovery, Meta and operator projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/installed-followup-smoke.sql
+          for test_file in recovery-inventory-test.sql meta-route-test.sql pinned-review-projection-test.sql; do
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f "$RUNNER_TEMP/installed-$test_file"
+          done
+          psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f scripts/function-manifest.sql > "$RUNNER_TEMP/muse-followup-manifest.tsv"
+          grep -E '^(public[.](service_capture_muse_meta_refs|get_muse_inbound_review_snapshot)|crm_private[.]muse_inbound_review_snapshot)[(]' "$RUNNER_TEMP/muse-followup-manifest.tsv"
+          supabase migration list --local
+          supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Discard synthetic recovery data
         if: always()
         run: supabase db reset --local --no-seed
