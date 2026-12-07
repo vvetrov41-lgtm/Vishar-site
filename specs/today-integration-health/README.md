@@ -15,9 +15,14 @@ recent timestamp alone is therefore no evidence that the connection works.
 coverage fields. Intentional disable / unconfigured optional sources produce
 no warning. Required action outranks cached freshness. Reconnect alone must
 not clear the warning: successful provider read and a durable, subsequent
-reconciliation must belong to the current connection generation. Generation and
-logical ordering are model inputs, not existing database columns. Use the
-recovery checkpoint, not a moving “latest provider read” timestamp: a later
+reconciliation must belong to the current connection generation. In the
+disposable storage proposal #1582, that binding is an opaque PostgreSQL UUID
+and the sequences are non-negative signed BIGINTs. A future authorized SQL
+projection must serialize UUIDs in canonical lowercase text and cast sequence
+columns to canonical decimal text (not JSON numbers). Compare only exactly
+matching generation values and compare sequences losslessly. The older
+synthetic fixtures keep their safe integer representations; unsafe numbers,
+malformed text, and stale bindings do not clear a warning. Use the recovery checkpoint, not a moving “latest provider read” timestamp: a later
 ordinary read should not reopen a resolved incident. Production
 implementation must derive them from authoritative server-side evidence and
 must not count unrelated client-history activity or a previous generation as

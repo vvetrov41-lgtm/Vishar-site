@@ -1,5 +1,22 @@
 // Offline acceptance model for #1572. Not imported by CRM.
 // The input is already server-authorized for the artist and integration.
+const pgBigintMax = 9223372036854775807n;
+const pgUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
+
+function validGeneration(value) {
+  return (Number.isSafeInteger(value) && value >= 0) ||
+    (typeof value === 'string' && value.length === 36 && pgUuid.test(value));
+}
+
+function parseSequence(value) {
+  // Existing fixtures use safe numbers. The PostgreSQL boundary must project
+  // bigint as canonical decimal text, never through a potentially rounded JS number.
+  if (Number.isSafeInteger(value) && value >= 0) return BigInt(value);
+  if (typeof value !== 'string' || value.length > 19 || !/^(0|[1-9][0-9]*)$/u.test(value)) return null;
+  const parsed = BigInt(value);
+  return parsed <= pgBigintMax && parsed.toString() === value ? parsed : null;
+}
+
 export function projectHealth(source) {
   if (!source?.expected || source.lifecycle === 'disabled') return null;
   if (source.lifecycle === 'action_required') {
@@ -9,16 +26,13 @@ export function projectHealth(source) {
     return { health: 'unknown', coverage: 'unknown' };
   }
 
-  const validGeneration = Number.isSafeInteger(source.generation) && source.generation >= 0;
-  const currentSuccess = (evidence) => validGeneration
+  const currentSequence = (evidence) => validGeneration(source.generation)
     && evidence?.ok === true
-    && evidence.generation === source.generation
-    && Number.isSafeInteger(evidence.sequence)
-    && evidence.sequence >= 0;
-  const read = source.providerRead;
-  const reconciled = source.inboxReconciled;
-  if (!currentSuccess(read) || (source.requiresInboxReconciliation
-    && (!currentSuccess(reconciled) || reconciled.sequence <= read.sequence))) {
+    && evidence.generation === source.generation ? parseSequence(evidence.sequence) : null;
+  const readSequence = currentSequence(source.providerRead);
+  const reconciledSequence = currentSequence(source.inboxReconciled);
+  if (readSequence === null || (source.requiresInboxReconciliation
+    && (reconciledSequence === null || reconciledSequence <= readSequence))) {
     return { health: 'verifying', coverage: 'incomplete' };
   }
 
