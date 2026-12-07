@@ -21,4 +21,4 @@ jobs:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
       - name: Run synthetic Gmail transport, planner and capture tests
-        run: node --test specs/muse-inbound-capture/history-capture.test.mjs workers/lib/gmail-inbound-history.test.mjs workers/lib/gmail-inbound-capture.test.mjs workers/lib/gmail-inbound-store.test.mjs workers/lib/gmail-inbound-metadata.test.mjs workers/lib/gmail-inbound-recovery.test.mjs workers/gmail-metadata-snapshot.test.js
+        run: node --test specs/muse-inbound-capture/history-capture.test.mjs workers/lib/gmail-inbound-history.test.mjs workers/lib/gmail-inbound-capture.test.mjs workers/lib/gmail-inbound-store.test.mjs workers/lib/gmail-inbound-metadata.test.mjs workers/lib/gmail-inbound-recovery.test.mjs workers/lib/gmail-inbound-enrollment.test.mjs workers/gmail-metadata-snapshot.test.js
