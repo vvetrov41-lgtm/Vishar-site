@@ -35,3 +35,12 @@ test('missing message, provider errors, malformed refs and oversized response st
  assert.equal((await inspect({accessToken:'synthetic-token',ref,mailboxEmail:mailbox,fetchImpl:async()=>new Response('x'.repeat(65537))})).state,'review_required');
  let called=false;assert.equal((await inspect({accessToken:'synthetic-token',ref:{message_id:'../x',thread_id:'thr1'},mailboxEmail:mailbox,fetchImpl:async()=>{called=true}})).state,'review_required');assert.equal(called,false);
 });
+
+test('display-name and comment addresses cannot establish mailbox ownership',()=>{
+ for(const to of ['"artist@example.test" <other@example.test>','other@example.test (artist@example.test)','artist@example.test <other@example.test>','group: artist@example.test;']){
+  assert.equal(check(msg([head('From','new@example.test'),head('To',to)])).state,'review_required');
+ }
+ assert.equal(check(msg([head('From','"artist@example.test" <other@example.test>'),head('To','new@example.test')],['SENT'])).state,'review_required');
+ assert.equal(check(msg([head('From','"Doe, Jane" <new@example.test>'),head('To','"Studio, London" <artist@example.test>, other@example.test')])).state,'inbound_verified');
+ assert.equal(check(msg([head('From','new@example.test'),head('To','artist@example.test,')])).state,'review_required');
+});
