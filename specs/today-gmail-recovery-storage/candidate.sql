@@ -74,3 +74,50 @@ revoke all on function crm_private.begin_today_gmail_recovery_candidate(uuid,uui
   crm_private.record_today_gmail_evidence_candidate(uuid,uuid,uuid,text,bigint),
   crm_private.today_gmail_reconciled_candidate(uuid,uuid,uuid)
   from public, anon, authenticated, service_role;
+
+-- Disposable stand-in for the Today-visible snapshot, not production data.
+-- No provider IDs, subject, body, or address are needed for this proof.
+create table crm_private.today_gmail_fixture_clients (
+  artist_id uuid not null,
+  client_id uuid not null,
+  primary key (artist_id, client_id)
+);
+create table crm_private.today_gmail_fixture_snapshot (
+  artist_id uuid not null,
+  integration_id uuid not null,
+  binding_generation uuid not null,
+  client_id uuid not null,
+  last_message_at timestamptz not null check (isfinite(last_message_at)),
+  direction text not null check (direction in ('inbound','outbound')),
+  primary key (artist_id, integration_id, binding_generation, client_id),
+  foreign key (artist_id, client_id) references crm_private.today_gmail_fixture_clients(artist_id,client_id)
+);
+
+-- Only the trusted snapshot worker may attest to a complete scan. Pair the
+-- durable receipt with the snapshot rows in one statement/transaction; any
+-- row error rolls the receipt back too. The generation filter fences writes
+-- from a delayed worker even after the provider read succeeded.
+create function crm_private.commit_today_gmail_snapshot_candidate(
+  p_artist uuid, p_integration uuid, p_generation uuid, p_seq bigint,
+  p_scan_complete boolean, p_rows jsonb
+) returns boolean language plpgsql set search_path = pg_catalog
+as $$
+begin
+  if p_scan_complete is distinct from true
+    or jsonb_typeof(p_rows) is distinct from 'array' then return false; end if;
+  if jsonb_array_length(p_rows) > 500 then return false; end if;
+  if not crm_private.record_today_gmail_evidence_candidate(
+    p_artist,p_integration,p_generation,'inbox_committed',p_seq
+  ) then return false; end if;
+
+  insert into crm_private.today_gmail_fixture_snapshot
+    (artist_id,integration_id,binding_generation,client_id,last_message_at,direction)
+  select p_artist,p_integration,p_generation,r.client_id,r.last_message_at,r.direction
+  from jsonb_to_recordset(p_rows) as r(client_id uuid,last_message_at timestamptz,direction text);
+  return true;
+end $$;
+
+revoke all on table crm_private.today_gmail_fixture_snapshot, crm_private.today_gmail_fixture_clients
+  from public, anon, authenticated, service_role;
+revoke all on function crm_private.commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,bigint,boolean,jsonb)
+  from public, anon, authenticated, service_role;

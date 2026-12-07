@@ -39,16 +39,67 @@ try {
   assert.equal(await record(current,'provider_read',99),false);
   assert.equal(await complete(current),true);
   assert.equal(await complete(current,other),false);
+  const reply = {client_id:'dddddddd-dddd-dddd-dddd-dddddddddddd',last_message_at:'2026-12-07T12:00:00Z',direction:'inbound'};
+  const second = {...reply,client_id:'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee'};
+  const foreign = {...reply,client_id:'ffffffff-ffff-ffff-ffff-ffffffffffff'};
+  await db.query('insert into crm_private.today_gmail_fixture_clients values ($1,$2),($1,$3),($4,$5)',
+    [artist,reply.client_id,second.client_id,other,foreign.client_id]);
+  const finalize = (g,seq,done,rows,a=artist) => value(
+    'select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6::jsonb) result',
+    [a,integration,g,seq,done,JSON.stringify(rows)]);
+  const count = async g => Number(await value(
+    'select count(*) result from crm_private.today_gmail_fixture_snapshot where artist_id=$1 and integration_id=$2 and binding_generation=$3',
+    [artist,integration,g]));
+  const finalBinding = await begin(current);
+  assert.equal(await record(finalBinding,'provider_read',20),true);
+  assert.equal(await finalize(finalBinding,21,false,[reply]),false);
+  assert.equal(await finalize(finalBinding,21,true,[reply],other),false);
+  assert.equal(await finalize(current,21,true,[reply]),false);
+  assert.equal(await count(finalBinding),0);
+  await assert.rejects(finalize(finalBinding,21,true,[reply,foreign]));
+  assert.equal(await count(finalBinding),0);
+  assert.equal(await complete(finalBinding),false);
+  await assert.rejects(finalize(finalBinding,21,true,[reply,{...second,direction:'invalid'}]));
+  assert.equal(await count(finalBinding),0);
+  assert.equal(await complete(finalBinding),false);
+  await assert.rejects(finalize(finalBinding,21,true,[reply,{...reply}]));
+  assert.equal(await complete(finalBinding),false);
+
+  // Simulate a finalizer that succeeded inside a transaction which did not commit.
+  await db.exec('begin');
+  assert.equal(await finalize(finalBinding,21,true,[reply,second]),true);
+  assert.equal(await count(finalBinding),2);
+  assert.equal(await complete(finalBinding),true);
+  await db.exec('rollback');
+  assert.equal(await count(finalBinding),0);
+  assert.equal(await complete(finalBinding),false);
+
+  assert.equal(await finalize(finalBinding,21,true,[reply,second]),true);
+  assert.equal(await count(finalBinding),2);
+  assert.equal(await complete(finalBinding),true);
+  assert.equal(await finalize(finalBinding,21,true,[reply,second]),false);
+  assert.equal(await count(finalBinding),2);
+  const emptyBinding = await begin(finalBinding);
+  assert.equal(await record(emptyBinding,'provider_read',30),true);
+  assert.equal(await finalize(emptyBinding,31,false,[]),false);
+  assert.equal(await complete(emptyBinding),false);
+  assert.equal(await finalize(emptyBinding,31,true,[]),true);
+  assert.equal(await complete(emptyBinding),true);
+  assert.equal(await count(emptyBinding),0);
+
   for (const role of ['anon','authenticated','service_role']) {
     for (const sig of ['begin_today_gmail_recovery_candidate(uuid,uuid,uuid)',
       'record_today_gmail_evidence_candidate(uuid,uuid,uuid,text,bigint)',
-      'today_gmail_reconciled_candidate(uuid,uuid,uuid)']) {
+      'today_gmail_reconciled_candidate(uuid,uuid,uuid)',
+      'commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,bigint,boolean,jsonb)']) {
       assert.equal(await value("select has_function_privilege($1, 'crm_private.'||$2, 'EXECUTE') result",[role,sig]),false);
     }
-    for (const operation of ['SELECT','INSERT','UPDATE','DELETE'])
-      assert.equal(await value("select has_table_privilege($1,'crm_private.today_gmail_recovery_candidate',$2) result",[role,operation]),false);
+    for (const table of ['today_gmail_recovery_candidate','today_gmail_fixture_snapshot','today_gmail_fixture_clients']) {
+      for (const operation of ['SELECT','INSERT','UPDATE','DELETE'])
+        assert.equal(await value("select has_table_privilege($1,'crm_private.'||$2,$3) result",[role,table,operation]),false);
+    }
   }
-  console.log('41 PostgreSQL fixture assertions passed.');
+  console.log('PostgreSQL recovery, atomic snapshot finalization, replay and privilege assertions passed.');
 } finally {
   await db.close();
 }

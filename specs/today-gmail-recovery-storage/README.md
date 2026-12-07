@@ -8,6 +8,19 @@ successful provider read and a strictly later committed inbox
 reconciliation are both recorded. Late, repeated and other-artist
 evidence does not clear it. There are no application or service-role grants.
 
+The offline finalizer pairs a bounded, strictly current-binding snapshot with
+its success receipt. Incomplete scans never mark recovered. A verified complete
+empty scan may do so; a rejected row or rolled-back outer transaction leaves
+neither the staged rows nor the receipt. A retry after rollback publishes the
+rows once. A synthetic ownership constraint rejects a row for another artist.
+It uses disposable tables, not the production snapshot. The scan
+complete bit is an upstream attestation, not a user input.
+
+At canonical integration reference `096eba1da94e`,
+`workers/gmail-metadata-snapshot.js` fills the Today input and performs the
+snapshot upsert and prune in separate calls; they are not one reconciliation
+receipt. Do not stamp success from the API result in one of those calls alone.
+
 A future trusted writer must derive binding generations, artist/integration
 and monotonic sequence from the canonical authorization and inbox ingestion
 path. Do not let clients assert these values; do not record reconciliation
