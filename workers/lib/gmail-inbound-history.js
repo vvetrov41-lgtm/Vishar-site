@@ -18,7 +18,7 @@ function checkpointQuery(checkpoint) {
   return query;
 }
 
-async function readBoundedJson(response) {
+export async function readBoundedJson(response, maxBytes = MAX_BYTES) {
   const reader = response.body?.getReader();
   if (!reader) throw error('gmail_history_invalid_response');
   const decoder = new TextDecoder('utf-8',{fatal:true});
@@ -29,7 +29,7 @@ async function readBoundedJson(response) {
       const {done,value} = await reader.read();
       if (done) break;
       bytes += value.byteLength;
-      if (bytes > MAX_BYTES) throw error('gmail_history_response_too_large');
+      if (bytes > maxBytes) throw error('gmail_history_response_too_large');
       body += decoder.decode(value,{stream:true});
     }
     body += decoder.decode();
@@ -37,7 +37,7 @@ async function readBoundedJson(response) {
     if (!result || typeof result !== 'object' || Array.isArray(result)) throw error('gmail_history_invalid_response');
     return result;
   } catch (cause) {
-    try { await reader.cancel(); } catch { /* already closed */ }
+    try { void reader.cancel().catch(() => {}); } catch { /* already closed */ }
     if (cause?.message === 'gmail_history_response_too_large') throw error('gmail_history_response_too_large');
     throw error('gmail_history_invalid_response');
   } finally {
@@ -57,7 +57,7 @@ export async function readGmailHistoryPage(accessToken, checkpoint, fetchImpl = 
     });
   } catch { throw error('gmail_history_provider_unavailable'); }
   if (response.status !== 200) {
-    try { await response.body?.cancel(); } catch { /* no provider body in errors */ }
+    try { void response.body?.cancel().catch(() => {}); } catch { /* no provider body in errors */ }
     throw error('gmail_history_provider_failed',response.status);
   }
   return readBoundedJson(response);
