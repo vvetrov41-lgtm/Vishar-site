@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { candidateFromReceipt, guardedRelease, runCandidateChecker, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
+import { candidateFromReceipt, guardedRelease, runCandidateChecker, verifyCatalogueConvergence, requireMutationBudget, remainingTimeout, RECOVERY_RESERVE_MS, CONVERGENCE_MS, PREVIOUS_VERSION, PREVIOUS_SOURCE, WORKER } from './guard-first-reply-mcp-release.mjs';
 
 const candidate = '22222222-2222-4222-8222-222222222222';
 const foreign = '33333333-3333-4333-8333-333333333333';
@@ -172,4 +172,165 @@ test('actual child ordinary binding failure still permits one verified restorati
     assert.deepEqual(f.status().active,state(rollbackDeployment,PREVIOUS_VERSION));
     assert.equal(f.status().previousVerified,true);
   });
+});
+
+
+test('exact predecessor may converge without relaxing candidate identity', async () => {
+  let calls=0, checks=0, sleeps=0;
+  await verifyCatalogueConvergence({
+    checkIdentity: () => { checks++; },
+    probe: () => { if (++calls < 3) throw Object.assign(Error('stale'), {status:43}); },
+    wait: ms => { assert.equal(ms,5000); sleeps++; },
+  });
+  assert.deepEqual({calls,checks,sleeps},{calls:3,checks:6,sleeps:2});
+});
+test('exact predecessor is bounded and never accepted', async () => {
+  let calls=0, sleeps=0;
+  await assert.rejects(verifyCatalogueConvergence({
+    checkIdentity: () => {},
+    probe: () => { calls++; throw Object.assign(Error('stale'),{status:43}); },
+    wait: () => { sleeps++; },
+  }),/did_not_converge/);
+  assert.deepEqual({calls,sleeps},{calls:6,sleeps:5});
+});
+for (const failure of [Object.assign(Error('other mismatch'),{status:1}), Object.assign(Error('killed'),{status:43,signal:'SIGTERM'}), Error('transport')]) {
+  test('non-predecessor probe failure is never retried: '+failure.message, async () => {
+    let calls=0;
+    await assert.rejects(verifyCatalogueConvergence({
+      checkIdentity:()=>{}, probe:()=>{calls++;throw failure;}, wait:()=>assert.fail('must not wait'),
+    }), error=>error===failure);
+    assert.equal(calls,1);
+  });
+}
+test('actual child conflict during stale catalogue retry is terminal in parent', async () => {
+  await withActualChecker('foreign', async({script,opts})=>{
+    const f=fixture(); let checks=0, calls=0;
+    f.hooks.verifyCandidate=(id,deploymentId)=>verifyCatalogueConvergence({
+      checkIdentity:()=>{if(++checks===2)runCandidateChecker(script,id,deploymentId,opts);},
+      probe:()=>{calls++;throw Object.assign(Error('stale'),{status:43});},
+      wait:()=>assert.fail('must not wait after conflict'),
+    });
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(calls,1); assert.equal(f.status().restores,0);
+    assert.match(f.status().reports.join(' '),/conflict observed/);
+  });
+});
+
+
+// Run the actual production probe in a child, with only offline fetch replies.
+// Its dedicated status must mean exact prior definitions, not just a missing name.
+test('actual production probe distinguishes exact predecessor from other catalogue failures', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const dir=mkdtempSync(join(tmpdir(),'mcp-probe-offline-'));
+  const preload=join(dir,'mock.mjs');
+  const probe=new URL('./probe-mcp-plugin-production.mjs',import.meta.url);
+  const tools=new URL('../workers/lib/generated/mcp-plugin-tools.js',import.meta.url).href;
+  const marketing=new URL('../workers/lib/mcp-marketing.js',import.meta.url).href;
+  const server=new URL('../workers/lib/mcp-plugin-server.js',import.meta.url).href;
+  try {
+    writeFileSync(preload, `
+      import assert from 'node:assert/strict';
+      import {PLUGIN_MCP_TOOLS} from ${JSON.stringify(tools)};
+      import {marketingMcpTools} from ${JSON.stringify(marketing)};
+      import {READ_TIMING_TOOL} from ${JSON.stringify(server)};
+      const mode=process.env.FIXTURE_MODE;
+      const origin='https://mcp.vishartattoo.com';
+      const issuer='https://vfjexhfdbrjmuxfdvbdx.supabase.co/auth/v1';
+      const expected=[...PLUGIN_MCP_TOOLS.map(t=>t.definition),...marketingMcpTools({MCP_MARKETING_READS_ENABLED:'true'}).map(t=>t.definition),READ_TIMING_TOOL];
+      const old=expected.filter(t=>t.name!=='crm_get_enquiry_reply_state');
+      assert.equal(old.length,expected.length-1);
+      globalThis.fetch=async(url,opts)=>{
+        if(url===origin+'/.well-known/oauth-protected-resource')return Response.json({resource:origin+'/mcp',authorization_servers:[issuer],scopes_supported:['email']});
+        if(url==='https://vfjexhfdbrjmuxfdvbdx.supabase.co/.well-known/oauth-authorization-server/auth/v1')return Response.json({issuer,code_challenge_methods_supported:['S256'],grant_types_supported:['refresh_token']});
+        assert.equal(url,origin+'/mcp');
+        const req=JSON.parse(opts.body);
+        if(req.method==='server/discover')return Response.json({result:{supportedVersions:['2026-07-28']}});
+        if(req.method==='tools/list'){
+          const changed=structuredClone(old); changed[0].title+=' altered';
+          return Response.json({result:{tools:mode==='old'?old:mode==='changed'?changed:mode==='missing'?old.slice(1):mode==='reordered'?[...old].reverse():expected}});
+        }
+        if(req.method==='tools/call')return Response.json({result:{isError:true,content:[{text:JSON.stringify({error:'authentication_required'})}],_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource"']}}});
+        throw Error('Unexpected offline request');
+      };
+    `);
+    function status(mode,classified=true){
+      try {
+        execFileSync(process.execPath,[new URL(probe).pathname,...(classified?['--classify-first-reply-predecessor']:[])],{
+          timeout:10000,stdio:'pipe',env:{...process.env,NODE_OPTIONS:'--import='+pathToFileURL(preload).href,
+            FIXTURE_MODE:mode,MCP_EXPECT_MARKETING_TOOLS:'true',MCP_EXPECT_TIMING_TOOL:'true'},
+        });
+        return 0;
+      } catch(error) {return error.status;}
+    }
+    assert.equal(status('exact'),0);
+    assert.equal(status('old'),43);
+    assert.equal(status('old',false),1);
+    for(const mode of ['changed','missing','reordered'])assert.equal(status(mode),1,mode);
+  } finally {rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test('insufficient job budget refuses mutation after preflight', async()=>{
+  const f=fixture();
+  f.hooks.beforeMutation=()=>requireMutationBudget(749999,()=>0);
+  f.hooks.deploy=()=>assert.fail('must not deploy');
+  await assert.rejects(guardedRelease(f.hooks),/insufficient_release_recovery_budget/);
+  assert.equal(f.status().restores,0);
+});
+test('slow predecessor stops inside shared acceptance deadline and preserves recovery time',async()=>{
+  const f=fixture();let clock=0, probes=0, recovery=false;
+  const releaseDeadline=CONVERGENCE_MS+RECOVERY_RESERVE_MS;
+  f.hooks.beginRecovery=()=>{recovery=true;assert.ok(releaseDeadline-clock>=RECOVERY_RESERVE_MS);};
+  f.hooks.verifyCandidate=()=>verifyCatalogueConvergence({
+    now:()=>clock, deadline:CONVERGENCE_MS,
+    checkIdentity:limit=>{assert.ok(limit<=60000);clock+=Math.min(55000,limit);},
+    probe:limit=>{probes++;clock+=Math.min(55000,limit);throw Object.assign(Error('old'),{status:43});},
+    wait:ms=>{clock+=ms;},
+  });
+  await assert.rejects(guardedRelease(f.hooks),/previous_version_restored/);
+  assert.equal(probes,1);assert.equal(recovery,true);assert.equal(f.status().restores,1);
+  assert.ok(clock<=CONVERGENCE_MS);
+});
+test('shared timeout reserves time for subsequent identity read',()=>{
+  assert.equal(remainingTimeout(100000,()=>70000,60000,15000),15000);
+  assert.throws(()=>remainingTimeout(100000,()=>85000,60000,15000),/deadline_exhausted/);
+});
+test('incomplete actual identity subprocess remains terminal',async()=>{
+  await withActualChecker('foreign',async({script,opts})=>{
+    const f=fixture();
+    f.hooks.verifyCandidate=(id,deploymentId)=>verifyCatalogueConvergence({
+      checkIdentity:()=>runCandidateChecker(script,id,deploymentId,{...opts,timeout:1}),
+      probe:()=>assert.fail('incomplete identity cannot probe'),
+    });
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(f.status().restores,0);
+  });
+});
+
+
+// Production audit 47705805600: POST /deployments succeeded but the response
+// contained only {"id": "..."}; GET /deployments supplies the actual versions.
+test('actual Cloudflare ID-only restore receipt requires matching live version and acceptance',async()=>{
+  const f=fixture({fail:'probe'}), restore=f.hooks.restore;
+  f.hooks.restore=async id=>({id:(await restore(id)).id});
+  await assert.rejects(guardedRelease(f.hooks),/previous_version_restored/);
+  assert.equal(f.status().restores,1);
+  assert.equal(f.status().previousVerified,true);
+  assert.deepEqual(f.status().active,state(rollbackDeployment,PREVIOUS_VERSION));
+});
+for(const receipt of [{},{id:'not-a-uuid'},{id:otherDeployment},{id:rollbackDeployment,versions:[{version_id:foreign,percentage:100}]}]){
+  test('restore receipt cannot authorize incorrect readback '+JSON.stringify(receipt),async()=>{
+    const f=fixture({fail:'probe'}),restore=f.hooks.restore;
+    f.hooks.restore=async id=>{await restore(id);return receipt;};
+    await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+    assert.equal(f.status().restores,1);
+    assert.equal(f.status().previousVerified,false);
+  });
+}
+test('ID-only receipt cannot authorize acceptance when active deployment changes',async()=>{
+  const f=fixture({fail:'probe',during:'after-restore'}),restore=f.hooks.restore;
+  f.hooks.restore=async id=>({id:(await restore(id)).id});
+  await assert.rejects(guardedRelease(f.hooks),/rollback_unconfirmed/);
+  assert.equal(f.status().restores,1);
+  assert.equal(f.status().previousVerified,false);
 });

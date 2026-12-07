@@ -36,6 +36,48 @@ export function runCandidateChecker(script, candidate, deploymentId, options = {
   }
 }
 
+// A new deployment can be visible to the control plane before the public
+// catalogue converges. Only the dedicated probe's exact predecessor exit
+// status is eligible; no retry on arbitrary mismatch, auth or transport error.
+// Recheck the same deployment before/after EVERY observation. A conflict
+// always stays terminal, including a return to the pinned previous version.
+export const RECOVERY_RESERVE_MS = 300000;
+export const CONVERGENCE_MS = 180000;
+const IDENTITY_RESERVE_MS = 15000;
+const CHILD_MAX_MS = 60000;
+export function remainingTimeout(deadline, now = Date.now, cap = CHILD_MAX_MS, reserve = 0) {
+  const remaining = Math.floor(deadline - now() - reserve);
+  if (remaining <= 0) throw new Error('release_deadline_exhausted');
+  return Math.min(cap, remaining);
+}
+export function requireMutationBudget(deadline, now = Date.now) {
+  // 240s deploy + 180s convergence + 30s final/readback allowance + 300s recovery.
+  if (deadline - now() < 750000) throw new Error('insufficient_release_recovery_budget');
+}
+export async function verifyCatalogueConvergence({ checkIdentity, probe, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = Date.now, deadline = now() + CONVERGENCE_MS }) {
+  const identity = async () => {
+    const timeout = remainingTimeout(deadline, now);
+    // Only a completed identity check authorizes continuing.
+    await checkIdentity(timeout);
+    if (now() >= deadline) throw new Error('release_deadline_exhausted');
+  };
+  for (let attempt = 1; attempt <= 6; attempt++) {
+    await identity();
+    try {
+      await probe(remainingTimeout(deadline, now, CHILD_MAX_MS, IDENTITY_RESERVE_MS));
+    } catch (error) {
+      if (error?.status !== 43 || error.signal) throw error;
+      await identity();
+      if (attempt === 6) throw new Error('previous_catalogue_did_not_converge');
+      if (deadline - now() <= 5000 + IDENTITY_RESERVE_MS) throw new Error('release_deadline_exhausted');
+      await wait(5000);
+      continue;
+    }
+    await identity();
+    return;
+  }
+}
+
 function soleDeployment(deployment, expected) {
   if (!deployment || !UUID.test(deployment.id) || deployment.versions?.length !== 1
       || deployment.versions[0]?.version_id !== expected || deployment.versions[0]?.percentage !== 100) {
@@ -52,11 +94,12 @@ function requireAnnotation(version, id, tag, message) {
 
 // Dependencies are injected so tests exercise exactly the production control
 // flow without credentials, network, CLI or a live deployment.
-export async function guardedRelease({ deploy, readActive, readVersion, restore, verifyCandidate, verifyPrevious, source, message, report = () => {} }) {
+export async function guardedRelease({ deploy, readActive, readVersion, restore, verifyCandidate, verifyPrevious, source, message, report = () => {}, beforeMutation = () => {}, beginRecovery = () => {} }) {
   // Recheck the pinned rollback target immediately before initiating deployment.
   const previousDeployment = soleDeployment(await readActive(), PREVIOUS_VERSION);
   requireAnnotation(await readVersion(PREVIOUS_VERSION), PREVIOUS_VERSION, PREVIOUS_SOURCE);
   if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== previousDeployment) throw new DeploymentConflict('deployment_conflict: pre-deploy state changed');
+  await beforeMutation();
   let candidate;
   try {
     candidate = candidateFromReceipt(await deploy());
@@ -81,6 +124,7 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
     }
     report('candidate acceptance failed; evaluating guarded rollback');
     try {
+      await beginRecovery();
       const current = soleDeployment(await readActive(), candidate);
       if (observed !== undefined && current !== observed) throw new DeploymentConflict('deployment_conflict: candidate deployment changed');
       requireAnnotation(await readVersion(candidate), candidate, source, message);
@@ -90,7 +134,12 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
       // All cooperating releases are serialized by the existing workflow group.
       if (soleDeployment(await readActive(), candidate) !== current) throw new DeploymentConflict('deployment_conflict: state changed before rollback');
       const restored = await restore(PREVIOUS_VERSION);
-      const restoredId = soleDeployment(restored, PREVIOUS_VERSION);
+      // Cloudflare POST /deployments returns a receipt with only an ID.
+      // The receipt does not establish the active version. Read the complete
+      // active deployment independently and require the exact receipt ID.
+      if (!restored || !UUID.test(restored.id)) throw new Error('rollback_receipt_unconfirmed');
+      const restoredId = restored.id;
+      if (Object.hasOwn(restored, 'versions')) soleDeployment(restored, PREVIOUS_VERSION);
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_readback_conflict');
       await verifyPrevious();
       if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_acceptance_conflict');
@@ -106,6 +155,12 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
 
 async function main() {
   const e = process.env;
+  assert.match(e.MCP_RELEASE_DEADLINE_MS ?? '', /^\d+$/);
+  const deadline = Number(e.MCP_RELEASE_DEADLINE_MS);
+  assert.ok(Number.isSafeInteger(deadline) && deadline > Date.now() && deadline - Date.now() <= 1440000, 'invalid release deadline');
+  requireMutationBudget(deadline);
+  let phaseDeadline = deadline - RECOVERY_RESERVE_MS;
+  const timeout = cap => remainingTimeout(phaseDeadline, Date.now, cap);
   assert.equal(e.WORKER_NAME, WORKER);
   assert.equal(e.BEFORE_VERSION, PREVIOUS_VERSION);
   assert.equal(e.REVIEWED_RUNTIME, PREVIOUS_SOURCE);
@@ -129,22 +184,24 @@ async function main() {
       headers: { authorization: 'Bearer ' + e.CLOUDFLARE_API_TOKEN, 'content-type': 'application/json' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(timeout(15000)),
     });
     if (!response.ok) throw new Error('Cloudflare deployment API HTTP ' + response.status);
     const value = await response.json();
     if (value.success !== true) throw new Error('Cloudflare deployment API refused');
     return value.result;
   }
-  const run = (script, scriptArgs = [], cwd = root) => execFileSync(process.execPath, [script, ...scriptArgs], {
-    cwd, stdio: 'inherit', timeout: 120000,
+  const run = (script, scriptArgs = [], cwd = root, limit = timeout(CHILD_MAX_MS)) => execFileSync(process.execPath, [script, ...scriptArgs], {
+    cwd, stdio: 'inherit', timeout: limit,
     env: { ...e, MCP_EXPECT_MARKETING_TOOLS: 'true', MCP_EXPECT_TIMING_TOOL: 'true' },
   });
   try {
     await guardedRelease({
       source: e.APPROVED_SHA, message: e.MCP_RELEASE_MESSAGE,
+      beforeMutation: () => requireMutationBudget(deadline),
+      beginRecovery: () => { phaseDeadline = deadline; },
       deploy: () => {
-        execFileSync(command, args, { stdio: 'inherit', timeout: 240000, env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
+        execFileSync(command, args, { stdio: 'inherit', timeout: timeout(240000), env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
         return readFileSync(receipt, 'utf8');
       },
       readActive: async () => {
@@ -158,12 +215,13 @@ async function main() {
         assert.equal(id, PREVIOUS_VERSION);
         return request('/deployments?force=false', { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
       },
-      verifyCandidate: (id, deploymentId) => {
-        runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
-          cwd: root, stdio: 'inherit', timeout: 120000, env: e,
-        });
-        run('scripts/probe-mcp-plugin-production.mjs');
-      },
+      verifyCandidate: (id, deploymentId) => verifyCatalogueConvergence({
+        deadline: Math.min(phaseDeadline - IDENTITY_RESERVE_MS, Date.now() + CONVERGENCE_MS),
+        checkIdentity: limit => runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
+          cwd: root, stdio: 'inherit', timeout: limit, env: e,
+        }),
+        probe: limit => run('scripts/probe-mcp-plugin-production.mjs', ['--classify-first-reply-predecessor'], root, limit),
+      }),
       verifyPrevious: () => {
         run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);
         run('scripts/probe-mcp-plugin-production.mjs', [], resolve(e.RUNNER_TEMP, 'mcp-previous'));
