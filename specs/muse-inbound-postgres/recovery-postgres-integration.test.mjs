@@ -6,6 +6,7 @@ import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {runRecoveryCatchupPage} from '../../workers/lib/gmail-recovery-catchup.js';
 if(process.env.MUSE_INBOUND_LOCAL_CI!=='true'||!process.env.MUSE_GMAIL_CHECKOUT)throw Error('local CI only');
 const {readRecoveryInventory,captureRecoveryInventoryPage}=await import(pathToFileURL(resolve(process.env.MUSE_GMAIL_CHECKOUT,'workers/lib/gmail-inbound-recovery.js')).href);
 const binding='f1556000-0000-4000-8000-000000000003';
@@ -70,4 +71,41 @@ test('pinned Worker inventory and installed PostgreSQL recover without resetting
  assert.equal(claim().reason,'inventory_exhausted_not_reconciled');
  const normal=JSON.parse(sql("select muse_inbound.claim_gmail_page('a1111111-1111-4111-8111-111111111111',:'account');",args));
  assert.equal(normal.state,'reconciliation_required');
+ // Install private rollback-only catch-up candidate on this disposable DB.
+ sql(readFileSync(new URL('recovery-catchup.sql',import.meta.url),'utf8'));
+ const store={
+  claim:async()=>JSON.parse(sql("select muse_inbound.claim_recovery_catchup(:'binding',:'generation');",args)),
+  commit:async p=>sql("select muse_inbound.commit_recovery_catchup(:'binding',:'generation',:'revision',:'epoch',:'cursor',nullif(:'page',''),:'next_cursor',nullif(:'next_page',''),:'refs'::jsonb);",{...args,revision:p.revision,epoch:p.epoch,cursor:p.expected.start,page:p.expected.page??'',next_cursor:p.next.start,next_page:p.next.page??'',refs:JSON.stringify(p.candidates)}),
+  expired:async p=>sql("select muse_inbound.record_recovery_catchup_expired(:'binding',:'generation',:'revision',:'epoch',:'cursor',nullif(:'page',''));",{...args,revision:p.revision,epoch:p.epoch,cursor:p.expected.start,page:p.expected.page??''})
+ };
+ const config={enabled:true,bindingId:binding,generation,accessToken:'synthetic-token',store};
+ const changes=(historyId,history,nextPageToken)=>new Response(JSON.stringify({historyId,history,...(nextPageToken?{nextPageToken}:{})}));
+ const c1=await runRecoveryCatchupPage({...config,fetchImpl:async url=>{
+  const u=new URL(url);assert.equal(u.pathname,'/gmail/v1/users/me/history');assert.equal(u.searchParams.get('startHistoryId'),'200');assert.equal(u.searchParams.has('pageToken'),false);
+  return changes('240',[{id:'210',messagesAdded:[{message:ref('msg2','thr2')},{message:ref('msg3','thr3')}]}],'catch-next');
+ }});
+ assert.equal(c1.state,'committed');assert.equal(c1.more,true);
+ const c2=await runRecoveryCatchupPage({...config,fetchImpl:async url=>{
+  const u=new URL(url);assert.equal(u.searchParams.get('startHistoryId'),'200');assert.equal(u.searchParams.get('pageToken'),'catch-next');
+  return changes('240',[{id:'230',messagesAdded:[{message:ref('msg4','thr4')}]}]);
+ }});
+ assert.deepEqual(c2,{state:'review_required',reason:'awaiting_review'});
+ assert.equal(readState().count,4);assert.equal(readState().normal_cursor,'100');assert.equal(readState().gap,true);
+ assert.equal(sql("select cursor from muse_inbound.recovery_catchup where generation=:'generation';",args),'240');
+ assert.equal((await runRecoveryCatchupPage({...config,fetchImpl:async()=>assert.fail('terminal page fetched again')})).reason,'awaiting_review');
+ // Separate synthetic generation for an expired history anchor.
+ const second={binding:'f1556000-0000-4000-8000-000000000014',generation:'f1556000-0000-4000-8000-000000000015',account:'f1556000-0000-4000-8000-000000000016',integration:'f1556000-0000-4000-8000-000000000017'};
+ sql("insert into public.artist_integrations(id,artist_id,integration_type,provider,integration_key,configuration,is_enabled,external_account_label) values(:'integration','a1111111-1111-4111-8111-111111111111','email','google','google_gmail_expired_synthetic','{}',true,'expired@example.test'); select muse_inbound.enroll_gmail_initial('a1111111-1111-4111-8111-111111111111','google_gmail_expired_synthetic','expired@example.test','synthetic-expired-subject','300',:'account',:'binding',:'generation');",second);
+ sql("select muse_inbound.claim_recovery_inventory(:'binding');",second);
+ sql("select muse_inbound.commit_recovery_inventory(:'binding',:'generation',0,1,'300',null,null,'[]');",second);
+ const expiredStore={
+  claim:async()=>JSON.parse(sql("select muse_inbound.claim_recovery_catchup(:'binding',:'generation');",second)),
+  commit:async()=>assert.fail('expired page committed'),
+  expired:async p=>sql("select muse_inbound.record_recovery_catchup_expired(:'binding',:'generation',:'revision',:'epoch',:'cursor',nullif(:'page',''));",{...second,revision:p.revision,epoch:p.epoch,cursor:p.expected.start,page:p.expected.page??''})
+ };
+ const expiredConfig={...config,bindingId:second.binding,generation:second.generation,store:expiredStore};
+ assert.equal((await runRecoveryCatchupPage({...expiredConfig,fetchImpl:async()=>new Response('synthetic expired',{status:404})})).reason,'history_expired');
+ assert.equal(sql("select state from muse_inbound.recovery_catchup where generation=:'generation';",second),'history_expired');
+ assert.equal((await runRecoveryCatchupPage({...expiredConfig,fetchImpl:async()=>assert.fail('expired history fetched again')})).reason,'history_expired');
+ assert.equal(sql("select gap from muse_inbound.bindings where id=:'binding';",second),'t');
 });

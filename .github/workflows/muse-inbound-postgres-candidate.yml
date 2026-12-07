@@ -4,6 +4,7 @@ on:
     paths:
       - 'specs/muse-inbound-postgres/**'
       - 'workers/lib/muse-meta-capture*'
+      - 'workers/lib/gmail-recovery-catchup.js'
       - 'workers/telegram-production-scheduler.js'
       - 'workers/lib/supabase.js'
       - 'scripts/test-muse-meta-shared-scheduler.mjs'
