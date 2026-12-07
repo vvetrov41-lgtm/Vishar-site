@@ -1,0 +1,7 @@
+# M05: reassignment window (offline candidate)
+
+Follow-up to the [binding isolation finding](https://github.com/vvetrov41-lgtm/Vishar-site/pull/1489#pullrequestreview-6226503107). The live writer verifies the current binding epoch for identity and observation time; that is different from verifying the source event or the start of an operation behind a readback. A fresh result can describe older facts.
+
+Use a conservative **since-rebind** policy for an explicitly classified reassignment. Plan a fresh source read starting at the binding's earliest whole UTC second (ceil, not floor); do not alter or silently trim an already signed snapshot. After the current envelope/fact validator, reject the whole normalized batch if its window, event, or originating readback attempt crosses the bound. This does not change the ordinary 90-day maximum or grant older history to anyone. Initial verified continuity and any earlier historical access need separate explicit authorization; this fixture does not classify them as reassignment.
+
+Run `node --test specs/marketing-hub/m05-rebind-window/binding-window.test.mjs`. This is only an additional local guard. Before use, make the trusted binding and applicability explicit under the database registry lock, enforce per the current epoch on write and check current binding at read, then verify the remaining behavior against synthetic provider and storage receipts. No production migration, cleanup, wider pilot, data read, or spend attribution.
