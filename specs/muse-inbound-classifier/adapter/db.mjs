@@ -58,6 +58,11 @@ export function openDb(path) {
       delivery_id TEXT PRIMARY KEY,
       dedup_key TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS crm_admissions (
+      artist TEXT NOT NULL, event_id TEXT NOT NULL, input_digest TEXT NOT NULL,
+      dedup_key TEXT NOT NULL UNIQUE REFERENCES tasks(dedup_key),
+      PRIMARY KEY(artist,event_id)
+    );
     CREATE TABLE IF NOT EXISTS provider_map (
       local_ref TEXT PRIMARY KEY,
       provider_id TEXT NOT NULL,

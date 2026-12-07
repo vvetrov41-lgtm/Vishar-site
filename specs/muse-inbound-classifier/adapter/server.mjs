@@ -19,6 +19,7 @@ import { createHash } from 'node:crypto';
 import { openDb, nowIso, getTask, audit, healthCounters, LEASE_SECONDS, VERSION, __testExpireLease, __testAgeTask } from './db.mjs';
 import { bumpGeneration, countCounter, getGeneration, computeSpecSha256, computePayloadSha256, canonicalJson } from './intake.mjs';
 import { applyGate } from './gate.mjs';
+import { admitCrmEvent, readCrmResult, receiptCrmResult } from './crm-port.mjs';
 
 export { VERSION };
 
@@ -106,6 +107,19 @@ export function createAdapter(options = {}) {
   register(keys.kristina, 'worker', 'kristina');
   register(keys.crm, 'crm', null);
   register(keys.admin, 'admin', null);
+  // New CRM admission/recovery is opt-in, synthetic-only and per artist.
+  // No environment auto-enable; no fallback credentials for this port.
+  const crmPort = options.syntheticCrmPort === true;
+  if (crmPort) {
+    for (const artist of ['vladimir','kristina']) {
+      const entry = options.crmArtistKeys?.[artist];
+      if (!entry || typeof entry.key !== 'string' || entry.key.length < 24 ||
+          entry.testOnly !== true || keyByHash.has(hashKey(entry.key).toString('hex'))) {
+        db.close(); throw Error('invalid_crm_port_key_configuration');
+      }
+      register(entry,'crm_artist',artist);
+    }
+  }
 
   const rateLimitPerMin = options.rateLimitPerMin ?? Number(process.env.ADAPTER_RATE_LIMIT_PER_MIN ?? 60);
   const buckets = new Map(); // `${ip}:${bucket}` -> { count, windowStart }
@@ -159,6 +173,21 @@ export function createAdapter(options = {}) {
       if (rateLimited(ip, isPublic ? 'public' : 'authed', isPublic ? rateLimitPerMin : Math.max(rateLimitPerMin, 30))) {
         sendJson(res, 429, { error: 'rate-limited' });
         return;
+      }
+
+      if (path.startsWith('/v1/crm/')) {
+        if (!crmPort) { sendJson(res,404,{error:'not-found'}); return; }
+        const auth=authenticate(req);
+        if (!auth || auth.role!=='crm_artist') { sendJson(res,401,{error:'unauthorized'}); return; }
+        let response;
+        if (path==='/v1/crm/intake' && req.method==='POST')
+          response=admitCrmEvent(db,auth.artist,await readJsonBody(req,32768),options.crmHeadSha);
+        else if (path==='/v1/crm/result' && req.method==='GET')
+          response=readCrmResult(db,auth.artist,url.searchParams.get('event_id'));
+        else if (path==='/v1/crm/receipt' && req.method==='POST')
+          response=receiptCrmResult(db,auth.artist,await readJsonBody(req,2048));
+        else response={status:404,body:{error:'not-found'}};
+        sendJson(res,response.status,response.body);return;
       }
 
       // ---- GET /v1/pending (public, metadata-free) ----
@@ -422,6 +451,9 @@ export function createAdapter(options = {}) {
         }
         const task = db.prepare('SELECT * FROM tasks WHERE dedup_key = ?').get(dedupKey);
         if (!task) { sendJson(res, 404, { error: 'task-not-found' }); return; }
+        if (db.prepare('SELECT 1 FROM crm_admissions WHERE dedup_key=?').get(dedupKey)) {
+          sendJson(res,403,{error:'scoped-receipt-required'});return;
+        }
         const existing = db.prepare('SELECT * FROM receipts WHERE dedup_key = ?').get(dedupKey);
         if (existing) {
           sendJson(res, 200, { received: true, duplicate: true, done: task.status === 'done' });

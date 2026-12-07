@@ -785,3 +785,50 @@ test('intake: missing, malformed, impossible or future history timestamps are re
   assert.deepEqual(validateIntake(makeInput({thread_context:[{text:'synthetic',timestamp}]})),{ok:false,dropped:'invalid-json'});
  }
 });
+
+// Actual HTTP port, isolated DB, no external provider or classifier calls.
+test('CRM port: scoped admission, replay, result recovery and digest-bound receipt',async()=>{
+ const keys={vladimir:{key:'synthetic-crm-vladimir-port-0001',testOnly:true},kristina:{key:'synthetic-crm-kristina-port-0002',testOnly:true}};
+ const a=createAdapter({dbPath:':memory:',keys:KEYS,syntheticCrmPort:true,crmArtistKeys:keys,crmHeadSha:HEAD_SHA});
+ const info=await a.listen(0);
+ const send=async(method,path,key,body)=>{
+  const res=await fetch(info.url+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:res.status,json:await res.json()};
+ };
+ const v=keys.vladimir.key,k=keys.kristina.key,w=KEYS.vladimir.key;
+ const event_id='a1111111-1111-4111-8111-111111111111';
+ const input={event_id,channel:'gmail',text:'Synthetic tattoo enquiry',known_client:false,context_fresh:true};
+ const getResult=key=>send('GET','/v1/crm/result?event_id='+event_id,key);
+ try{
+  assert.equal((await send('POST','/v1/crm/intake',w,input)).status,401);
+  const first=await send('POST','/v1/crm/intake',v,input);
+  assert.equal(first.status,200);assert.equal(first.json.duplicate,false);
+  const dup=await send('POST','/v1/crm/intake',v,input);
+  assert.equal(dup.json.duplicate,true);assert.equal(dup.json.dedup_key,first.json.dedup_key);
+  assert.equal((await send('POST','/v1/crm/intake',v,{...input,text:'changed'})).status,409);
+  assert.equal((await getResult(k)).status,404);
+  assert.equal((await send('POST','/v1/crm/receipt',v,{event_id,result_sha256:'0'.repeat(64)})).status,409);
+  const dedup_key=first.json.dedup_key,run_id='synthetic-crm-run';
+  const claim=await send('POST','/v1/claim',w,{dedup_key,run_id});
+  assert.equal(claim.status,200);
+  const fencing_token=claim.json.fencing_token;
+  const task=await send('GET','/v1/task?dedup_key='+encodeURIComponent(dedup_key)+'&run_id='+run_id+'&fencing_token='+fencing_token,w);
+  assert.equal(task.status,200);
+  const report=await send('POST','/v1/report',w,{dedup_key,run_id,fencing_token,payload_sha256:task.json.payload_sha256,
+    result:{category:'new_enquiry',confidence:.95,mixed_intent:false,reason_code:'tattoo_request',version:1}});
+  assert.equal(report.status,200);
+  const result=await getResult(v);assert.equal(result.json.decision.state,'shadow_suggestion');
+  assert.deepEqual((await getResult(v)).json,result.json);
+  assert.equal((await send('POST','/v1/receipt',KEYS.crm.key,{dedup_key,received_by:'crm',received_at:new Date().toISOString()})).status,403);
+  assert.equal((await send('POST','/v1/crm/receipt',k,{event_id,result_sha256:result.json.result_sha256})).status,404);
+  assert.equal((await send('POST','/v1/crm/receipt',v,{event_id,result_sha256:'0'.repeat(64)})).status,409);
+  assert.equal((await send('POST','/v1/crm/receipt',v,{event_id,result_sha256:result.json.result_sha256})).json.done,true);
+  assert.equal((await getResult(v)).json.status,'done');
+  assert.equal((await getResult(v)).json.result_sha256,result.json.result_sha256);
+  assert.equal((await send('POST','/v1/crm/receipt',v,{event_id,result_sha256:result.json.result_sha256})).json.duplicate,true);
+  assert.equal(a.db.prepare('SELECT COUNT(*) n FROM tasks').get().n,1);
+ }finally{await a.close();}
+});
+test('CRM port disabled in existing adapter by default',async()=>{
+ assert.equal((await call('GET','/v1/crm/result?event_id=a1111111-1111-4111-8111-111111111111',{key:K_CRM})).status,404);
+});

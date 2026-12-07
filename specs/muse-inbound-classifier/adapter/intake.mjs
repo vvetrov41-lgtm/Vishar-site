@@ -378,7 +378,7 @@ export function validateIntake(input, { db = null } = {}) {
 
 // Insert a validated intake result into the DB (single transaction).
 // Supersedes an older rev of the same task_id (§5.4). Bumps generation.
-export function insertTask(db, validated, deliveryId) {
+export function insertTask(db, validated, deliveryId, crmAdmission = null) {
   const { block, payload, payload_sha256, spec_sha256, dedup_key, redactions, opaque_map } = validated;
   const now = new Date().toISOString();
   db.exec('BEGIN IMMEDIATE');
@@ -401,6 +401,10 @@ export function insertTask(db, validated, deliveryId) {
     for (const m of opaque_map) {
       db.prepare('INSERT INTO provider_map (local_ref, provider_id, kind, dedup_key) VALUES (?,?,?,?)')
         .run(m.local_ref, m.provider_id, m.kind, dedup_key);
+    }
+    if (crmAdmission) {
+      db.prepare('INSERT INTO crm_admissions(artist,event_id,input_digest,dedup_key) VALUES(?,?,?,?)')
+        .run(crmAdmission.artist,crmAdmission.event_id,crmAdmission.input_digest,dedup_key);
     }
     bumpGeneration(db);
     db.exec('COMMIT');
