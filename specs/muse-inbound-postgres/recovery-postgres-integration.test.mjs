@@ -39,13 +39,13 @@ const page=(messages,nextPageToken)=>new Response(JSON.stringify({messages,...(n
 const ref=(id,threadId)=>({id,threadId});
 test('pinned Worker inventory and installed PostgreSQL recover without resetting a gap',async()=>{
  assert.equal(sql("select count(*) from muse_inbound.accounts;"),'0');
- assert.equal(sql("select count(*) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='muse_inbound' and c.relname='recovery_inventory';"),'0');
+ assert.equal(sql("select count(*) from muse_inbound.recovery_inventory;"),'0');
  // No hosted database or secrets. The enclosing workflow resets/discards the
  // entire local database after this test, including all synthetic fixtures.
  const fixture=readFileSync(new URL('recovery-inventory-test.sql',import.meta.url),'utf8');
  const setup=fixture.slice(fixture.indexOf("select set_config"),fixture.indexOf("do $$"));
  assert.ok(setup.includes('synthetic-recovery'));
- sql('begin;\n'+readFileSync(new URL('recovery-inventory.sql',import.meta.url),'utf8')+'\n'+setup+'\ncommit;');
+ sql('begin;\n'+setup+'\ncommit;');
  assert.equal(sql("select muse_inbound.start_recovery_inventory(:'binding',:'generation','200');",args),'started');
  const first=await tick(async(url,init)=>{
   const u=new URL(url);assert.equal(u.origin,'https://gmail.googleapis.com');
