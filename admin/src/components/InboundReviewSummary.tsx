@@ -5,7 +5,7 @@ const labels = {
   en: {
     title: 'Inbound review', unavailable: 'Inbound review is unavailable. The queue may be incomplete.',
     partial: 'Some channels are not verified. The queue may be incomplete.',
-    empty: 'No messages awaiting review', waiting: 'Awaiting classification or manual review',
+    empty: 'No messages awaiting review', waiting: 'Loaded candidates awaiting review',
     suggestion: 'Suggested categories (not applied)',
     fresh: 'Verified', coveragePartial: 'Incomplete', coverageUnavailable: 'Unavailable',
     categories: {new_enquiry:'New enquiry',potential_client:'Potential client',existing_client:'Existing client',
@@ -14,7 +14,7 @@ const labels = {
   ru: {
     title: 'Проверка входящих', unavailable: 'Очередь входящих недоступна. Список может быть неполным.',
     partial: 'Не все каналы проверены. Список может быть неполным.',
-    empty: 'Нет сообщений для проверки', waiting: 'Ожидают классификации или ручной проверки',
+    empty: 'Нет сообщений для проверки', waiting: 'Загруженные сообщения для проверки',
     suggestion: 'Предложенные категории (не применены)',
     fresh: 'Проверено', coveragePartial: 'Неполные данные', coverageUnavailable: 'Недоступно',
     categories: {new_enquiry:'Новая заявка',potential_client:'Потенциальный клиент',existing_client:'Текущий клиент',

@@ -20,7 +20,7 @@ describe('InboundReviewSummary',()=>{
     expect(screen.getByText('Potential client: 1')).toBeInTheDocument();
     expect(screen.getByText('Personal: 1')).toBeInTheDocument();
     expect(screen.getByText('Marketing or spam: 1')).toBeInTheDocument();
-    expect(screen.getByText('Awaiting classification or manual review: 1')).toBeInTheDocument();
+    expect(screen.getByText('Loaded candidates awaiting review: 1')).toBeInTheDocument();
   });
   it('scope switch immediately removes prior artist summary',()=>{
     const {rerender}=render(<InboundReviewSummary snapshot={snap([row('potential_client')])} artistId="artist-a" language="en"/>);
