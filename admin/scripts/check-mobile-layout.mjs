@@ -438,6 +438,57 @@ try {
       }
     }
   }
+
+  // Measure actual calendar date and hour labels in the rendered App.
+  // Adjacent-month dates are selectable, and the hour ruler is operational text.
+  for (const width of [390, 1280]) {
+    for (const { code: language } of LANGUAGES) {
+      const label = `calendar label contrast ${width}px ${language}`;
+      const context = await browser.newContext({ viewport: { width, height: 844 } });
+      await context.addInitScript(lang => localStorage.setItem('vishar-crm-language', lang), language);
+      const page = await context.newPage();
+      try {
+        await page.goto(url + '?screen=calendar', { waitUntil: 'networkidle' });
+        async function verify(selector) {
+          await page.waitForSelector(selector);
+          const ratios = await page.evaluate(sel => {
+            const rgba = value => {
+              if (value === 'transparent') return [0,0,0,0];
+              const m = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+              if (!m) throw Error('Unsupported calendar color: ' + value);
+              return [Number(m[1]),Number(m[2]),Number(m[3]),m[4] === undefined ? 1 : Number(m[4])];
+            };
+            const over = (f,b) => f.slice(0,3).map((v,i)=>v*f[3]+b[i]*(1-f[3]));
+            const lin = n => (n/=255)<=.04045?n/12.92:((n+.055)/1.055)**2.4;
+            const lum = v => .2126*lin(v[0])+.7152*lin(v[1])+.0722*lin(v[2]);
+            return [...document.querySelectorAll(sel)].filter(el=>el.getClientRects().length&&el.textContent.trim()).map(el=>{
+              const chain=[];
+              for(let node=el;node;node=node.parentElement)chain.unshift(getComputedStyle(node));
+              let bg=[255,255,255];
+              for(const style of chain){
+                if(style.backgroundImage!=='none'||Number(style.opacity)!==1)throw Error('Complex calendar background needs explicit review');
+                bg=over(rgba(style.backgroundColor),bg);
+              }
+              const fg=over(rgba(getComputedStyle(el).color),bg),a=lum(fg),b=lum(bg);
+              return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+            });
+          }, selector);
+          if (!ratios.length) failures.push(label + ': no rendered text for ' + selector);
+          else {
+            const min=Math.min(...ratios);
+            console.log(`${label}: ${selector} minimum ${min.toFixed(2)}:1 (${ratios.length} labels)`);
+            if(min<4.5)failures.push(label + ': ' + selector + ' contrast below 4.5:1');
+          }
+        }
+        await verify('.calendar-day.outside-month .calendar-day-number');
+        await page.locator('.calendar-view-switch button').filter({hasText: language==='ru'?'Неделя':'Week'}).click();
+        await verify('.week-gutter-slot');
+      } catch(error) {
+        failures.push(label + ': ' + error.message);
+      } finally { await context.close(); }
+    }
+  }
+
 } finally {
   await browser.close();
   await server.close();
