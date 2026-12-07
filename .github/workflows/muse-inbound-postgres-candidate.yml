@@ -104,11 +104,11 @@ jobs:
       - name: Checkout exact Muse CRM port candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: e67ba913664530efb793200a52666fdc1d73ea53
+          ref: f53879ca958c24cd7469a6f2314245ffe9b6a907
           path: pinned-muse-adapter
           persist-credentials: false
       - name: Verify Muse candidate revision
-        run: test "$(git -C pinned-muse-adapter rev-parse HEAD)" = "e67ba913664530efb793200a52666fdc1d73ea53"
+        run: test "$(git -C pinned-muse-adapter rev-parse HEAD)" = "f53879ca958c24cd7469a6f2314245ffe9b6a907"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
@@ -124,6 +124,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/installed-delivery-smoke.sql
           psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-enrollment-test.sql
           supabase db lint --local --schema muse_inbound --level error --fail-on error
+      - name: Test paginated operator review against installed queue
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/review-page-test.sql
       - name: Test recovery catch-up against installed enrollment
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-catchup-test.sql
       - name: Test real adapter HTTP result and durable PostgreSQL receipt
