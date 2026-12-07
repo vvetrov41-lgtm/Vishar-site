@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'specs/muse-inbound-postgres/**'
+      - 'workers/lib/muse-meta-capture*'
       - 'supabase/migrations/*_muse_inbound_queue.sql'
       - '.github/workflows/muse-inbound-postgres-candidate.yml'
 permissions:
@@ -20,6 +21,8 @@ jobs:
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Test bounded Meta scheduler port
+        run: node --test workers/lib/muse-meta-capture.test.mjs
       - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
         with:
           version: 2.110.0
