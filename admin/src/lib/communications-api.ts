@@ -226,14 +226,6 @@ export function createCommunicationsApi(client: CrmClient) {
       return result.data.signedUrl;
     },
 
-    // Read-only, artist scope is enforced by the database on every call.
-    // Missing pre-rollout RPC must be an error, never an empty result.
-    async getInboundReviewSnapshot(artistId: string): Promise<unknown> {
-      const result = await client.rpc('get_muse_inbound_review_snapshot', { p_artist_id: artistId });
-      if (result.error) throw new ApiError(apiMessage('Could not load the inbox.'), result.error);
-      return result.data;
-    },
-
     async listConversations(filter: {
       channel?: CommunicationChannel;
       linkState?: CommunicationLinkState;
