@@ -995,6 +995,17 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Inbound history queue: only the verified Gmail backend can lease,
+  -- commit a page or record a gap. Browser roles must never execute these.
+  ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
+  ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
+  ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+
+  -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
+  ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('crm_private.muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('public.service_capture_muse_meta_refs(uuid,text,integer)', false, false, true),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
