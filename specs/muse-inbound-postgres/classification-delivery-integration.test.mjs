@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
+import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
@@ -19,7 +19,7 @@ const keys=Object.fromEntries(['vladimir','kristina','crm','admin'].map(x=>[x,{k
 const crmKeys=Object.fromEntries(['vladimir','kristina'].map(x=>[x,{key:'synthetic-crm-port-key-'+x+'-local-only',testOnly:true}]));
 test('real HTTP/SQLite adapter and PostgreSQL receipt: lost persist response, lost ack, restart',async()=>{
  assert.equal(sql('select count(*) from muse_inbound.accounts;'),'0');
- sql('begin;\n'+readFileSync(new URL('classification-delivery.sql',import.meta.url),'utf8')+"\ninsert into muse_inbound.accounts values(:'account',:'artist','gmail','synthetic-receipt');\ninsert into muse_inbound.messages(account_id,message_id,thread_id) values(:'account','msg1','thr1');\ncommit;",vars);
+ sql("begin;\ninsert into muse_inbound.accounts values(:'account',:'artist','gmail','synthetic-receipt');\ninsert into muse_inbound.messages(account_id,message_id,thread_id) values(:'account','msg1','thr1');\ncommit;",vars);
  assert.equal(sql("select muse_inbound.register_delivery(:'artist',:'account','msg1',:'event');",vars),event);
  assert.equal(sql("select muse_inbound.register_delivery(:'artist',:'account','msg1',:'other');",vars),event);
  const dir=mkdtempSync(join(tmpdir(),'muse-local-ci-'));let adapter,origin;

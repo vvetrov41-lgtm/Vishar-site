@@ -111,6 +111,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '24'
+      - name: Generate third ordered migration in disposable CI
+        env:
+          MUSE_MIGRATION_LOCAL_CI: 'true'
+        run: python3 specs/muse-inbound-postgres/prepare-delivery-migration.py
+      - name: Install delivery and enrollment with full local history
+        run: supabase db reset --local --no-seed
+      - name: Verify private empty installation and gap-fenced initial enrollment
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/installed-delivery-smoke.sql
+          psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/gmail-enrollment-test.sql
+          supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test real adapter HTTP result and durable PostgreSQL receipt
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
