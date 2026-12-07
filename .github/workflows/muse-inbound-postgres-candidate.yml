@@ -47,11 +47,11 @@ jobs:
       - name: Checkout exact Gmail worker candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 2cc67a8d18cbb959219d8a9aea16b61f0de24ca5
+          ref: 27d461b111e272049c2efc1940e76c0e0032f6d3
           path: pinned-gmail-worker
           persist-credentials: false
       - name: Verify pinned Gmail worker revision
-        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "2cc67a8d18cbb959219d8a9aea16b61f0de24ca5"
+        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "27d461b111e272049c2efc1940e76c0e0032f6d3"
       - name: Test real Worker and PostgreSQL candidate together
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
@@ -78,6 +78,14 @@ jobs:
           supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test durable recovery inventory fencing against installed queue
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-inventory-test.sql
+      - name: Test pinned Worker recovery against durable PostgreSQL inventory
+        env:
+          MUSE_INBOUND_LOCAL_CI: 'true'
+          MUSE_GMAIL_CHECKOUT: ${{ github.workspace }}/pinned-gmail-worker
+        run: node --test specs/muse-inbound-postgres/recovery-postgres-integration.test.mjs
+      - name: Discard synthetic recovery data
+        if: always()
+        run: supabase db reset --local --no-seed
       - name: Stop local stack
         if: always()
         run: supabase stop --no-backup
