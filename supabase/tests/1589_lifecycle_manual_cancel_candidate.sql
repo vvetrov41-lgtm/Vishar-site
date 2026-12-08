@@ -1,9 +1,66 @@
 -- #1589 first manual cancellation API candidate: rollback-only prototype.
 -- This function is intentionally NOT a migration. CI runs it against the
 -- isolated migrated database, never on production. Only pre-enqueue work
--- is in scope; downstream queue cancellation and occurrence tombstones remain open.
+-- is in scope. The candidate records a durable logical cancellation and
+-- demonstrates materialisation/retry fencing. Multi-connection lock testing,
+-- retention, downstream delivery and promotion remain open.
 begin;
 select no_plan();
+
+-- A session/purpose decision is independent of rule UUID and revision.
+-- Intentionally transaction-local DDL: do not apply this to production.
+create table crm_private.lifecycle_manual_cancel_candidate (
+  artist_id uuid not null,
+  session_id uuid not null,
+  purpose text not null check (purpose='post_session_checkin'),
+  job_id uuid not null,
+  actor_id uuid not null,
+  reason text not null check (reason in ('operator_requested','client_already_updated')),
+  cancelled_at timestamptz not null default now(),
+  primary key (artist_id,session_id,purpose)
+);
+alter table crm_private.lifecycle_manual_cancel_candidate enable row level security;
+revoke all on crm_private.lifecycle_manual_cancel_candidate from public,anon,authenticated,service_role;
+
+-- Shared, namespaced transaction lock for the exact logical occurrence.
+create function crm_private.lifecycle_cancel_candidate_lock(p_artist uuid,p_session uuid,p_purpose text)
+returns bigint language sql immutable
+set search_path=pg_catalog as $
+ select hashtextextended('lifecycle-cancel-candidate:' || p_artist::text || ':' || p_session::text || ':' || p_purpose,0)
+$;
+revoke all on function crm_private.lifecycle_cancel_candidate_lock(uuid,uuid,text)
+ from public,anon,authenticated,service_role;
+
+create function crm_private.fence_lifecycle_cancel_candidate()
+returns trigger language plpgsql security definer
+set search_path=pg_catalog,public,crm_private as $
+declare v_cancelled_at timestamptz;
+begin
+  if new.status<>'pending' or new.action_type<>'send_client_message'
+    or new.message_purpose is distinct from 'post_session_checkin' or new.session_id is null
+  then return new; end if;
+  -- A contending writer must retry rather than wait while holding unrelated
+  -- locks or create a pending row behind a cancellation. Whether the actual
+  -- scheduler can safely retry this conflict is a release-blocking test.
+  if not pg_try_advisory_xact_lock(crm_private.lifecycle_cancel_candidate_lock(new.artist_id,new.session_id,new.message_purpose)) then
+    raise exception 'lifecycle occurrence decision busy' using errcode='40001';
+  end if;
+  select d.cancelled_at into v_cancelled_at
+  from crm_private.lifecycle_manual_cancel_candidate d
+  where d.artist_id=new.artist_id and d.session_id=new.session_id and d.purpose=new.message_purpose;
+  if found then
+    new.status:='cancelled';
+    new.cancelled_at:=v_cancelled_at;
+    new.last_error_category:=null;
+  end if;
+  return new;
+end;
+$;
+revoke all on function crm_private.fence_lifecycle_cancel_candidate()
+ from public,anon,authenticated,service_role;
+create trigger lifecycle_cancel_candidate_fence
+before insert or update of status,artist_id,session_id,message_purpose
+on public.automation_jobs for each row execute function crm_private.fence_lifecycle_cancel_candidate();
 
 create function public.cancel_pending_lifecycle_job_candidate(
   p_artist_id uuid, p_job_id uuid, p_reason text default null
@@ -33,6 +90,17 @@ begin
   if not found then
     return jsonb_build_object('outcome','not_available');
   end if;
+  -- The same occurrence lock also fences new pending rows for this logical
+  -- occurrence. Try, do not wait while holding a job lock.
+  if not pg_try_advisory_xact_lock(crm_private.lifecycle_cancel_candidate_lock(j.artist_id,j.session_id,j.message_purpose)) then
+    return jsonb_build_object('outcome','too_late_or_uncertain');
+  end if;
+  -- A recorded decision makes replay stable even after new terminal revisions.
+  if exists(select 1 from crm_private.lifecycle_manual_cancel_candidate d
+    where d.artist_id=j.artist_id and d.session_id=j.session_id and d.purpose=j.message_purpose
+      and d.job_id=j.id and j.status='cancelled') then
+    return jsonb_build_object('outcome','already_cancelled','job_id',j.id,'cancelled_at',j.cancelled_at);
+  end if;
   -- Never infer that a downstream artifact has not reached its provider.
   if exists(select 1 from public.email_messages m where m.automation_job_id=j.id)
     or exists(select 1 from crm_private.lifecycle_whatsapp_payloads m where m.automation_job_id=j.id)
@@ -46,6 +114,8 @@ begin
   if j.status<>'pending' or j.attempt_count<>0 or j.lifecycle_revision<>1 then
     return jsonb_build_object('outcome','too_late_or_uncertain');
   end if;
+  insert into crm_private.lifecycle_manual_cancel_candidate(artist_id,session_id,purpose,job_id,actor_id,reason)
+  values (j.artist_id,j.session_id,j.message_purpose,j.id,auth.uid(),v_reason);
   update public.automation_jobs a set status='cancelled', cancelled_at=now(),last_error_category=null
   where a.id=j.id returning a.* into j;
   perform crm_private.log_artist_activity(j.artist_id,'automation.job_cancelled',
@@ -177,5 +247,48 @@ select is((select count(*)::int from public.automation_jobs where session_id='c1
 select is((select count(*)::int from public.activity_log where artist_id='c1589000-0000-4000-8000-000000000002'
  and event_type='automation.job_cancelled'),1,'refusals add no false success audit event');
 
+-- A new rule ID can materialise the same event again. Exercise the real
+-- scheduler rather than merely inserting a second revision by hand.
+insert into public.automation_rules (id,artist_id,name,trigger_event_type,action_type,action_title,action_priority,
+ schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled)
+values ('c1589000-0000-4000-8000-000000000051','c1589000-0000-4000-8000-000000000002',
+ 'Replacement check-in rule','appointment.scheduled','send_client_message','Replacement check-in rule','normal',
+ 'session_end',1440,'tattoo_session','post_session_checkin','email','en',true);
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+set local role service_role;
+select lives_ok($select * from public.service_run_automation_tick(500)$,'scheduler materialises a replacement rule after cancellation');
+select lives_ok($select * from public.service_run_automation_tick(500)$,'repeated scheduler pass does not revive the cancelled occurrence');
+reset role;
+select is((select count(*)::int from crm_private.lifecycle_manual_cancel_candidate
+ where artist_id='c1589000-0000-4000-8000-000000000002' and session_id='c1589000-0000-4000-8000-000000000005'),1,
+ 'one durable logical cancellation remains');
+select is((select count(*)::int from public.automation_jobs
+ where rule_id='c1589000-0000-4000-8000-000000000051' and session_id='c1589000-0000-4000-8000-000000000005'
+ and status='cancelled' and attempt_count=0),1,'replacement rule produces a fenced terminal row');
+select is((select count(*)::int from public.automation_jobs
+ where session_id='c1589000-0000-4000-8000-000000000005' and message_purpose='post_session_checkin' and status<>'cancelled'),0,
+ 'all materialised check-in revisions for the cancelled occurrence stay terminal');
+select is((select count(*)::int from public.email_messages m join public.automation_jobs j on j.id=m.automation_job_id
+ where j.session_id='c1589000-0000-4000-8000-000000000005'),0,'cancelled occurrence has no email artifacts');
+select is((select count(*)::int from crm_private.lifecycle_whatsapp_payloads m join public.automation_jobs j on j.id=m.automation_job_id
+ where j.session_id='c1589000-0000-4000-8000-000000000005'),0,'cancelled occurrence has no WhatsApp artifacts');
+select is((select count(*)::int from crm_private.lifecycle_instagram_payloads m join public.automation_jobs j on j.id=m.automation_job_id
+ where j.session_id='c1589000-0000-4000-8000-000000000005'),0,'cancelled occurrence has no Instagram artifacts');
+select is((select count(*)::int from public.automation_jobs
+ where rule_id='c1589000-0000-4000-8000-000000000051' and session_id='c1589000-0000-4000-8000-000000000006' and status='pending'),1,
+ 'replacement rule still schedules a future session');
+-- Requeue protection: an attempted pending transition cannot revive a fenced row.
+update public.automation_jobs set status='pending',cancelled_at=null
+where rule_id='c1589000-0000-4000-8000-000000000051' and session_id='c1589000-0000-4000-8000-000000000005';
+select is((select status::text from public.automation_jobs where rule_id='c1589000-0000-4000-8000-000000000051'
+ and session_id='c1589000-0000-4000-8000-000000000005'),'cancelled','pending transition is fenced too');
+select ok(not has_table_privilege('authenticated','crm_private.lifecycle_manual_cancel_candidate','select')
+ and not has_table_privilege('authenticated','crm_private.lifecycle_manual_cancel_candidate','insert')
+ and not has_table_privilege('anon','crm_private.lifecycle_manual_cancel_candidate','select'),'decision storage is private');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
+ 'already_cancelled','repeat original request remains idempotent after rule recreation');
+reset role;
 select * from finish();
 rollback;
