@@ -68,3 +68,8 @@ test('bounded continuation stops without claiming enumeration', () => {
   const next = { ...state, cursor: seenCursors.at(-1), seenCursors };
   assert.deepEqual(advancePage(next, scoped(next, { ...listing, nextPageToken: 'page-500' }, ok)), { status: 'incomplete', reason: 'cursor_limit' });
 });
+
+test('reject sparse checkpoint before enumerating a page', () => {
+  const next = { ...state, cursor: 'page-2', seenCursors: [, 'page-2'] };
+  assert.deepEqual(advancePage(next, scoped(next, { messages: [] })), { status: 'incomplete', reason: 'scope_or_checkpoint_mismatch' });
+});

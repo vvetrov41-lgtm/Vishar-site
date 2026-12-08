@@ -40,7 +40,7 @@ export function advancePage(state, page) {
   if (!object(state) || !object(page) || !token(state.binding) || !token(state.window)
       || state.binding !== page.binding || state.window !== page.window
       || (state.cursor !== null && !token(state.cursor)) || page.cursor !== state.cursor
-      || !Array.isArray(state.seenCursors) || !state.seenCursors.every(token)
+      || !Array.isArray(state.seenCursors) || !Array.from(state.seenCursors).every(token)
       || new Set(state.seenCursors).size !== state.seenCursors.length
       || (state.cursor === null ? state.seenCursors.length !== 0 : state.seenCursors.at(-1) !== state.cursor)) {
     return incomplete('scope_or_checkpoint_mismatch');
