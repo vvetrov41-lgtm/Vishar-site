@@ -526,14 +526,23 @@ export function createAdapter(options = {}) {
   return {
     server, db,
     listen(port = 0, host = '127.0.0.1') {
-      // This candidate is synthetic-only; no non-loopback listener or live
-      // transport is authorized by constructor options or environment keys.
+      // Supported listener is synthetic-only. This does not constrain direct
+      // access to the underlying Node server or authorize hosted transport.
       if (host !== '127.0.0.1') return Promise.reject(Error('synthetic_loopback_only'));
-      return new Promise((resolve) => {
-        server.listen(port, host, () => {
+      return new Promise((resolve, reject) => {
+        const cleanup = () => {
+          server.removeListener('error', onError);
+          server.removeListener('listening', onListening);
+        };
+        const onError = err => { cleanup(); reject(err); };
+        const onListening = () => {
+          cleanup();
           const addr = server.address();
           resolve({ port: addr.port, url: `http://127.0.0.1:${addr.port}` });
-        });
+        };
+        server.once('error', onError);
+        server.once('listening', onListening);
+        try { server.listen(port, host); } catch (err) { onError(err); }
       });
     },
     close() {

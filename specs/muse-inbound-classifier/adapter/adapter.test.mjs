@@ -919,3 +919,21 @@ test('synthetic adapter cannot bind a non-loopback address using its listener',a
   assert.equal(a.server.address().address,'127.0.0.1');
  } finally {await a.close();}
 });
+
+test('supported listener rejects a loopback port collision and can retry without stale handlers',async()=>{
+ const first=createAdapter({keys:KEYS});
+ const second=createAdapter({keys:KEYS});
+ try {
+  const {port}=await first.listen(0);
+  await assert.rejects(second.listen(port),{code:'EADDRINUSE'});
+  assert.equal(second.server.listening,false);
+  assert.equal(second.server.listenerCount('error'),0);
+  assert.equal(second.server.listenerCount('listening'),0);
+  await assert.rejects(second.listen(-1),{code:'ERR_SOCKET_BAD_PORT'});
+  assert.equal(second.server.listenerCount('error'),0);
+  await second.listen(0);
+  assert.equal(second.server.address().address,'127.0.0.1');
+  assert.equal(second.server.listenerCount('error'),0);
+  assert.equal(second.server.listenerCount('listening'),0);
+ } finally {await second.close();await first.close();}
+});
