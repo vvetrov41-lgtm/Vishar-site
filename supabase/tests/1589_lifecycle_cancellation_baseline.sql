@@ -51,11 +51,42 @@ join public.automation_rules r on r.id='c1589000-0000-4000-8000-000000000007';
 update public.automation_jobs set status='cancelled',cancelled_at=now()
 where id='c1589000-0000-4000-8000-000000000010' and status='pending' and attempt_count=0;
 
--- Preserve the backend-only guard; emulate the scheduler's JWT in this rollback-only test.
+-- Positive control: separate client/project, same artist, same rule and due window.
+insert into public.clients (id,full_name,email)
+values ('c1589000-0000-4000-8000-000000000031','Cancellation control','cancel-control@example.test');
+insert into public.projects (id,client_id,artist_id,title,status)
+values ('c1589000-0000-4000-8000-000000000032','c1589000-0000-4000-8000-000000000031',
+ 'c1589000-0000-4000-8000-000000000002','Cancellation control','active');
+insert into public.sessions (id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+values ('c1589000-0000-4000-8000-000000000033','c1589000-0000-4000-8000-000000000002',
+ 'c1589000-0000-4000-8000-000000000031','c1589000-0000-4000-8000-000000000032',
+ 'tattoo_session',date_trunc('hour',now())-interval '31 hours',date_trunc('hour',now())-interval '27 hours','completed');
+insert into public.automation_events (id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
+values ('c1589000-0000-4000-8000-000000000034','c1589000-0000-4000-8000-000000000035',
+ 'c1589000-0000-4000-8000-000000000002','appointment.scheduled','session','c1589000-0000-4000-8000-000000000033',now()-interval '5 days');
+insert into public.automation_jobs (id,rule_id,rule_version,event_id,artist_id,action_type,action_title,action_priority,
+ scheduled_at,status,attempt_count,schedule_anchor,anchor_offset_minutes,condition_appointment_type,
+ message_purpose,message_channel,message_locale,session_id)
+select 'c1589000-0000-4000-8000-000000000036',r.id,r.version,'c1589000-0000-4000-8000-000000000034',r.artist_id,
+ 'send_client_message','Cancellation control','normal',s.end_at+interval '24 hours',
+ 'pending',0,'session_end',1440,'tattoo_session','post_session_checkin','email','en',s.id
+from public.automation_rules r join public.sessions s on s.artist_id=r.artist_id
+where r.id='c1589000-0000-4000-8000-000000000007' and s.id='c1589000-0000-4000-8000-000000000033';
+insert into public.message_templates (workspace_id,artist_id,purpose,channel,locale,status,subject,body,created_by)
+values ('c1589000-0000-4000-8000-000000000001',null,'post_session_checkin','email','en','active',
+ 'Synthetic wellbeing check','Synthetic control body.',null);
+
+-- Assert the guard independently, then the exact no-op result in backend context.
+select set_config('request.jwt.claims','{"role":"authenticated"}',true);
+select throws_ok($check$select crm_private.execute_client_lifecycle_job('c1589000-0000-4000-8000-000000000010')$check$,
+ '42501','client lifecycle execution is backend-only','executor rejects non-backend context');
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
-select lives_ok($select crm_private.execute_client_lifecycle_job('c1589000-0000-4000-8000-000000000010')$$,
- 'executor can safely observe an already-cancelled due job');
+select is(crm_private.execute_client_lifecycle_job('c1589000-0000-4000-8000-000000000010'),'skipped','cancelled due job is explicitly skipped');
 set local role service_role;
+select lives_ok($check$select public.service_set_gmail_integration(
+ 'c1589000-0000-4000-8000-000000000002','google_gmail_cancel_control','cancel-control-sender@example.test',
+ array['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send']::text[]
+)$check$,'synthetic Gmail route for positive control');
 select lives_ok($$select * from public.service_run_automation_tick(500)$$,'first scheduler tick');
 select lives_ok($$select * from public.service_run_automation_tick(500)$$,'repeated scheduler tick');
 reset role;
@@ -68,5 +99,9 @@ select is((select count(*)::int from crm_private.lifecycle_whatsapp_payloads whe
 select is((select count(*)::int from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000010'),0,'no Instagram artifact');
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','future session stays pending');
 select ok((select is_enabled from public.automation_rules where id='c1589000-0000-4000-8000-000000000007'),'rule remains enabled');
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000036'),'completed','eligible due control actually executes');
+select is((select count(*)::int from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000036'),1,'positive control queues exactly one email');
+select is((select count(*)::int from public.integration_outbox o join public.email_messages m on m.id=o.email_message_id
+ where m.automation_job_id='c1589000-0000-4000-8000-000000000036' and o.kind='approved_email' and o.status='pending'),1,'exactly one pending provider artifact; never dispatched');
 select * from finish();
 rollback;
