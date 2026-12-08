@@ -4,8 +4,11 @@ const deny = () => ({ ok: false, code: 'not-authorized' });
 const id = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,79}$/.test(value);
 const time = value => Number.isSafeInteger(value) && value > 0;
 const provider = 'muse';
+const options = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-function resolveBinding({ principal, grants, nowMs } = {}) {
+function resolveBinding(input) {
+  if (!options(input)) return deny();
+  const { principal, grants, nowMs } = input;
   if (principal?.authenticated !== true || principal.provider !== provider
       || !id(principal.credentialId) || !time(nowMs)
       || !Array.isArray(grants) || grants.length < 1 || grants.length > 32) return deny();
@@ -41,7 +44,9 @@ export function resolveMuseWriteBinding(input) {
 
 // Optional synthetic bridge to the #1539 adapter contract. accountMappings
 // must be the trusted server registry's scoped pairs, not request data.
-export function resolveMuseAdmissionGrant({accountMappings, ...input} = {}) {
+export function resolveMuseAdmissionGrant(value) {
+ if (!options(value)) return null;
+ const {accountMappings, ...input} = value;
  const binding = resolveBinding(input);
  if (!binding.ok || !Array.isArray(accountMappings)||accountMappings.length<1||accountMappings.length>32)
    return null;
