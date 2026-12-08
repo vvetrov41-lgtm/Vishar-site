@@ -29,6 +29,13 @@ CREATE TABLE facts (
   PRIMARY KEY(provider,artist,account,source,coverage,period_start,period_end,
               timezone,metric,definition_id,unit)
 ) STRICT;
+-- Offline conservative pin: reject remapping while prior receipts remain.
+CREATE TRIGGER reject_rebound_receipt BEFORE INSERT ON receipts
+WHEN EXISTS(SELECT 1 FROM receipts r WHERE r.provider=NEW.provider
+ AND r.artist=NEW.artist
+ AND ((r.account<>NEW.account AND json_extract(r.canonical,'$.account_ref')=json_extract(NEW.canonical,'$.account_ref'))
+ OR (r.account=NEW.account AND json_extract(r.canonical,'$.account_ref')<>json_extract(NEW.canonical,'$.account_ref'))))
+BEGIN SELECT RAISE(ABORT,'muse_batch_conflict'); END;
 CREATE TRIGGER reject_changed_receipt BEFORE INSERT ON receipts
 WHEN EXISTS(SELECT 1 FROM receipts r WHERE r.provider=NEW.provider
  AND r.artist=NEW.artist AND r.account=NEW.account AND r.batch_id=NEW.batch_id
@@ -134,6 +141,35 @@ class AdmissionTests(unittest.TestCase):
         adjacent.update(batch_id='synthetic-b',period_start='2026-12-06',period_end='2026-12-13')
         self.assertEqual(admit(self.db,self.scope,adjacent)[0],201)
         self.assertEqual(self.counts(),(3,6))
+
+    def test_rebinding_rejected_while_receipts_retained(self):
+        status, rid = admit(self.db,self.scope,self.batch)
+        self.assertEqual(status,201)
+        rebound = ('muse','synthetic-artist','new-storage-alias')
+        self.assertEqual(admit(self.db,rebound,self.batch),(409,None))
+        new_batch = {**self.batch,'batch_id':'new-id'}
+        self.assertEqual(admit(self.db,rebound,new_batch),(409,None))
+        reverse = {**new_batch,'account_ref':'other-wire-account'}
+        self.assertEqual(admit(self.db,self.scope,reverse),(409,None))
+        self.assertEqual(admit(self.db,self.scope,self.batch),(200,rid))
+        self.assertEqual(self.counts(),(1,2))
+        self.assertEqual(admit(self.db,rebound,reverse)[0],201)
+        self.assertEqual(self.counts(),(2,4))
+
+    def test_concurrent_first_binding_conflict(self):
+        barrier = Barrier(2)
+        def writer(alias):
+            db = connect(self.path)
+            try:
+                barrier.wait(timeout=5)
+                return admit(db,('muse','synthetic-artist',alias),self.batch)
+            finally:
+                db.close()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(writer,['alias-a','alias-b']))
+        self.assertEqual(sorted(s for s,_ in results),[201,409])
+        self.assertEqual(self.counts(),(1,2))
+        self.assertEqual(self.db.execute('PRAGMA foreign_key_check').fetchall(),[])
 
     def test_atomic_failure_after_first_fact(self):
         self.db.executescript("CREATE TRIGGER inject_failure BEFORE INSERT ON facts WHEN NEW.metric='views' BEGIN SELECT RAISE(ABORT,'synthetic fault'); END;")
