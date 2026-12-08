@@ -64,7 +64,7 @@ export function evaluateGmailInboundMetadata(message,ref,mailboxEmail){
   if(from.length!==1)return review('sender_ambiguous');
   const own=owned.has(from[0]);
   if(own&&labels.has('DRAFT'))return ignored('verified_own_draft');
-  if(own&&labels.has('SENT')&&!recipients.some(x=>owned.has(x)))return ignored('verified_own_sent');
+  if(own&&labels.has('SENT')&&recipients.length>0&&!recipients.some(x=>owned.has(x)))return ignored('verified_own_sent');
   if(own||labels.has('SENT')||labels.has('DRAFT'))return review('direction_ambiguous');
   if(labels.has('SPAM')||labels.has('TRASH'))return review('provider_filtered');
   if(!recipients.some(x=>owned.has(x)))return review('recipient_unverified');

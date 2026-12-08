@@ -44,3 +44,12 @@ test('display-name and comment addresses cannot establish mailbox ownership',()=
  assert.equal(check(msg([head('From','"Doe, Jane" <new@example.test>'),head('To','"Studio, London" <artist@example.test>, other@example.test')])).state,'inbound_verified');
  assert.equal(check(msg([head('From','new@example.test'),head('To','artist@example.test,')])).state,'review_required');
 });
+
+test('own SENT without a proven external recipient remains reviewable',async()=>{
+ for(const headers of [[head('From',mailbox)],[head('From',mailbox),head('To','   '),head('Cc','')],[head('From',mailbox),head('To','bad-address')]]){
+  const message=msg(headers,['SENT']);
+  assert.equal(check(message).state,'review_required');
+  assert.equal((await inspect({accessToken:'synthetic-token',ref,mailboxEmail:mailbox,fetchImpl:async()=>new Response(JSON.stringify(message))})).state,'review_required');
+ }
+ assert.deepEqual(check(msg([head('From',mailbox),head('To','other@example.test')],['SENT'])),{state:'not_inbound',reason:'verified_own_sent'});
+});
