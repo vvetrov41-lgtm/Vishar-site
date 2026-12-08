@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 begin;
-\ir review-decision-page.sql
+-- Test the installed canonical migration; never re-source the candidate SQL.
 insert into auth.users(id,email) values
  ('39222222-2222-4222-8222-222222222222','triage.manager@example.test');
 insert into public.profiles(id,email,role,is_active) values

@@ -4,6 +4,8 @@ on:
     paths:
       - 'specs/muse-inbound-capture/**'
       - 'workers/lib/gmail-inbound-*'
+      - 'workers/gmail-metadata-snapshot.js'
+      - 'workers/gmail-metadata-snapshot.test.js'
       - '.github/workflows/muse-inbound-gmail-candidate.yml'
 permissions:
   contents: read
