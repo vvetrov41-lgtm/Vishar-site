@@ -48,3 +48,7 @@ Removing unrelated jobs would reduce runner usage in this cohort, but not
 meaningfully improve elapsed time. Prioritize the P0 event-to-handoff
 pilot and the measured split of the slow CRM lane. Any future change to
 the required set needs separately reviewed evidence and release authorization.
+
+## Integration checkpoint — 2026-12-08
+
+The separate [test-only repair #1592](https://github.com/vvetrov41-lgtm/Vishar-site/pull/1592) is still open at `74800910cfcf173cbbf61d51cedeea619dc33c38`. The current integration tip `f9fbf44f09df5409a6a9aa7abc28e2abcbef44ce` and this report’s previously reviewed head both carry the identical old Instagram test blob `35b4573d19759c23c52240bc83a90686d4e3654a`; the repair changes only that file, to `63b840e29bc4736bdb09a187bbf8c8598b8b79bc`. The report changes only this document. The changed paths are disjoint. The [repair’s exact hosted check](https://github.com/vvetrov41-lgtm/Vishar-site/actions/runs/48083847854/job/147538841284) passed, and its independent review recorded 71 passing synthetic connector tests. This is not CI proof for a combined commit. Keep #1592 under its own owner and approve nothing on stale CI. Recheck normal exact-head CI after the repair reaches the shared base; retain WebKit and other existing gates. No workflow logic or approval requirement needs to change for this repair.
