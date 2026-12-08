@@ -37,3 +37,7 @@ production ACLs. No current provider workflow imports this candidate.
 Run in a scratch directory by copying these two files together. Install
 `@electric-sql/pglite@0.6.2` with no save in that scratch directory, then
 run `node candidate.test.mjs`. No project dependency or real database is used.
+
+### Synthetic trusted handoff review regression
+
+The isolated workflow now uses the corrected #1593 coverage model and a separate offline server-side handoff candidate. The adapter stages observations in memory, validates the exact artist/integration/binding/window, requires an independently reconciled receipt for every observation, derives snapshot rows, and checks current scope before and after reconciliation. No caller supplies a completion boolean. A successful finalizer response is not itself proof of a durable transaction: the composed SQL read verifies rollback and exactly-one committed visibility. Duplicate IDs across pages or duplicate client rows are conservatively rejected in this fixture. The trusted window resolver is synthetic/injected, not an implemented Gmail or Today runtime adapter. Real durable continuation, stable recovery window and authorization remain separate integration work. Do not activate this fixture in production.
