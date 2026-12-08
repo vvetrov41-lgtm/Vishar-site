@@ -5,7 +5,7 @@ const id = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_-]{0,79}$/.te
 const time = value => Number.isSafeInteger(value) && value > 0;
 const provider = 'muse';
 
-export function resolveMuseWriteBinding({ principal, grants, nowMs } = {}) {
+function resolveBinding({ principal, grants, nowMs } = {}) {
   if (principal?.authenticated !== true || principal.provider !== provider
       || !id(principal.credentialId) || !time(nowMs)
       || !Array.isArray(grants) || grants.length < 1 || grants.length > 32) return deny();
@@ -25,8 +25,34 @@ export function resolveMuseWriteBinding({ principal, grants, nowMs } = {}) {
   // Copy the trusted registry policy without aliasing a mutable store record.
   try {
     return { ok: true, scope: { provider, artist_ref: grant.artistRef, account_ref: grant.accountRef },
-      policy: structuredClone(grant.policy) };
+      policy: structuredClone(grant.policy), expiresAt: grant.expiresMs };
   } catch {
     return deny();
   }
+}
+
+// Public offline proof without storage details.
+export function resolveMuseWriteBinding(input) {
+ const result = resolveBinding(input);
+ if (!result.ok) return result;
+ const {expiresAt, ...binding} = result;
+ return binding;
+}
+
+// Optional synthetic bridge to the #1539 adapter contract. accountMappings
+// must be the trusted server registry's scoped pairs, not request data.
+export function resolveMuseAdmissionGrant({accountMappings, ...input} = {}) {
+ const binding = resolveBinding(input);
+ if (!binding.ok || !Array.isArray(accountMappings)||accountMappings.length<1||accountMappings.length>32)
+   return null;
+ const {scope,policy,expiresAt}=binding;
+ const sameScope=row=>row?.provider===provider && row.artist_ref===scope.artist_ref;
+ const selected=accountMappings.filter(row=>sameScope(row)&&row.account_ref===scope.account_ref);
+ if (selected.length!==1 || selected[0].verified!==true || !id(selected[0].storage_account))
+   return null;
+ const account=selected[0].storage_account;
+ if (accountMappings.filter(row=>sameScope(row)&&row.storage_account===account).length!==1)
+   return null;
+ return {provider,artist:scope.artist_ref,account,active:true,permission:'muse:admit',
+  expires_at:expiresAt,policy};
 }

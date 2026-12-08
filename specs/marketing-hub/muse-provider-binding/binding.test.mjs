@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {resolveMuseWriteBinding as resolve} from './binding.mjs';
+import {resolveMuseWriteBinding as resolve, resolveMuseAdmissionGrant as admit} from './binding.mjs';
 
 const principal = {authenticated:true,provider:'muse',credentialId:'synthetic-a'};
 const grant = {
@@ -40,4 +40,21 @@ test('fails closed after revocation, disabling, absent approval or wrong right',
     {right:'m08:read'},{provider:'different'},{artistRef:'../../artist'},
     {accountRef:''},{policy:null},{policy:{account_ref:'account-b'}},
   ]) assert.deepEqual(run({grants:[{...grant,...change}]}),denied);
+});
+
+test('maps wire and storage account aliases only through one verified registry pair', () => {
+ const row={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',storage_account:'warehouse-a'};
+ const options={principal,grants:[grant],nowMs:150,accountMappings:[row]};
+ const good=admit(options);
+ assert.deepEqual(good,{provider:'muse',artist:'artist-a',account:'warehouse-a',active:true,
+   permission:'muse:admit',expires_at:200,policy:grant.policy});
+ assert.equal(good.policy.account_ref,'account-a');
+ for(const accountMappings of [undefined,[],[{}],[{...row,verified:false}],[{...row,artist_ref:'artist-b'}],
+  [{...row,account_ref:'account-b'}],[{...row,storage_account:'bad key'}],
+  [row,{...row,storage_account:'warehouse-b'}],[row,{...row,account_ref:'account-b'}],[row,row]]) {
+  assert.equal(admit({...options,accountMappings}),null);
+ }
+ for(const grants of [[{...grant,revoked:true}],[{...grant,expiresMs:150}],[{...grant,policy:{account_ref:'account-b'}}]])
+  assert.equal(admit({...options,grants}),null);
+ assert.equal(admit({...options,accountMappings:[row,{...row,artist_ref:'artist-b',account_ref:'account-b'}]}).account,'warehouse-a');
 });
