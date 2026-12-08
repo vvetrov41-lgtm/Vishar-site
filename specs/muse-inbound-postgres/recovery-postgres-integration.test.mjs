@@ -93,9 +93,10 @@ test('pinned Worker inventory and installed PostgreSQL recover without resetting
  assert.equal(readState().count,4);assert.equal(readState().normal_cursor,'100');assert.equal(readState().gap,true);
  assert.equal(sql("select cursor from muse_inbound.recovery_catchup where generation=:'generation';",args),'240');
  assert.equal((await runRecoveryCatchupPage({...config,fetchImpl:async()=>assert.fail('terminal page fetched again')})).reason,'awaiting_review');
- // Separate synthetic generation for an expired history anchor.
+ // Separate synthetic artist and generation: the canonical schema permits only
+ // one enabled email integration per artist. Keep the first gap intact.
  const second={binding:'f1556000-0000-4000-8000-000000000014',generation:'f1556000-0000-4000-8000-000000000015',account:'f1556000-0000-4000-8000-000000000016',integration:'f1556000-0000-4000-8000-000000000017'};
- sql("insert into public.artist_integrations(id,artist_id,integration_type,provider,integration_key,configuration,is_enabled,external_account_label) values(:'integration','a1111111-1111-4111-8111-111111111111','email','google','google_gmail_expired_synthetic','{}',true,'expired@example.test'); select muse_inbound.enroll_gmail_initial('a1111111-1111-4111-8111-111111111111','google_gmail_expired_synthetic','expired@example.test','synthetic-expired-subject','300',:'account',:'binding',:'generation');",second);
+ sql("insert into public.artist_integrations(id,artist_id,integration_type,provider,integration_key,configuration,is_enabled,external_account_label) values(:'integration','a2222222-2222-4222-8222-222222222222','email','google','google_gmail_expired_synthetic','{}',true,'expired@example.test'); select muse_inbound.enroll_gmail_initial('a2222222-2222-4222-8222-222222222222','google_gmail_expired_synthetic','expired@example.test','synthetic-expired-subject','300',:'account',:'binding',:'generation');",second);
  sql("select muse_inbound.claim_recovery_inventory(:'binding');",second);
  sql("select muse_inbound.commit_recovery_inventory(:'binding',:'generation',0,1,'300',null,null,'[]');",second);
  const expiredStore={
