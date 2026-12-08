@@ -156,5 +156,26 @@ select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000
 reset role;
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','refusal preserves job state');
 
+-- Two revisions of the same occurrence are not safe to cancel by a
+-- single row identifier. No queued artifacts are needed to prove ambiguity.
+update public.automation_jobs set attempt_count=0 where id='c1589000-0000-4000-8000-000000000011';
+insert into public.automation_jobs (id,rule_id,rule_version,event_id,artist_id,
+ action_type,action_title,action_priority,scheduled_at,status,attempt_count,schedule_anchor,
+ anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,session_id,lifecycle_revision)
+select 'c1589000-0000-4000-8000-000000000041',rule_id,rule_version,event_id,artist_id,
+ action_type,action_title,action_priority,scheduled_at,'pending',0,schedule_anchor,
+ anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,session_id,2
+from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011';
+set local role authenticated;
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000011',null)->>'outcome',
+ 'too_late_or_uncertain','original revision with a competing revision fails closed');
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000041',null)->>'outcome',
+ 'too_late_or_uncertain','replacement revision also fails closed');
+reset role;
+select is((select count(*)::int from public.automation_jobs where session_id='c1589000-0000-4000-8000-000000000006' and message_purpose='post_session_checkin' and status='pending'),2,
+ 'refused ambiguous cancellation preserves both revisions');
+select is((select count(*)::int from public.activity_log where artist_id='c1589000-0000-4000-8000-000000000002'
+ and event_type='automation.job_cancelled'),1,'refusals add no false success audit event');
+
 select * from finish();
 rollback;
