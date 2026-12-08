@@ -110,6 +110,30 @@ try {
  assert(accepted.observations.every(x=>x.at>=iso(NOW-119)));
  assert.equal(accepted.history_complete,false);
  assert.equal(Object.hasOwn(accepted,'spend'),false);
+
+ // Return the same account to its original artist, but never resurrect
+ // either of the older epochs. A returning artist is not continuous binding.
+ const returnEpoch = iso(NOW-40).replace('.000Z','.000001Z');
+ const returnedRegistry = {...registry,verified_at:returnEpoch};
+ await db.query(`update ${reg} set artist_id=$1,verified_at=$2 where ad_account_id='101'`,[oldArtist,returnEpoch]);
+ assert.equal((await asRole('authenticated',()=>read(oldArtist))).observations.length,0);
+ await assert.rejects(asRole('authenticated',()=>read(newArtist)), {code:'42501'});
+ const returned = snapshot(NOW-39,[activity(NOW-33)]);
+ assert.equal(checkReboundCreativeWindow(returned,returnedRegistry).ok,true);
+ await assert.rejects(asRole('service_role',()=>store(returned,oldArtist,firstEpoch)), /unverified or changed/);
+ await assert.rejects(asRole('service_role',()=>store(returned,newArtist,epoch)), /unverified or changed/);
+ for (const older of [prior,good]) {
+  assert.equal(checkReboundCreativeWindow(older,returnedRegistry).ok,false);
+  await assert.rejects(asRole('service_role',()=>store(older,oldArtist,returnEpoch)), /outside current binding window/);
+ }
+ assert.equal(await count(),3,'prior epochs remain stored without exposing them');
+ for (let i=0;i<2;i++) await asRole('service_role',async()=>
+  assert.equal((await store(returned,oldArtist,returnEpoch)).rows[0].result,'accepted'));
+ const current = await asRole('authenticated',()=>read(oldArtist));
+ assert.deepEqual(current.observations.map(row=>row.at),[iso(NOW-33)]);
+ assert.equal(current.history_complete,false);
+ assert.equal(await count(),4);
+ console.log('M05 A-to-B-to-A: current epoch only, stale writes refused, one returned fact after replay.');
  console.log('M05 exact SQL composition: rebind, scope, whole-batch denial, stale writer, replay and current-only read passed.');
 } finally {
  await db.close();
