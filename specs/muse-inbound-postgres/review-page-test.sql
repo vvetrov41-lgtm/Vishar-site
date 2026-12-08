@@ -61,7 +61,14 @@ do $$
 begin
  if has_function_privilege('anon','public.get_muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
  or has_function_privilege('service_role','public.get_muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
- then raise exception 'grant leak'; end if;
+ or has_function_privilege('anon','crm_private.muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
+ or has_function_privilege('service_role','crm_private.muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
+ or not has_function_privilege('authenticated','public.get_muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
+ or not has_function_privilege('authenticated','crm_private.muse_inbound_review_snapshot(uuid,text,text)','EXECUTE')
+ then raise exception 'grant leak or missing intended grant'; end if;
+ if to_regprocedure('public.get_muse_inbound_review_snapshot(uuid)') is null
+ or to_regprocedure('crm_private.muse_inbound_review_snapshot(uuid)') is null
+ then raise exception 'legacy overload removed'; end if;
  raise notice 'All 133 Gmail references traversed, artist and channel scope enforced';
 end;
 $$;

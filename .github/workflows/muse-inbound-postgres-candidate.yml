@@ -127,6 +127,10 @@ jobs:
           supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test paginated operator review against installed queue
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/review-page-test.sql
+      - name: Prepare CLI-generated paging migration and exact manifest evidence
+        env:
+          MUSE_MIGRATION_LOCAL_CI: 'true'
+        run: python3 specs/muse-inbound-postgres/prepare-review-page-migration.py
       - name: Test recovery catch-up against installed enrollment
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-catchup-test.sql
       - name: Test real adapter HTTP result and durable PostgreSQL receipt
