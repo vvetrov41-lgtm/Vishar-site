@@ -51,9 +51,10 @@ join public.automation_rules r on r.id='c1589000-0000-4000-8000-000000000007';
 update public.automation_jobs set status='cancelled',cancelled_at=now()
 where id='c1589000-0000-4000-8000-000000000010' and status='pending' and attempt_count=0;
 
-select lives_ok($$select crm_private.execute_client_lifecycle_job('c1589000-0000-4000-8000-000000000010')$$,
- 'executor can safely observe an already-cancelled due job');
+-- Preserve the backend-only guard; emulate the scheduler's JWT in this rollback-only test.
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select lives_ok($select crm_private.execute_client_lifecycle_job('c1589000-0000-4000-8000-000000000010')$$,
+ 'executor can safely observe an already-cancelled due job');
 set local role service_role;
 select lives_ok($$select * from public.service_run_automation_tick(500)$$,'first scheduler tick');
 select lives_ok($$select * from public.service_run_automation_tick(500)$$,'repeated scheduler tick');
