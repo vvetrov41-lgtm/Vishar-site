@@ -58,3 +58,10 @@ test('maps wire and storage account aliases only through one verified registry p
   assert.equal(admit({...options,grants}),null);
  assert.equal(admit({...options,accountMappings:[row,{...row,artist_ref:'artist-b',account_ref:'account-b'}]}).account,'warehouse-a');
 });
+
+test('malformed or missing trusted adapter output is an authorization denial', () => {
+ for (const value of [null, undefined, false, 0, 'unavailable', [], {}]) {
+  assert.deepEqual(resolve(value), denied);
+  assert.equal(admit(value), null);
+ }
+});
