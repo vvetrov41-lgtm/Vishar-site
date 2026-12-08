@@ -93,6 +93,40 @@ describe('routed Inbox inbound review pagination',()=>{
     expect(rpcCalls.some(call=>/^(create_enquiry_from_communication|create_client_from_communication|create_manual_enquiry|queue_communication_message)$/.test(call.name))).toBe(false);
   });
 
+  it('shows persisted shadow categories on page two without applying or hiding them',async()=>{
+    vi.stubEnv(flag,'true');
+    const tail=snapshot(A,'gmail',67,4,false);
+    tail.rows[0]={...tail.rows[0],decision_state:'shadow_suggestion',category:'new_enquiry'};
+    tail.rows[1]={...tail.rows[1],decision_state:'shadow_suggestion',category:'personal'};
+    const {rpcCalls}=renderWithSession(<App/>,{
+      ...options,rpcHandlers:{[rpc]:(input)=>{
+        if(input?.p_artist_id!==A||input.p_channel!=='gmail')throw Error('Unexpected scope');
+        if(input.p_after===null)return {data:snapshot(A,'gmail',1,66,true),error:null};
+        if(input.p_after===hash(66))return {data:tail,error:null};
+        throw Error('Unexpected cursor');
+      }},
+    });
+    await selectArtist(A);
+    await screen.findByRole('region',{name:'Inbound review pages'});
+    await count(66);
+    expect(region().queryByText('New enquiry: 1')).not.toBeInTheDocument();
+    fireEvent.click(next());
+    await count(2);
+    expect(region().getByText('New enquiry: 1')).toBeInTheDocument();
+    expect(region().getByText('Personal: 1')).toBeInTheDocument();
+    expect(region().getByText('Suggested categories (not applied)')).toBeInTheDocument();
+    expect(region().getByText(/Some channels are not verified/)).toBeInTheDocument();
+    expect(region().getByText(/Page 2\./)).toBeInTheDocument();
+    expect(next()).toBeDisabled();
+    expect(rpcCalls.filter(call=>call.name===rpc).map(call=>call.args)).toEqual([
+      args(A,'gmail',null),args(A,'gmail',hash(66)),
+    ]);
+    expect(rpcCalls.some(call=>/^(create_enquiry_from_communication|create_client_from_communication|create_manual_enquiry|queue_communication_message)$/.test(call.name))).toBe(false);
+    fireEvent.click(region().getByRole('button',{name:'Refresh'}));
+    await count(66);
+    expect(region().queryByText('Personal: 1')).not.toBeInTheDocument();
+  });
+
   it('discards a late old-artist page and restarts channel/artist cursors at null',async()=>{
     vi.stubEnv(flag,'true');
     let resolveOld:(value:{data:unknown;error:null})=>void=()=>{};
