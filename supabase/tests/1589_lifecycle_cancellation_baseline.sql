@@ -74,7 +74,9 @@ from public.automation_rules r join public.sessions s on s.artist_id=r.artist_id
 where r.id='c1589000-0000-4000-8000-000000000007' and s.id='c1589000-0000-4000-8000-000000000033';
 insert into public.message_templates (workspace_id,artist_id,purpose,channel,locale,status,subject,body,created_by)
 values ('c1589000-0000-4000-8000-000000000001',null,'post_session_checkin','email','en','active',
- 'Synthetic wellbeing check','Synthetic control body.',null);
+ 'Synthetic wellbeing check','Synthetic control body.',null),
+ ('c1589000-0000-4000-8000-000000000001',null,'post_session_aftercare','email','en','active',
+ 'Synthetic aftercare','Read https://example.test/aftercare/',null);
 
 -- Assert the guard independently, then the exact no-op result in backend context.
 select set_config('request.jwt.claims','{"role":"authenticated"}',true);
@@ -99,9 +101,11 @@ select is((select count(*)::int from crm_private.lifecycle_whatsapp_payloads whe
 select is((select count(*)::int from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000010'),0,'no Instagram artifact');
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','future session stays pending');
 select ok((select is_enabled from public.automation_rules where id='c1589000-0000-4000-8000-000000000007'),'rule remains enabled');
+select diag((select format('control: status=%s attempts=%s error=%s revision=%s',status,attempt_count,coalesce(last_error_category,'none'),lifecycle_revision) from public.automation_jobs where id='c1589000-0000-4000-8000-000000000036'));
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000036'),'completed','eligible due control actually executes');
 select is((select count(*)::int from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000036'),1,'positive control queues exactly one email');
 select is((select count(*)::int from public.integration_outbox o join public.email_messages m on m.id=o.email_message_id
  where m.automation_job_id='c1589000-0000-4000-8000-000000000036' and o.kind='approved_email' and o.status='pending'),1,'exactly one pending provider artifact; never dispatched');
+select is((select count(*)::int from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000036' and body like '%Your aftercare guide: https://example.test/aftercare/%'),1,'queued control includes the approved synthetic aftercare link');
 select * from finish();
 rollback;
