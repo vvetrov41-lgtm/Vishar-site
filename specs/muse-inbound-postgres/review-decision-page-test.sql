@@ -77,4 +77,20 @@ begin
 end;
 $$;
 reset role;
+-- JSON scalars are not accepted by the writer either. Guard the projection
+-- against a corrupt historical value without evaluating object-only operators.
+update muse_inbound.classification_delivery set decision='"private-scalar"'::jsonb
+ where event_id='f1573000-0000-4000-8000-000000000070';
+set local role authenticated;
+do $
+declare first_page jsonb; tail jsonb;
+begin
+ first_page:=public.get_muse_inbound_review_snapshot('a1111111-1111-4111-8111-111111111111','gmail',null);
+ tail:=public.get_muse_inbound_review_snapshot('a1111111-1111-4111-8111-111111111111','gmail',first_page->>'next_cursor');
+ if tail->'rows'->3->>'decision_state' is distinct from 'pending_review'
+ or tail->'rows'->3->>'category' is distinct from 'uncertain'
+ or tail::text like '%private-scalar%' then raise exception 'scalar fail-open regression'; end if;
+end;
+$;
+reset role;
 rollback;

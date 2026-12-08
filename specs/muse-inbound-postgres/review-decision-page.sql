@@ -22,7 +22,7 @@ begin
   select id,account_id,message_id from candidates where p_after is null or id collate "C">p_after collate "C" order by id collate "C" limit 67
  ), numbered as (
   select b.id,row_number() over(order by b.id collate "C") as rn,
-   case when d.result_digest ~ '^[0-9a-f]{64}
+   case when jsonb_typeof(d.decision)='object' then case when d.result_digest ~ '^[0-9a-f]{64}
  max(id) filter(where rn=66),count(*)::integer
  into result_rows,next_cursor,n from numbered;
  return jsonb_build_object('artist_id',p_artist_id,'complete',false,'channel',p_channel,
@@ -42,7 +42,7 @@ $$;
       (d.decision->>'category'='business_operations' and d.decision->>'reason_code'='business_context') or
       (d.decision->>'category'='personal' and d.decision->>'reason_code'='personal_context') or
       (d.decision->>'category'='marketing_spam' and d.decision->>'reason_code'='promotion')
-    ) then d.decision->>'category' else null end as suggestion
+    ) then d.decision->>'category' else null end else null end as suggestion
   from bounded b left join muse_inbound.classification_delivery d
     on p_channel='gmail' and d.artist_id=p_artist_id and d.account_id=b.account_id and d.message_id=b.message_id
  )
