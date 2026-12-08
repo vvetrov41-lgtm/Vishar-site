@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkReboundCreativeWindow as check} from './binding-window.mjs';
+import {normalizeCreativeObservationFacts} from '../../../workers/lib/marketing-creative-observation-facts.mjs';
 
 const epoch = '2026-12-07T12:05:00.000001Z';
 const floor = Date.parse('2026-12-07T12:05:00.000Z') / 1000;
@@ -40,4 +41,25 @@ test('permits an empty bounded result without manufacturing complete history or 
  const snap={...envelope,facts:[],history_complete:false};
  assert.deepEqual(check(snap,registry),{ok:true,earliestSince:floor+1});
  assert.equal(snap.history_complete,false);
+});
+
+test('enforces source window and observation timestamp after canonical normalization', () => {
+ const now=Date.parse(envelope.observed_at);
+ const expected={account_id:registry.account_id,timezone:registry.timezone};
+ const event={type:'update_ad_creative',at,creative_candidates:{detail:'pair',old_creative_id:'101',new_creative_id:'102'}};
+ const raw={version:1,...expected,ad_id:'103',since:envelope.since,until:envelope.until+30,
+  observed_at:envelope.observed_at,history_complete:false,
+  meta:{pages:1,events:1,other_events:0,terminal_page:true,changes:[event]},
+  operation_readbacks:{status:'unavailable',observations:[],history_complete:false}};
+ const normalized=s=>normalizeCreativeObservationFacts(s,expected,now);
+ assert.equal(check(normalized(raw),registry).ok,true);
+ for (const badAt of ['2026-12-07T12:05:00.999Z','2026-12-07T12:06:31.000Z']) {
+  assert.throws(()=>normalized({...raw,meta:{...raw.meta,changes:[{...event,at:badAt}]}}),/invalid_creative_observation_snapshot/);
+ }
+ const future='2026-12-07T12:06:01.000Z';
+ assert.deepEqual(check(normalized({...raw,meta:{...raw.meta,changes:[{...event,at:future}]}}),registry),reject);
+ const readback={source:'approved_operation_readback',attempt_started_at:at,readback_at:future,old_creative_id:'101',new_creative_id:'102'};
+ assert.deepEqual(check(normalized({...raw,operation_readbacks:{status:'observed',observations:[readback],history_complete:false}}),registry),reject);
+ assert.deepEqual(check({...envelope,facts:[{...meta,at:'2026-12-07T12:05:00.999Z'}]},registry),reject);
+ assert.deepEqual(check({...envelope,facts:[{...meta,at:'2026-12-07T12:06:01.000Z'}]},registry),reject);
 });
