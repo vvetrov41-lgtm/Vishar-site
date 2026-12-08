@@ -14,21 +14,33 @@ export type ScheduledCheckin = {
   canCancel: boolean;
 };
 export type CheckinCancelOutcome = 'cancelled' | 'already_cancelled' | 'too_late_or_uncertain' | 'not_available';
+type Occurrence = Pick<ScheduledCheckin, 'jobId' | 'sessionId' | 'artistId'>;
+type Attempt = Occurrence & { operationId: string };
+type ReconcileRequest = Attempt & { refreshId: string };
+export type CheckinReconciliation = ReconcileRequest & {
+  outcome: 'safe_to_confirm_again' | 'cancelled' | 'still_uncertain';
+};
 type Props = {
   message: ScheduledCheckin;
   language: Language;
-  onCancel: (message: Pick<ScheduledCheckin, 'jobId' | 'sessionId' | 'artistId'>) => Promise<CheckinCancelOutcome>;
+  onCancel: (attempt: Attempt) => Promise<CheckinCancelOutcome>;
+  // Must be an uncached server reconciliation of the named attempt; never
+  // manufacture this attestation from an ordinary scheduled-status read.
+  onReconcile?: (request: ReconcileRequest) => Promise<CheckinReconciliation>;
 };
 
 export function ScheduledCheckinCard(props: Props) {
   const { message } = props;
-  // Changing scope or server observation discards stale local confirmation.
-  return <CheckinCard key={JSON.stringify([message.artistId, message.sessionId, message.jobId, message.scheduledAt, message.channel, message.state, message.canCancel])} {...props} />;
+  // Ordinary refreshes must not erase uncertain-attempt state.
+  return <CheckinCard key={JSON.stringify([message.artistId, message.sessionId, message.jobId])} {...props} />;
 }
 
-function CheckinCard({ message, language, onCancel }: Props) {
+function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
   const ru = language === 'ru';
-  const [confirming, setConfirming] = useState(false);
+  const [confirmation, setConfirmation] = useState<string | null>(null);
+  const observation = JSON.stringify([message.scheduledAt, message.channel, message.state, message.canCancel]);
+  const confirming = confirmation === observation;
+  const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<CheckinCancelOutcome | 'error' | null>(null);
   const inFlight = useRef(false);
@@ -49,13 +61,39 @@ function CheckinCard({ message, language, onCancel }: Props) {
     inFlight.current = true;
     setBusy(true);
     try {
-      const outcome = await onCancel({ jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId });
+      const current = { jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, operationId: crypto.randomUUID() };
+      setAttempt(current);
+      const outcome = await onCancel(current);
       setResult(['cancelled', 'already_cancelled', 'too_late_or_uncertain', 'not_available'].includes(outcome) ? outcome : 'error');
     } catch {
       setResult('error');
     } finally {
       inFlight.current = false;
-      setConfirming(false);
+      setConfirmation(null);
+      setBusy(false);
+    }
+  }
+
+  async function reconcile() {
+    if (!onReconcile || !attempt || !uncertain || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setConfirmation(null);
+    try {
+      const request = { ...attempt, refreshId: crypto.randomUUID() };
+      const response = await onReconcile(request);
+      if (response.jobId !== request.jobId || response.artistId !== request.artistId
+        || response.sessionId !== request.sessionId || response.operationId !== request.operationId
+        || response.refreshId !== request.refreshId) return;
+      if (response.outcome === 'cancelled') setResult('already_cancelled');
+      if (response.outcome === 'safe_to_confirm_again') {
+        setResult(null);
+        setAttempt(null);
+      }
+    } catch {
+      // Failed or unmatched reconciliation cannot authorize a second attempt.
+    } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
@@ -66,13 +104,14 @@ function CheckinCard({ message, language, onCancel }: Props) {
       <p className="meta">{formatDateTime(message.scheduledAt, language)} · {channel}</p>
       <p role="status">{stateLabel}</p>
       {uncertain ? <p role="alert">{ru ? 'Обнови статус перед повторным действием. Сообщение могло быть передано на отправку.' : 'Refresh the status before another action. Delivery may already have started.'}</p> : null}
-      {allowed && !confirming ? <button type="button" onClick={() => setConfirming(true)}>{ru ? 'Отменить сообщение' : 'Cancel message'}</button> : null}
+      {uncertain && !cancelled && attempt && onReconcile ? <button type="button" disabled={busy} onClick={() => { void reconcile(); }}>{ru ? 'Проверить статус сообщения' : 'Refresh message status'}</button> : null}
+      {allowed && !confirming ? <button type="button" onClick={() => setConfirmation(observation)}>{ru ? 'Отменить сообщение' : 'Cancel message'}</button> : null}
       {allowed && confirming ? (
         <div className="stack">
           <p>{ru ? 'Отменить только это сообщение? Запись и остальные сообщения сохранятся.' : 'Cancel only this message? The appointment and other messages will stay unchanged.'}</p>
           <div className="actions">
             <button type="button" className="danger" disabled={busy} onClick={() => { void cancel(); }}>{ru ? 'Подтвердить отмену сообщения' : 'Confirm message cancellation'}</button>
-            <button type="button" disabled={busy} onClick={() => setConfirming(false)}>{ru ? 'Оставить сообщение' : 'Keep message'}</button>
+            <button type="button" disabled={busy} onClick={() => setConfirmation(null)}>{ru ? 'Оставить сообщение' : 'Keep message'}</button>
           </div>
         </div>
       ) : null}
