@@ -233,6 +233,15 @@ export function createCommunicationsApi(client: CrmClient) {
       return result.data;
     },
 
+    // Candidate paged RPC; do not enable the mounted panel before its migration.
+    async getInboundReviewPage(artistId: string, channel: 'gmail' | 'whatsapp' | 'instagram', after: string | null): Promise<unknown> {
+      const result = await client.rpc('get_muse_inbound_review_snapshot', {
+        p_artist_id: artistId, p_channel: channel, p_after: after,
+      });
+      if (result.error) throw new ApiError(apiMessage('Could not load the inbox.'), result.error);
+      return result.data;
+    },
+
     async listConversations(filter: {
       channel?: CommunicationChannel;
       linkState?: CommunicationLinkState;
