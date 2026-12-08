@@ -41,22 +41,15 @@ create function crm_private.record_today_gmail_evidence_candidate(
 ) returns boolean language plpgsql set search_path = pg_catalog
 as $$
 begin
-  if p_seq is null or p_seq < 0 then return false; end if;
-  if p_kind = 'provider_read' then
-    update crm_private.today_gmail_recovery_candidate
-    set provider_read_seq = p_seq
-    where artist_id = p_artist and integration_id = p_integration
-      and binding_generation = p_generation and provider_read_seq is null;
-    return found;
-  elsif p_kind = 'inbox_committed' then
-    update crm_private.today_gmail_recovery_candidate
-    set inbox_commit_seq = p_seq
-    where artist_id = p_artist and integration_id = p_integration
-      and binding_generation = p_generation
-      and provider_read_seq is not null and p_seq > provider_read_seq and inbox_commit_seq is null;
-    return found;
+  -- Recovery completion belongs exclusively to the atomic snapshot finalizer.
+  if p_kind is distinct from 'provider_read' or p_seq is null or p_seq < 0 then
+    return false;
   end if;
-  return false;
+  update crm_private.today_gmail_recovery_candidate
+  set provider_read_seq = p_seq
+  where artist_id = p_artist and integration_id = p_integration
+    and binding_generation = p_generation and provider_read_seq is null;
+  return found;
 end $$;
 
 create function crm_private.today_gmail_reconciled_candidate(
@@ -106,9 +99,16 @@ begin
   if p_scan_complete is distinct from true
     or jsonb_typeof(p_rows) is distinct from 'array' then return false; end if;
   if jsonb_array_length(p_rows) > 500 then return false; end if;
-  if not crm_private.record_today_gmail_evidence_candidate(
-    p_artist,p_integration,p_generation,'inbox_committed',p_seq
-  ) then return false; end if;
+  if p_seq is null or p_seq < 0 then return false; end if;
+  -- Claim the current unreconciled binding by updating its row. This holds
+  -- the row lock through snapshot insertion and transaction completion.
+  update crm_private.today_gmail_recovery_candidate
+  set inbox_commit_seq = p_seq
+  where artist_id = p_artist and integration_id = p_integration
+    and binding_generation = p_generation
+    and provider_read_seq is not null and p_seq > provider_read_seq
+    and inbox_commit_seq is null;
+  if not found then return false; end if;
 
   insert into crm_private.today_gmail_fixture_snapshot
     (artist_id,integration_id,binding_generation,client_id,last_message_at,direction)

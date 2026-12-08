@@ -17,11 +17,18 @@ const complete = (g,a=artist) => value('select crm_private.today_gmail_reconcile
 try {
   await db.exec('create schema crm_private; create role anon; create role authenticated; create role service_role;');
   await db.exec(await readFile(new URL('./candidate.sql', import.meta.url),'utf8'));
+  const finalize = (g,seq,done,rows,a=artist) => value(
+    'select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6::jsonb) result',
+    [a,integration,g,seq,done,JSON.stringify(rows)]);
   const old = await begin(null);
   assert.match(old,/^[a-f0-9-]{36}$/);
   assert.equal(await begin(null),null);
   assert.equal(await record(old,'provider_read',10),true);
-  assert.equal(await record(old,'inbox_committed',11),true);
+  // A provider read plus a standalone receipt is not recovery, even with
+  // a valid later sequence. The attempted shortcut must not consume it.
+  assert.equal(await record(old,'inbox_committed',11),false);
+  assert.equal(await complete(old),false);
+  assert.equal(await finalize(old,11,true,[]),true);
   assert.equal(await complete(old),true);
   const current = await begin(old);
   assert.notEqual(current,old);
@@ -30,12 +37,20 @@ try {
   assert.equal(await complete(current),false);
   assert.equal(await record(old,'inbox_committed',90),false);
   assert.equal(await record(current,'inbox_committed',12),false);
+  assert.equal(await finalize(current,12,true,[]),false);
   assert.equal(await record(current,'provider_read',13,other),false);
   assert.equal(await record(current,'provider_read',13),true);
   assert.equal(await complete(current),false);
   assert.equal(await record(current,'inbox_committed',13),false);
-  assert.equal(await record(current,'inbox_committed',14),true);
+  assert.equal(await finalize(current,13,true,[]),false);
+  assert.equal(await finalize(current,12,true,[]),false);
+  assert.equal(await finalize(current,null,true,[]),false);
+  assert.equal(await finalize(current,-1,true,[]),false);
   assert.equal(await record(current,'inbox_committed',14),false);
+  assert.equal(await record(current,null,14),false);
+  assert.equal(await complete(current),false);
+  assert.equal(await finalize(current,14,true,[]),true);
+  assert.equal(await finalize(current,14,true,[]),false);
   assert.equal(await record(current,'provider_read',99),false);
   assert.equal(await complete(current),true);
   assert.equal(await complete(current,other),false);
@@ -44,15 +59,15 @@ try {
   const foreign = {...reply,client_id:'ffffffff-ffff-ffff-ffff-ffffffffffff'};
   await db.query('insert into crm_private.today_gmail_fixture_clients values ($1,$2),($1,$3),($4,$5)',
     [artist,reply.client_id,second.client_id,other,foreign.client_id]);
-  const finalize = (g,seq,done,rows,a=artist) => value(
-    'select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6::jsonb) result',
-    [a,integration,g,seq,done,JSON.stringify(rows)]);
   const count = async g => Number(await value(
     'select count(*) result from crm_private.today_gmail_fixture_snapshot where artist_id=$1 and integration_id=$2 and binding_generation=$3',
     [artist,integration,g]));
   const finalBinding = await begin(current);
   assert.equal(await record(finalBinding,'provider_read',20),true);
+  assert.equal(await record(finalBinding,'inbox_committed',21),false);
+  assert.equal(await complete(finalBinding),false);
   assert.equal(await finalize(finalBinding,21,false,[reply]),false);
+  assert.equal(await complete(finalBinding),false);
   assert.equal(await finalize(finalBinding,21,true,[reply],other),false);
   assert.equal(await finalize(current,21,true,[reply]),false);
   assert.equal(await count(finalBinding),0);
@@ -83,6 +98,7 @@ try {
   assert.equal(await record(emptyBinding,'provider_read',30),true);
   assert.equal(await finalize(emptyBinding,31,false,[]),false);
   assert.equal(await complete(emptyBinding),false);
+  assert.equal(await complete(finalBinding),false);
   assert.equal(await finalize(emptyBinding,31,true,[]),true);
   assert.equal(await complete(emptyBinding),true);
   assert.equal(await count(emptyBinding),0);

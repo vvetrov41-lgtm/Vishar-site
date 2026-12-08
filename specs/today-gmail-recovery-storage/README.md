@@ -9,7 +9,11 @@ reconciliation are both recorded. Late, repeated and other-artist
 evidence does not clear it. There are no application or service-role grants.
 
 The offline finalizer pairs a bounded, strictly current-binding snapshot with
-its success receipt. Incomplete scans never mark recovered. A verified complete
+its success receipt. The evidence recorder accepts only provider reads; a
+standalone `inbox_committed` attempt cannot clear recovery or consume the
+finalization slot. The finalizer claims the current unreconciled binding with
+a row update and holds that lock through snapshot insertion and commit.
+Incomplete scans never mark recovered. A verified complete
 empty scan may do so; a rejected row or rolled-back outer transaction leaves
 neither the staged rows nor the receipt. A retry after rollback publishes the
 rows once. A synthetic ownership constraint rejects a row for another artist.
