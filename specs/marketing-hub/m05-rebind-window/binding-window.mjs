@@ -28,9 +28,11 @@ export function checkReboundCreativeWindow(snapshot, registry) {
       || snapshot.since < earliestSince || snapshot.until <= snapshot.since
       || !Array.isArray(snapshot.facts) || snapshot.facts.length > 200)
     return deny('outside-binding-window');
+  const windowStart = BigInt(snapshot.since) * 1000000n;
+  const windowEnd = BigInt(snapshot.until) * 1000000n;
   for (const fact of snapshot.facts) {
     const at = micros(fact?.at);
-    if (at === null || at < epoch) return deny('outside-binding-window');
+    if (at === null || at < epoch || at < windowStart || at > windowEnd || at > observed) return deny('outside-binding-window');
     if (fact.source === 'approved_operation_readback') {
       const started = micros(fact.attempt_started_at);
       if (started === null || started < epoch || started > at)
