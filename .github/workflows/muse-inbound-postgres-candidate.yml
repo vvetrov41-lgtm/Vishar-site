@@ -11,6 +11,9 @@ on:
       - 'supabase/migrations/*_muse_inbound_queue.sql'
       - 'supabase/migrations/*_muse_inbound_recovery_projection.sql'
       - 'supabase/migrations/*_muse_inbound_delivery_enrollment.sql'
+      - 'supabase/migrations/*_muse_inbound_review_page.sql'
+      - 'supabase/function-manifest.tsv'
+      - 'supabase/tests/050_rls_roles.sql'
       - '.github/workflows/muse-inbound-postgres-candidate.yml'
 permissions:
   contents: read
@@ -56,11 +59,11 @@ jobs:
       - name: Checkout exact Gmail worker candidate
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: d79b5676992d38a3586937aedc884f1e7d5ef4c7
+          ref: fdef5ffff4075a43f44cc5dca00cd64d6197cfc2
           path: pinned-gmail-worker
           persist-credentials: false
       - name: Verify pinned Gmail worker revision
-        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "d79b5676992d38a3586937aedc884f1e7d5ef4c7"
+        run: test "$(git -C pinned-gmail-worker rev-parse HEAD)" = "fdef5ffff4075a43f44cc5dca00cd64d6197cfc2"
       - name: Test real Worker and PostgreSQL candidate together
         env:
           MUSE_INBOUND_LOCAL_CI: 'true'
@@ -127,10 +130,10 @@ jobs:
           supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test paginated operator review against installed queue
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/review-page-test.sql
-      - name: Prepare CLI-generated paging migration and exact manifest evidence
+      - name: Verify installed paging migration and exact manifest evidence
         env:
           MUSE_MIGRATION_LOCAL_CI: 'true'
-        run: python3 specs/muse-inbound-postgres/prepare-review-page-migration.py
+        run: python3 specs/muse-inbound-postgres/verify-review-page-migration.py
       - name: Test recovery catch-up against installed enrollment
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-catchup-test.sql
       - name: Test real adapter HTTP result and durable PostgreSQL receipt

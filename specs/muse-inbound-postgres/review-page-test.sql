@@ -1,6 +1,6 @@
 \set ON_ERROR_STOP on
 begin;
-\ir review-page.sql
+-- Test the installed overloads after a canonical local reset.
 insert into auth.users(id,email) values
  ('39222222-2222-4222-8222-222222222222','triage.manager@example.test');
 insert into public.profiles(id,email,role,is_active) values

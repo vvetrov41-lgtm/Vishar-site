@@ -2,3 +2,5 @@ Rollback-only additive overloaded RPC for channel-scoped opaque keyset paging. T
 UI candidate: `PagedInboundReviewPanel` and `getInboundReviewPage` implement scoped page navigation and explicit first-page refresh, with synthetic component regressions. Keep the new component unmounted until the overload is installed with its migration/manifest/ACL and verified. Existing disabled sample is unchanged. This remains counts-only and does not prove individual review actions or provider completeness.
 
 Migration preparation: disposable CI generates the new migration name with the pinned Supabase CLI, validates ordering, computes exact bytes and obtains the two function manifest hashes from actual PostgreSQL in a rollback-only transaction. The generated file is removed after the evidence step; permanent installation and mounted UI remain separate.
+
+Installed candidate: committed CLI-generated migration from run 47953843607; CI now verifies installed overloads and all four manifest signatures after local reset. The candidate panel remains unmounted pending exact-head checks. No production change.

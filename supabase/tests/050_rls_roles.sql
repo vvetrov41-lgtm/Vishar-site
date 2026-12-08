@@ -1003,7 +1003,9 @@ insert into expected_function_acl values
 
   -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
   ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('public.get_muse_inbound_review_snapshot(uuid,text,text)', false, true, false),
   ('crm_private.muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('crm_private.muse_inbound_review_snapshot(uuid,text,text)', false, true, false),
   ('public.service_capture_muse_meta_refs(uuid,text,integer)', false, false, true),
 
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
