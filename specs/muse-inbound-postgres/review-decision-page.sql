@@ -22,15 +22,7 @@ begin
   select id,account_id,message_id from candidates where p_after is null or id collate "C">p_after collate "C" order by id collate "C" limit 67
  ), numbered as (
   select b.id,row_number() over(order by b.id collate "C") as rn,
-   case when jsonb_typeof(d.decision)='object' then case when d.result_digest ~ '^[0-9a-f]{64}
- max(id) filter(where rn=66),count(*)::integer
- into result_rows,next_cursor,n from numbered;
- return jsonb_build_object('artist_id',p_artist_id,'complete',false,'channel',p_channel,
- 'coverage',jsonb_build_object('gmail','partial','whatsapp','partial','instagram','partial'),
- 'rows',result_rows,'next_cursor',case when n>66 then next_cursor else null end);
-end;
-$$;
- and d.decision->>'state'='shadow_suggestion'
+   case when jsonb_typeof(d.decision)='object' then case when d.result_digest ~ '^[0-9a-f]{64}$' and d.decision->>'state'='shadow_suggestion'
     and d.decision->'visible'='true'::jsonb
     and (d.decision-'state'-'category'-'confidence'-'reason_code'-'visible')='{}'::jsonb
     and (case when jsonb_typeof(d.decision->'confidence')='number'
