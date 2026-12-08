@@ -20,3 +20,15 @@ PR #1588; inspected integration base 096eba1da94eaec95a28ec4e80e8fdaef60a1b19. G
 4. Existing client privacy acknowledgement remains a separate requirement; missing email is not permission to fabricate it.
 
 No data or runtime changes; no tests claimed. Resume T03, then T04. No customer identifiers in evidence.
+
+## Further verified preflight — 2026-12-08 10:17 UTC
+
+- `admin/src/pages/EnquiriesPage.tsx:183–199,456–463`: manual submission explicitly requires name + email; English copy claims valid email mandatory. Remove only the operator-only requirement, retain email input and update all locales.
+- `admin/src/pages/ConversationPage.tsx:82–87,1259–1261,1286–1290`: conversation promotion has mandatory email help text, HTML required attribute and disabled-submit predicate. Server-owned linked conversation identity must be resolved before imposing manual contact requirements.
+- `admin/src/lib/communications-api.ts:488–492`: calls `create_enquiry_from_communication`. No change to this shared API file is assumed necessary.
+- Existing regression targets: `supabase/tests/193_manual_crm_intake.sql` (grants, replay, denied artist, privacy and role), `221_communications_inbox.sql` (promotion and different-client conflict), `265_gpt_communications_inbox.sql`, `278_workspace_client_isolation.sql`, `340_standalone_client_cards.sql`, `030_intake.sql` (public regression); `scripts/test-gpt-full-actions.mjs:94–110,417–448` (actual routing and no caller-selected artist); `admin/src/test/manual-intake-api.test.ts`, `manual-intake-page.test.tsx`, `inbox.test.tsx`. Extend the current suites instead of replacing old coverage.
+- Parity inventory `docs/gpt-actions/operator-parity.mjs:107,194` already lists both bounded operations. Preserve those operation IDs and authorization; check current/generated inventory and actual deployment schema rather than introducing a parallel API.
+- Fresh GitHub check: PR #1588 still draft, base 096eba1da94eaec95a28ec4e80e8fdaef60a1b19. Open PR #1573 exact head aea60c2fc17690cfa62f37a1aa1830884e0cd21f changes communications-api.ts and operator-parity.current.mjs (visible first 100 files, list may be incomplete). Coordinate before changing shared files and migration order; do not copy #1573 into this PR or claim conflict-free status. #1574, #1563 and #1429 checked on returned file lists, no listed direct target overlap. Full claims checker not runnable here.
+- Fresh local environment check: git ls-remote fails DNS for github.com; no full checkout or Supabase CLI. Source-level implementation and migration generation must run in an environment with verified checkout. Do not use production SQL for DDL or tests.
+
+Next: handoff to Dot via existing PR workflow, no new schedule or paid routing. Start with checkout verification and full write-claim comparison, then T03/T04. Preserve #1573 work. Dot acceptance/execution not yet observed.
