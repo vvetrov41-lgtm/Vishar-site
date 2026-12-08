@@ -1,0 +1,160 @@
+-- #1589 first manual cancellation API candidate: rollback-only prototype.
+-- This function is intentionally NOT a migration. CI runs it against the
+-- isolated migrated database, never on production. Only pre-enqueue work
+-- is in scope; downstream queue cancellation and occurrence tombstones remain open.
+begin;
+select no_plan();
+
+create function public.cancel_pending_lifecycle_job_candidate(
+  p_artist_id uuid, p_job_id uuid, p_reason text default null
+) returns jsonb
+language plpgsql security definer
+set search_path = pg_catalog, public, crm_private
+as $function$
+declare
+  j public.automation_jobs%rowtype;
+  v_reason text := coalesce(p_reason,'operator_requested');
+begin
+  if auth.uid() is null then
+    raise exception 'operator sign-in required' using errcode='42501';
+  end if;
+  perform crm_private.require_artist_access(p_artist_id,'manage_automations');
+  perform crm_private.require_active_artist(p_artist_id);
+  if v_reason not in ('operator_requested','client_already_updated') then
+    raise exception 'unsupported cancellation reason' using errcode='22023';
+  end if;
+  -- Same lock as the lifecycle executor. Authorization precedes the lookup.
+  select a.* into j from public.automation_jobs a
+  join public.sessions s on s.id=a.session_id and s.artist_id=a.artist_id
+  where a.id=p_job_id and a.artist_id=p_artist_id
+    and a.action_type='send_client_message'
+    and a.message_purpose='post_session_checkin'
+  for update of a;
+  if not found then
+    return jsonb_build_object('outcome','not_available');
+  end if;
+  -- Never infer that a downstream artifact has not reached its provider.
+  if exists(select 1 from public.email_messages m where m.automation_job_id=j.id)
+    or exists(select 1 from crm_private.lifecycle_whatsapp_payloads m where m.automation_job_id=j.id)
+    or exists(select 1 from crm_private.lifecycle_instagram_payloads m where m.automation_job_id=j.id)
+    or exists(select 1 from public.automation_jobs sibling where sibling.artist_id=j.artist_id
+      and sibling.session_id=j.session_id and sibling.message_purpose=j.message_purpose and sibling.id<>j.id)
+  then return jsonb_build_object('outcome','too_late_or_uncertain'); end if;
+  if j.status='cancelled' and j.attempt_count=0 then
+    return jsonb_build_object('outcome','already_cancelled','job_id',j.id,'cancelled_at',j.cancelled_at);
+  end if;
+  if j.status<>'pending' or j.attempt_count<>0 or j.lifecycle_revision<>1 then
+    return jsonb_build_object('outcome','too_late_or_uncertain');
+  end if;
+  update public.automation_jobs a set status='cancelled', cancelled_at=now(),last_error_category=null
+  where a.id=j.id returning a.* into j;
+  perform crm_private.log_artist_activity(j.artist_id,'automation.job_cancelled',
+    case when public.is_owner() then 'owner' else 'staff' end,auth.uid(),
+    null,null,null,null,null,
+    jsonb_build_object('job_id',j.id,'session_id',j.session_id,'reason',v_reason,'attempt_count',j.attempt_count));
+  return jsonb_build_object('outcome','cancelled','job_id',j.id,'cancelled_at',j.cancelled_at);
+end;
+$function$;
+revoke all on function public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text) to authenticated;
+
+insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
+values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
+insert into public.artists (id, workspace_id, slug, display_name, timezone, default_currency, is_active)
+values ('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000001',
+ 'cancel-baseline-artist','Cancellation baseline','Europe/London','GBP',true);
+insert into public.clients (id,full_name,email)
+values ('c1589000-0000-4000-8000-000000000003','Cancellation baseline','cancel-baseline@example.test');
+insert into public.projects (id,client_id,artist_id,title,status)
+values ('c1589000-0000-4000-8000-000000000004','c1589000-0000-4000-8000-000000000003',
+ 'c1589000-0000-4000-8000-000000000002','Cancellation baseline','active');
+insert into public.sessions (id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+values
+ ('c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000002',
+  'c1589000-0000-4000-8000-000000000003','c1589000-0000-4000-8000-000000000004',
+  'tattoo_session',date_trunc('hour',now())-interval '29 hours',date_trunc('hour',now())-interval '25 hours','completed'),
+ ('c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000002',
+  'c1589000-0000-4000-8000-000000000003','c1589000-0000-4000-8000-000000000004',
+  'tattoo_session',date_trunc('hour',now())+interval '10 days',date_trunc('hour',now())+interval '10 days 4 hours','confirmed');
+
+insert into public.automation_rules (id,artist_id,name,trigger_event_type,action_type,action_title,action_priority,
+ schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled)
+values ('c1589000-0000-4000-8000-000000000007','c1589000-0000-4000-8000-000000000002',
+ 'Cancellation baseline','appointment.scheduled','send_client_message','Cancellation baseline','normal',
+ 'session_end',1440,'tattoo_session','post_session_checkin','email','en',true);
+insert into public.automation_events (id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
+values
+ ('c1589000-0000-4000-8000-000000000008','c1589000-0000-4000-8000-000000000018','c1589000-0000-4000-8000-000000000002',
+ 'appointment.scheduled','session','c1589000-0000-4000-8000-000000000005',now()-interval '5 days'),
+ ('c1589000-0000-4000-8000-000000000009','c1589000-0000-4000-8000-000000000019','c1589000-0000-4000-8000-000000000002',
+ 'appointment.scheduled','session','c1589000-0000-4000-8000-000000000006',now());
+
+insert into public.automation_jobs (id,rule_id,rule_version,event_id,artist_id,action_type,action_title,action_priority,
+ scheduled_at,status,attempt_count,schedule_anchor,anchor_offset_minutes,condition_appointment_type,
+ message_purpose,message_channel,message_locale,session_id)
+select v.id,'c1589000-0000-4000-8000-000000000007',r.version,v.event_id,r.artist_id,
+ 'send_client_message','Cancellation baseline','normal',s.end_at+interval '24 hours',
+ 'pending',0,'session_end',1440,'tattoo_session','post_session_checkin','email','en',s.id
+from (values
+ ('c1589000-0000-4000-8000-000000000010'::uuid,'c1589000-0000-4000-8000-000000000008'::uuid,'c1589000-0000-4000-8000-000000000005'::uuid),
+ ('c1589000-0000-4000-8000-000000000011'::uuid,'c1589000-0000-4000-8000-000000000009'::uuid,'c1589000-0000-4000-8000-000000000006'::uuid)
+) v(id,event_id,session_id)
+join public.sessions s on s.id=v.session_id
+join public.automation_rules r on r.id='c1589000-0000-4000-8000-000000000007';
+
+
+insert into auth.users (id,email) values
+ ('c1589000-0000-4000-8000-000000000021','cancel-manager@example.test'),
+ ('c1589000-0000-4000-8000-000000000022','cancel-reader@example.test');
+insert into public.profiles (id,email,display_name,role,is_active) values
+ ('c1589000-0000-4000-8000-000000000021','cancel-manager@example.test','Cancel Manager','booking_manager',true),
+ ('c1589000-0000-4000-8000-000000000022','cancel-reader@example.test','Cancel Reader','booking_manager',true);
+insert into public.artist_memberships (profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active,grant_source)
+values
+ ('c1589000-0000-4000-8000-000000000021','c1589000-0000-4000-8000-000000000002','manager',false,false,false,true,true,'explicit'),
+ ('c1589000-0000-4000-8000-000000000022','c1589000-0000-4000-8000-000000000002','read_only',false,false,false,false,true,'explicit');
+
+create function pg_temp.as_cancel_profile(p uuid) returns void language sql as $$
+ select set_config('request.jwt.claims',jsonb_build_object('sub',p,'role','authenticated')::text,true)::void;
+$$;
+grant execute on function pg_temp.as_cancel_profile(uuid) to authenticated;
+select ok(has_function_privilege('authenticated','public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text)','EXECUTE')
+ and not has_function_privilege('anon','public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text)','EXECUTE')
+ and not has_function_privilege('service_role','public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text)','EXECUTE'),
+ 'candidate execute grant is authenticated only');
+
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000022');
+set local role authenticated;
+select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010',null)$$,
+ '42501',null,'read-only member cannot cancel');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000099','c1589000-0000-4000-8000-000000000010',null)$$,
+ '42501',null,'unauthorized artist refused before job lookup');
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000099',null)->>'outcome',
+ 'not_available','unknown job has no exposed data');
+select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','untrusted arbitrary reason')$$,
+ '22023',null,'reason is constrained');
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
+ 'cancelled','authorized pre-enqueue cancellation succeeds');
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
+ 'already_cancelled','repeat does not mutate the terminal row');
+reset role;
+select is((select count(*)::int from public.activity_log where artist_id='c1589000-0000-4000-8000-000000000002'
+ and event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000010'),1,'one bounded audit event');
+select results_eq($$select status::text,attempt_count from public.automation_jobs where id='c1589000-0000-4000-8000-000000000010'$$,
+ $$values ('cancelled'::text,0)$$,'original job stays cancelled and unattempted');
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','future session unaffected');
+
+-- An attempted job cannot be claimed cancelled by this initial API.
+update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8000-000000000011';
+set local role authenticated;
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000011',null)->>'outcome',
+ 'too_late_or_uncertain','attempted pending job fails closed');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','refusal preserves job state');
+
+select * from finish();
+rollback;
