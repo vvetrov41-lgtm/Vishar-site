@@ -22,7 +22,7 @@
 import { reveal, scrollWindowTo } from '../lib/use-chat-chrome';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './Inbox.css';
-import { InboundReviewPanel } from '../components/InboundReviewPanel';
+import { PagedInboundReviewPanel } from '../components/InboundReviewPanel';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { Avatar, ChannelIcon, DeliveryIcon, SearchIcon } from '../components/MessengerIcons';
 import { formatDateTime } from '../lib/format';
@@ -566,8 +566,8 @@ export function InboxPage() {
       </div>
 
       {import.meta.env.VITE_MUSE_INBOUND_REVIEW_ENABLED === 'true' && selectedArtistId && profile?.id ? (
-        <InboundReviewPanel key={profile.id+'|'+selectedArtistId} artistId={selectedArtistId}
-          operatorId={profile.id} language={language} read={api.getInboundReviewSnapshot} />
+        <PagedInboundReviewPanel key={profile.id+'|'+selectedArtistId} artistId={selectedArtistId}
+          operatorId={profile.id} language={language} readPage={api.getInboundReviewPage} />
       ) : null}
       {loading && !data ? <LoadingState label={copy.loading} /> : null}
       {error && !data ? <ErrorState message={error} onRetry={() => { void refresh(1, false); }} /> : null}

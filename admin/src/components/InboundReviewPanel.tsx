@@ -38,7 +38,8 @@ const pageChannels:InboundChannel[]=['gmail','whatsapp','instagram'];
 const cursorPattern=/^[0-9a-f]{64}$/;
 
 // Read-only live traversal, not a complete provider inventory or an actionable queue.
-// Keep this candidate unmounted until the new RPC migration is installed and verified.
+// Inbox mounts this only behind the existing default-off build flag. The
+// migration and exact-head installed RPC checks remain release prerequisites.
 export function PagedInboundReviewPanel(props:PageProps) {
   return <InboundReviewPages key={keyOf(props.operatorId,props.artistId)} {...props}/>;
 }
@@ -71,7 +72,7 @@ function InboundReviewPages({artistId,language,readPage}:PageProps) {
   const changeChannel=(channel:InboundChannel)=>setNav(n=>({channel,trail:[null],attempt:n.attempt+1}));
   const refresh=()=>setNav(n=>({...n,trail:[null],attempt:n.attempt+1}));
   const retry=()=>setNav(n=>({...n,attempt:n.attempt+1}));
-  return <div className="msg-notice">
+  return <div className="msg-notice" role="region" aria-label={ru?'Страницы входящих для проверки':'Inbound review pages'}>
     <label>{ru?'Канал':'Channel'} <select value={nav.channel} onChange={e=>{
       const channel=e.target.value as InboundChannel;
       if(pageChannels.includes(channel))changeChannel(channel);
