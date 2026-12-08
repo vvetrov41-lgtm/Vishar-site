@@ -134,6 +134,8 @@ jobs:
         env:
           MUSE_MIGRATION_LOCAL_CI: 'true'
         run: python3 specs/muse-inbound-postgres/verify-review-page-migration.py
+      - name: Test rollback-only durable decisions on paginated operator view
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/review-decision-page-test.sql
       - name: Test recovery catch-up against installed enrollment
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-catchup-test.sql
       - name: Test real adapter HTTP result and durable PostgreSQL receipt
