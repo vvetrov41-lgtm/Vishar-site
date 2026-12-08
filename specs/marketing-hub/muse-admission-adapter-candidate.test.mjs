@@ -17,7 +17,7 @@ const mock = (outcome) => {
  return {calls,db:{prepare(sql){return {bind(...params){return {sql,params}}}},async batch(statements){calls.push(statements);return typeof outcome==='function'?outcome(statements):outcome;}}};
 };
 const response = (created=true,saved=rid) => [{success:true,results:created?[{receipt_id:rid}]:[]},{success:true,results:[{receipt_id:saved,canonical}]}];
-const opts = m => ({credential,input,resolveGrant:async token=>token===credential?grant:null,db:m.db,nowMs,newReceiptId:()=>rid});
+const opts = m => ({credential,input,resolveGrant:async token=>token===credential?grant:null,db:m.db,nowMs,readNowMs:()=>nowMs,newReceiptId:()=>rid});
 test('admission binds only server scope and canonical bytes; replay retains receipt',async()=>{
  const m=mock(response());
  assert.deepEqual(await admitMuseBatch(opts(m)),{status:201,body:{receipt_id:rid}});
@@ -43,7 +43,9 @@ test('authentication, scope, expiry and payload failures never reach D1',async()
  assert.equal(m.calls.length,0);
 });
 test('conflict and uncertain outcomes expose only fixed responses, no invented receipt',async()=>{
- for (const message of ['muse_batch_conflict','muse_observation_conflict','D1_ERROR: muse_batch_conflict: SQLITE_CONSTRAINT']){
+ for (const message of ['muse_batch_conflict','muse_observation_conflict','D1_ERROR: muse_batch_conflict: SQLITE_CONSTRAINT','D1_ERROR: muse_observation_conflict: SQLITE_CONSTRAINT',
+ 'D1_ERROR: muse_batch_conflict: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)',
+ 'D1_ERROR: muse_observation_conflict: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)']){
  const m=mock(()=>{throw Error(message)});assert.deepEqual(await admitMuseBatch(opts(m)),{status:409,body:{code:'conflict'}});
  }
  for (const output of [null,[],[{success:false,results:[]}],response(true,next),
@@ -51,7 +53,33 @@ test('conflict and uncertain outcomes expose only fixed responses, no invented r
  [{success:true,results:[]},{success:true,results:[{receipt_id:rid,canonical:'changed'}]}],
  [{success:true,results:[]},{success:true,results:[{receipt_id:'invalid',canonical}]}],
  ()=>{throw Error('private token or SQL error')},
+ ()=>{throw Error('D1_ERROR: muse_batch_conflict: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)')},
+ ()=>{throw Error('D1_ERROR: muse_observation_conflict: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER) extra')},
  ()=>{throw Error('timeout: commit may already have happened')}]) {
  const m=mock(output);assert.deepEqual(await admitMuseBatch(opts(m)),{status:503,body:{code:'unavailable'}});
  }
+});
+
+test('fresh server clock rejects expiry during resolution or immediately before dispatch',async()=>{
+ const cases=[
+  ['missing clock',undefined,503],
+  ['expired during resolver',()=>nowMs+1,403],
+  ['clock rollback',()=>nowMs-1,503],
+  ['invalid clock',()=>NaN,503],
+  ['throws',()=>{throw Error('clock failure')},503],
+ ];
+ for(const [label,readNowMs,status] of cases){
+  const m=mock(response());assert.equal((await admitMuseBatch({...opts(m),readNowMs})).status,status,label);assert.equal(m.calls.length,0,label);
+ }
+ for(const [dispatchAt,status] of [[nowMs+1,403],[nowMs-1,503],[NaN,503]]){
+  const m=mock(response());let reads=0;
+  assert.equal((await admitMuseBatch({...opts(m),readNowMs:()=>reads++===0?nowMs:dispatchAt})).status,status);
+  assert.equal(m.calls.length,0);
+ }
+ const m=mock(response());let reads=0;
+ assert.equal((await admitMuseBatch({...opts(m),resolveGrant:async()=>({...grant,expires_at:nowMs+3}),readNowMs:()=>nowMs+(++reads)})).status,201);
+ assert.equal(m.calls.length,1);assert.equal(reads,2);
+ const prep=mock(response());
+ assert.deepEqual(await admitMuseBatch({...opts(prep),newReceiptId:()=>{throw Error('muse_batch_conflict')}}),{status:503,body:{code:'unavailable'}});
+ assert.equal(prep.calls.length,0);
 });
