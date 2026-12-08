@@ -99,10 +99,16 @@ function expireAllLeases(db) {
 }
 
 export function createAdapter(options = {}) {
-  const db = openDb(options.dbPath ?? ':memory:');
   const keys = options.keys ?? resolveKeys();
   const keyByHash = new Map();
-  const register = (entry, role, artist) => keyByHash.set(hashKey(entry.key).toString('hex'), { role, artist, testOnly: entry.testOnly });
+  const register = (entry, role, artist) => {
+    if (!entry || typeof entry.key !== 'string' || entry.key.length < 24 ||
+        !/^[!-~]+$/.test(entry.key) || typeof entry.testOnly !== 'boolean')
+      throw Error('invalid_adapter_key_configuration');
+    const digest = hashKey(entry.key).toString('hex');
+    if (keyByHash.has(digest)) throw Error('duplicate_adapter_key_configuration');
+    keyByHash.set(digest, { role, artist, testOnly: entry.testOnly });
+  };
   register(keys.vladimir, 'worker', 'vladimir');
   register(keys.kristina, 'worker', 'kristina');
   register(keys.crm, 'crm', null);
@@ -115,11 +121,13 @@ export function createAdapter(options = {}) {
       const entry = options.crmArtistKeys?.[artist];
       if (!entry || typeof entry.key !== 'string' || entry.key.length < 24 ||
           entry.testOnly !== true || keyByHash.has(hashKey(entry.key).toString('hex'))) {
-        db.close(); throw Error('invalid_crm_port_key_configuration');
+        throw Error('invalid_crm_port_key_configuration');
       }
       register(entry,'crm_artist',artist);
     }
   }
+
+  const db = openDb(options.dbPath ?? ':memory:');
 
   const rateLimitPerMin = options.rateLimitPerMin ?? Number(process.env.ADAPTER_RATE_LIMIT_PER_MIN ?? 60);
   const buckets = new Map(); // `${ip}:${bucket}` -> { count, windowStart }
@@ -518,6 +526,9 @@ export function createAdapter(options = {}) {
   return {
     server, db,
     listen(port = 0, host = '127.0.0.1') {
+      // This candidate is synthetic-only; no non-loopback listener or live
+      // transport is authorized by constructor options or environment keys.
+      if (host !== '127.0.0.1') return Promise.reject(Error('synthetic_loopback_only'));
       return new Promise((resolve) => {
         server.listen(port, host, () => {
           const addr = server.address();

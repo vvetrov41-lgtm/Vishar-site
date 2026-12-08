@@ -902,3 +902,20 @@ test('scoped receipt scrubs payload immediately, retention expires only scoped u
   assert.equal((await send('POST','/v1/crm/intake',v,{...input,event_id:pending_id})).json.status,'stale');
  }finally{await a.close();}
 });
+
+test('adapter rejects duplicate keys across artist and privileged roles before opening storage',()=>{
+ for(const name of ['kristina','crm','admin']) {
+  assert.throws(()=>createAdapter({keys:{...KEYS,[name]:KEYS.vladimir}}),/duplicate_adapter_key_configuration/);
+ }
+ assert.throws(()=>createAdapter({keys:{...KEYS,admin:{key:'short',testOnly:true}}}),/invalid_adapter_key_configuration/);
+ assert.throws(()=>createAdapter({keys:{...KEYS,admin:{key:'synthetic key with whitespace for tests',testOnly:true}}}),/invalid_adapter_key_configuration/);
+});
+test('synthetic adapter cannot bind a non-loopback address using its listener',async()=>{
+ const a=createAdapter({keys:KEYS});
+ try {
+  await assert.rejects(a.listen(0,'0.0.0.0'),/synthetic_loopback_only/);
+  assert.equal(a.server.listening,false);
+  await a.listen(0);
+  assert.equal(a.server.address().address,'127.0.0.1');
+ } finally {await a.close();}
+});
