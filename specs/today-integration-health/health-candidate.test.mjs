@@ -74,3 +74,30 @@ for (const malformed of [
     assert.deepEqual(projectHealth({ ...database, inboxReconciled: proof(generation, malformed) }), verifying);
   });
 }
+
+const unknownIncomplete = { health: 'unknown', coverage: 'incomplete' };
+for (const invalid of [undefined, null, 0, 1, '', 'false', 'true', {}, []]) {
+  test(`invalid expectation cannot suppress warning: ${JSON.stringify(invalid)}`, () => {
+    assert.deepEqual(projectHealth({ ...gmail, expected: invalid }), unknownIncomplete);
+  });
+  test(`invalid reconciliation policy cannot clear warning: ${JSON.stringify(invalid)}`, () => {
+    assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: invalid, inboxReconciled: undefined }), unknownIncomplete);
+    assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: invalid }), unknownIncomplete);
+  });
+}
+
+test('absent policy and expectation remain distinct from explicit false', () => {
+  const { requiresInboxReconciliation, ...withoutPolicy } = gmail;
+  const { expected, ...withoutExpectation } = gmail;
+  assert.deepEqual(projectHealth({ ...withoutPolicy, inboxReconciled: undefined }), unknownIncomplete);
+  assert.deepEqual(projectHealth(withoutExpectation), unknownIncomplete);
+  assert.deepEqual(projectHealth(undefined), unknownIncomplete);
+  assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: false, inboxReconciled: undefined }), { health: 'connected', coverage: 'not_applicable' });
+  assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: false, providerRead: undefined }), verifying);
+});
+
+test('known lifecycle and intentional exclusions retain their precedence', () => {
+  assert.deepEqual(projectHealth({ ...gmail, expected: false, requiresInboxReconciliation: undefined }), null);
+  assert.deepEqual(projectHealth({ ...gmail, lifecycle: 'disabled', requiresInboxReconciliation: undefined }), null);
+  assert.deepEqual(projectHealth({ ...gmail, lifecycle: 'action_required', requiresInboxReconciliation: undefined }), { health: 'action_required', coverage: 'incomplete' });
+});

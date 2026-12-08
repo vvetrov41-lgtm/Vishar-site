@@ -18,12 +18,17 @@ function parseSequence(value) {
 }
 
 export function projectHealth(source) {
-  if (!source?.expected || source.lifecycle === 'disabled') return null;
+  if (typeof source?.expected !== 'boolean') return { health: 'unknown', coverage: 'incomplete' };
+  if (source.expected === false || source.lifecycle === 'disabled') return null;
   if (source.lifecycle === 'action_required') {
     return { health: 'action_required', coverage: 'incomplete' };
   }
   if (source.lifecycle !== 'connected') {
     return { health: 'unknown', coverage: 'unknown' };
+  }
+
+  if (typeof source.requiresInboxReconciliation !== 'boolean') {
+    return { health: 'unknown', coverage: 'incomplete' };
   }
 
   const currentSequence = (evidence) => validGeneration(source.generation)
