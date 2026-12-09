@@ -69,9 +69,15 @@ export async function recoverVerifiedGoogleContacts({
   }
 
   // Never follow redirects with credentials and bound each provider request.
-  const boundedFetch = (url, options = {}) => fetchImpl(url, {
-    ...options, redirect: 'error', signal: AbortSignal.timeout(15000),
-  });
+  const boundedFetch = async (url, options = {}) => {
+    const response = await fetchImpl(url, {
+      ...options, redirect: 'manual', signal: AbortSignal.timeout(15000),
+    });
+    if (response.status >= 300 && response.status < 400) {
+      throw new CalendarConnectorError('google_contacts_provider_unavailable');
+    }
+    return response;
+  };
   let accessToken;
   try {
     accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, boundedFetch);

@@ -775,7 +775,7 @@ async function recoveryFixture(overrides = {}) {
     recover: async proof => { proofs.push(proof); return 3; },
     fetchImpl: async (url, options) => {
       calls.push([String(url), options.method || 'GET']);
-      assert.equal(options.redirect, 'error');
+      assert.equal(options.redirect, 'manual');
       assert.ok(options.signal);
       if (String(url).includes('oauth2.googleapis.com/token')) {
         return Response.json(overrides.refresh || { access_token: 'synthetic-access' },
@@ -815,6 +815,8 @@ for (const [name, options, code, maxCalls] of [
   ['unverified Google account', { user: { email: 'recovery@example.test', email_verified: false } }, 'google_account_mismatch', 2],
   ['People permission denied', { contactsStatus: 403 }, 'google_contacts_recovery_probe_failed', 3],
   ['malformed People payload', { contacts: {} }, 'google_contacts_recovery_probe_failed', 3],
+  ['redirected refresh', { refreshStatus: 302 }, 'google_contacts_provider_unavailable', 1],
+  ['redirected People read', { contactsStatus: 302 }, 'google_contacts_provider_unavailable', 3],
   ['temporary People failure', { contactsStatus: 503 }, 'google_contacts_provider_unavailable', 3],
   ['rotated encrypted envelope', { rotateEnvelope: true }, 'google_contacts_recovery_binding_changed', 3],
   ['changed ending generation', { after: { generation: 'different-generation' } }, 'google_contacts_recovery_binding_changed', 3],
