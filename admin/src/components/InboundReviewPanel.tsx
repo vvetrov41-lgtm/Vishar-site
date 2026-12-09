@@ -82,7 +82,7 @@ function InboundReviewPages({artistId,language,readPage}:PageProps) {
     <p className="meta">{ru?'Страница':'Page'} {nav.trail.length}. {ru?'Данные могут измениться; обновление начинает просмотр заново.':'Live data may change; refresh starts from the first page.'}</p>
     {current?<InboundReviewSummary snapshot={current.value} artistId={artistId} language={language}/>:
       <p role="status" className="meta">{ru?'Загрузка очереди входящих…':'Loading inbound review…'}</p>}
-    <button type="button" className="link-button" disabled={nav.trail.length<2||!current}
+    <button type="button" className="link-button" disabled={nav.trail.length<2}
       onClick={()=>setNav(n=>({...n,trail:n.trail.slice(0,-1),attempt:n.attempt+1}))}>{ru?'Назад':'Previous'}</button>
     <button type="button" className="link-button" disabled={!current?.next||current.failed}
       onClick={()=>{const next=current?.next;if(next)setNav(n=>({...n,trail:[...n.trail,next],attempt:n.attempt+1}));}}>{ru?'Далее':'Next'}</button>

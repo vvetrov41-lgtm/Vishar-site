@@ -93,6 +93,42 @@ describe('routed Inbox inbound review pagination',()=>{
     expect(rpcCalls.some(call=>/^(create_enquiry_from_communication|create_client_from_communication|create_manual_enquiry|queue_communication_message)$/.test(call.name))).toBe(false);
   });
 
+  it('returns to the previous page while the next page is still loading',async()=>{
+    vi.stubEnv(flag,'true');
+    let resolveNext:(value:{data:unknown;error:null})=>void=()=>{};
+    const {rpcCalls}=renderWithSession(<App/>,{
+      ...options,rpcHandlers:{[rpc]:(input)=>{
+        if(input?.p_artist_id!==A||input.p_channel!=='gmail')throw Error('Unexpected scope');
+        if(input.p_after===null)return {data:snapshot(A,'gmail',1,66,true),error:null};
+        if(input.p_after===hash(66))
+          return new Promise<{data:unknown;error:null}>(resolve=>{resolveNext=resolve});
+        throw Error('Unexpected cursor');
+      }},
+    });
+    await selectArtist(A);
+    await screen.findByRole('region',{name:'Inbound review pages'});
+    await count(66);
+    const previous=()=>region().getByRole('button',{name:'Previous'});
+    expect(previous()).toBeDisabled();
+    fireEvent.click(next());
+    await waitFor(()=>expect(rpcCalls.filter(call=>call.name===rpc).at(-1)?.args).toEqual(args(A,'gmail',hash(66))));
+    expect(region().getByText(/Page 2\\./)).toBeInTheDocument();
+    expect(region().getByRole('status')).toHaveTextContent('Loading inbound review');
+    expect(next()).toBeDisabled();
+    expect(previous()).toBeEnabled();
+    fireEvent.click(previous());
+    await count(66);
+    expect(region().getByText(/Page 1\\./)).toBeInTheDocument();
+    await act(async()=>resolveNext({data:snapshot(A,'gmail',67,1,false),error:null}));
+    expect(region().getByText('Loaded candidates awaiting review: 66')).toBeInTheDocument();
+    expect(region().queryByText('Loaded candidates awaiting review: 1')).not.toBeInTheDocument();
+    expect(previous()).toBeDisabled();
+    expect(next()).toBeEnabled();
+    expect(rpcCalls.filter(call=>call.name===rpc).map(call=>call.args)).toEqual([
+      args(A,'gmail',null),args(A,'gmail',hash(66)),args(A,'gmail',null),
+    ]);
+  });
+
   it('shows persisted shadow categories on page two without applying or hiding them',async()=>{
     vi.stubEnv(flag,'true');
     const tail=snapshot(A,'gmail',67,4,false);
