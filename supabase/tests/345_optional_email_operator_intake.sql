@@ -21,10 +21,16 @@ select no_plan();
 select ok(
   not has_function_privilege(
     'authenticated',
-    'crm_private.create_manual_enquiry_core(uuid,uuid,jsonb,jsonb,boolean,uuid,public.communication_channel,text,text)',
+    'crm_private.create_manual_enquiry_core(uuid,uuid,jsonb,jsonb,boolean,uuid,public.communication_channel,text,text,uuid)',
     'EXECUTE'
   ),
   'authenticated callers cannot call crm_private.create_manual_enquiry_core directly'
+);
+select ok(
+  to_regprocedure(
+    'crm_private.create_manual_enquiry_core(uuid,uuid,jsonb,jsonb,boolean,uuid,public.communication_channel,text,text)'
+  ) is null,
+  'obsolete 9-argument create_manual_enquiry_core signature is absent'
 );
 select ok(
   not has_function_privilege(
@@ -91,6 +97,21 @@ where id = 'e5222222-2222-4222-8222-222222222222';
 insert into public.client_artist_links (client_id, artist_id, source) values
   ('e5211111-1111-4111-8111-111111111111', 'a1111111-1111-4111-8111-111111111111', 'communication_linked'),
   ('e5222222-2222-4222-8222-222222222222', 'a1111111-1111-4111-8111-111111111111', 'communication_linked');
+
+insert into public.client_privacy_acknowledgements (
+  client_id, artist_id, privacy_notice_version, acknowledged_at, source
+) values (
+  'e5211111-1111-4111-8111-111111111111',
+  'a1111111-1111-4111-8111-111111111111',
+  '2026-07-29',
+  '2026-08-01 12:00:00+00',
+  'client_card'
+);
+
+select set_config('vishar.test_wa_consent_ctid',
+  (select ctid::text from public.client_privacy_acknowledgements
+   where client_id = 'e5211111-1111-4111-8111-111111111111'),
+  true);
 
 select public.record_communication_inbound_message(
   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'opt-email-wa',
@@ -424,14 +445,29 @@ select throws_ok(
   'other artist manager cannot promote or replay another artist conversation'
 );
 
--- Verify zero client_privacy_acknowledgements or client_consent rows were created
+-- Verify preexisting consent is preserved untouched and zero new consent rows are created
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
 select is(
   (select count(*) from public.client_privacy_acknowledgements
+   where client_id = 'e5211111-1111-4111-8111-111111111111'),
+  1::bigint,
+  'preexisting client_privacy_acknowledgements row count is preserved'
+);
+select ok(
+  (select ctid::text = current_setting('vishar.test_wa_consent_ctid')
+      and privacy_notice_version = '2026-07-29'
+      and acknowledged_at = '2026-08-01 12:00:00+00'::timestamptz
+      and source = 'client_card'
+   from public.client_privacy_acknowledgements
+   where client_id = 'e5211111-1111-4111-8111-111111111111'),
+  'preexisting client_privacy_acknowledgements record is completely untouched'
+);
+
+select is(
+  (select count(*) from public.client_privacy_acknowledgements
    where client_id in (
-     'e5211111-1111-4111-8111-111111111111',
      'e5222222-2222-4222-8222-222222222222',
      (select (r ->> 'client_id')::uuid from t_manual_ig)
    )),

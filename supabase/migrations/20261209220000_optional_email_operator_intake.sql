@@ -62,7 +62,8 @@ declare
       raise exception 'a valid client email is required' using errcode = '22023';
     end if;
   end if;$old$;
-  v_new_email_check constant text := $new$  if v_email_norm is null then
+  v_new_email_check constant text := $new$  if v_email_norm is null
+     or v_email_raw !~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then
     raise exception 'a valid client email is required' using errcode = '22023';
   end if;$new$;
 begin
@@ -346,7 +347,9 @@ begin
 
   if p_linked_client_id is not null then
     if (v_email_client is not null and v_email_client <> p_linked_client_id)
-       or (v_phone_client is not null and v_phone_client <> p_linked_client_id) then
+       or (v_phone_client is not null and v_phone_client <> p_linked_client_id)
+       or (v_email_norm is not null and v_linked_client.email_normalized is not null and v_linked_client.email_normalized <> v_email_norm)
+       or (v_effective_phone_norm is not null and v_linked_client.phone_normalized is not null and v_linked_client.phone_normalized <> v_effective_phone_norm) then
       raise exception 'the enquiry details match a different client than this conversation'
         using errcode = '23514';
     end if;
