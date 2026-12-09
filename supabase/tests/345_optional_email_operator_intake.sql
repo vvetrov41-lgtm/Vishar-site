@@ -81,9 +81,9 @@ insert into public.artist_integrations
   (artist_id, integration_type, provider, integration_key, configuration, is_enabled)
 values
   ('a1111111-1111-4111-8111-111111111111', 'whatsapp', 'meta_cloud_api',
-   'opt-email-wa', '{}'::jsonb, true),
+   'vladimir-opt-email-wa', '{}'::jsonb, true),
   ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login',
-   'opt-email-ig', '{"instagram_user_id":"17841400000000999"}'::jsonb, true);
+   'vladimir-opt-email-ig', '{"instagram_user_id":"17841400000000999"}'::jsonb, true);
 
 -- Synthetic linked WhatsApp client (no email, no consent record)
 insert into public.clients (id, full_name, email, phone) values
@@ -114,13 +114,13 @@ select set_config('vishar.test_wa_consent_ctid',
   true);
 
 select public.record_communication_inbound_message(
-  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'opt-email-wa',
+  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'vladimir-opt-email-wa',
   '447700950001', 'wamid.OPTEMAIL0001', '2026-12-09 10:00:00+00',
   'text', 'Synthetic WA message'
 );
 
 select public.record_communication_inbound_message(
-  'a1111111-1111-4111-8111-111111111111', 'instagram', 'opt-email-ig',
+  'a1111111-1111-4111-8111-111111111111', 'instagram', 'vladimir-opt-email-ig',
   '9990000000001', 'ig_mid_OPTEMAIL0001', '2026-12-09 10:05:00+00',
   'text', 'Synthetic IG message'
 );
