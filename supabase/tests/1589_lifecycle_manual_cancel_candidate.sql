@@ -25,15 +25,15 @@ revoke all on crm_private.lifecycle_manual_cancel_candidate from public,anon,aut
 -- Shared, namespaced transaction lock for the exact logical occurrence.
 create function crm_private.lifecycle_cancel_candidate_lock(p_artist uuid,p_session uuid,p_purpose text)
 returns bigint language sql immutable
-set search_path=pg_catalog as $
+set search_path=pg_catalog as $lock$
  select hashtextextended('lifecycle-cancel-candidate:' || p_artist::text || ':' || p_session::text || ':' || p_purpose,0)
-$;
+$lock$;
 revoke all on function crm_private.lifecycle_cancel_candidate_lock(uuid,uuid,text)
  from public,anon,authenticated,service_role;
 
 create function crm_private.fence_lifecycle_cancel_candidate()
 returns trigger language plpgsql security definer
-set search_path=pg_catalog,public,crm_private as $
+set search_path=pg_catalog,public,crm_private as $fence$
 declare v_cancelled_at timestamptz;
 begin
   if new.status<>'pending' or new.action_type<>'send_client_message'
@@ -55,7 +55,7 @@ begin
   end if;
   return new;
 end;
-$;
+$fence$;
 revoke all on function crm_private.fence_lifecycle_cancel_candidate()
  from public,anon,authenticated,service_role;
 create trigger lifecycle_cancel_candidate_fence
