@@ -88,3 +88,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [ ] Exact-head full CI, independent review, protected release and authorized real backlog/new-client readback.
 
 - [x] Register candidate recovery and actual acknowledgement/claim regression in the existing pgTAP test directory (20 assertions); candidate source equality enforced by Worker test. Hosted exact-head execution still required.
+
+- [x] Correct lost success acknowledgement handling and add three Worker regressions; exact-head CI required. Durable cross-drain send intent remains open.

@@ -399,6 +399,218 @@ await test('drain creates once and treats the same phone in the same artist batc
   assert.equal(acks[1].args.p_result_code, 'existing');
 });
 
+await test('lost success acknowledgement retries only the same acknowledgement', async () => {
+  const tokenEnvelope = await encryptTokenRecord({
+    refreshToken: 'refresh-vladimir',
+    scope: `https://www.googleapis.com/auth/calendar.events ${GOOGLE_CONTACTS_SCOPE}`,
+    accountEmail: 'vvetrov41@gmail.com',
+  }, encryptionKey);
+
+  let ackCount = 0;
+  const rpcCalls = [];
+  const peopleCalls = [];
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID: 'google-client',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'google-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+    CALENDAR_OAUTH_TOKENS: {
+      get: async (key) => key === `artist:${artistId}` ? tokenEnvelope : null,
+    },
+  };
+
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop();
+      const args = JSON.parse(init.body || '{}');
+      rpcCalls.push({ name, args });
+      if (name === 'claim_google_contact_outbox') return Response.json([job()]);
+      if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
+      if (name === 'record_google_contact_outbox_result') {
+        ackCount += 1;
+        if (ackCount <= 1) return Response.json({}, { status: 503 });
+        return Response.json({ status: 'succeeded' });
+      }
+      throw new Error(`unexpected RPC ${name}`);
+    }
+    if (value === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'access-token' });
+    }
+    if (value.includes('people:searchContacts')) {
+      const parsed = new URL(value);
+      peopleCalls.push({ kind: 'search', query: parsed.searchParams.get('query') });
+      return Response.json({ results: [] });
+    }
+    if (value.includes('people:createContact')) {
+      peopleCalls.push({ kind: 'create', body: JSON.parse(init.body) });
+      return Response.json({ resourceName: 'people/generated' });
+    }
+    throw new Error(`unexpected URL ${value}`);
+  };
+
+  const result = await drainGoogleContactsOutbox(env, {
+    fetchImpl,
+    sleepImpl: async () => {},
+    workerId: 'google-contacts-test',
+  });
+
+  assert.equal(result.claimed, 1);
+  assert.equal(result.created, 1);
+  assert.equal(result.existing, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(result.alreadySucceeded, 0);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'create').length, 1);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'search').length, 2);
+  const acks = rpcCalls.filter((call) => call.name === 'record_google_contact_outbox_result');
+  assert.equal(acks.length, 2);
+  assert.equal(acks[0].args.p_result_code, 'created');
+  assert.deepEqual(acks[1].args, acks[0].args);
+});
+
+await test('unconfirmed success acknowledgements retain the delayed unknown-result classification', async () => {
+  const tokenEnvelope = await encryptTokenRecord({
+    refreshToken: 'refresh-vladimir',
+    scope: `https://www.googleapis.com/auth/calendar.events ${GOOGLE_CONTACTS_SCOPE}`,
+    accountEmail: 'vvetrov41@gmail.com',
+  }, encryptionKey);
+
+  let ackCount = 0;
+  const rpcCalls = [];
+  const peopleCalls = [];
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID: 'google-client',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'google-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+    CALENDAR_OAUTH_TOKENS: {
+      get: async (key) => key === `artist:${artistId}` ? tokenEnvelope : null,
+    },
+  };
+
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop();
+      const args = JSON.parse(init.body || '{}');
+      rpcCalls.push({ name, args });
+      if (name === 'claim_google_contact_outbox') return Response.json([job()]);
+      if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
+      if (name === 'record_google_contact_outbox_result') {
+        ackCount += 1;
+        if (ackCount <= 2) return Response.json({}, { status: 503 });
+        return Response.json({ status: 'failed' });
+      }
+      throw new Error(`unexpected RPC ${name}`);
+    }
+    if (value === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'access-token' });
+    }
+    if (value.includes('people:searchContacts')) {
+      const parsed = new URL(value);
+      peopleCalls.push({ kind: 'search', query: parsed.searchParams.get('query') });
+      return Response.json({ results: [] });
+    }
+    if (value.includes('people:createContact')) {
+      peopleCalls.push({ kind: 'create', body: JSON.parse(init.body) });
+      return Response.json({ resourceName: 'people/generated' });
+    }
+    throw new Error(`unexpected URL ${value}`);
+  };
+
+  const result = await drainGoogleContactsOutbox(env, {
+    fetchImpl,
+    sleepImpl: async () => {},
+    workerId: 'google-contacts-test',
+  });
+
+  assert.equal(result.claimed, 1);
+  assert.equal(result.created, 0);
+  assert.equal(result.existing, 0);
+  assert.equal(result.failed, 1);
+  assert.equal(result.alreadySucceeded, 0);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'create').length, 1);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'search').length, 2);
+  const acks = rpcCalls.filter((call) => call.name === 'record_google_contact_outbox_result');
+  assert.equal(acks.length, 3);
+  assert.equal(acks[0].args.p_result_code, 'created');
+  assert.deepEqual(acks[1].args, acks[0].args);
+  assert.equal(acks[2].args.p_error_code, 'google_contacts_create_result_unknown');
+});
+
+await test('lost acknowledgement never reports a confirmed succeeded row as failed', async () => {
+  const tokenEnvelope = await encryptTokenRecord({
+    refreshToken: 'refresh-vladimir',
+    scope: `https://www.googleapis.com/auth/calendar.events ${GOOGLE_CONTACTS_SCOPE}`,
+    accountEmail: 'vvetrov41@gmail.com',
+  }, encryptionKey);
+
+  let ackCount = 0;
+  const rpcCalls = [];
+  const peopleCalls = [];
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID: 'google-client',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'google-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+    CALENDAR_OAUTH_TOKENS: {
+      get: async (key) => key === `artist:${artistId}` ? tokenEnvelope : null,
+    },
+  };
+
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop();
+      const args = JSON.parse(init.body || '{}');
+      rpcCalls.push({ name, args });
+      if (name === 'claim_google_contact_outbox') return Response.json([job()]);
+      if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
+      if (name === 'record_google_contact_outbox_result') {
+        ackCount += 1;
+        if (ackCount <= 2) return Response.json({}, { status: 503 });
+        return Response.json({ status: 'succeeded' });
+      }
+      throw new Error(`unexpected RPC ${name}`);
+    }
+    if (value === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'access-token' });
+    }
+    if (value.includes('people:searchContacts')) {
+      const parsed = new URL(value);
+      peopleCalls.push({ kind: 'search', query: parsed.searchParams.get('query') });
+      return Response.json({ results: [] });
+    }
+    if (value.includes('people:createContact')) {
+      peopleCalls.push({ kind: 'create', body: JSON.parse(init.body) });
+      return Response.json({ resourceName: 'people/generated' });
+    }
+    throw new Error(`unexpected URL ${value}`);
+  };
+
+  const result = await drainGoogleContactsOutbox(env, {
+    fetchImpl,
+    sleepImpl: async () => {},
+    workerId: 'google-contacts-test',
+  });
+
+  assert.equal(result.claimed, 1);
+  assert.equal(result.created, 0);
+  assert.equal(result.existing, 0);
+  assert.equal(result.failed, 0);
+  assert.equal(result.alreadySucceeded, 1);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'create').length, 1);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'search').length, 2);
+  const acks = rpcCalls.filter((call) => call.name === 'record_google_contact_outbox_result');
+  assert.equal(acks.length, 3);
+  assert.equal(acks[0].args.p_result_code, 'created');
+  assert.deepEqual(acks[1].args, acks[0].args);
+  assert.equal(acks[2].args.p_error_code, 'google_contacts_create_result_unknown');
+});
+
 await test('drain defers a second same-phone POST after an ambiguous first create', async () => {
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-vladimir',
@@ -432,7 +644,7 @@ await test('drain defers a second same-phone POST after an ambiguous first creat
       rpcCalls.push({ name, args });
       if (name === 'claim_google_contact_outbox') return Response.json([job(), second]);
       if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
-      if (name === 'record_google_contact_outbox_result') return Response.json({ status: 'succeeded' });
+      if (name === 'record_google_contact_outbox_result') return Response.json({ status: args.p_succeeded ? 'succeeded' : 'failed' });
       throw new Error(`unexpected RPC ${name}`);
     }
     if (value === 'https://oauth2.googleapis.com/token') {

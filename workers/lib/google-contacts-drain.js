@@ -160,10 +160,23 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     throw error;
   }
   state.seenPhones.add(phone);
-  await recordResult(supabase, claimed, workerId, {
-    succeeded: true,
-    resultCode: 'created',
-  });
+  // A successful People POST followed by a lost acknowledgement is not a
+  // failed create. Repeating the SAME acknowledgement is safe: the SQL RPC
+  // returns succeeded without mutation if it already committed. Never send
+  // another People POST here.
+  const success = { succeeded: true, resultCode: 'created' };
+  try {
+    await recordResult(supabase, claimed, workerId, success);
+  } catch {
+    try {
+      await recordResult(supabase, claimed, workerId, success);
+    } catch {
+      // Preserve the existing delayed unknown-result retry path if neither
+      // acknowledgement is confirmed. Cross-drain durable send fencing is a
+      // separate release prerequisite.
+      throw new CalendarConnectorError('google_contacts_create_result_unknown');
+    }
+  }
   return { outboxId: claimed.outbox_id, outcome: 'created' };
 }
 
@@ -201,11 +214,17 @@ export async function drainGoogleContactsOutbox(env, {
       const errorCode = safeErrorCode(error);
       if (job?.outbox_id) {
         try {
-          await recordResult(supabase, job, workerId, {
+          const receipt = firstRow(await recordResult(supabase, job, workerId, {
             succeeded: false,
             errorCode,
-          });
-          results.push({ outboxId: job.outbox_id, outcome: 'failed', errorCode });
+          }));
+          // The first acknowledgement may have committed even if its response
+          // was lost. The SQL RPC never downgrades a succeeded row.
+          if (receipt?.status === 'succeeded') {
+            results.push({ outboxId: job.outbox_id, outcome: 'already_succeeded' });
+          } else {
+            results.push({ outboxId: job.outbox_id, outcome: 'failed', errorCode });
+          }
           continue;
         } catch {
           results.push({ outboxId: job.outbox_id, outcome: 'unrecorded', errorCode });
@@ -221,6 +240,7 @@ export async function drainGoogleContactsOutbox(env, {
     created: results.filter((item) => item.outcome === 'created').length,
     existing: results.filter((item) => item.outcome === 'existing').length,
     skippedInvalid: results.filter((item) => item.outcome === 'skipped_invalid').length,
+    alreadySucceeded: results.filter((item) => item.outcome === 'already_succeeded').length,
     failed: results.filter((item) => item.outcome === 'failed').length,
     unrecorded: results.filter((item) => item.outcome === 'unrecorded').length,
     results,
