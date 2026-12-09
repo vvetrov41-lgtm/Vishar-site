@@ -81,7 +81,7 @@ insert into public.artist_integrations
   (artist_id, integration_type, provider, integration_key, configuration, is_enabled)
 values
   ('a1111111-1111-4111-8111-111111111111', 'whatsapp', 'meta_cloud_api',
-   'vladimir-opt-email-wa', '{}'::jsonb, true),
+   'vladimir-production', '{}'::jsonb, true),
   ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login',
    'vladimir-opt-email-ig', '{"instagram_user_id":"17841400000000999"}'::jsonb, true);
 
@@ -114,7 +114,7 @@ select set_config('vishar.test_wa_consent_ctid',
   true);
 
 select public.record_communication_inbound_message(
-  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'vladimir-opt-email-wa',
+  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'vladimir-production',
   '447700950001', 'wamid.OPTEMAIL0001', '2026-12-09 10:00:00+00',
   'text', 'Synthetic WA message'
 );
