@@ -86,3 +86,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [ ] Generate ordered migration via pinned CLI, execute PostgreSQL regression, wire verified current-binding OAuth recovery, prove safe behavior for late old-binding failures and cross-drain concurrency.
 - [ ] Project Contacts health through #1572, verify UI and API.
 - [ ] Exact-head full CI, independent review, protected release and authorized real backlog/new-client readback.
+
+- [x] Register candidate recovery and actual acknowledgement/claim regression in the existing pgTAP test directory (20 assertions); candidate source equality enforced by Worker test. Hosted exact-head execution still required.

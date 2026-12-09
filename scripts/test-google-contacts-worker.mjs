@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   CalendarConnectorError,
   encryptTokenRecord,
@@ -508,6 +509,13 @@ await test('invalid claimed state is acknowledged without provider routing or Go
   });
   assert.equal(result.skippedInvalid, 1);
   assert.deepEqual(calls, ['claim_google_contact_outbox', 'record_google_contact_outbox_result']);
+});
+
+await test('transaction-only recovery pgTAP harness matches its candidate sources', () => {
+  const sql = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate.sql', import.meta.url), 'utf8');
+  const fixture = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql', import.meta.url), 'utf8');
+  const generated = readFileSync(new URL('../supabase/tests/google_contacts_oauth_recovery_candidate.sql', import.meta.url), 'utf8');
+  assert.equal(generated, "-- Generated from the two candidate files in specs/whatsapp-google-contact-sync/.\n-- Candidate DDL is transaction-local and rolled back; never a production migration.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', sql + '\n'));
 });
 
 if (failures) {

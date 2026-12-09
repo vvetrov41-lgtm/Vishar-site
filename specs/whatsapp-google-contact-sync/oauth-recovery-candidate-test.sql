@@ -2,7 +2,7 @@
 -- psql -X -v ON_ERROR_STOP=1 -f specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql
 begin;
 \ir oauth-recovery-candidate.sql
-select plan(13);
+select plan(20);
 select ok(not has_function_privilege('authenticated',
  'public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)','EXECUTE'),
  'browser cannot recover contacts');
@@ -37,6 +37,27 @@ values ('google_contact_create',
  'dead','{"client_id":"ca619999-9999-4999-8999-999999999999"}',
  'ca619999-9999-4999-8999-999999999999','a1111111-1111-4111-8111-111111111111',
  1,8,'calendar_oauth_expired',now()-interval '1 day',now()-interval '1 day');
+insert into public.clients(id,full_name,phone,workspace_id)
+values ('ca619998-9999-4999-8999-999999999999','Synthetic Negative Recovery Fixture','+447700900998',
+ (select workspace_id from public.artists where id='a1111111-1111-4111-8111-111111111111'));
+insert into public.enquiries(id,client_id,reference_number,idempotency_key,intake_fingerprint,
+ client_identifier_conflict,submitted_full_name,submitted_email,submitted_phone,submitted_preferred_contact,
+ privacy_notice_version,privacy_acknowledged_at,artist_id)
+values ('e6199998-9999-4999-8999-999999999999','ca619998-9999-4999-8999-999999999999','ENQ-2099-9698','96999998-9999-4999-8999-999999999999',repeat('b',64),false,'Synthetic Negative Recovery Fixture',
+ 'negative-recovery@example.test','+447700900998','WhatsApp','2026-07-29',now(),'a1111111-1111-4111-8111-111111111111');
+insert into public.integration_outbox(kind,dedupe_key,status,payload,client_id,artist_id,
+ attempt_count,max_attempts,last_error_code,created_at,updated_at)
+values ('google_contact_create','google_contact_create:a1111111-1111-4111-8111-111111111111:ca619998-9999-4999-8999-999999999999',
+ 'dead','{"client_id":"ca619998-9999-4999-8999-999999999999"}','ca619998-9999-4999-8999-999999999999','a1111111-1111-4111-8111-111111111111',1,8,
+ 'google_contacts_permission_denied',now()-interval '1 day',now()-interval '1 day');
+insert into public.clients(id,full_name,phone,workspace_id)
+values ('ca619997-9999-4999-8999-999999999999','Synthetic Negative Recovery Fixture','+447700900997',
+ (select workspace_id from public.artists where id='a1111111-1111-4111-8111-111111111111'));
+insert into public.integration_outbox(kind,dedupe_key,status,payload,client_id,artist_id,
+ attempt_count,max_attempts,last_error_code,created_at,updated_at)
+values ('google_contact_create','google_contact_create:a1111111-1111-4111-8111-111111111111:ca619997-9999-4999-8999-999999999999',
+ 'dead','{"client_id":"ca619997-9999-4999-8999-999999999999"}','ca619997-9999-4999-8999-999999999999','a1111111-1111-4111-8111-111111111111',1,8,
+ 'calendar_oauth_expired',now()-interval '1 day',now()-interval '1 day');
 update public.artist_integrations
 set configuration=jsonb_set(configuration,'{google_contacts_sync}','true'::jsonb)
 where artist_id='a1111111-1111-4111-8111-111111111111'
@@ -69,9 +90,29 @@ select is((select last_error_code from public.integration_outbox where id=(selec
  'calendar_oauth_expired','unresolved diagnostic retained until provider disposition');
 select is((select dedupe_key from public.integration_outbox where id=(select job_id from recovery_fixture)),
  (select dedupe_key from recovery_fixture),'original row and dedupe key preserved');
--- A renewed failure after the receipt must not be reopened by a repeated call.
-update public.integration_outbox set status='dead',attempt_count=1,last_error_code='calendar_oauth_expired'
+select is((select status::text from public.integration_outbox where client_id='ca619998-9999-4999-8999-999999999999' and kind='google_contact_create'),
+ 'dead','permanent provider denial is not recovered');
+select is((select status::text from public.integration_outbox where client_id='ca619997-9999-4999-8999-999999999999' and kind='google_contact_create'),
+ 'dead','ineligible client is not recovered');
+-- A transaction-stable now() precedes the recovery clock_timestamp(). Set the
+-- fixture due explicitly to simulate the next scheduler transaction.
+update public.integration_outbox set next_attempt_at=now()
 where id=(select job_id from recovery_fixture);
+select is((select job_valid from public.claim_google_contact_outbox('google-contacts-recovery-test',20,120)
+ where outbox_id=(select job_id from recovery_fixture)),true,'normal claim validates restored job');
+select is(public.record_google_contact_outbox_result((select job_id from recovery_fixture),
+ 'google-contacts-recovery-test',false,null,'google_contacts_provider_unavailable')->>'status',
+ 'failed','real acknowledgement schedules temporary failure for retry');
+select ok((select next_attempt_at > now() from public.integration_outbox
+ where id=(select job_id from recovery_fixture)),'temporary failure backs off');
+update public.integration_outbox set next_attempt_at=now()
+where id=(select job_id from recovery_fixture);
+select is((select job_valid from public.claim_google_contact_outbox('google-contacts-recovery-test',20,120)
+ where outbox_id=(select job_id from recovery_fixture)),true,'due retry claims the same row');
+select is(public.record_google_contact_outbox_result((select job_id from recovery_fixture),
+ 'google-contacts-recovery-test',false,null,'calendar_oauth_expired')->>'status',
+ 'dead','revoked authorization remains terminal pending new proof');
+-- A renewed failure after the receipt must not be reopened by a repeated call.
 select is(public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
  (select binding from recovery_fixture),(select verified from recovery_fixture)),0,'same receipt cannot replay');
