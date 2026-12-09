@@ -11,7 +11,7 @@ values ('a1111111-1111-4111-8111-111111111111','calendar','google','google_calen
 on conflict (artist_id,integration_type,integration_key) do update
  set external_account_label=excluded.external_account_label,configuration=excluded.configuration,is_enabled=true;
 insert into public.clients(id,full_name,phone,workspace_id)
-select id, 'Synthetic Intent Fixture', '+447700901099', a.workspace_id
+select v.id, 'Synthetic Intent Fixture', '+447700901099', a.workspace_id
 from (values ('ca629999-9999-4999-8999-999999999999'::uuid),('ca629998-9999-4999-8999-999999999999'::uuid)) v(id)
 cross join public.artists a where a.id='a1111111-1111-4111-8111-111111111111';
 insert into public.enquiries(id,client_id,reference_number,idempotency_key,intake_fingerprint,
