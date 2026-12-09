@@ -26,7 +26,7 @@ create or replace function public.recover_google_contacts_after_oauth(
 ) returns integer
 language plpgsql security definer
 set search_path = pg_catalog, public, crm_private
-as $
+as $$
 declare
   v_integration public.artist_integrations%rowtype;
   v_now timestamptz := clock_timestamp();
@@ -94,7 +94,7 @@ begin
   end loop;
   return v_recovered;
 end;
-$;
+$$;
 revoke all on function public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)
   from public, anon, authenticated, service_role;
 grant execute on function public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)
