@@ -159,7 +159,7 @@ describe('today workspace', () => {
   });
 
   describe('server pulse', () => {
-    const pulse = (enabled: boolean) => ({
+    const pulse = (enabled: boolean, gmailSnapshot: 'fresh' | 'stale' | 'unavailable' = 'stale') => ({
       generated_at: '2026-09-01T08:00:00Z',
       enabled,
       items: [
@@ -194,7 +194,7 @@ describe('today workspace', () => {
         artist_id: 'a1', artist_name: 'Vladimir',
         changes: { new_enquiries: 3, inbound_messages: 7, sessions_booked: 1, payments_received: 2 },
         median_first_reply_hours: 4.5, enquiries_without_reply_30d: 1,
-        sources: { gmail_snapshot: 'stale', gmail_refreshed_at: '2026-08-30T08:00:00Z' },
+        sources: { gmail_snapshot: gmailSnapshot, gmail_refreshed_at: gmailSnapshot === 'unavailable' ? null : '2026-08-30T08:00:00Z' },
       }],
     });
 
@@ -223,6 +223,27 @@ describe('today workspace', () => {
       expect(within(needsYou).getByText(/Gmail has not refreshed for over a day/)).toBeInTheDocument();
       // The browser list is replaced, not merged.
       expect(within(needsYou).queryByText('Waiting for your reply')).not.toBeInTheDocument();
+    });
+
+    it('reports one unavailable Gmail snapshot without hiding CRM work or claiming disconnection', async () => {
+      const unavailable = pulse(true, 'unavailable');
+      const stale = pulse(true, 'stale');
+      unavailable.artists.push({ ...stale.artists[0], artist_id: 'a2', artist_name: 'Second Artist' });
+      renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: unavailable });
+      const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+        .closest('section') as HTMLElement;
+      await within(needsYou).findByText('Server Pulse Client');
+      expect(within(needsYou).getAllByText('Today has no Gmail snapshot, so email replies may be missing here.'))
+        .toHaveLength(1);
+      expect(within(needsYou).queryByText(/Gmail has not refreshed for over a day/)).not.toBeInTheDocument();
+    });
+
+    it('does not warn when the server reports a fresh Gmail snapshot', async () => {
+      renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: pulse(true, 'fresh') });
+      const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+        .closest('section') as HTMLElement;
+      await within(needsYou).findByText('Server Pulse Client');
+      expect(within(needsYou).queryByText(/Today has no Gmail snapshot|Gmail has not refreshed/)).not.toBeInTheDocument();
     });
 
     describe('clients waiting on a reply', () => {

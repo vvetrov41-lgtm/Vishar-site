@@ -29,6 +29,13 @@ assert.deepEqual(marketingRefreshFailure(404,null),{http_status:404,result:'unre
 assert.deepEqual(marketingRefreshFailure(503,{status:'unconfigured',accounts:[{account_id:'invalid',status:'failed',stage:'configuration'},{account_id:A,status:'failed',stage:'arbitrary private text'}]}),{http_status:503,result:'unconfigured',accounts:[]});
 await assert.rejects(runSharedMarketingSpendRefresh({...env,META_ANALYTICS_SERVICE:{fetch:async()=>new Response('x'.repeat(4097),{status:503})}}),/marketing spend refresh failed/);
 
+// These are fixed codes from the Meta producer, and are diagnostic only.
+for(const reason of ['delivery_network','delivery_invalid_snapshot','delivery_access_denied','delivery_not_found','delivery_rate_limited','delivery_unavailable','delivery_redirect','delivery_upstream_error','delivery_rejected']){
+  const payload=stage=>({status:'partial_failure',accounts:[{account_id:A,status:'failed',stage,reason,body:'never retain payload'}]});
+  assert.deepEqual(marketingRefreshFailure(503,payload('deliver')),{http_status:503,result:'partial_failure',accounts:[{account_id:A,stage:'deliver',reason}]});
+  assert.deepEqual(marketingRefreshFailure(503,payload('collect')),{http_status:503,result:'partial_failure',accounts:[{account_id:A,stage:'collect',reason:'failed'}]});
+}
+
 const {observedDeliveryOutages,handleMarketingSpendIncident,MARKETING_SPEND_INCIDENT_URL}=await import('../workers/lib/marketing-spend-incident.mjs');
 const outage={status:'partial_failure',accounts:[{account_id:A,status:'failed',stage:'deliver',reason:'delivery_network'},{account_id:B,status:'throttled'}]};
 assert.deepEqual(observedDeliveryOutages(503,outage),[A]);
