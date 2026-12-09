@@ -71,6 +71,9 @@ function providerDiagnosticCode(status, apiStatus = '') {
 function peopleError(status, reason = '', apiStatus = '') {
   if (status === 401) return new CalendarConnectorError('calendar_oauth_expired');
   if (status === 403) {
+    if (reason === 'RATE_LIMIT_EXCEEDED' || reason === 'USER_RATE_LIMIT_EXCEEDED') {
+      return new CalendarConnectorError('google_contacts_provider_unavailable');
+    }
     if (reason === 'SERVICE_DISABLED') {
       return new CalendarConnectorError('google_contacts_provider_rejected');
     }
@@ -79,7 +82,7 @@ function peopleError(status, reason = '', apiStatus = '') {
     }
     return new CalendarConnectorError('google_contacts_permission_denied');
   }
-  if (status === 429 || status >= 500) {
+  if (status === 408 || status === 429 || status >= 500) {
     return new CalendarConnectorError('google_contacts_provider_unavailable');
   }
   return new CalendarConnectorError(providerDiagnosticCode(status, apiStatus));
@@ -247,7 +250,7 @@ export function createGoogleContactsProvider({
       primary.body,
       'metadata,names,phoneNumbers,emailAddresses',
     );
-    if (response.status >= 500) {
+    if (response.status === 408 || response.status >= 500) {
       throw new CalendarConnectorError('google_contacts_create_result_unknown');
     }
 
@@ -257,7 +260,7 @@ export function createGoogleContactsProvider({
       // exact CRM display name plus canonical phone, with no optional fields.
       const fallback = buildMinimalGoogleContact(job);
       response = await sendCreate(fallback.body, 'names,phoneNumbers');
-      if (response.status >= 500) {
+      if (response.status === 408 || response.status >= 500) {
         throw new CalendarConnectorError('google_contacts_create_result_unknown');
       }
     }

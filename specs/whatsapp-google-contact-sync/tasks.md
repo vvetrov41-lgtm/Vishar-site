@@ -76,3 +76,13 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] T076 Fresh-check canonical drift and merge only if the extension remains bounded and exact-head CI is green. PR #835 merged to canonical as `7712e81d2c194f68b017026fd386350b6e8b8b1a`.
 - [ ] T077 Roll out the additive migration through the existing production database release guard, then read back exact function definitions, trigger and migration head. [Constitution VII]
 - [ ] T078 Verify production behavior without fabricating customer data: inspect a legitimate new/existing WhatsApp-preferred enquiry path and resulting outbox/provider state; if no legitimate event is available, leave this acceptance criterion explicitly open rather than creating a fake production client. [AC-009, AC-012]
+
+
+## Phase 8: OAuth recovery (#1594)
+
+- [x] Diagnose production outbox and effective acknowledgement/reconciliation: 3 OAuth dead rows, no missing eligible rows. Read-only.
+- [x] Draft bounded Worker retry and intra-batch ambiguity patch plus regression cases.
+- [x] Draft recovery SQL and transaction regression under this spec (not a deployed migration).
+- [ ] Generate ordered migration via pinned CLI, execute PostgreSQL regression, wire verified current-binding OAuth recovery, prove safe behavior for late old-binding failures and cross-drain concurrency.
+- [ ] Project Contacts health through #1572, verify UI and API.
+- [ ] Exact-head full CI, independent review, protected release and authorized real backlog/new-client readback.

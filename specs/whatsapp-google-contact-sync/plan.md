@@ -219,3 +219,11 @@ Raw WhatsApp webhook senders remain ineligible until linked. Existing Contacts c
 ### Rollback
 
 Dropping the new enquiry trigger stops future enquiry-originated enqueue. Replacing the three database functions with the preceding canonical definitions restores linked-conversation-only eligibility. The additive outbox rows remain safe because the claim predicate fails closed if eligibility is removed. No provider contact deletion is attempted.
+
+
+## #1594 bounded recovery patch (2026-12-09)
+
+1. Preserve the current eligibility, account pin and service-only authorization. The provider/Worker patch handles explicit temporary rate-limit errors and timeout ambiguity, and fences duplicate same-phone creates within one batch.
+2. Introduce an explicit service-only recovery RPC, with a durable one-use binding receipt, in a forward-only migration. The SQL candidate in this directory is not an installed migration. Before promotion, generate the migration with the repository-pinned Supabase CLI, compare exact base/migration head, and execute the transaction regression against disposable PostgreSQL. The future OAuth caller must capture the current binding after metadata enablement, prove fresh Contacts provider read with the newly stored refresh credential and pinned account, then submit that exact binding and verification time. Metadata enablement alone must not call the RPC. A changed/unproven historical account binding, late failure from an old lease, competing cross-drain writes and unknown POST/ack need explicit safe reconciliation before release.
+3. Use the existing #1572 health work for Contacts authorization/backlog; do not clear warning on reconnect alone. No actual UI change in this first candidate.
+4. Exact-head CI and independent review; no deployment or replay before gates. No live provider writes or actual client PII in tests.

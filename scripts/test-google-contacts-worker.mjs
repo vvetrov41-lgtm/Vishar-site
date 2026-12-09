@@ -130,6 +130,8 @@ await test('People 403 responses preserve only safe provider reason classificati
     ['SERVICE_DISABLED', 'google_contacts_provider_rejected'],
     ['ACCESS_TOKEN_SCOPE_INSUFFICIENT', 'google_contacts_scope_missing'],
     ['SOME_OTHER_REASON', 'google_contacts_permission_denied'],
+    ['RATE_LIMIT_EXCEEDED', 'google_contacts_provider_unavailable'],
+    ['USER_RATE_LIMIT_EXCEEDED', 'google_contacts_provider_unavailable'],
   ]) {
     const provider = createGoogleContactsProvider({
       accessToken: 'access-token',
@@ -394,6 +396,87 @@ await test('drain creates once and treats the same phone in the same artist batc
   assert.equal(acks.length, 2);
   assert.equal(acks[0].args.p_result_code, 'created');
   assert.equal(acks[1].args.p_result_code, 'existing');
+});
+
+await test('drain defers a second same-phone POST after an ambiguous first create', async () => {
+  const tokenEnvelope = await encryptTokenRecord({
+    refreshToken: 'refresh-vladimir',
+    scope: `https://www.googleapis.com/auth/calendar.events ${GOOGLE_CONTACTS_SCOPE}`,
+    accountEmail: 'vvetrov41@gmail.com',
+  }, encryptionKey);
+
+  const second = job({
+    outbox_id: 'c2222222-2222-4222-8222-222222222222',
+    client_id: 'b2222222-2222-4222-8222-222222222222',
+    client_display_name: 'Same Phone Client',
+  });
+  const rpcCalls = [];
+  const peopleCalls = [];
+  const env = {
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID: 'google-client',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'google-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+    CALENDAR_OAUTH_TOKENS: {
+      get: async (key) => key === `artist:${artistId}` ? tokenEnvelope : null,
+    },
+  };
+
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop();
+      const args = JSON.parse(init.body || '{}');
+      rpcCalls.push({ name, args });
+      if (name === 'claim_google_contact_outbox') return Response.json([job(), second]);
+      if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
+      if (name === 'record_google_contact_outbox_result') return Response.json({ status: 'succeeded' });
+      throw new Error(`unexpected RPC ${name}`);
+    }
+    if (value === 'https://oauth2.googleapis.com/token') {
+      return Response.json({ access_token: 'access-token' });
+    }
+    if (value.includes('people:searchContacts')) {
+      const parsed = new URL(value);
+      peopleCalls.push({ kind: 'search', query: parsed.searchParams.get('query') });
+      return Response.json({ results: [] });
+    }
+    if (value.includes('people:createContact')) {
+      peopleCalls.push({ kind: 'create', body: JSON.parse(init.body) });
+      return Response.json({ error: 'ambiguous' }, { status: 503 });
+    }
+    throw new Error(`unexpected URL ${value}`);
+  };
+
+  const result = await drainGoogleContactsOutbox(env, {
+    fetchImpl,
+    sleepImpl: async () => {},
+    workerId: 'google-contacts-test',
+  });
+
+  assert.equal(result.claimed, 2);
+  assert.equal(result.created, 0);
+  assert.equal(result.existing, 0);
+  assert.equal(result.failed, 2);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'create').length, 1);
+  assert.equal(peopleCalls.filter((call) => call.kind === 'search').length, 2);
+  const acks = rpcCalls.filter((call) => call.name === 'record_google_contact_outbox_result');
+  assert.equal(acks.length, 2);
+  for (const ack of acks) {
+    assert.equal(ack.args.p_succeeded, false);
+    assert.equal(ack.args.p_error_code, 'google_contacts_create_result_unknown');
+  }
+});
+
+await test('People 408 search is retryable and 408 create has an unknown outcome', async () => {
+  const provider = createGoogleContactsProvider({
+    accessToken: 'access-token',
+    sleepImpl: async () => {},
+    fetchImpl: async () => Response.json({}, { status: 408 }),
+  });
+  await assert.rejects(provider.warmSearch(), (error) => error.code === 'google_contacts_provider_unavailable');
+  await assert.rejects(provider.createContact(job()), (error) => error.code === 'google_contacts_create_result_unknown');
 });
 
 await test('invalid claimed state is acknowledged without provider routing or Google traffic', async () => {

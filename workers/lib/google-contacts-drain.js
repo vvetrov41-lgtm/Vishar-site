@@ -104,6 +104,7 @@ async function providerForJob(job, route, env, fetchImpl, sleepImpl, cache) {
     return {
       provider,
       seenPhones: new Set(),
+      uncertainPhones: new Set(),
     };
   })();
 
@@ -134,6 +135,13 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     return { outboxId: claimed.outbox_id, outcome: 'existing' };
   }
 
+  // A previous POST in this batch may have committed before its response was
+  // lost. A warm search is not a read-after-write guarantee. Let the existing
+  // delayed retry handle this phone rather than issuing another POST now.
+  if (state.uncertainPhones.has(phone)) {
+    throw new CalendarConnectorError('google_contacts_create_result_unknown');
+  }
+
   if (await state.provider.hasExactPhone(phone)) {
     state.seenPhones.add(phone);
     await recordResult(supabase, claimed, workerId, {
@@ -143,7 +151,14 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     return { outboxId: claimed.outbox_id, outcome: 'existing' };
   }
 
-  await state.provider.createContact(claimed);
+  try {
+    await state.provider.createContact(claimed);
+  } catch (error) {
+    if (error instanceof CalendarConnectorError && error.code === 'google_contacts_create_result_unknown') {
+      state.uncertainPhones.add(phone);
+    }
+    throw error;
+  }
   state.seenPhones.add(phone);
   await recordResult(supabase, claimed, workerId, {
     succeeded: true,
