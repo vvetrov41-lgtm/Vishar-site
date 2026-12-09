@@ -13,10 +13,12 @@ const INPUT = {
 
 const SCOPED_OPTIONAL_EMAIL_CONTRACTS = new Map([
   ['crm_create_manual_enquiry', {
+    description: 'Email is optional when phone or instagram is supplied; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.',
     required: ['request_id', 'client', 'enquiry'],
     clientRequired: ['full_name'],
   }],
   ['crm_create_enquiry_from_communication', {
+    description: 'Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.',
     required: ['conversation_id', 'request_id', 'client', 'enquiry'],
     clientRequired: ['full_name'],
   }],
@@ -46,7 +48,8 @@ function matchesScopedOptionalEmailDelta(beforeTool, afterTool) {
   if (JSON.stringify(normalize(beforeTool)) !== JSON.stringify(normalize(afterTool))) {
     return false;
   }
-  return JSON.stringify(afterTool.inputSchema?.required) === JSON.stringify(contract.required)
+  return afterTool.description === contract.description
+    && JSON.stringify(afterTool.inputSchema?.required) === JSON.stringify(contract.required)
     && JSON.stringify(afterTool.inputSchema?.properties?.client?.required) === JSON.stringify(contract.clientRequired);
 }
 
@@ -98,17 +101,35 @@ if (process.argv[2] === '--self-test') {
   };
   const manualAfter = {
     ...manualBefore,
-    description: 'new',
+    description: SCOPED_OPTIONAL_EMAIL_CONTRACTS.get('crm_create_manual_enquiry').description,
     inputSchema: {
       ...manualBefore.inputSchema,
       required: ['request_id', 'client', 'enquiry'],
       properties: { client: { type: 'object', required: ['full_name'] } },
     },
   };
-  const before = [{name: 'existing', inputSchema: {type: 'object'}}, manualBefore];
+  const commBefore = {
+    name: 'crm_create_enquiry_from_communication',
+    description: 'old-comm',
+    inputSchema: {
+      type: 'object',
+      required: ['conversation_id', 'request_id', 'client', 'enquiry', 'privacy_acknowledged'],
+      properties: { client: { type: 'object', required: ['full_name', 'email'] } },
+    },
+  };
+  const commAfter = {
+    ...commBefore,
+    description: SCOPED_OPTIONAL_EMAIL_CONTRACTS.get('crm_create_enquiry_from_communication').description,
+    inputSchema: {
+      ...commBefore.inputSchema,
+      required: ['conversation_id', 'request_id', 'client', 'enquiry'],
+      properties: { client: { type: 'object', required: ['full_name'] } },
+    },
+  };
+  const before = [{name: 'existing', inputSchema: {type: 'object'}}, manualBefore, commBefore];
   const added = {name: NAME, annotations: {readOnlyHint: true, destructiveHint: false}, inputSchema: INPUT};
   verifyCatalogue(before, [...before, added]);
-  verifyCatalogue(before, [before[0], manualAfter, added]);
+  verifyCatalogue(before, [before[0], manualAfter, commAfter, added]);
   const invalid = [
     before,
     [added],
@@ -118,12 +139,14 @@ if (process.argv[2] === '--self-test') {
     [...before, {...added, inputSchema: {...INPUT, additionalProperties: true}}],
     [...before, {...added, inputSchema: {...INPUT, properties: {...INPUT.properties, artist_id: {type: 'string'}}}}],
     [...before, {...added, inputSchema: {...INPUT, required: []}}],
-    [{name: 'existing', inputSchema: {type: 'string'}}, manualBefore, added],
-    [before[0], {...manualAfter, inputSchema: {...manualAfter.inputSchema, properties: {client: {type: 'object', required: []}}}}, added],
+    [{name: 'existing', inputSchema: {type: 'string'}}, manualBefore, commBefore, added],
+    [before[0], {...manualAfter, description: 'arbitrary unapproved description'}, commAfter, added],
+    [before[0], manualAfter, {...commAfter, description: 'arbitrary unapproved description'}, added],
+    [before[0], {...manualAfter, inputSchema: {...manualAfter.inputSchema, properties: {client: {type: 'object', required: []}}}}, commAfter, added],
     [...before, {...added, name: 'crm_set_enquiry_reply_outside_crm'}],
   ];
   for (const candidate of invalid) assert.throws(() => verifyCatalogue(before, candidate));
-  console.log('First-reply catalogue self-test passed (11 rejected changes)');
+  console.log('First-reply catalogue self-test passed (13 rejected changes)');
 } else {
   assert.ok(process.argv[2] && process.argv[3], 'two generated source roots required');
   const before = await load(process.argv[2]);

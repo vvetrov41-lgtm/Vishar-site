@@ -283,9 +283,17 @@ select public.update_client_details(
   '{"email":"later-added@example.test"}'::jsonb
 );
 
-select set_config('vishar.test_ig_updated_at',
-  (select updated_at::text from public.communication_conversations
+select set_config('vishar.test_ig_conv_ctid',
+  (select ctid::text from public.communication_conversations
    where id = (select id from t_convs where channel = 'instagram')),
+  true);
+select set_config('vishar.test_ig_enq_ctid',
+  (select ctid::text from public.enquiries
+   where id = (select (r ->> 'enquiry_id')::uuid from t_comm_ig)),
+  true);
+select set_config('vishar.test_ig_activity_count',
+  (select count(*)::text from public.activity_log
+   where enquiry_id = (select (r ->> 'enquiry_id')::uuid from t_comm_ig)),
   true);
 
 select is(
@@ -301,10 +309,22 @@ select is(
 );
 
 select is(
-  (select updated_at::text from public.communication_conversations
+  (select ctid::text from public.communication_conversations
    where id = (select id from t_convs where channel = 'instagram')),
-  current_setting('vishar.test_ig_updated_at'),
-  'ordinary replay does not rewrite communication_conversations.updated_at'
+  current_setting('vishar.test_ig_conv_ctid'),
+  'ordinary replay does not rewrite communication_conversations tuple (ctid unchanged)'
+);
+select is(
+  (select ctid::text from public.enquiries
+   where id = (select (r ->> 'enquiry_id')::uuid from t_comm_ig)),
+  current_setting('vishar.test_ig_enq_ctid'),
+  'ordinary replay does not rewrite enquiries tuple (ctid unchanged)'
+);
+select is(
+  (select count(*)::text from public.activity_log
+   where enquiry_id = (select (r ->> 'enquiry_id')::uuid from t_comm_ig)),
+  current_setting('vishar.test_ig_activity_count'),
+  'ordinary replay emits no duplicate activity_log rows'
 );
 
 -- Cross-operation / cross-conversation replay is rejected
