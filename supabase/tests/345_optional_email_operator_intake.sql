@@ -483,14 +483,16 @@ select is(
 );
 
 select is(
-  (select count(*) from public.client_consent
-   where client_id in (
-     'e5211111-1111-4111-8111-111111111111',
-     'e5222222-2222-4222-8222-222222222222',
-     (select (r ->> 'client_id')::uuid from t_manual_ig)
-   )),
-  0::bigint,
-  'operator no-email intake creates no client_consent rows'
+  (select count(*) from public.enquiries
+   where id in (
+     (select (r ->> 'enquiry_id')::uuid from t_manual_ig),
+     (select (r ->> 'enquiry_id')::uuid from t_comm_wa),
+     (select (r ->> 'enquiry_id')::uuid from t_comm_ig)
+   )
+   and privacy_notice_version is null
+   and privacy_acknowledged_at is null),
+  3::bigint,
+  'operator no-email enquiries persist with null privacy_notice_version and privacy_acknowledged_at'
 );
 
 select ok(
