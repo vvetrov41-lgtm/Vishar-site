@@ -118,7 +118,7 @@ describe('routed Inbox inbound review pagination',()=>{
     expect(previous()).toBeEnabled();
     fireEvent.click(previous());
     await count(66);
-    expect(region().getByText(/Page 1\\./)).toBeInTheDocument();
+    expect(region().getByText(/Page 1\./)).toBeInTheDocument();
     await act(async()=>resolveNext({data:snapshot(A,'gmail',67,1,false),error:null}));
     expect(region().getByText('Loaded candidates awaiting review: 66')).toBeInTheDocument();
     expect(region().queryByText('Loaded candidates awaiting review: 1')).not.toBeInTheDocument();
