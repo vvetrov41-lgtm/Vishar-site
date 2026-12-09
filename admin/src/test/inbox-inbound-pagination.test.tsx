@@ -112,7 +112,7 @@ describe('routed Inbox inbound review pagination',()=>{
     expect(previous()).toBeDisabled();
     fireEvent.click(next());
     await waitFor(()=>expect(rpcCalls.filter(call=>call.name===rpc).at(-1)?.args).toEqual(args(A,'gmail',hash(66))));
-    expect(region().getByText(/Page 2\\./)).toBeInTheDocument();
+    expect(region().getByText(/Page 2\./)).toBeInTheDocument();
     expect(region().getByRole('status')).toHaveTextContent('Loading inbound review');
     expect(next()).toBeDisabled();
     expect(previous()).toBeEnabled();
