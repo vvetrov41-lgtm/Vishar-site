@@ -13,6 +13,7 @@ import {
 } from '../workers/lib/google-contacts.js';
 import { drainGoogleContactsOutbox } from '../workers/lib/google-contacts-drain.js';
 import { __testing as oauth } from '../workers/calendar-oauth.js';
+import { recoverVerifiedGoogleContacts } from '../workers/lib/google-contacts-recovery.js';
 
 let passes = 0;
 let failures = 0;
@@ -736,6 +737,96 @@ await test('transaction-only send-intent pgTAP harness matches its candidate sou
   const generated = readFileSync(new URL('../supabase/tests/google_contacts_send_intent_candidate.sql', import.meta.url), 'utf8');
   assert.equal(generated, "-- Candidate only: transactional PostgreSQL test; no production migration.\n" + fixture.replace('\\ir send-intent-candidate.sql\n', () => sql + '\n'));
 });
+
+// Synthetic trusted-binding adapter; no live Google or Supabase calls.
+async function recoveryFixture(overrides = {}) {
+  const expected = {
+    artistId, integrationKey: 'google_calendar_vladimir',
+    accountEmail: 'recovery@example.test',
+    generation: 'd1111111-1111-4111-8111-111111111111',
+  };
+  const binding = { ...expected, enabled: true,
+    bindingUpdatedAt: '2026-12-09T10:00:00.000Z', observedAt: '2026-12-09T10:00:01.000Z' };
+  const envelope = await encryptTokenRecord({
+    refreshToken: 'synthetic-refresh', accountEmail: expected.accountEmail,
+    scope: GOOGLE_CONTACTS_SCOPE, oauthGeneration: expected.generation,
+    ...overrides.record,
+  }, encryptionKey);
+  let kvReads = 0;
+  let bindingReads = 0;
+  const calls = [];
+  const proofs = [];
+  return { calls, proofs, expected, run: () => recoverVerifiedGoogleContacts({
+    env: {
+      CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+      GOOGLE_OAUTH_CLIENT_ID: 'synthetic-client',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'synthetic-secret',
+      CALENDAR_OAUTH_TOKENS: { get: async key => {
+        assert.equal(key, 'artist:' + artistId);
+        kvReads++;
+        return kvReads === 2 && overrides.rotateEnvelope ? 'changed-envelope' : envelope;
+      } },
+    },
+    expected,
+    readBinding: async () => {
+      bindingReads++;
+      return { ...binding, ...(bindingReads === 1 ? overrides.before : overrides.after) };
+    },
+    recover: async proof => { proofs.push(proof); return 3; },
+    fetchImpl: async (url, options) => {
+      calls.push([String(url), options.method || 'GET']);
+      assert.equal(options.redirect, 'error');
+      assert.ok(options.signal);
+      if (String(url).includes('oauth2.googleapis.com/token')) {
+        return Response.json(overrides.refresh || { access_token: 'synthetic-access' },
+          { status: overrides.refreshStatus || 200 });
+      }
+      if (String(url).includes('openidconnect.googleapis.com')) {
+        assert.equal(options.headers.Authorization, 'Bearer synthetic-access');
+        return Response.json(overrides.user || { email: expected.accountEmail, email_verified: true });
+      }
+      if (String(url).includes('people.googleapis.com/v1/people/me/connections')) {
+        assert.equal(options.headers.Authorization, 'Bearer synthetic-access');
+        return Response.json(overrides.contacts || { totalPeople: 0 },
+          { status: overrides.contactsStatus || 200 });
+      }
+      throw Error('Unexpected provider operation');
+    },
+  }) };
+}
+
+await test('fresh same-generation refresh and read-only People proof calls recovery once', async () => {
+  const f = await recoveryFixture();
+  assert.equal(await f.run(), 3);
+  assert.equal(f.proofs.length, 1);
+  assert.deepEqual(Object.keys(f.proofs[0]).sort(),
+    ['accountEmail','artistId','bindingUpdatedAt','generation','integrationKey','verifiedAt'].sort());
+  assert.equal(f.proofs[0].generation, f.expected.generation);
+  assert.equal(f.calls.length, 3);
+  assert.ok(f.calls.every(([url,method]) => method === 'GET' || url.includes('oauth2.googleapis.com/token')));
+});
+
+for (const [name, options, code, maxCalls] of [
+  ['stale encrypted generation', { record: { oauthGeneration: 'old-generation' } }, 'google_contacts_recovery_binding_changed', 0],
+  ['missing Contacts scope', { record: { scope: 'openid email' } }, 'google_contacts_scope_missing', 0],
+  ['changed starting binding', { before: { enabled: false } }, 'google_contacts_recovery_binding_changed', 0],
+  ['revoked refresh token', { refresh: { error: 'invalid_grant' }, refreshStatus: 400 }, 'calendar_oauth_expired', 1],
+  ['wrong Google account', { user: { email: 'other@example.test', email_verified: true } }, 'google_account_mismatch', 2],
+  ['unverified Google account', { user: { email: 'recovery@example.test', email_verified: false } }, 'google_account_mismatch', 2],
+  ['People permission denied', { contactsStatus: 403 }, 'google_contacts_recovery_probe_failed', 3],
+  ['malformed People payload', { contacts: {} }, 'google_contacts_recovery_probe_failed', 3],
+  ['temporary People failure', { contactsStatus: 503 }, 'google_contacts_provider_unavailable', 3],
+  ['rotated encrypted envelope', { rotateEnvelope: true }, 'google_contacts_recovery_binding_changed', 3],
+  ['changed ending generation', { after: { generation: 'different-generation' } }, 'google_contacts_recovery_binding_changed', 3],
+  ['changed ending binding timestamp', { after: { bindingUpdatedAt: '2026-12-09T10:00:00.500Z' } }, 'google_contacts_recovery_binding_changed', 3],
+]) {
+  await test('OAuth recovery rejects ' + name, async () => {
+    const f = await recoveryFixture(options);
+    await assert.rejects(f.run(), error => error.code === code);
+    assert.equal(f.calls.length, maxCalls);
+    assert.equal(f.proofs.length, 0);
+  });
+}
 
 if (failures) {
   console.error(`\n${failures} Google Contacts test(s) failed, ${passes} passed.`);

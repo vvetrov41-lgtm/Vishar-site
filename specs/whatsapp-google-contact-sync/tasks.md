@@ -92,3 +92,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Correct lost success acknowledgement handling and add three Worker regressions; exact-head CI required. Durable cross-drain send intent remains open.
 
 - [x] Add isolated durable send-intent SQL candidate and 16 PostgreSQL assertions for lease, phone, account, competing job, lost permit, rejection and ambiguous recovery. Actual parallel-session proof and Worker wiring remain open.
+
+- [x] Implement trusted provider-proof adapter and 13 synthetic cases. Generation-aware database contract and actual callback integration remain open; exact-head validation required.
