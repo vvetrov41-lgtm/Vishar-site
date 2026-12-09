@@ -256,8 +256,8 @@ values ('c1589000-0000-4000-8000-000000000051','c1589000-0000-4000-8000-00000000
  'session_end',1440,'tattoo_session','post_session_checkin','email','en',true);
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 set local role service_role;
-select lives_ok($select * from public.service_run_automation_tick(500)$,'scheduler materialises a replacement rule after cancellation');
-select lives_ok($select * from public.service_run_automation_tick(500)$,'repeated scheduler pass does not revive the cancelled occurrence');
+select lives_ok($tick$select * from public.service_run_automation_tick(500)$tick$,'scheduler materialises a replacement rule after cancellation');
+select lives_ok($tick$select * from public.service_run_automation_tick(500)$tick$,'repeated scheduler pass does not revive the cancelled occurrence');
 reset role;
 select is((select count(*)::int from crm_private.lifecycle_manual_cancel_candidate
  where artist_id='c1589000-0000-4000-8000-000000000002' and session_id='c1589000-0000-4000-8000-000000000005'),1,
