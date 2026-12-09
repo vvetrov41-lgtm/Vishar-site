@@ -1,6 +1,7 @@
 import { CalendarConnectorError, decryptTokenRecord, refreshGoogleAccessToken } from './google-calendar.js';
 import { validateGoogleAccount } from './calendar-oauth-security.js';
 import { validateGoogleContactsTokenScope } from './google-contacts.js';
+import { googleContactsCredentialKey } from './google-contacts-connection.js';
 
 const USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
 const CONTACTS_PROBE_URL = 'https://people.googleapis.com/v1/people/me/connections?personFields=metadata&pageSize=1';
@@ -57,7 +58,7 @@ export async function recoverVerifiedGoogleContacts({
     throw new CalendarConnectorError('google_contacts_recovery_binding_changed');
   }
   const before = requireBinding(await readBinding(expected), expected);
-  const key = 'artist:' + expected.artistId;
+  const key = googleContactsCredentialKey(expected.artistId, expected.generation);
   const raw = await env.CALENDAR_OAUTH_TOKENS.get(key);
   if (!raw) throw new CalendarConnectorError('calendar_not_configured');
   const credential = validateGoogleContactsTokenScope(

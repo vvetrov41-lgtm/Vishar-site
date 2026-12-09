@@ -98,3 +98,7 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Extend recovery candidate with immutable generation CAS, service-only binding read, generation-scoped receipt and 10 additional SQL assertions. Runtime callback and old-lease lifecycle proof remain open.
 
 - [x] Bind durable permit to current OAuth generation and integrate disabled-by-default existing drain path. Add six synthetic actual-drain cases and three SQL generation assertions. Independent concurrency and rollout prerequisites remain open.
+
+- [x] Implement atomic connection CAS and bounded same-account legacy recovery; six added SQL assertions. Callback adapter and exact-head CI pending.
+
+- [x] Wire guarded existing OAuth callback and versioned Contacts credential selection; three synthetic authenticated-callback cases. Activation remains blocked on lifecycle, pending proof retries, concurrent SQL and release checks.

@@ -763,7 +763,7 @@ async function recoveryFixture(overrides = {}) {
       GOOGLE_OAUTH_CLIENT_ID: 'synthetic-client',
       GOOGLE_OAUTH_CLIENT_SECRET: 'test-google-oauth-secret',
       CALENDAR_OAUTH_TOKENS: { get: async key => {
-        assert.equal(key, 'artist:' + artistId);
+        assert.equal(key, 'artist:' + artistId + ':contacts:' + expected.generation);
         kvReads++;
         return kvReads === 2 && overrides.rotateEnvelope ? 'changed-envelope' : envelope;
       } },
@@ -855,7 +855,10 @@ async function fencedDrainFixture(options = {}) {
     GOOGLE_OAUTH_CLIENT_ID: 'test-client',
     GOOGLE_OAUTH_CLIENT_SECRET: 'test-google-oauth-secret',
     CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
-    CALENDAR_OAUTH_TOKENS: { get: async () => envelope },
+    CALENDAR_OAUTH_TOKENS: { get: async key => {
+      assert.equal(key,'artist:'+artistId+':contacts:'+generation);
+      return envelope;
+    } },
   };
   const calls = [];
   let claimed = 0, permit = false, created = 0, positive = false;
@@ -875,7 +878,14 @@ async function fencedDrainFixture(options = {}) {
       if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
       if (name === 'record_google_contact_outbox_result') return Response.json({ status: args.p_succeeded ? 'succeeded' : 'failed' });
       assert.equal(init.redirect, 'manual');
-      if (name === 'read_google_contacts_oauth_binding') return Response.json(options.stale ? {...binding, generation:'retired'} : binding);
+      if (name === 'inspect_google_contacts_oauth_connection') return Response.json({
+        ...binding, integrationId:'d6666666-6666-4666-8666-666666666666',
+        generation:options.legacy ? null : generation,
+      });
+      if (name === 'read_google_contacts_oauth_binding') return Response.json({
+        ...binding, generation:options.stale ? 'retired' : generation,
+        observedAt:'2026-12-09T10:00:01.000Z',
+      });
       assert.equal(args.p_generation, generation);
       if (name === 'prepare_google_contact_send') {
         if (args.p_observed_existing && positive) { permit = true; return Response.json({ status:'existing' }); }

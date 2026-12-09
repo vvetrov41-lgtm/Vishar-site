@@ -1,5 +1,6 @@
 import { SupabaseError, createSupabaseClient } from './supabase.js';
 import { contactsBoundedFetch, createGoogleContactsFence, executeFencedContact } from './google-contacts-fence.js';
+import { createContactsConnectionBackend, loadVersionedContactsCredential } from './google-contacts-connection.js';
 import {
   CalendarConnectorError,
   loadArtistTokenRecord,
@@ -130,11 +131,13 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
   // of a fence endpoint cannot fall back to the unfenced legacy writer.
   if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true') {
     validateGoogleContactsRoute(route, claimed);
-    const credential = validateGoogleContactsTokenScope(
-      await loadArtistTokenRecord(env, claimed, route),
-    );
+    const backend = createContactsConnectionBackend(env, fetchImpl);
+    const identity = { artistId: claimed.artist_id, integrationKey: route.integration_key };
+    const snapshot = await backend.inspect(identity);
+    const expected = { ...identity, generation: snapshot.generation, accountEmail: route.external_account_label };
+    const binding = await backend.readBinding(expected);
+    const credential = await loadVersionedContactsCredential(env, expected);
     const fence = createGoogleContactsFence(env, fetchImpl);
-    const binding = await fence.readBinding(claimed, route, credential);
     const safeFetch = contactsBoundedFetch(fetchImpl);
     const accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, safeFetch);
     const provider = createGoogleContactsProvider({ accessToken, fetchImpl: safeFetch, sleepImpl });

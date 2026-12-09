@@ -626,6 +626,106 @@ await test('disconnect return URL preserves the hash route and contains no crede
 
 securityTesting.accessJwksCache.clear();
 
+
+// Run the actual authenticated callback with isolated KV and mocked providers.
+// No real Google account, production data or credential is used.
+async function contactsCallbackFixture(options = {}) {
+  const {store,namespace}=stateStore();
+  const state='contacts-callback-test';
+  store.set('state:'+state,JSON.stringify(buildOAuthStateRecord(
+    VLADIMIR_ID,'vladimir','v'.repeat(64),'vvetrov41@gmail.com')));
+  const tokens=new Map();
+  const calls=[];
+  let current=null;
+  const prior={
+    artistId:VLADIMIR_ID,integrationKey:'google_calendar_vladimir',
+    integrationId:'d6666666-6666-4666-8666-666666666666',
+    accountEmail:'vvetrov41@gmail.com',
+    bindingUpdatedAt:'2026-12-08T10:00:00.000Z',generation:null,
+  };
+  const callbackEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:'true',
+    CALENDAR_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64url'),
+    CALENDAR_OAUTH_STATE:namespace,
+    CALENDAR_OAUTH_TOKENS:{
+      get:async key=>tokens.get(key)||null,put:async(key,value)=>{tokens.set(key,value);},
+      delete:async key=>{tokens.delete(key);},
+    },
+  };
+  const fetchImpl=async(url,init={})=>{
+    const value=String(url);
+    if(value.includes('/rest/v1/rpc/')){
+      const name=value.split('/').pop(),args=JSON.parse(init.body||'{}');
+      calls.push(name);
+      if(name==='inspect_google_contacts_oauth_connection') return Response.json(prior);
+      if(name==='connect_google_contacts_oauth_generation'){
+        assert.equal(args.p_expected_integration_id,prior.integrationId);
+        assert.equal(args.p_expected_binding_updated_at,prior.bindingUpdatedAt);
+        assert.equal(args.p_expected_previous_generation,null);
+        assert.ok(tokens.has('artist:'+VLADIMIR_ID+':contacts:'+args.p_generation));
+        if(options.casRejected) return Response.json({}, {status:409});
+        current={...prior,generation:args.p_generation,enabled:true,
+          bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'};
+        return Response.json(current);
+      }
+      if(name==='read_google_contacts_oauth_binding') return Response.json(current);
+      if(name==='recover_google_contacts_after_oauth'){
+        assert.equal(args.p_generation,current.generation);
+        assert.equal(args.p_binding_updated_at,current.bindingUpdatedAt);
+        return Response.json(3);
+      }
+      return crmFetch(url,init);
+    }
+    if(value==='https://oauth2.googleapis.com/token'){
+      const body=new URLSearchParams(init.body);
+      if(body.get('grant_type')==='authorization_code')return Response.json({
+        access_token:'test-access',refresh_token:'test-refresh',scope:workerTesting.OAUTH_SCOPE,
+      });
+      assert.equal(body.get('grant_type'),'refresh_token');
+      calls.push('refresh');
+      return Response.json({access_token:'test-refreshed'});
+    }
+    if(value==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({
+      email:'vvetrov41@gmail.com',email_verified:true,
+    });
+    if(value.includes('people.googleapis.com/v1/people/me/connections')){
+      calls.push('people-read');
+      return Response.json({totalPeople:0},{status:options.probeFailure?503:200});
+    }
+    return crmFetch(url,init);
+  };
+  const request=requestWithToken(await accessToken(),'vvetrov41@gmail.com',
+    'https://calendar-staging.vishartattoo.com/oauth/google/callback?state='+state+'&code=test-code');
+  return {calls,tokens,run:()=>workerTesting.callback(request,callbackEnv,fetchImpl)};
+}
+
+await test('gated OAuth callback commits one generation then verifies and recovers',async()=>{
+  const f=await contactsCallbackFixture();
+  const response=await f.run();
+  assert.equal(response.status,302);
+  assert.equal(new URL(response.headers.get('location')).searchParams.get('contacts_recovery'),'verified');
+  assert.ok(f.calls.indexOf('inspect_google_contacts_oauth_connection')<f.calls.indexOf('connect_google_contacts_oauth_generation'));
+  assert.ok(f.calls.indexOf('people-read')<f.calls.indexOf('recover_google_contacts_after_oauth'));
+  assert.equal(f.calls.filter(x=>x==='recover_google_contacts_after_oauth').length,1);
+  assert.equal(f.tokens.size,2);
+});
+
+await test('stale callback CAS never overwrites mutable Calendar token or recovers',async()=>{
+  const f=await contactsCallbackFixture({casRejected:true});
+  f.tokens.set('artist:'+VLADIMIR_ID,'previous-envelope');
+  await assert.rejects(f.run(),error=>error.code==='google_contacts_recovery_binding_changed');
+  assert.equal(f.tokens.get('artist:'+VLADIMIR_ID),'previous-envelope');
+  assert.ok(!f.calls.includes('recover_google_contacts_after_oauth'));
+});
+
+await test('failed People probe leaves connected Calendar and reports recovery pending',async()=>{
+  const f=await contactsCallbackFixture({probeFailure:true});
+  const response=await f.run();
+  assert.equal(response.status,302);
+  assert.equal(new URL(response.headers.get('location')).searchParams.get('contacts_recovery'),'pending');
+  assert.ok(!f.calls.includes('recover_google_contacts_after_oauth'));
+  assert.equal(f.tokens.size,2);
+});
+
 if (failures) {
   console.error(`\n${failures} OAuth hardening test(s) failed, ${passes} passed.`);
   process.exit(1);

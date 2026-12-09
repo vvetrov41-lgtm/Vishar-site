@@ -2,6 +2,8 @@ import { drainCalendarOutbox } from './lib/calendar-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainCalendarAvailabilityOutbox } from './lib/calendar-availability-drain.js';
 import { drainGoogleContactsOutbox } from './lib/google-contacts-drain.js';
+import { createContactsConnectionBackend, storeVersionedContactsCredential } from './lib/google-contacts-connection.js';
+import { recoverVerifiedGoogleContacts } from './lib/google-contacts-recovery.js';
 import {
   decryptTokenRecord,
   encryptTokenRecord,
@@ -353,6 +355,13 @@ async function callback(request, env, fetchImpl = fetch) {
   }
   await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
 
+  // One rollout gate for the new recovery and send paths. Until activation,
+  // the existing callback is unchanged.
+  const fenced = env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true';
+  const contactsBackend = fenced ? createContactsConnectionBackend(env, fetchImpl) : null;
+  const identity = { artistId: config.artistId, integrationKey: config.integrationKey };
+  const before = fenced ? await contactsBackend.inspect(identity) : null;
+
   const tokenResponse = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -395,26 +404,57 @@ async function callback(request, env, fetchImpl = fetch) {
   }
 
   const tokenKey = `artist:${config.artistId}`;
-  await env.CALENDAR_OAUTH_TOKENS.put(
-    tokenKey,
-    await encryptTokenRecord({
-      refreshToken: tokens.refresh_token,
-      scope: tokens.scope || OAUTH_SCOPE,
-      accountEmail,
-      connectedAt: new Date().toISOString(),
-      eventLabelId,
-    }, env.CALENDAR_TOKEN_ENCRYPTION_KEY),
-  );
-
-  try {
-    await updateIntegrationMetadata(config, accountEmail, true, env, fetchImpl);
-    await updateGoogleContactsSyncMetadata(config, true, env, fetchImpl);
-  } catch (error) {
-    await updateGoogleContactsSyncMetadata(config, false, env, fetchImpl).catch(() => null);
-    await updateIntegrationMetadata(config, accountEmail, false, env, fetchImpl).catch(() => null);
-    await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
-    await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
-    throw error;
+  let contactsRecovery = null;
+  if (fenced) {
+    const expected = { ...identity, accountEmail, generation: crypto.randomUUID() };
+    const record = {
+      refreshToken: tokens.refresh_token, scope: tokens.scope || OAUTH_SCOPE,
+      accountEmail, connectedAt: new Date().toISOString(), eventLabelId,
+    };
+    // Stage a version-specific token first, then commit metadata and generation
+    // atomically. A failed or ambiguous CAS must never revoke/delete another
+    // callback's credential or disable a newer integration.
+    await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
+    const envelope = await storeVersionedContactsCredential(env, expected, record);
+    await contactsBackend.connect(expected, before);
+    await contactsBackend.readBinding(expected);
+    // Preserve the existing Calendar reader contract. Contacts uses only the
+    // versioned token and authoritative DB generation. Calendar/disconnect
+    // lifecycle race tests and cleanup remain rollout prerequisites.
+    await env.CALENDAR_OAUTH_TOKENS.put(tokenKey, envelope);
+    try {
+      await recoverVerifiedGoogleContacts({
+        env, expected, readBinding: contactsBackend.readBinding,
+        recover: contactsBackend.recover, fetchImpl,
+      });
+      contactsRecovery = 'verified';
+    } catch {
+      // Connection metadata committed; a failed recovery proof is not a reason
+      // to revoke the grant or roll back the whole Calendar connection.
+      contactsRecovery = 'pending';
+    }
+  } else {
+    await env.CALENDAR_OAUTH_TOKENS.put(
+      tokenKey,
+      await encryptTokenRecord({
+        refreshToken: tokens.refresh_token,
+        scope: tokens.scope || OAUTH_SCOPE,
+        accountEmail,
+        connectedAt: new Date().toISOString(),
+        eventLabelId,
+      }, env.CALENDAR_TOKEN_ENCRYPTION_KEY),
+    );
+  
+    try {
+      await updateIntegrationMetadata(config, accountEmail, true, env, fetchImpl);
+      await updateGoogleContactsSyncMetadata(config, true, env, fetchImpl);
+    } catch (error) {
+      await updateGoogleContactsSyncMetadata(config, false, env, fetchImpl).catch(() => null);
+      await updateIntegrationMetadata(config, accountEmail, false, env, fetchImpl).catch(() => null);
+      await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
+      await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
+      throw error;
+    }
   }
 
   const destination = new URL(
@@ -422,6 +462,7 @@ async function callback(request, env, fetchImpl = fetch) {
   );
   destination.searchParams.set('calendar', 'connected');
   destination.searchParams.set('artist', stored.alias);
+  if (contactsRecovery) destination.searchParams.set('contacts_recovery', contactsRecovery);
   return Response.redirect(destination.toString(), 302);
 }
 
