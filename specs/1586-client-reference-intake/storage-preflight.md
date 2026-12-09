@@ -28,8 +28,13 @@
 | V10 | Anonymous/read-only actor attempts write or cross-artist file read | Denied; preserve existing role and artist policy. |
 | V11 | Existing reference paths and upload/read/remove workflow before and after migration | Same results; no new bucket, public access or client-data loss. |
 | V12 | Supplied synthetic ChatGPT image via actual supported file transport | Actual bytes verified and UI displays image, or explicit supported handoff if no connector byte transport. Metadata alone is not acceptance. |
-
 | V13 | Disable feature after ready and pending records exist; attempt new prepare/promote, then reconcile pending | New work denied server-side; ready references remain visible; old flows unchanged; authorized pending reconciliation works. |
 | V14 | Expired pending lease, proven cancelled and no surviving ownership vs ambiguous finalize result | Only proven-abandoned target cleaned with audit; ambiguous or ready target retained; original untouched. |
+| V15 | Gate disabled after a prepare response; delay the already-started Storage write; let the lease expire and race cancellation, reconciliation and cleanup | No new prepare or upload issuance. The cancelled generation cannot finalize. Preserve the cancellation record and retain the object while write completion is unknown. After the write fence is proven, reconcile the late object to that cancelled generation, clean only its unowned copy, and leave source and finalised copies intact. If the fence cannot be proven, hold for operator review with automatic cleanup off. |
+
+### Existing browser transport (source trace)
+
+At the [pinned candidate](https://github.com/vvetrov41-lgtm/Vishar-site/blob/fcaca6a9c45c8eed6b091fb19e9bf9f7a9d35bfa/admin/src/lib/record-edit-api.ts#L178-L213), the existing enquiry UI receives a path from `prepare_enquiry_reference_upload`, sends a direct authenticated Storage upload with `upsert: false`, and calls a separate RPC to finalise. On storage error it only makes a best-effort cancellation call. There is no signed upload URL in this caller, and the SQL lease alone is not evidence that a previously started upload has stopped. Before reusing this transport, trace the effective Storage write policy and separately prove the fence for any server-side copy path; V15 must cover the actual chosen transport, not just a mocked database lock.
+
 
 These are test requirements, not executed tests. T03 remains incomplete until verified checkout, ordered migration trace and full write-claim scan. No production data mutations, image copies, client messages or release.
