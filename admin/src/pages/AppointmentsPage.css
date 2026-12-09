@@ -30,8 +30,8 @@
 /* Week and day grid. One slot row is --week-slot-height tall, so an entry can
    state its length as a multiple of a slot rather than in pixels. */
 .calendar-view-switch { display: inline-flex; gap: 4px; align-self: end; }
-.calendar-view-switch button { min-height: 38px; padding: 7px 11px; font-size: 0.78rem; }
-@media (max-width: 639px) { .calendar-view-switch button { min-width: 44px; min-height: 44px; } }
+.calendar-view-switch button { min-width: 44px; min-height: 44px; padding: 7px 11px; font-size: 0.78rem; }
+@media (min-width: 640px) { .calendar-view-switch button { min-width: auto; min-height: 38px; } }
 .calendar-view-switch button[aria-pressed="true"] { border-color: var(--accent); background: rgba(76,141,255,0.16); }
 .week-grid { --week-slot-height: 34px; display: grid; grid-template-columns: 44px repeat(var(--week-days, 7), minmax(0, 1fr)); gap: 1px; border: 1px solid var(--border); border-radius: 12px; background: var(--border); overflow-x: auto; }
 .week-gutter,.week-day { display: flex; flex-direction: column; min-width: 0; background: var(--surface); }

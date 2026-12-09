@@ -441,7 +441,7 @@ try {
 
   // Measure actual calendar date and hour labels in the rendered App.
   // Adjacent-month dates are selectable, and the hour ruler is operational text.
-  for (const width of [390, 1280]) {
+  for (const width of [390, 639, 640, 1280]) {
     for (const { code: language } of LANGUAGES) {
       const label = `calendar label contrast ${width}px ${language}`;
       const context = await browser.newContext({ viewport: { width, height: 844 } });
@@ -492,6 +492,13 @@ try {
             const message = label + ': Calendar view controls must all be at least 44×44 CSS px';
             console.error(message);
             failures.push(message);
+          }
+        } else {
+          const desktopMinHeights = await page.locator('.calendar-view-switch button').evaluateAll(
+            buttons => buttons.map(button => getComputedStyle(button).minHeight),
+          );
+          if (desktopMinHeights.length !== 3 || desktopMinHeights.some(height => height !== '38px')) {
+            failures.push(label + ': Desktop calendar controls must retain their 38px minimum height');
           }
         }
         await page.locator('.calendar-view-switch button').filter({hasText: language==='ru'?'Неделя':'Week'}).click();
