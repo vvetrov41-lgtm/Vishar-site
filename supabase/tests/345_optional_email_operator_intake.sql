@@ -283,16 +283,56 @@ select public.update_client_details(
   '{"email":"later-added@example.test"}'::jsonb
 );
 
+select set_config('vishar.test_ig_updated_at',
+  (select updated_at::text from public.communication_conversations
+   where id = (select id from t_convs where channel = 'instagram')),
+  true);
+
 select is(
   (select (public.create_enquiry_from_communication(
     (select id from t_convs where channel = 'instagram'),
     'e5322222-2222-4222-8222-222222222222',
-    '{"full_name":"Synthetic Linked IG"}'::jsonb,
-    '{"project_type":"Portrait","idea":"IG linked without email"}'::jsonb,
+    '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+    '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
     false
   ) ->> 'replayed')::boolean),
   true,
   'replaying unchanged no-email communication intake after later email update succeeds idempotently'
+);
+
+select is(
+  (select updated_at::text from public.communication_conversations
+   where id = (select id from t_convs where channel = 'instagram')),
+  current_setting('vishar.test_ig_updated_at'),
+  'ordinary replay does not rewrite communication_conversations.updated_at'
+);
+
+-- Cross-operation / cross-conversation replay is rejected
+select throws_ok(
+  $$select public.create_manual_enquiry(
+    'e5322222-2222-4222-8222-222222222222',
+    'a1111111-1111-4111-8111-111111111111',
+    '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+    '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
+    false
+  )$$,
+  '22023', null,
+  'cannot replay a communication enquiry key through create_manual_enquiry'
+);
+
+select throws_ok(
+  format(
+    $$select public.create_enquiry_from_communication(
+      %L::uuid,
+      'e5311111-1111-4111-8111-111111111111',
+      '{"full_name":"Synthetic IG Manual","instagram":"@synthetic_ig_manual","preferred_contact":"Instagram"}'::jsonb,
+      '{"project_type":"Realism","idea":"IG manual without email"}'::jsonb,
+      false
+    )$$,
+    (select id from t_convs where channel = 'instagram')
+  ),
+  '22023', null,
+  'cannot replay a manual enquiry key through create_enquiry_from_communication'
 );
 
 -- Cross-artist denial

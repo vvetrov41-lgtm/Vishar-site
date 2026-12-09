@@ -183,7 +183,22 @@ async function handleEnquiryIntakeInternal(
     }
 
     rejectDiagnosticOnOrdinaryIntake(form);
-    const { honeypot, idempotencyKey, enquiry, project } = parseEnquiryFields(form);
+    let historicalV2NoEmailCandidate = false;
+    let parsedEnquiry;
+    try {
+      parsedEnquiry = parseEnquiryFields(form);
+    } catch (error) {
+      const isHistoricalV2WhatsAppRetry = error instanceof RequestError
+        && error.code === 'invalid_email'
+        && form.get('formSchema') === 'enquiry-v2'
+        && String(form.get('preferredReply') || '').trim() === 'WhatsApp'
+        && String(form.get('email') || '').trim() === ''
+        && form.get('preflight') !== '1';
+      if (!isHistoricalV2WhatsAppRetry) throw error;
+      parsedEnquiry = parseEnquiryFields(form, { allowHistoricalV2WhatsAppEmailOmission: true });
+      historicalV2NoEmailCandidate = true;
+    }
+    const { honeypot, idempotencyKey, enquiry, project } = parsedEnquiry;
     // Vladimir's pricing engine is not an artist-wide price list. Only the
     // registry-resolved, trusted Vladimir website can supply this estimate.
     if (enquiry?.projectDetails?.calculator_estimate && (bookingConfig.sourceKey !== 'vladimir-website' || origin !== 'https://vishartattoo.com')) {
@@ -330,17 +345,29 @@ async function handleEnquiryIntakeInternal(
     // Both paths resolve their source again inside the persistence transaction.
     // This closes the window where an operator deactivates a source after the
     // read-only page/request lookup but before the enquiry commits.
-    const intake = hostedMode
-      ? await supabase.rpc('create_hosted_enquiry_intake', {
-          p_public_source_id: bookingConfig.publicSourceId,
-          ...commonIntakeArgs,
-        })
-      : await supabase.rpc('create_trusted_enquiry_intake', {
-          p_source_key: bookingConfig.sourceKey,
-          p_origin: origin,
-          p_form_version: bookingConfig.formVersion,
-          ...commonIntakeArgs,
-        });
+    let intake;
+    try {
+      intake = hostedMode
+        ? await supabase.rpc('create_hosted_enquiry_intake', {
+            p_public_source_id: bookingConfig.publicSourceId,
+            ...commonIntakeArgs,
+          })
+        : await supabase.rpc('create_trusted_enquiry_intake', {
+            p_source_key: bookingConfig.sourceKey,
+            p_origin: origin,
+            p_form_version: bookingConfig.formVersion,
+            ...commonIntakeArgs,
+          });
+    } catch (error) {
+      if (historicalV2NoEmailCandidate && /valid client email is required/i.test(String(error?.message || ''))) {
+        throw new RequestError('invalid_email', 'A valid email is required.');
+      }
+      throw error;
+    }
+
+    if (historicalV2NoEmailCandidate && intake?.replayed !== true) {
+      throw new RequestError('invalid_email', 'A valid email is required.');
+    }
 
     const enquiryId = intake?.enquiry_id;
     const referenceNumber = intake?.reference_number;

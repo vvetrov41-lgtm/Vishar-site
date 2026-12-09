@@ -238,6 +238,8 @@ begin
        or v_existing.artist_id <> p_artist_id
        or v_existing.source is distinct from 'crm_manual'
        or v_existing.booking_source_id is not null
+       or v_existing.created_from_communication is distinct from (p_conversation_id is not null)
+       or v_existing.communication_conversation_id is distinct from p_conversation_id
        or (p_linked_client_id is not null and v_existing.client_id <> p_linked_client_id) then
       raise exception 'idempotency key was reused with a different manual intake payload'
         using errcode = '22023';
@@ -525,11 +527,19 @@ begin
       using errcode = '23514';
   end if;
 
-  update public.enquiries e
-  set communication_conversation_id = v_conversation.id,
-      communication_channel = v_conversation.channel,
-      created_from_communication = true
-  where e.id = v_enquiry_id;
+  if coalesce((v_result ->> 'replayed')::boolean, false) then
+    return v_result
+      || jsonb_build_object(
+        'conversation_id', v_conversation.id,
+        'channel', v_conversation.channel,
+        'created_from_communication', true
+      );
+  end if;
+
+  if coalesce((v_result ->> 'client_conflict')::boolean, false) then
+    raise exception 'conflicting client contact identifiers; resolve the client link before creating an enquiry'
+      using errcode = '23514';
+  end if;
 
   update public.communication_conversations c
   set client_id = v_client_id,
@@ -539,21 +549,19 @@ begin
       updated_at = now()
   where c.id = v_conversation.id;
 
-  if not coalesce((v_result ->> 'replayed')::boolean, false) then
-    perform crm_private.log_artist_activity(
-      v_conversation.artist_id,
-      'communication.enquiry_created',
-      case when public.is_owner() then 'owner' else 'staff' end,
-      auth.uid(),
-      v_client_id,
-      v_enquiry_id,
-      null, null, null,
-      jsonb_build_object(
-        'channel', v_conversation.channel,
-        'conversation', v_conversation.id
-      )
-    );
-  end if;
+  perform crm_private.log_artist_activity(
+    v_conversation.artist_id,
+    'communication.enquiry_created',
+    case when public.is_owner() then 'owner' else 'staff' end,
+    auth.uid(),
+    v_client_id,
+    v_enquiry_id,
+    null, null, null,
+    jsonb_build_object(
+      'channel', v_conversation.channel,
+      'conversation', v_conversation.id
+    )
+  );
 
   return v_result
     || jsonb_build_object(

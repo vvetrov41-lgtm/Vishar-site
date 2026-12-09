@@ -1361,19 +1361,36 @@ await test('v2: WhatsApp-first enquiry still requires a valid email on public se
   let result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
   assert.equal(result.response.status, 400);
   assert.equal(result.payload.code, 'invalid_email');
-  assert.equal(calls.rpc.length, 0);
+
+  // Historical pre-rollout v2 WhatsApp receipt with matching idempotency key reconciles cleanly.
+  calls = stubBackend({
+    state: {
+      replayed: true,
+      intakeState: 'complete',
+      enquiryId: '11111111-1111-4111-8111-111111111119',
+      referenceNumber: 'ENQ-2026-0998',
+      fileIds: V2_FILE_IDS,
+    },
+  });
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
+  assert.equal(result.response.status, 200, JSON.stringify(result.payload));
+  assert.equal(result.payload.replayed, true);
+  assert.equal(result.payload.reference, 'ENQ-2026-0001');
 
   calls = stubBackend();
   result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '   ', phone: '+34612345678' } }));
   assert.equal(result.response.status, 400);
   assert.equal(result.payload.code, 'invalid_email');
-  assert.equal(calls.rpc.length, 0);
 
+  calls = stubBackend();
   result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'broken', phone: '+34612345678' } }));
   assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0);
 
+  calls = stubBackend();
   result = await send(v2Form({ fields: { preferredReply: 'Email', email: '', phone: '+34612345678' } }));
   assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0);
 
   calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
   result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'vera@example.test', phone: '07700 900123' } }));
