@@ -94,3 +94,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Add isolated durable send-intent SQL candidate and 16 PostgreSQL assertions for lease, phone, account, competing job, lost permit, rejection and ambiguous recovery. Actual parallel-session proof and Worker wiring remain open.
 
 - [x] Implement trusted provider-proof adapter and 13 synthetic cases. Generation-aware database contract and actual callback integration remain open; exact-head validation required.
+
+- [x] Extend recovery candidate with immutable generation CAS, service-only binding read, generation-scoped receipt and 10 additional SQL assertions. Runtime callback and old-lease lifecycle proof remain open.

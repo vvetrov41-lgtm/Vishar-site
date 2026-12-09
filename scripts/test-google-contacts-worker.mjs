@@ -760,7 +760,7 @@ async function recoveryFixture(overrides = {}) {
     env: {
       CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
       GOOGLE_OAUTH_CLIENT_ID: 'synthetic-client',
-      GOOGLE_OAUTH_CLIENT_SECRET: 'synthetic-secret',
+      GOOGLE_OAUTH_CLIENT_SECRET: 'test-google-oauth-secret',
       CALENDAR_OAUTH_TOKENS: { get: async key => {
         assert.equal(key, 'artist:' + artistId);
         kvReads++;

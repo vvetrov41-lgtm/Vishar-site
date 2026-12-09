@@ -3,11 +3,122 @@
 -- successful People read with refreshed credential, and metadata enablement.
 -- The binding timestamp is read from the authoritative integration before proof.
 -- One receipt per binding; a replay must not reopen jobs again.
+-- Durable OAuth generation registry. A previous generation is never reused.
+-- All methods are service-only. Registration must occur from an authorized
+-- callback, after validated consent and metadata enablement; expected previous
+-- generation is a CAS fence, not an authorization claim from a browser.
+create table crm_private.google_contacts_oauth_generations (
+  generation uuid primary key,
+  integration_id uuid not null references public.artist_integrations(id) on delete cascade,
+  account_hash bytea not null check(octet_length(account_hash)=32),
+  binding_updated_at timestamptz not null,
+  registered_at timestamptz not null default clock_timestamp(),
+  retired_at timestamptz
+);
+create unique index google_contacts_one_current_generation
+  on crm_private.google_contacts_oauth_generations(integration_id) where retired_at is null;
+alter table crm_private.google_contacts_oauth_generations enable row level security;
+revoke all on crm_private.google_contacts_oauth_generations from public,anon,authenticated,service_role;
+
+create or replace function crm_private.google_contacts_current_integration(
+  p_artist_id uuid,p_integration_key text,p_account_label text
+) returns public.artist_integrations
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_i public.artist_integrations%rowtype;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Google Contacts binding is backend-only' using errcode='42501';
+  end if;
+  select i.* into v_i from public.artist_integrations i join public.artists a on a.id=i.artist_id
+  where a.id=p_artist_id and a.is_active
+    and i.integration_type='calendar' and i.provider='google'
+    and i.integration_key=p_integration_key and i.integration_key='google_calendar_'||a.slug
+  for update of i;
+  if not found or v_i.is_enabled is distinct from true
+    or nullif(btrim(p_account_label),'') is null
+    or lower(btrim(v_i.external_account_label)) is distinct from lower(btrim(p_account_label))
+    or not crm_private.google_contacts_sync_enabled(p_artist_id) then
+    raise exception 'Google Contacts binding invalid' using errcode='55000';
+  end if;
+  return v_i;
+end;
+$$;
+revoke all on function crm_private.google_contacts_current_integration(uuid,text,text)
+  from public,anon,authenticated,service_role;
+
+create or replace function public.register_google_contacts_oauth_generation(
+  p_artist_id uuid,p_integration_key text,p_account_label text,
+  p_binding_updated_at timestamptz,p_expected_previous_generation uuid,p_generation uuid
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_i public.artist_integrations%rowtype;
+  v_current crm_private.google_contacts_oauth_generations%rowtype;
+  v_hash bytea;
+begin
+  v_i:=crm_private.google_contacts_current_integration(p_artist_id,p_integration_key,p_account_label);
+  if p_generation is null or p_binding_updated_at is null
+    or not isfinite(p_binding_updated_at) or p_binding_updated_at is distinct from v_i.updated_at then
+    raise exception 'Google Contacts generation binding changed' using errcode='55000';
+  end if;
+  v_hash:=sha256(convert_to(lower(btrim(v_i.external_account_label)),'UTF8'));
+  select g.* into v_current from crm_private.google_contacts_oauth_generations g
+    where g.integration_id=v_i.id and g.retired_at is null for update;
+  if v_current.generation is not null and v_current.account_hash is distinct from v_hash then
+    raise exception 'Google Contacts generation account changed' using errcode='55000';
+  end if;
+  -- A retry of the identical already-committed registration is harmless.
+  if v_current.generation=p_generation and v_current.binding_updated_at=p_binding_updated_at then
+    return jsonb_build_object('generation',p_generation,'changed',false);
+  end if;
+  if v_current.generation is distinct from p_expected_previous_generation
+    or exists(select 1 from crm_private.google_contacts_oauth_generations where generation=p_generation) then
+    raise exception 'Google Contacts generation CAS rejected' using errcode='55000';
+  end if;
+  update crm_private.google_contacts_oauth_generations set retired_at=clock_timestamp()
+    where integration_id=v_i.id and retired_at is null;
+  insert into crm_private.google_contacts_oauth_generations(generation,integration_id,account_hash,binding_updated_at)
+    values(p_generation,v_i.id,v_hash,p_binding_updated_at);
+  return jsonb_build_object('generation',p_generation,'changed',true);
+end;
+$$;
+revoke all on function public.register_google_contacts_oauth_generation(uuid,text,text,timestamptz,uuid,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function public.register_google_contacts_oauth_generation(uuid,text,text,timestamptz,uuid,uuid) to service_role;
+
+create or replace function public.read_google_contacts_oauth_binding(
+  p_artist_id uuid,p_integration_key text,p_account_label text,p_generation uuid
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_i public.artist_integrations%rowtype;
+begin
+  v_i:=crm_private.google_contacts_current_integration(p_artist_id,p_integration_key,p_account_label);
+  if not exists(select 1 from crm_private.google_contacts_oauth_generations g
+    where g.integration_id=v_i.id and g.generation=p_generation and g.retired_at is null
+      and g.binding_updated_at=v_i.updated_at
+      and g.account_hash=sha256(convert_to(lower(btrim(v_i.external_account_label)),'UTF8'))) then
+    raise exception 'Google Contacts generation binding changed' using errcode='55000';
+  end if;
+  return jsonb_build_object('artistId',p_artist_id,'integrationKey',p_integration_key,
+    'accountEmail',lower(btrim(v_i.external_account_label)),'generation',p_generation,
+    'bindingUpdatedAt',v_i.updated_at,'observedAt',clock_timestamp(),'enabled',true);
+end;
+$$;
+revoke all on function public.read_google_contacts_oauth_binding(uuid,text,text,uuid)
+  from public,anon,authenticated,service_role;
+grant execute on function public.read_google_contacts_oauth_binding(uuid,text,text,uuid) to service_role;
+
 create table if not exists crm_private.google_contacts_recovery_receipts (
   integration_id uuid not null references public.artist_integrations(id) on delete cascade,
+  generation uuid not null references crm_private.google_contacts_oauth_generations(generation) on delete cascade,
   binding_updated_at timestamptz not null,
   verified_at timestamptz not null,
-  primary key (integration_id, binding_updated_at)
+  primary key (integration_id, generation)
 );
 alter table crm_private.google_contacts_recovery_receipts enable row level security;
 revoke all on crm_private.google_contacts_recovery_receipts from public, anon, authenticated, service_role;
@@ -16,6 +127,7 @@ create or replace function public.recover_google_contacts_after_oauth(
   p_artist_id uuid,
   p_integration_key text,
   p_account_label text,
+  p_generation uuid,
   p_binding_updated_at timestamptz,
   p_verified_at timestamptz
 ) returns integer
@@ -32,7 +144,7 @@ begin
   if not crm_private.is_service_backend() then
     raise exception 'Google Contacts recovery is backend-only' using errcode = '42501';
   end if;
-  if p_binding_updated_at is null or p_verified_at is null
+  if p_generation is null or p_binding_updated_at is null or p_verified_at is null
      or not isfinite(p_binding_updated_at) or not isfinite(p_verified_at)
      or p_verified_at < p_binding_updated_at
      or p_verified_at > v_now
@@ -54,9 +166,12 @@ begin
      or not crm_private.google_contacts_sync_enabled(p_artist_id) then
     raise exception 'Google Contacts recovery binding changed or disabled' using errcode = '55000';
   end if;
+  -- The authoritative generation must match in the same transaction as replay
+  -- protection and requeue. A stale adapter proof cannot revive a retired grant.
+  perform public.read_google_contacts_oauth_binding(p_artist_id,p_integration_key,p_account_label,p_generation);
   insert into crm_private.google_contacts_recovery_receipts
-    (integration_id, binding_updated_at, verified_at)
-  values (v_integration.id, p_binding_updated_at, p_verified_at)
+    (integration_id, generation, binding_updated_at, verified_at)
+  values (v_integration.id, p_generation, p_binding_updated_at, p_verified_at)
   on conflict do nothing;
   if not found then return 0; end if;
 
@@ -90,7 +205,7 @@ begin
   return v_recovered;
 end;
 $$;
-revoke all on function public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)
+revoke all on function public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)
   from public, anon, authenticated, service_role;
-grant execute on function public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)
+grant execute on function public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)
   to service_role;

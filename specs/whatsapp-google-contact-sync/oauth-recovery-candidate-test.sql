@@ -2,12 +2,12 @@
 -- psql -X -v ON_ERROR_STOP=1 -f specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql
 begin;
 \ir oauth-recovery-candidate.sql
-select plan(20);
+select plan(30);
 select ok(not has_function_privilege('authenticated',
- 'public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)','EXECUTE'),
+ 'public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)','EXECUTE'),
  'browser cannot recover contacts');
 select ok(has_function_privilege('service_role',
- 'public.recover_google_contacts_after_oauth(uuid,text,text,timestamptz,timestamptz)','EXECUTE'),
+ 'public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)','EXECUTE'),
  'backend can recover contacts');
 insert into public.artist_integrations
  (artist_id,integration_type,provider,integration_key,external_account_label,configuration,is_enabled)
@@ -67,20 +67,33 @@ select o.id as job_id, i.updated_at as binding, clock_timestamp() as verified, o
 from public.integration_outbox o join public.artist_integrations i on i.artist_id=o.artist_id
 where o.client_id='ca619999-9999-4999-8999-999999999999'
  and o.kind='google_contact_create' and i.integration_key='google_calendar_vladimir';
+select ok(not has_function_privilege('authenticated','public.register_google_contacts_oauth_generation(uuid,text,text,timestamptz,uuid,uuid)','EXECUTE'),'browser cannot register generation');
+select ok(not has_function_privilege('authenticated','public.read_google_contacts_oauth_binding(uuid,text,text,uuid)','EXECUTE'),'browser cannot read backend binding');
+select is(public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select binding from recovery_fixture),null,'d1111111-1111-4111-8111-111111111111')->>'changed','true','register first generation');
+select is(public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select binding from recovery_fixture),null,'d1111111-1111-4111-8111-111111111111')->>'changed','false','same registration is idempotent');
+select is(public.read_google_contacts_oauth_binding(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test','d1111111-1111-4111-8111-111111111111')->>'generation','d1111111-1111-4111-8111-111111111111','read exact current binding');
+select throws_ok($q$select public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select binding from recovery_fixture),null,'d2222222-2222-4222-8222-222222222222')$q$,'55000','Google Contacts generation CAS rejected','stale CAS cannot rotate generation');
 select ok((select updated_at < (select binding from recovery_fixture)
  from public.integration_outbox where id=(select job_id from recovery_fixture)),
  'fixture failure predates verified binding');
 select throws_ok($q$select public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','wrong@example.test',
- (select binding from recovery_fixture),(select verified from recovery_fixture))$q$,
+ 'd1111111-1111-4111-8111-111111111111', (select binding from recovery_fixture),(select verified from recovery_fixture))$q$,
  '55000','Google Contacts recovery binding changed or disabled','wrong account fails closed');
 select throws_ok($q$select public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
- (select binding from recovery_fixture),clock_timestamp()-interval '10 minutes')$q$,
+ 'd1111111-1111-4111-8111-111111111111', (select binding from recovery_fixture),clock_timestamp()-interval '10 minutes')$q$,
  '22023','Google Contacts recovery proof is invalid or stale','stale proof rejected');
 select is(public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
- (select binding from recovery_fixture),(select verified from recovery_fixture)),1,
+ 'd1111111-1111-4111-8111-111111111111', (select binding from recovery_fixture),(select verified from recovery_fixture)),1,
  'fresh verified same-account binding restores exactly one eligible old failure');
 select is((select status::text from public.integration_outbox where id=(select job_id from recovery_fixture)),
  'pending','existing job restored');
@@ -115,8 +128,22 @@ select is(public.record_google_contact_outbox_result((select job_id from recover
 -- A renewed failure after the receipt must not be reopened by a repeated call.
 select is(public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
- (select binding from recovery_fixture),(select verified from recovery_fixture)),0,'same receipt cannot replay');
+ 'd1111111-1111-4111-8111-111111111111', (select binding from recovery_fixture),(select verified from recovery_fixture)),0,'same receipt cannot replay');
 select is((select status::text from public.integration_outbox where id=(select job_id from recovery_fixture)),
  'dead','new failure remains intact');
+select is(public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select binding from recovery_fixture),'d1111111-1111-4111-8111-111111111111','d2222222-2222-4222-8222-222222222222')->>'changed','true','valid CAS rotates generation');
+select throws_ok($q$select public.read_google_contacts_oauth_binding(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test','d1111111-1111-4111-8111-111111111111')$q$,
+ '55000','Google Contacts generation binding changed','retired generation cannot read binding');
+select throws_ok($q$select public.recover_google_contacts_after_oauth(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test','d1111111-1111-4111-8111-111111111111',
+ (select binding from recovery_fixture),(select verified from recovery_fixture))$q$,
+ '55000','Google Contacts generation binding changed','retired generation cannot recover');
+select throws_ok($q$select public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select binding from recovery_fixture),'d2222222-2222-4222-8222-222222222222','d1111111-1111-4111-8111-111111111111')$q$,
+ '55000','Google Contacts generation CAS rejected','retired generation cannot be reused');
 select * from finish();
 rollback;
