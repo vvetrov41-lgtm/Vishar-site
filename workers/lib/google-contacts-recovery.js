@@ -1,7 +1,7 @@
 import { CalendarConnectorError, decryptTokenRecord, refreshGoogleAccessToken } from './google-calendar.js';
 import { validateGoogleAccount } from './calendar-oauth-security.js';
 import { validateGoogleContactsTokenScope } from './google-contacts.js';
-import { googleContactsCredentialKey } from './google-contacts-connection.js';
+import { googleContactsCredentialKey, createContactsConnectionBackend } from './google-contacts-connection.js';
 
 const USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
 const CONTACTS_PROBE_URL = 'https://people.googleapis.com/v1/people/me/connections?personFields=metadata&pageSize=1';
@@ -132,4 +132,41 @@ export async function recoverVerifiedGoogleContacts({
     accountEmail: normalizedAccount(expected.accountEmail), generation: expected.generation,
     bindingUpdatedAt: after.bindingUpdatedAt, verifiedAt: after.observedAt,
   });
+}
+
+function recoveryFailureCategory(error) {
+  const code=error?.code;
+  if(['calendar_oauth_expired','google_contacts_scope_missing','google_account_mismatch'].includes(code)) return 'authorization';
+  if(['google_contacts_provider_unavailable','calendar_provider_unavailable','calendar_not_configured'].includes(code)) return 'temporary';
+  if(code==='google_contacts_recovery_binding_changed') return 'binding';
+  if(['google_contacts_recovery_probe_failed','calendar_provider_rejected'].includes(code)) return 'provider';
+  return 'internal';
+}
+
+// Use the existing Calendar cron, not a separate timer or a public endpoint.
+// No POST to People; only fresh provider proof and a generation-scoped receipt.
+export async function drainGoogleContactsRecoveryChecks(env,{fetchImpl=fetch,limit=2}={}) {
+  const result={claimed:0,verified:0,failed:0,stale:0,unrecorded:0};
+  if(env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED!=='true') return result;
+  const backend=createContactsConnectionBackend(env,fetchImpl);
+  const rows=await backend.claimRecoveryChecks(limit);
+  result.claimed=rows.length;
+  // At most four attempts per invocation; parallel bounded reads prevent
+  // later rows consuming their entire retry interval while awaiting earlier I/O.
+  await Promise.all(rows.map(async row=>{
+    try{
+      await recoverVerifiedGoogleContacts({env,expected:row,
+        readBinding:backend.readBinding,recover:backend.recover,fetchImpl});
+      result.verified++;
+    }catch(error){
+      try{
+        const changed=await backend.recordRecoveryFailure(row,recoveryFailureCategory(error));
+        if(changed) result.failed++;
+        else result.stale++;
+      }catch{
+        result.unrecorded++;
+      }
+    }
+  }));
+  return result;
 }

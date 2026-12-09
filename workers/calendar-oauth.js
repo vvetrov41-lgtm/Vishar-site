@@ -3,7 +3,7 @@ import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainCalendarAvailabilityOutbox } from './lib/calendar-availability-drain.js';
 import { drainGoogleContactsOutbox } from './lib/google-contacts-drain.js';
 import { createContactsConnectionBackend, storeVersionedContactsCredential } from './lib/google-contacts-connection.js';
-import { recoverVerifiedGoogleContacts } from './lib/google-contacts-recovery.js';
+import { recoverVerifiedGoogleContacts, drainGoogleContactsRecoveryChecks } from './lib/google-contacts-recovery.js';
 import {
   decryptTokenRecord,
   encryptTokenRecord,
@@ -551,6 +551,7 @@ async function runScheduledDrain(env) {
   const failures = [];
   const appointments = await isolatedDrain('appointments', drainCalendarOutbox, env, failures);
   const availability = await isolatedDrain('availability', drainCalendarAvailabilityOutbox, env, failures);
+  const recovery = await isolatedDrain('contacts_recovery', drainGoogleContactsRecoveryChecks, env, failures);
   const contacts = await isolatedDrain('contacts', drainGoogleContactsOutbox, env, failures);
   console.log('calendar outbox drain', JSON.stringify({
     appointments: {
@@ -566,6 +567,13 @@ async function runScheduledDrain(env) {
       obsolete: availability.obsolete,
       failed: availability.failed,
       unrecorded: availability.unrecorded,
+    },
+    contactsRecovery: {
+      claimed: recovery.claimed,
+      verified: recovery.verified || 0,
+      failed: recovery.failed,
+      stale: recovery.stale || 0,
+      unrecorded: recovery.unrecorded,
     },
     contacts: {
       claimed: contacts.claimed,

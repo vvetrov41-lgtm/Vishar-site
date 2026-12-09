@@ -102,3 +102,7 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Implement atomic connection CAS and bounded same-account legacy recovery; six added SQL assertions. Callback adapter and exact-head CI pending.
 
 - [x] Wire guarded existing OAuth callback and versioned Contacts credential selection; three synthetic authenticated-callback cases. Activation remains blocked on lifecycle, pending proof retries, concurrent SQL and release checks.
+
+- [x] Add durable bounded recovery proof retry claim/result and 12 regression assertions; runtime scheduled adapter and CI pending.
+
+- [x] Integrate bounded proof retries into existing Calendar scheduler (gate remains off); four synthetic retry tests. Exact-head CI pending.

@@ -58,6 +58,24 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || !timestamp(result.bindingUpdatedAt) || !timestamp(result.observedAt)) throw changed();
       return result;
     },
+    async claimRecoveryChecks(limit=2) {
+      if(!Number.isSafeInteger(limit)||limit<1||limit>4) throw changed();
+      const result=await call('claim_google_contacts_recovery_checks',{p_limit:limit});
+      if(!Array.isArray(result)||result.length>limit||result.some(row=>!row
+        ||!UUID.test(row.artistId||'')||!UUID.test(row.generation||'')||!UUID.test(row.attemptId||'')
+        ||!Number.isSafeInteger(row.attemptCount)||row.attemptCount<1||row.attemptCount>8
+        ||!/^google_calendar_[a-z][a-z0-9-]{1,62}$/.test(row.integrationKey||'')
+        ||!/^\S+@\S+$/.test(account(row.accountEmail)))) throw changed();
+      if(new Set(result.map(row=>row.generation)).size!==result.length) throw changed();
+      return result;
+    },
+    async recordRecoveryFailure(row,error) {
+      const result=await call('record_google_contacts_recovery_check_failure',{
+        p_generation:row.generation,p_attempt_id:row.attemptId,p_error:error,
+      });
+      if(typeof result!=='boolean') throw changed();
+      return result;
+    },
     async recover(proof) {
       const result=await call('recover_google_contacts_after_oauth',{
         ...identity(proof),p_account_label:proof.accountEmail,p_generation:proof.generation,

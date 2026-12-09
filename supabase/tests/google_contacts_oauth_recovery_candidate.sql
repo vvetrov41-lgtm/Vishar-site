@@ -19,6 +19,11 @@ create table crm_private.google_contacts_oauth_generations (
   binding_updated_at timestamptz not null,
   registered_at timestamptz not null default clock_timestamp(),
   recovery_not_before timestamptz,
+  recovery_attempt_count integer not null default 0 check(recovery_attempt_count between 0 and 8),
+  recovery_next_attempt_at timestamptz not null default (clock_timestamp()+interval '1 minute'),
+  recovery_attempt_id uuid,
+  recovery_error text check(recovery_error is null or recovery_error in ('temporary','authorization','binding','provider','internal')),
+  recovery_terminal boolean not null default false,
   retired_at timestamptz
 );
 create unique index google_contacts_one_current_generation
@@ -297,7 +302,107 @@ revoke all on function public.recover_google_contacts_after_oauth(uuid,text,text
 grant execute on function public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)
   to service_role;
 
-select plan(36);
+-- Recovery retries are independent of contact-create attempts. A callback's
+-- failed proof leaves no receipt, hence the scheduled worker can try again.
+-- Claim increments the bounded attempt budget before external I/O; a crash
+-- consumes one attempt and never leaves a permanent lease.
+create or replace function public.claim_google_contacts_recovery_checks(p_limit integer default 2)
+returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_now timestamptz:=clock_timestamp(); v_result jsonb;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Google Contacts recovery claim is backend-only' using errcode='42501';
+  end if;
+  if p_limit is null or p_limit<1 or p_limit>4 then
+    raise exception 'Google Contacts recovery claim limit invalid' using errcode='22023';
+  end if;
+  with candidates as (
+    select g.generation
+    from crm_private.google_contacts_oauth_generations g
+    join public.artist_integrations i on i.id=g.integration_id
+    join public.artists a on a.id=i.artist_id
+    where g.retired_at is null and not g.recovery_terminal
+      and g.recovery_attempt_count<8 and g.recovery_next_attempt_at<=v_now
+      and i.is_enabled and i.integration_type='calendar' and i.provider='google'
+      and i.integration_key='google_calendar_'||a.slug and a.is_active
+      and crm_private.google_contacts_sync_enabled(i.artist_id)
+      and g.binding_updated_at=i.updated_at
+      and g.account_hash=sha256(convert_to(lower(btrim(i.external_account_label)),'UTF8'))
+      and not exists(select 1 from crm_private.google_contacts_recovery_receipts r
+        where r.integration_id=i.id and r.generation=g.generation)
+    order by g.recovery_next_attempt_at,g.generation limit p_limit
+    for update of g skip locked
+  ), claimed as (
+    update crm_private.google_contacts_oauth_generations g
+    set recovery_attempt_count=g.recovery_attempt_count+1,
+      recovery_attempt_id=gen_random_uuid(),
+      recovery_next_attempt_at=v_now+make_interval(secs=>least(3600,120*(1<<g.recovery_attempt_count)))
+    from candidates c where c.generation=g.generation
+    returning g.*
+  )
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'artistId',i.artist_id,'integrationKey',i.integration_key,
+    'accountEmail',lower(btrim(i.external_account_label)),
+    'generation',g.generation,'attemptId',g.recovery_attempt_id,
+    'attemptCount',g.recovery_attempt_count)), '[]'::jsonb)
+  into v_result from claimed g join public.artist_integrations i on i.id=g.integration_id;
+  return v_result;
+end;
+$$;
+revoke all on function public.claim_google_contacts_recovery_checks(integer)
+  from public,anon,authenticated,service_role;
+grant execute on function public.claim_google_contacts_recovery_checks(integer) to service_role;
+
+-- A stale attempt cannot overwrite a newer attempt, a retired binding, or
+-- a successful receipt. Only bounded machine categories are stored.
+create or replace function public.record_google_contacts_recovery_check_failure(
+  p_generation uuid,p_attempt_id uuid,p_error text
+) returns boolean
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_g crm_private.google_contacts_oauth_generations%rowtype;
+  v_i public.artist_integrations%rowtype;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Google Contacts recovery result is backend-only' using errcode='42501';
+  end if;
+  if p_generation is null or p_attempt_id is null or p_error is null
+    or p_error not in ('temporary','authorization','binding','provider','internal') then
+    raise exception 'Google Contacts recovery result invalid' using errcode='22023';
+  end if;
+  -- Same integration -> generation lock order as the connection/recovery RPC.
+  select i.* into v_i from public.artist_integrations i
+    join crm_private.google_contacts_oauth_generations g on g.integration_id=i.id
+    where g.generation=p_generation for update of i;
+  if not found or not v_i.is_enabled or not crm_private.google_contacts_sync_enabled(v_i.artist_id) then
+    return false;
+  end if;
+  select g.* into v_g from crm_private.google_contacts_oauth_generations g
+    where g.generation=p_generation for update;
+  if not found or v_g.retired_at is not null or v_g.recovery_terminal
+    or v_g.binding_updated_at is distinct from v_i.updated_at
+    or v_g.account_hash is distinct from sha256(convert_to(lower(btrim(v_i.external_account_label)),'UTF8'))
+    or v_g.recovery_attempt_id is distinct from p_attempt_id
+    or exists(select 1 from crm_private.google_contacts_recovery_receipts r
+      where r.integration_id=v_i.id and r.generation=p_generation) then
+    return false;
+  end if;
+  update crm_private.google_contacts_oauth_generations
+    set recovery_error=p_error,recovery_attempt_id=null,
+      recovery_terminal=(p_error='authorization' or v_g.recovery_attempt_count>=8)
+    where generation=p_generation;
+  return true;
+end;
+$$;
+revoke all on function public.record_google_contacts_recovery_check_failure(uuid,uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.record_google_contacts_recovery_check_failure(uuid,uuid,text) to service_role;
+
+select plan(48);
 select ok(not has_function_privilege('authenticated',
  'public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)','EXECUTE'),
  'browser cannot recover contacts');
@@ -463,5 +568,28 @@ select is(public.recover_google_contacts_after_oauth(
  'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test','d5555555-5555-4555-8555-555555555555',
  (select updated_at from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_key='google_calendar_vladimir'),
  clock_timestamp()),0,'old backlog outside verified previous binding cannot reopen');
+select ok(not has_function_privilege('authenticated','public.claim_google_contacts_recovery_checks(integer)','EXECUTE'),'browser cannot claim recovery check');
+select ok(not has_function_privilege('authenticated','public.record_google_contacts_recovery_check_failure(uuid,uuid,text)','EXECUTE'),'browser cannot record recovery failure');
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'verified receipt excludes current binding from retry');
+select public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select updated_at from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_key='google_calendar_vladimir'),
+ 'd5555555-5555-4555-8555-555555555555','d6666666-6666-4666-8666-666666666666');
+update crm_private.google_contacts_oauth_generations set recovery_next_attempt_at=clock_timestamp()-interval '1 second' where generation='d6666666-6666-4666-8666-666666666666';
+create temp table retry_claim as select public.claim_google_contacts_recovery_checks(2) as claims;
+select is(jsonb_array_length((select claims from retry_claim)),1,'unverified current grant is claimed once');
+select is((select claims->0->>'generation' from retry_claim),'d6666666-6666-4666-8666-666666666666','retired generations excluded');
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'overlapping claim cannot reclaim before due');
+select is(public.record_google_contacts_recovery_check_failure('d6666666-6666-4666-8666-666666666666','d7777777-7777-4777-8777-777777777777','temporary'),false,'wrong attempt cannot change result');
+select is(public.record_google_contacts_recovery_check_failure('d6666666-6666-4666-8666-666666666666',
+ (select (claims->0->>'attemptId')::uuid from retry_claim),'temporary'),true,'temporary failure recorded');
+select is((select recovery_error from crm_private.google_contacts_oauth_generations where generation='d6666666-6666-4666-8666-666666666666'),'temporary','safe failure category persisted');
+update crm_private.google_contacts_oauth_generations set recovery_next_attempt_at=clock_timestamp()-interval '1 second' where generation='d6666666-6666-4666-8666-666666666666';
+create temp table retry_second as select public.claim_google_contacts_recovery_checks(2) as claims;
+select is((select (claims->0->>'attemptCount')::integer from retry_second),2,'due retry consumes next bounded attempt');
+select is(public.record_google_contacts_recovery_check_failure('d6666666-6666-4666-8666-666666666666',
+ (select (claims->0->>'attemptId')::uuid from retry_second),'authorization'),true,'revoked grant requires new consent');
+update crm_private.google_contacts_oauth_generations set recovery_next_attempt_at=clock_timestamp()-interval '1 second' where generation='d6666666-6666-4666-8666-666666666666';
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'authorization failure is not retried automatically');
 select * from finish();
 rollback;

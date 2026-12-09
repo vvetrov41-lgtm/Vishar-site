@@ -13,7 +13,7 @@ import {
 } from '../workers/lib/google-contacts.js';
 import { drainGoogleContactsOutbox } from '../workers/lib/google-contacts-drain.js';
 import { __testing as oauth } from '../workers/calendar-oauth.js';
-import { recoverVerifiedGoogleContacts } from '../workers/lib/google-contacts-recovery.js';
+import { recoverVerifiedGoogleContacts, drainGoogleContactsRecoveryChecks } from '../workers/lib/google-contacts-recovery.js';
 
 let passes = 0;
 let failures = 0;
@@ -967,6 +967,90 @@ await test('missing or stale generation prevents any fenced provider create', as
     assert.equal(f.created,0);
     assert.equal(f.calls.filter(x=>x.name==='prepare_google_contact_send').length,0);
   }
+});
+
+
+async function recoveryRetryFixture(options={}) {
+  const generation='d3333333-3333-4333-8333-333333333333';
+  const attemptId='d4444444-4444-4444-8444-444444444444';
+  const row={artistId,integrationKey:'google_calendar_vladimir',accountEmail:'artist@example.test',
+    generation,attemptId,attemptCount:1};
+  const envelope=await encryptTokenRecord({
+    refreshToken:'test-refresh',accountEmail:row.accountEmail,
+    scope:'https://www.googleapis.com/auth/calendar.events '+GOOGLE_CONTACTS_SCOPE,
+    oauthGeneration:generation,
+  },encryptionKey);
+  const env={GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:options.disabled?'false':'true',
+    SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID:'test-client',GOOGLE_OAUTH_CLIENT_SECRET:'test-google-oauth-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY:encryptionKey,
+    CALENDAR_OAUTH_TOKENS:{get:async key=>{
+      assert.equal(key,'artist:'+artistId+':contacts:'+generation);return envelope;
+    }}};
+  const calls=[];let completed=false,attempt=0;
+  const fetchImpl=async(url,init={})=>{
+    const value=String(url);
+    calls.push({url:value,args:value.includes('/rpc/')?JSON.parse(init.body||'{}'):null});
+    if(value.includes('/rpc/')){
+      const name=value.split('/').pop();
+      const args=JSON.parse(init.body||'{}');
+      assert.equal(init.redirect,'manual');
+      if(name==='claim_google_contacts_recovery_checks'){
+        if(completed)return Response.json([]);
+        attempt++;
+        return Response.json([{...row,attemptCount:attempt}]);
+      }
+      if(name==='read_google_contacts_oauth_binding')return Response.json({...row,enabled:true,
+        bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
+      if(name==='recover_google_contacts_after_oauth'){
+        assert.equal(args.p_generation,generation);
+        completed=true;
+        return Response.json(2);
+      }
+      if(name==='record_google_contacts_recovery_check_failure'){
+        assert.equal(args.p_attempt_id,attemptId);
+        assert.equal(args.p_generation,generation);
+        return Response.json(!options.stale);
+      }
+      throw Error('unexpected RPC');
+    }
+    if(value==='https://oauth2.googleapis.com/token'){
+      if(options.revoked)return Response.json({error:'invalid_grant'},{status:400});
+      return Response.json({access_token:'test-access'});
+    }
+    if(value==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({
+      email:row.accountEmail,email_verified:true});
+    if(value.includes('people.googleapis.com/v1/people/me/connections')){
+      return Response.json({totalPeople:0},{status:options.transient&&attempt===1?503:200});
+    }
+    throw Error('unexpected provider write');
+  };
+  return {calls,run:()=>drainGoogleContactsRecoveryChecks(env,{fetchImpl})};
+}
+await test('scheduled recovery is disabled by default without any network I/O',async()=>{
+  const f=await recoveryRetryFixture({disabled:true});
+  assert.equal((await f.run()).claimed,0);
+  assert.equal(f.calls.length,0);
+});
+await test('scheduled recovery retries a transient failure and settles only once',async()=>{
+  const f=await recoveryRetryFixture({transient:true});
+  assert.equal((await f.run()).failed,1);
+  assert.equal(f.calls.find(x=>x.url.endsWith('/record_google_contacts_recovery_check_failure')).args.p_error,'temporary');
+  assert.equal((await f.run()).verified,1);
+  assert.equal((await f.run()).claimed,0);
+  assert.equal(f.calls.filter(x=>x.url.endsWith('/recover_google_contacts_after_oauth')).length,1);
+});
+await test('scheduled recovery records revoked grant as authorization, never requeues',async()=>{
+  const f=await recoveryRetryFixture({revoked:true});
+  assert.equal((await f.run()).failed,1);
+  assert.equal(f.calls.find(x=>x.url.endsWith('/record_google_contacts_recovery_check_failure')).args.p_error,'authorization');
+  assert.equal(f.calls.filter(x=>x.url.endsWith('/recover_google_contacts_after_oauth')).length,0);
+});
+await test('scheduled recovery distinguishes stale failure receipt',async()=>{
+  const f=await recoveryRetryFixture({transient:true,stale:true});
+  const result=await f.run();
+  assert.equal(result.stale,1);
+  assert.equal(result.failed,0);
 });
 
 if (failures) {
