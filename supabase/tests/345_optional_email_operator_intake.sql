@@ -379,8 +379,13 @@ select throws_ok(
 -- Replay must fail when a previously linked conversation no longer has a current authorized link
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+create temporary table t_original_ig_association as
+select id, client_id, enquiry_id, link_state
+from public.communication_conversations
+where id = (select id from t_convs where channel = 'instagram');
 update public.communication_conversations
 set client_id = null,
+    enquiry_id = null,
     link_state = 'unmatched'::public.communication_link_state
 where id = (select id from t_convs where channel = 'instagram');
 
@@ -405,10 +410,12 @@ select throws_ok(
 
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
-update public.communication_conversations
-set client_id = 'e5222222-2222-4222-8222-222222222222'::uuid,
-    link_state = 'linked'::public.communication_link_state
-where id = (select id from t_convs where channel = 'instagram');
+update public.communication_conversations as c
+set client_id = original.client_id,
+    enquiry_id = original.enquiry_id,
+    link_state = original.link_state
+from t_original_ig_association as original
+where c.id = original.id;
 
 set local role authenticated;
 select set_config('request.jwt.claims',
