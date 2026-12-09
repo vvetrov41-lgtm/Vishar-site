@@ -240,9 +240,20 @@ begin
        or v_existing.booking_source_id is not null
        or v_existing.created_from_communication is distinct from (p_conversation_id is not null)
        or v_existing.communication_conversation_id is distinct from p_conversation_id
-       or (p_linked_client_id is not null and v_existing.client_id <> p_linked_client_id) then
+       or (p_conversation_id is not null and p_linked_client_id is distinct from v_existing.client_id) then
       raise exception 'idempotency key was reused with a different manual intake payload'
         using errcode = '22023';
+    end if;
+
+    if not exists (
+      select 1
+      from public.clients c
+      where c.id = v_existing.client_id
+        and c.workspace_id = v_workspace_id
+        and c.archived_at is null
+    ) then
+      raise exception 'linked client is unavailable in this workspace'
+        using errcode = '23503';
     end if;
 
     return jsonb_build_object(

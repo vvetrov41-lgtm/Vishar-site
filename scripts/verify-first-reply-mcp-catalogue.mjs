@@ -11,6 +11,45 @@ const INPUT = {
   required: ['enquiry_id'],
 };
 
+const SCOPED_OPTIONAL_EMAIL_CONTRACTS = new Map([
+  ['crm_create_manual_enquiry', {
+    required: ['request_id', 'client', 'enquiry'],
+    clientRequired: ['full_name'],
+  }],
+  ['crm_create_enquiry_from_communication', {
+    required: ['conversation_id', 'request_id', 'client', 'enquiry'],
+    clientRequired: ['full_name'],
+  }],
+]);
+
+function matchesScopedOptionalEmailDelta(beforeTool, afterTool) {
+  const contract = SCOPED_OPTIONAL_EMAIL_CONTRACTS.get(beforeTool?.name);
+  if (!contract || !afterTool) return false;
+  if (JSON.stringify(beforeTool) === JSON.stringify(afterTool)) return true;
+
+  const normalize = (tool) => ({
+    ...tool,
+    description: undefined,
+    inputSchema: tool.inputSchema ? {
+      ...tool.inputSchema,
+      required: undefined,
+      properties: tool.inputSchema.properties ? {
+        ...tool.inputSchema.properties,
+        client: tool.inputSchema.properties.client ? {
+          ...tool.inputSchema.properties.client,
+          required: undefined,
+        } : undefined,
+      } : undefined,
+    } : undefined,
+  });
+
+  if (JSON.stringify(normalize(beforeTool)) !== JSON.stringify(normalize(afterTool))) {
+    return false;
+  }
+  return JSON.stringify(afterTool.inputSchema?.required) === JSON.stringify(contract.required)
+    && JSON.stringify(afterTool.inputSchema?.properties?.client?.required) === JSON.stringify(contract.clientRequired);
+}
+
 export function verifyCatalogue(before, after) {
   assert.equal(new Set(before.map(t => t.name)).size, before.length, 'previous catalogue contains duplicate names');
   assert.equal(new Set(after.map(t => t.name)).size, after.length, 'candidate catalogue contains duplicate names');
@@ -21,7 +60,18 @@ export function verifyCatalogue(before, after) {
   assert.equal(added.annotations.readOnlyHint, true);
   assert.equal(added.annotations.destructiveHint, false);
   assert.deepEqual(added.inputSchema, INPUT);
-  assert.deepEqual(after.filter(t => t.name !== NAME), before, 'existing tool definitions/order changed');
+  const remaining = after.filter(t => t.name !== NAME);
+  assert.equal(remaining.length, before.length, 'existing tool count changed');
+  for (let i = 0; i < before.length; i += 1) {
+    if (SCOPED_OPTIONAL_EMAIL_CONTRACTS.has(before[i].name)) {
+      assert.ok(
+        matchesScopedOptionalEmailDelta(before[i], remaining[i]),
+        `unapproved change to scoped intake tool ${before[i].name}`,
+      );
+    } else {
+      assert.deepEqual(remaining[i], before[i], 'existing tool definitions/order changed');
+    }
+  }
   assert.ok(!after.some(t => t.name === 'crm_set_enquiry_reply_outside_crm'), 'unexpected attestation write');
 }
 
@@ -37,9 +87,28 @@ async function load(root) {
 }
 
 if (process.argv[2] === '--self-test') {
-  const before = [{name: 'existing', inputSchema: {type: 'object'}}];
+  const manualBefore = {
+    name: 'crm_create_manual_enquiry',
+    description: 'old',
+    inputSchema: {
+      type: 'object',
+      required: ['request_id', 'client', 'enquiry', 'privacy_acknowledged'],
+      properties: { client: { type: 'object', required: ['full_name', 'email'] } },
+    },
+  };
+  const manualAfter = {
+    ...manualBefore,
+    description: 'new',
+    inputSchema: {
+      ...manualBefore.inputSchema,
+      required: ['request_id', 'client', 'enquiry'],
+      properties: { client: { type: 'object', required: ['full_name'] } },
+    },
+  };
+  const before = [{name: 'existing', inputSchema: {type: 'object'}}, manualBefore];
   const added = {name: NAME, annotations: {readOnlyHint: true, destructiveHint: false}, inputSchema: INPUT};
   verifyCatalogue(before, [...before, added]);
+  verifyCatalogue(before, [before[0], manualAfter, added]);
   const invalid = [
     before,
     [added],
@@ -49,11 +118,12 @@ if (process.argv[2] === '--self-test') {
     [...before, {...added, inputSchema: {...INPUT, additionalProperties: true}}],
     [...before, {...added, inputSchema: {...INPUT, properties: {...INPUT.properties, artist_id: {type: 'string'}}}}],
     [...before, {...added, inputSchema: {...INPUT, required: []}}],
-    [{name: 'existing', inputSchema: {type: 'string'}}, added],
+    [{name: 'existing', inputSchema: {type: 'string'}}, manualBefore, added],
+    [before[0], {...manualAfter, inputSchema: {...manualAfter.inputSchema, properties: {client: {type: 'object', required: []}}}}, added],
     [...before, {...added, name: 'crm_set_enquiry_reply_outside_crm'}],
   ];
   for (const candidate of invalid) assert.throws(() => verifyCatalogue(before, candidate));
-  console.log('First-reply catalogue self-test passed (10 rejected changes)');
+  console.log('First-reply catalogue self-test passed (11 rejected changes)');
 } else {
   assert.ok(process.argv[2] && process.argv[3], 'two generated source roots required');
   const before = await load(process.argv[2]);

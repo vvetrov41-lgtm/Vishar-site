@@ -335,6 +335,56 @@ select throws_ok(
   'cannot replay a manual enquiry key through create_enquiry_from_communication'
 );
 
+-- Replay must fail when a previously linked conversation no longer has a current authorized link
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.communication_conversations
+set client_id = null,
+    link_state = 'unmatched'::public.communication_link_state
+where id = (select id from t_convs where channel = 'instagram');
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"e5111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+
+select throws_ok(
+  format(
+    $$select public.create_enquiry_from_communication(
+      %L::uuid,
+      'e5322222-2222-4222-8222-222222222222',
+      '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+      '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
+      false
+    )$$,
+    (select id from t_convs where channel = 'instagram')
+  ),
+  '22023', null,
+  'replay is rejected when the conversation no longer has a current authorized link'
+);
+
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.communication_conversations
+set client_id = 'e5222222-2222-4222-8222-222222222222'::uuid,
+    link_state = 'linked'::public.communication_link_state
+where id = (select id from t_convs where channel = 'instagram');
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"e5111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+
+select is(
+  (select (public.create_enquiry_from_communication(
+    (select id from t_convs where channel = 'instagram'),
+    'e5322222-2222-4222-8222-222222222222',
+    '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+    '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
+    false
+  ) ->> 'replayed')::boolean),
+  true,
+  'replay succeeds again once the authorized link is restored'
+);
+
 -- Cross-artist denial
 select set_config('request.jwt.claims',
   '{"sub":"e5122222-2222-4222-8222-222222222222","role":"authenticated"}', true);
