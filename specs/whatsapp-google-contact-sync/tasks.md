@@ -90,3 +90,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Register candidate recovery and actual acknowledgement/claim regression in the existing pgTAP test directory (20 assertions); candidate source equality enforced by Worker test. Hosted exact-head execution still required.
 
 - [x] Correct lost success acknowledgement handling and add three Worker regressions; exact-head CI required. Durable cross-drain send intent remains open.
+
+- [x] Add isolated durable send-intent SQL candidate and 16 PostgreSQL assertions for lease, phone, account, competing job, lost permit, rejection and ambiguous recovery. Actual parallel-session proof and Worker wiring remain open.

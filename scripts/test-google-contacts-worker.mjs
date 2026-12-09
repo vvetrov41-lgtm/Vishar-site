@@ -730,6 +730,13 @@ await test('transaction-only recovery pgTAP harness matches its candidate source
   assert.equal(generated, "-- Generated from the two candidate files in specs/whatsapp-google-contact-sync/.\n-- Candidate DDL is transaction-local and rolled back; never a production migration.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', () => sql + '\n'));
 });
 
+await test('transaction-only send-intent pgTAP harness matches its candidate sources', () => {
+  const sql = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate.sql', import.meta.url), 'utf8');
+  const fixture = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate-test.sql', import.meta.url), 'utf8');
+  const generated = readFileSync(new URL('../supabase/tests/google_contacts_send_intent_candidate.sql', import.meta.url), 'utf8');
+  assert.equal(generated, "-- Candidate only: transactional PostgreSQL test; no production migration.\n" + fixture.replace('\\ir send-intent-candidate.sql\n', () => sql + '\n'));
+});
+
 if (failures) {
   console.error(`\n${failures} Google Contacts test(s) failed, ${passes} passed.`);
   process.exit(1);
