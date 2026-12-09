@@ -1,10 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { ScheduledCheckinCard, type ScheduledCheckin, type CheckinCancelOutcome, type CheckinReconciliation } from '../components/ScheduledCheckinCard';
 
 const message: ScheduledCheckin = {
   jobId: 'job-fixture', sessionId: 'session-fixture', artistId: 'artist-fixture',
-  scheduledAt: '2026-12-08T18:00:00Z', channel: 'unresolved', state: 'scheduled', canCancel: true,
+  revision: 'server-revision-a', scheduledAt: '2026-12-08T18:00:00Z', channel: 'unresolved', state: 'scheduled', canCancel: true,
 };
 
 describe('ScheduledCheckinCard (isolated candidate)', () => {
@@ -20,7 +20,7 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
     expect(await screen.findByText('Cancelled', { exact: true })).toBeInTheDocument();
     expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onCancel).toHaveBeenCalledWith({ jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, operationId: expect.any(String) });
+    expect(onCancel).toHaveBeenCalledWith({ jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, revision: message.revision, operationId: expect.any(String) });
     expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
   });
   it('does not offer cancellation when server denies it or delivery is queued', () => {
@@ -61,7 +61,7 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
     await screen.findByRole('button', { name: 'Cancel message' });
     expect(onCancel).toHaveBeenCalledTimes(1);
-    expect(onReconcile).toHaveBeenCalledWith({ ...onCancel.mock.calls[0][0], refreshId: expect.any(String) });
+    expect(onReconcile).toHaveBeenCalledWith({ ...onCancel.mock.calls[0][0], currentRevision: message.revision, refreshId: expect.any(String) });
     fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
     await screen.findByText('Cancelled', { exact: true });
@@ -86,6 +86,47 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
       expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
     }
     expect(onReconcile).toHaveBeenCalledTimes(3);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+  it('does not arm a newer server revision with an in-flight receipt for the old revision', async () => {
+    const onCancel = vi.fn().mockResolvedValueOnce('too_late_or_uncertain').mockResolvedValueOnce('cancelled');
+    let deliver: (() => void) | undefined;
+    const onReconcile = vi.fn((request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      new Promise(resolve => { deliver = () => resolve({ ...request, outcome: 'safe_to_confirm_again' }); }));
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    const revised = { ...message, revision: 'server-revision-b', scheduledAt: '2026-12-08T19:00:00Z' };
+    rerender(<ScheduledCheckinCard message={revised} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    await act(async () => { deliver?.(); });
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    expect(onReconcile).toHaveBeenLastCalledWith(expect.objectContaining({
+      revision: 'server-revision-a', currentRevision: 'server-revision-b',
+    }));
+    await act(async () => { deliver?.(); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel message' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancelled', { exact: true });
+    expect(onCancel).toHaveBeenLastCalledWith(expect.objectContaining({ revision: 'server-revision-b' }));
+  });
+  it('invalidates even an accepted reconciliation when the server changes revision before confirmation', async () => {
+    const onCancel = vi.fn().mockResolvedValueOnce('too_late_or_uncertain');
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel message' }));
+    rerender(<ScheduledCheckinCard message={{ ...message, revision: 'server-revision-b' }} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Confirm message cancellation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
