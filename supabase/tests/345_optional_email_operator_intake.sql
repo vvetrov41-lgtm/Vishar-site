@@ -141,6 +141,53 @@ select throws_ok(
   'public intake rejects v2 WhatsApp submission without email'
 );
 
+-- Historical pre-rollout v2 WhatsApp receipt without email replays unchanged
+insert into public.enquiries (
+  client_id, idempotency_key, intake_fingerprint, status, intake_state,
+  submitted_full_name, submitted_email, submitted_phone, submitted_preferred_contact,
+  project_type, placement, approximate_size, cover_up, idea,
+  source, privacy_notice_version, privacy_acknowledged_at, artist_id
+) values (
+  'e5211111-1111-4111-8111-111111111111',
+  'e5300000-0000-4000-8000-000000000002',
+  encode(
+    extensions.digest(
+      convert_to(
+        jsonb_build_object(
+          'client', jsonb_build_object('full_name', 'Historical WA', 'phone', '+447700950001', 'preferred_contact', 'WhatsApp'),
+          'enquiry', jsonb_build_object('project_type', 'Realism', 'placement', 'Forearm', 'approximate_size', '15 cm', 'cover_up', 'No', 'idea', 'Historical public WA', 'privacy_acknowledged', 'true', 'privacy_notice_version', '2026-09-09'),
+          'files', jsonb_build_array(jsonb_build_object('mime_type', 'image/jpeg', 'safe_extension', 'jpg', 'byte_size', 1024, 'checksum', repeat('d', 64), 'original_filename', 'ref.jpg', 'intake_role', 'design_reference'))
+        )::text,
+        'UTF8'
+      ),
+      'sha256'
+    ),
+    'hex'
+  ),
+  'new', 'complete',
+  'Historical WA', null, '+447700950001', 'WhatsApp',
+  'Realism', 'Forearm', '15 cm', 'No', 'Historical public WA',
+  '/booking/', '2026-09-09', now(), 'a1111111-1111-4111-8111-111111111111'
+);
+
+select is(
+  (select (public.create_enquiry_intake(
+    'e5300000-0000-4000-8000-000000000002',
+    jsonb_build_object('full_name', 'Historical WA', 'phone', '+447700950001', 'preferred_contact', 'WhatsApp'),
+    jsonb_build_object(
+      'project_type', 'Realism', 'placement', 'Forearm', 'approximate_size', '15 cm',
+      'cover_up', 'No', 'idea', 'Historical public WA', 'privacy_acknowledged', 'true',
+      'privacy_notice_version', '2026-09-09'
+    ),
+    jsonb_build_array(jsonb_build_object(
+      'mime_type', 'image/jpeg', 'safe_extension', 'jpg', 'byte_size', 1024,
+      'checksum', repeat('d', 64), 'original_filename', 'ref.jpg', 'intake_role', 'design_reference'
+    ))
+  ) ->> 'replayed')::boolean),
+  true,
+  'historical pre-rollout v2 WhatsApp no-email receipt replays unchanged'
+);
+
 -- ---------------------------------------------------------------------------
 -- 2. Authenticated manual intake: phone-only and Instagram-only without email or consent
 -- ---------------------------------------------------------------------------
@@ -185,6 +232,18 @@ select throws_ok(
   'manual intake with malformed supplied email is rejected rather than treated as absent'
 );
 
+select throws_ok(
+  $$select public.create_manual_enquiry(
+    'e5311111-1111-4111-8111-111111111114',
+    'a1111111-1111-4111-8111-111111111111',
+    '{"full_name":"Bad IG","instagram":"@@bad handle"}'::jsonb,
+    '{}'::jsonb,
+    false
+  )$$,
+  '22023', null,
+  'manual intake rejects malformed Instagram aliases'
+);
+
 -- ---------------------------------------------------------------------------
 -- 3. Linked WhatsApp and Instagram conversations without email
 -- ---------------------------------------------------------------------------
@@ -202,8 +261,8 @@ create temporary table t_comm_ig as
 select public.create_enquiry_from_communication(
   (select id from t_convs where channel = 'instagram'),
   'e5322222-2222-4222-8222-222222222222',
-  '{"full_name":"Synthetic Linked IG"}'::jsonb,
-  '{"project_type":"Portrait","idea":"IG linked without email"}'::jsonb,
+  '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+  '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
   false
 ) as r;
 

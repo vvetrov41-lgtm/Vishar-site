@@ -264,10 +264,12 @@ describe('conversation detail', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Create an enquiry' }));
 
     const submitButton = screen.getByRole('button', { name: 'Create the enquiry' });
+    const fullNameInput = screen.getByLabelText('Full name');
+    fireEvent.change(fullNameInput, { target: { value: '' } });
     expect(submitButton).toBeDisabled();
     expect(screen.queryByLabelText(/acknowledged the current privacy notice/i)).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Synthetic No-Email Enquiry' } });
+    fireEvent.change(fullNameInput, { target: { value: 'Synthetic No-Email Enquiry' } });
     expect(submitButton).not.toBeDisabled();
     fireEvent.click(submitButton);
 

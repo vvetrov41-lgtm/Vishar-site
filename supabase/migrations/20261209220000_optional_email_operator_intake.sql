@@ -91,7 +91,8 @@ create or replace function crm_private.create_manual_enquiry_core(
   p_linked_client_id uuid default null,
   p_linked_channel public.communication_channel default null,
   p_linked_contact_id text default null,
-  p_linked_username text default null
+  p_linked_username text default null,
+  p_conversation_id uuid default null
 )
 returns jsonb
 language plpgsql
@@ -183,6 +184,9 @@ begin
   end if;
 
   v_phone_norm := crm_private.client_phone_e164(v_phone, v_travelling_from);
+  if v_instagram is not null and v_instagram !~ '^@?[A-Za-z0-9._]{1,30}$' then
+    raise exception 'a valid instagram handle is required' using errcode = '22023';
+  end if;
   if v_preferred_contact is not null
      and v_preferred_contact not in ('Email', 'WhatsApp', 'Instagram') then
     raise exception 'preferred contact is not permitted' using errcode = '22023';
@@ -276,7 +280,7 @@ begin
     v_effective_instagram := left('@' || btrim(p_linked_username), 80);
   end if;
   v_has_instagram := v_effective_instagram is not null
-    and nullif(btrim(regexp_replace(v_effective_instagram, '^@+', '')), '') is not null;
+    and v_effective_instagram ~ '^@?[A-Za-z0-9._]{1,30}$';
 
   v_effective_phone := v_phone;
   v_effective_phone_norm := v_phone_norm;
@@ -373,7 +377,8 @@ begin
     submitted_instagram, submitted_preferred_contact, submitted_travelling_from,
     project_type, placement, approximate_size, cover_up, preferred_timing, idea,
     source, privacy_notice_version, privacy_acknowledged_at,
-    artist_id, booking_source_id
+    artist_id, booking_source_id,
+    communication_conversation_id, communication_channel, created_from_communication
   ) values (
     v_client_id, 'PENDING', p_idempotency_key, v_fingerprint,
     'new', 'complete', v_conflict,
@@ -382,7 +387,8 @@ begin
     'crm_manual',
     case when v_privacy_ack then v_privacy_version else null end,
     case when v_privacy_ack then now() else null end,
-    p_artist_id, null
+    p_artist_id, null,
+    p_conversation_id, p_linked_channel, (p_conversation_id is not null)
   ) returning id, reference_number into v_enquiry_id, v_reference;
 
   if v_client_created then
@@ -430,7 +436,7 @@ end;
 $$;
 
 revoke all on function crm_private.create_manual_enquiry_core(
-  uuid, uuid, jsonb, jsonb, boolean, uuid, public.communication_channel, text, text
+  uuid, uuid, jsonb, jsonb, boolean, uuid, public.communication_channel, text, text, uuid
 ) from public, anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
@@ -507,7 +513,8 @@ begin
     v_conversation.client_id,
     v_conversation.channel,
     v_conversation.external_contact_id,
-    v_conversation.external_username
+    v_conversation.external_username,
+    v_conversation.id
   );
 
   v_enquiry_id := (v_result ->> 'enquiry_id')::uuid;

@@ -1300,7 +1300,7 @@
       "operationId": "createEnquiryFromCommunication",
       "mcpTool": "crm_create_enquiry_from_communication",
       "domain": "Communications",
-      "description": "Uses the normal manual intake rules. Set privacy_acknowledged only when the user confirms the client accepted the privacy notice. Generate one UUID request_id and reuse it only for an identical retry.",
+      "description": "Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1320,8 +1320,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "full_name",
-              "email"
+              "full_name"
             ],
             "properties": {
               "full_name": {
@@ -1385,8 +1384,7 @@
           "conversation_id",
           "request_id",
           "client",
-          "enquiry",
-          "privacy_acknowledged"
+          "enquiry"
         ]
       },
       "outputShape": null,
@@ -1694,7 +1692,7 @@
       "operationId": "createManualEnquiry",
       "mcpTool": "crm_create_manual_enquiry",
       "domain": "CRM Core",
-      "description": "Requires confirmed privacy acknowledgement. Generate one UUID request_id and reuse it only for an identical retry.",
+      "description": "Email is optional when phone or instagram is supplied; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1710,8 +1708,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "full_name",
-              "email"
+              "full_name"
             ],
             "properties": {
               "full_name": {
@@ -1779,8 +1776,7 @@
         "required": [
           "request_id",
           "client",
-          "enquiry",
-          "privacy_acknowledged"
+          "enquiry"
         ]
       },
       "outputShape": null,

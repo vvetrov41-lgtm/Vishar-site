@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { handleMcpRequest, MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
 import { mcpToolDefinitions } from '../workers/lib/mcp-domain.js';
-import { PLUGIN_MCP_TOOLS } from '../workers/lib/generated/mcp-plugin-tools.js';
+import { buildPluginTools } from './build-mcp-plugin-tools.mjs';
 
 const TOKEN = 'header.payload.signature.with.sufficient.length';
 const PUBLISHABLE = 'sb_publishable_synthetic_value_1234567890';
@@ -266,7 +266,7 @@ for (const forbidden of ['sql', 'rpc', 'table', 'integration_key', 'access_token
 }
 
 {
-  const byName = new Map(PLUGIN_MCP_TOOLS.map((t) => [t.name, t.definition]));
+  const byName = new Map(buildPluginTools().map((t) => [t.name, t.definition]));
   const manualSchema = byName.get('crm_create_manual_enquiry')?.inputSchema;
   assert.ok(manualSchema, 'crm_create_manual_enquiry must be registered');
   assert.equal(manualSchema.required.includes('privacy_acknowledged'), false);
