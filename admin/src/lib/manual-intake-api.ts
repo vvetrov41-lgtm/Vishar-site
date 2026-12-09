@@ -4,7 +4,7 @@ export interface ManualEnquiryRequest {
   idempotencyKey: string;
   artistId: string;
   fullName: string;
-  email: string;
+  email?: string;
   phone?: string;
   instagram?: string;
   preferredContact?: 'Email' | 'WhatsApp' | 'Instagram' | '';
@@ -15,7 +15,7 @@ export interface ManualEnquiryRequest {
   coverUp?: string;
   preferredTiming?: string;
   idea?: string;
-  privacyAcknowledged: boolean;
+  privacyAcknowledged?: boolean;
 }
 
 export interface ManualEnquiryResult {
@@ -58,7 +58,7 @@ export function createManualIntakeApi(client: CrmClient) {
         p_artist_id: request.artistId,
         p_client: {
           full_name: request.fullName.trim(),
-          email: request.email.trim(),
+          email: optional(request.email),
           phone: optional(request.phone),
           instagram: optional(request.instagram),
           preferred_contact: optional(request.preferredContact),
@@ -72,7 +72,7 @@ export function createManualIntakeApi(client: CrmClient) {
           preferred_timing: optional(request.preferredTiming),
           idea: optional(request.idea),
         },
-        p_privacy_acknowledged: request.privacyAcknowledged,
+        p_privacy_acknowledged: request.privacyAcknowledged ?? false,
       });
 
       if (result.error) {

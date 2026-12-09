@@ -59,6 +59,42 @@ describe('manual CRM intake API', () => {
     });
   });
 
+  it('sends null for absent email and defaults privacy_acknowledged to false', async () => {
+    const rpc = vi.fn(async () => ({ data: RESULT, error: null }));
+    const api = createManualIntakeApi({ rpc } as unknown as CrmClient);
+
+    await expect(api.createManualEnquiry({
+      idempotencyKey: '33333333-3333-4333-8333-333333333334',
+      artistId: 'a1111111-1111-4111-8111-111111111111',
+      fullName: 'Synthetic IG Client',
+      email: '   ',
+      instagram: '@synthetic_ig',
+      preferredContact: 'Instagram',
+    })).resolves.toEqual(RESULT);
+
+    expect(rpc).toHaveBeenCalledWith('create_manual_enquiry', {
+      p_idempotency_key: '33333333-3333-4333-8333-333333333334',
+      p_artist_id: 'a1111111-1111-4111-8111-111111111111',
+      p_client: {
+        full_name: 'Synthetic IG Client',
+        email: null,
+        phone: null,
+        instagram: '@synthetic_ig',
+        preferred_contact: 'Instagram',
+        travelling_from: null,
+      },
+      p_enquiry: {
+        project_type: null,
+        placement: null,
+        approximate_size: null,
+        cover_up: null,
+        preferred_timing: null,
+        idea: null,
+      },
+      p_privacy_acknowledged: false,
+    });
+  });
+
   it('maps an RLS/RPC denial to a safe permission message', async () => {
     const rpc = vi.fn(async () => ({
       data: null,

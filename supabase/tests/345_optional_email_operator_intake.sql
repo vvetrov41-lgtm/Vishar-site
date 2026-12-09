@@ -1,0 +1,291 @@
+-- 345_optional_email_operator_intake.sql
+--
+-- #1587:
+--   * Public intake (create_enquiry_intake) requires valid email (including v2 WhatsApp).
+--   * Authenticated manual intake (create_manual_enquiry, gpt_create_manual_enquiry)
+--     works with phone-only or Instagram-only without email and without prompting
+--     for or fabricating privacy consent.
+--   * Authenticated communication promotion (create_enquiry_from_communication,
+--     gpt_create_enquiry_from_communication) with an already-linked synthetic
+--     WhatsApp or Instagram client works without email, reuses the linked client,
+--     preserves existing consent state (none created/inferred/modified), and
+--     replays idempotently even if email is added later.
+
+begin;
+select no_plan();
+
+-- ---------------------------------------------------------------------------
+-- Security / grant boundaries
+-- ---------------------------------------------------------------------------
+
+select ok(
+  not has_function_privilege(
+    'authenticated',
+    'crm_private.create_manual_enquiry_core(uuid,uuid,jsonb,jsonb,boolean,uuid,public.communication_channel,text,text)',
+    'EXECUTE'
+  ),
+  'authenticated callers cannot call crm_private.create_manual_enquiry_core directly'
+);
+select ok(
+  not has_function_privilege(
+    'anon',
+    'public.create_manual_enquiry(uuid,uuid,jsonb,jsonb,boolean)',
+    'EXECUTE'
+  ),
+  'anon cannot call create_manual_enquiry'
+);
+select ok(
+  not has_function_privilege(
+    'anon',
+    'public.create_enquiry_from_communication(uuid,uuid,jsonb,jsonb,boolean)',
+    'EXECUTE'
+  ),
+  'anon cannot call create_enquiry_from_communication'
+);
+
+-- ---------------------------------------------------------------------------
+-- Fixtures (synthetic only)
+-- ---------------------------------------------------------------------------
+
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+insert into auth.users (id, email) values
+  ('e5111111-1111-4111-8111-111111111111', 'opt-email-manager@example.test'),
+  ('e5122222-2222-4222-8222-222222222222', 'opt-email-other-artist@example.test');
+
+insert into public.profiles (id, email, display_name, role, is_active) values
+  ('e5111111-1111-4111-8111-111111111111', 'opt-email-manager@example.test',
+   'Opt Email Manager', 'booking_manager', true),
+  ('e5122222-2222-4222-8222-222222222222', 'opt-email-other-artist@example.test',
+   'Other Artist Manager', 'booking_manager', true);
+
+insert into public.artist_memberships (
+  profile_id, artist_id, access_level,
+  can_view_finance, can_manage_finance,
+  can_manage_sessions, can_manage_integrations, is_active
+) values
+  ('e5111111-1111-4111-8111-111111111111',
+   'a1111111-1111-4111-8111-111111111111',
+   'manager', false, false, true, false, true),
+  ('e5122222-2222-4222-8222-222222222222',
+   'a2222222-2222-4222-8222-222222222222',
+   'manager', false, false, true, false, true);
+
+insert into public.artist_integrations
+  (artist_id, integration_type, provider, integration_key, configuration, is_enabled)
+values
+  ('a1111111-1111-4111-8111-111111111111', 'whatsapp', 'meta_cloud_api',
+   'opt-email-wa', '{}'::jsonb, true),
+  ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login',
+   'opt-email-ig', '{"instagram_user_id":"17841400000000999"}'::jsonb, true);
+
+-- Synthetic linked WhatsApp client (no email, no consent record)
+insert into public.clients (id, full_name, email, phone) values
+  ('e5211111-1111-4111-8111-111111111111', 'Synthetic Linked WA', null, '+447700950001'),
+  ('e5222222-2222-4222-8222-222222222222', 'Synthetic Linked IG', null, null);
+
+update public.clients
+set instagram = '@synthetic_linked_ig'
+where id = 'e5222222-2222-4222-8222-222222222222';
+
+insert into public.client_artist_links (client_id, artist_id, source) values
+  ('e5211111-1111-4111-8111-111111111111', 'a1111111-1111-4111-8111-111111111111', 'communication_linked'),
+  ('e5222222-2222-4222-8222-222222222222', 'a1111111-1111-4111-8111-111111111111', 'communication_linked');
+
+select public.record_communication_inbound_message(
+  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'opt-email-wa',
+  '447700950001', 'wamid.OPTEMAIL0001', '2026-12-09 10:00:00+00',
+  'text', 'Synthetic WA message'
+);
+
+select public.record_communication_inbound_message(
+  'a1111111-1111-4111-8111-111111111111', 'instagram', 'opt-email-ig',
+  '9990000000001', 'ig_mid_OPTEMAIL0001', '2026-12-09 10:05:00+00',
+  'text', 'Synthetic IG message'
+);
+
+create temporary table t_convs as
+select id, channel
+from public.communication_conversations
+where artist_id = 'a1111111-1111-4111-8111-111111111111'
+  and external_contact_id in ('447700950001', '9990000000001');
+
+update public.communication_conversations c
+set client_id = case when c.channel = 'whatsapp'
+  then 'e5211111-1111-4111-8111-111111111111'::uuid
+  else 'e5222222-2222-4222-8222-222222222222'::uuid end,
+  link_state = 'linked'::public.communication_link_state
+where c.id in (select id from t_convs);
+
+grant select on t_convs to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 1. Public v2 WhatsApp without email is rejected
+-- ---------------------------------------------------------------------------
+
+select throws_ok(
+  $$select public.create_enquiry_intake(
+    'e5300000-0000-4000-8000-000000000001',
+    jsonb_build_object('full_name', 'Public WA No Email', 'phone', '+447700950099', 'preferred_contact', 'WhatsApp'),
+    jsonb_build_object(
+      'project_type', 'Realism', 'placement', 'Forearm', 'approximate_size', '15 cm',
+      'cover_up', 'No', 'idea', 'Synthetic public WA', 'privacy_acknowledged', 'true',
+      'privacy_notice_version', '2026-09-09'
+    ),
+    jsonb_build_array(jsonb_build_object(
+      'mime_type', 'image/jpeg', 'safe_extension', 'jpg', 'byte_size', 1024,
+      'checksum', repeat('c', 64), 'original_filename', 'ref.jpg', 'intake_role', 'design_reference'
+    ))
+  )$$,
+  '22023', null,
+  'public intake rejects v2 WhatsApp submission without email'
+);
+
+-- ---------------------------------------------------------------------------
+-- 2. Authenticated manual intake: phone-only and Instagram-only without email or consent
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"e5111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+
+create temporary table t_manual_ig as
+select public.create_manual_enquiry(
+  'e5311111-1111-4111-8111-111111111111',
+  'a1111111-1111-4111-8111-111111111111',
+  '{"full_name":"Synthetic IG Manual","instagram":"@synthetic_ig_manual","preferred_contact":"Instagram"}'::jsonb,
+  '{"project_type":"Realism","idea":"IG manual without email"}'::jsonb,
+  false
+) as r;
+
+select is((select r ->> 'intake_state' from t_manual_ig), 'complete',
+          'manual intake succeeds with Instagram only and no email');
+
+select throws_ok(
+  $$select public.create_manual_enquiry(
+    'e5311111-1111-4111-8111-111111111112',
+    'a1111111-1111-4111-8111-111111111111',
+    '{"full_name":"No Contact"}'::jsonb,
+    '{}'::jsonb,
+    false
+  )$$,
+  '22023', null,
+  'manual intake without any usable contact route is rejected'
+);
+
+select throws_ok(
+  $$select public.create_manual_enquiry(
+    'e5311111-1111-4111-8111-111111111113',
+    'a1111111-1111-4111-8111-111111111111',
+    '{"full_name":"Bad Email","email":"not-an-email","instagram":"@ok"}'::jsonb,
+    '{}'::jsonb,
+    false
+  )$$,
+  '22023', null,
+  'manual intake with malformed supplied email is rejected rather than treated as absent'
+);
+
+-- ---------------------------------------------------------------------------
+-- 3. Linked WhatsApp and Instagram conversations without email
+-- ---------------------------------------------------------------------------
+
+create temporary table t_comm_wa as
+select public.create_enquiry_from_communication(
+  (select id from t_convs where channel = 'whatsapp'),
+  'e5322222-2222-4222-8222-222222222221',
+  '{"full_name":"Synthetic Linked WA"}'::jsonb,
+  '{"project_type":"Black and grey","idea":"WA linked without email"}'::jsonb,
+  false
+) as r;
+
+create temporary table t_comm_ig as
+select public.create_enquiry_from_communication(
+  (select id from t_convs where channel = 'instagram'),
+  'e5322222-2222-4222-8222-222222222222',
+  '{"full_name":"Synthetic Linked IG"}'::jsonb,
+  '{"project_type":"Portrait","idea":"IG linked without email"}'::jsonb,
+  false
+) as r;
+
+select is(
+  (select (r ->> 'client_id')::uuid from t_comm_wa),
+  'e5211111-1111-4111-8111-111111111111'::uuid,
+  'linked WhatsApp conversation reuses its linked client without email'
+);
+select is(
+  (select (r ->> 'client_id')::uuid from t_comm_ig),
+  'e5222222-2222-4222-8222-222222222222'::uuid,
+  'linked Instagram conversation reuses its linked client without email'
+);
+
+-- Later email addition on client does not break idempotent replay of the no-email intake
+select public.update_client_details(
+  'e5222222-2222-4222-8222-222222222222'::uuid,
+  '{"email":"later-added@example.test"}'::jsonb
+);
+
+select is(
+  (select (public.create_enquiry_from_communication(
+    (select id from t_convs where channel = 'instagram'),
+    'e5322222-2222-4222-8222-222222222222',
+    '{"full_name":"Synthetic Linked IG"}'::jsonb,
+    '{"project_type":"Portrait","idea":"IG linked without email"}'::jsonb,
+    false
+  ) ->> 'replayed')::boolean),
+  true,
+  'replaying unchanged no-email communication intake after later email update succeeds idempotently'
+);
+
+-- Cross-artist denial
+select set_config('request.jwt.claims',
+  '{"sub":"e5122222-2222-4222-8222-222222222222","role":"authenticated"}', true);
+
+select throws_ok(
+  format(
+    $$select public.create_enquiry_from_communication(
+      %L::uuid,
+      'e5322222-2222-4222-8222-222222222229',
+      '{"full_name":"Cross Artist"}'::jsonb,
+      '{}'::jsonb,
+      false
+    )$$,
+    (select id from t_convs where channel = 'instagram')
+  ),
+  '42501', null,
+  'other artist manager cannot promote or replay another artist conversation'
+);
+
+-- Verify zero client_privacy_acknowledgements or client_consent rows were created
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+
+select is(
+  (select count(*) from public.client_privacy_acknowledgements
+   where client_id in (
+     'e5211111-1111-4111-8111-111111111111',
+     'e5222222-2222-4222-8222-222222222222',
+     (select (r ->> 'client_id')::uuid from t_manual_ig)
+   )),
+  0::bigint,
+  'operator no-email intake creates no client_privacy_acknowledgements rows'
+);
+
+select is(
+  (select count(*) from public.client_consent
+   where client_id in (
+     'e5211111-1111-4111-8111-111111111111',
+     'e5222222-2222-4222-8222-222222222222',
+     (select (r ->> 'client_id')::uuid from t_manual_ig)
+   )),
+  0::bigint,
+  'operator no-email intake creates no client_consent rows'
+);
+
+select ok(
+  (select email = 'later-added@example.test'
+   from public.clients where id = 'e5222222-2222-4222-8222-222222222222'),
+  'replay after later email addition preserves the later email'
+);
+
+select * from finish();
+rollback;

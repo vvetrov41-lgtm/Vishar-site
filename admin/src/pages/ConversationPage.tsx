@@ -81,7 +81,7 @@ const COPY = {
     createEnquiry: 'Create an enquiry',
     submitEnquiry: 'Create the enquiry',
     createEnquiryHint:
-      'This uses the normal enquiry intake, so an email address is required. The enquiry keeps this conversation as its source.',
+      'Creates an enquiry linked to this conversation. Email is optional when phone, Instagram, or the linked client provides a contact route.',
     projectType: 'Project type',
     idea: 'Idea',
     privacy: 'The client acknowledged the current privacy notice',
@@ -180,7 +180,7 @@ const COPY = {
     createEnquiry: 'Создать заявку',
     submitEnquiry: 'Создать заявку сейчас',
     createEnquiryHint:
-      'Используется обычный приём заявок, поэтому email обязателен. Заявка сохранит этот диалог как источник.',
+      'Создаёт заявку, привязанную к этому диалогу. Email необязателен, если есть телефон, Instagram или привязанный клиент.',
     projectType: 'Тип работы',
     idea: 'Идея',
     privacy: 'Клиент подтвердил текущую политику конфиденциальности',
@@ -1226,7 +1226,6 @@ function CreateEnquiryPanel({
   const [instagram, setInstagram] = useState(defaultInstagram);
   const [projectType, setProjectType] = useState('');
   const [idea, setIdea] = useState('');
-  const [privacy, setPrivacy] = useState(false);
   // A stable key means a double submit replays the same intake instead of
   // creating a second enquiry.
   const [idempotencyKey] = useState(() => crypto.randomUUID());
@@ -1240,13 +1239,13 @@ function CreateEnquiryPanel({
           idempotencyKey,
           client: {
             full_name: fullName,
-            email,
+            email: email.trim() || null,
             phone: phone || null,
             instagram: instagram || null,
             preferred_contact: 'Instagram',
           },
           enquiry: { project_type: projectType || null, idea: idea || null },
-          privacyAcknowledged: privacy,
+          privacyAcknowledged: false,
         });
       }}
     >
@@ -1258,7 +1257,7 @@ function CreateEnquiryPanel({
         </label>
         <label>
           <span>{copy.email}</span>
-          <input type="email" value={email} maxLength={320} required onChange={(event) => setEmail(event.target.value)} />
+          <input type="email" value={email} maxLength={320} onChange={(event) => setEmail(event.target.value)} />
         </label>
         <label>
           <span>{copy.phone}</span>
@@ -1277,15 +1276,11 @@ function CreateEnquiryPanel({
         <span>{copy.idea}</span>
         <textarea value={idea} maxLength={4000} onChange={(event) => setIdea(event.target.value)} />
       </label>
-      <label className="field-row">
-        <input type="checkbox" checked={privacy} onChange={(event) => setPrivacy(event.target.checked)} />
-        <span>{copy.privacy}</span>
-      </label>
       <div className="actions">
         <button
           type="submit"
           className="primary"
-          disabled={busy || !fullName.trim() || !email.trim() || !privacy}
+          disabled={busy || !fullName.trim()}
         >
           {copy.submitEnquiry}
         </button>

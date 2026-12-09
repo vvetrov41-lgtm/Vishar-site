@@ -180,12 +180,8 @@ export function EnquiriesPage() {
       setManualError(copy.chooseArtist);
       return;
     }
-    if (!manual.fullName.trim() || !manual.email.trim()) {
+    if (!manual.fullName.trim() || (!manual.email.trim() && !manual.phone.trim() && !manual.instagram.trim())) {
       setManualError(copy.required);
-      return;
-    }
-    if (!manual.privacyAcknowledged) {
-      setManualError(copy.privacyRequired);
       return;
     }
 
@@ -207,7 +203,7 @@ export function EnquiriesPage() {
         coverUp: manual.coverUp,
         preferredTiming: manual.preferredTiming,
         idea: manual.idea,
-        privacyAcknowledged: manual.privacyAcknowledged,
+        privacyAcknowledged: false,
       });
       setManualSuccess(
         result.client_conflict
@@ -249,7 +245,6 @@ export function EnquiriesPage() {
                   type="email"
                   value={manual.email}
                   maxLength={320}
-                  required
                   onChange={(event) => updateManual('email', event.target.value)}
                 />
               </label>
@@ -334,14 +329,6 @@ export function EnquiriesPage() {
                 maxLength={4000}
                 onChange={(event) => updateManual('idea', event.target.value)}
               />
-            </label>
-            <label className="checkbox-row">
-              <input
-                type="checkbox"
-                checked={manual.privacyAcknowledged}
-                onChange={(event) => updateManual('privacyAcknowledged', event.target.checked)}
-              />
-              <span>{copy.privacyConfirmation}</span>
             </label>
             {manualError ? <p className="notice warn" role="alert">{manualError}</p> : null}
             {manualSuccess ? <p className="notice ok" role="status">{manualSuccess}</p> : null}
@@ -456,7 +443,7 @@ const MANUAL_COPY: Record<Language, Record<string, string>> = {
     newManual: 'New manual enquiry',
     intro: 'Create an enquiry entered directly by staff. This does not send Telegram, email or Calendar work and does not claim a public booking source.',
     chooseArtist: 'Choose one artist in the CRM artist selector before creating a manual enquiry.',
-    required: 'Full name and a valid email address are required.',
+    required: 'Full name and at least one contact (email, phone, or Instagram) are required.',
     privacyRequired: 'Confirm that the client has acknowledged the current privacy notice before creating the enquiry.',
     fullName: 'Client full name',
     email: 'Email',
@@ -481,7 +468,7 @@ const MANUAL_COPY: Record<Language, Record<string, string>> = {
     newManual: 'Новая ручная заявка',
     intro: 'Создаёт заявку, которую сотрудник вводит напрямую в CRM. Telegram, электронная почта и Календарь не задействуются, публичный источник бронирования не назначается.',
     chooseArtist: 'Перед созданием ручной заявки выберите одного мастера в переключателе мастеров CRM.',
-    required: 'Обязательны имя клиента и корректный адрес электронной почты.',
+    required: 'Обязательны имя клиента и хотя бы один контакт (электронная почта, телефон или Instagram).',
     privacyRequired: 'Перед созданием подтвердите, что клиент ознакомился с актуальным уведомлением о конфиденциальности.',
     fullName: 'Имя клиента',
     email: 'Электронная почта',

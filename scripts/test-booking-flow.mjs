@@ -1356,18 +1356,17 @@ await test('v2: exclusive and unknown choices are refused', async () => {
   assert.equal(response.status, 400);
 });
 
-await test('v2: WhatsApp-first enquiry may omit email but needs an international number', async () => {
+await test('v2: WhatsApp-first enquiry still requires a valid email on public self-service', async () => {
   let calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
   let result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
-  assert.equal(result.response.status, 200, JSON.stringify(result.payload));
-  let args = intakeArgs(calls);
-  assert.equal(args.p_client.email, null);
-  assert.equal(args.p_client.phone, '+447700900123');
-  assert.equal(args.p_client.preferred_contact, 'WhatsApp');
+  assert.equal(result.response.status, 400);
+  assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0);
 
   calls = stubBackend();
-  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '612 345 678' } }));
-  assert.equal(result.payload.code, 'invalid_whatsapp_number');
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '   ', phone: '+34612345678' } }));
+  assert.equal(result.response.status, 400);
+  assert.equal(result.payload.code, 'invalid_email');
   assert.equal(calls.rpc.length, 0);
 
   result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'broken', phone: '+34612345678' } }));
@@ -1375,6 +1374,14 @@ await test('v2: WhatsApp-first enquiry may omit email but needs an international
 
   result = await send(v2Form({ fields: { preferredReply: 'Email', email: '', phone: '+34612345678' } }));
   assert.equal(result.payload.code, 'invalid_email');
+
+  calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'vera@example.test', phone: '07700 900123' } }));
+  assert.equal(result.response.status, 200, JSON.stringify(result.payload));
+  const args = intakeArgs(calls);
+  assert.equal(args.p_client.email, 'vera@example.test');
+  assert.equal(args.p_client.phone, '+447700900123');
+  assert.equal(args.p_client.preferred_contact, 'WhatsApp');
 });
 
 await test('v2: email first with a backup WhatsApp keeps both contacts', async () => {

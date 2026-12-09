@@ -140,17 +140,20 @@ export function routeForFullGptAction(request, url, body) {
     exactObject(body, ['request_id', 'client', 'enquiry', 'privacy_acknowledged']);
     const client = clientPayload(body.client);
     const enquiry = enquiryPayload(body.enquiry);
-    if (!client.full_name || !client.email) throw new Error('required_field:client');
-    if (booleanValue(body.privacy_acknowledged, 'privacy_acknowledged') !== true) {
-      throw new Error('invalid_field:privacy_acknowledged');
+    const hasText = (v) => typeof v === 'string' && v.trim() !== '';
+    if ('email' in client && !hasText(client.email)) client.email = null;
+    if (!hasText(client.full_name)) throw new Error('required_field:client');
+    if (!hasText(client.email) && !hasText(client.phone) && !hasText(client.instagram)) {
+      throw new Error('required_field:client');
     }
+    const privacyAcknowledged = booleanValue(body.privacy_acknowledged, 'privacy_acknowledged', false);
     return {
       rpc: 'gpt_create_manual_enquiry',
       payload: {
         p_idempotency_key: uuid(body.request_id, 'request_id', { required: true }),
         p_client: client,
         p_enquiry: enquiry,
-        p_privacy_acknowledged: true,
+        p_privacy_acknowledged: privacyAcknowledged,
       },
       responseKind: 'object',
     };
@@ -527,16 +530,16 @@ export function routeForFullGptAction(request, url, body) {
     exactObject(body, ['request_id', 'client', 'enquiry', 'privacy_acknowledged']);
     const client = clientPayload(body.client);
     const enquiry = enquiryPayload(body.enquiry);
-    if (!client.full_name || !client.email) throw new Error('required_field:client');
-    if (booleanValue(body.privacy_acknowledged, 'privacy_acknowledged') !== true) {
-      throw new Error('invalid_field:privacy_acknowledged');
-    }
+    const hasText = (v) => typeof v === 'string' && v.trim() !== '';
+    if ('email' in client && !hasText(client.email)) client.email = null;
+    if (!hasText(client.full_name)) throw new Error('required_field:client');
+    const privacyAcknowledged = booleanValue(body.privacy_acknowledged, 'privacy_acknowledged', false);
     return { rpc: 'gpt_create_enquiry_from_communication', payload: {
       p_conversation_id: match[1],
       p_idempotency_key: uuid(body.request_id, 'request_id', { required: true }),
       p_client: client,
       p_enquiry: enquiry,
-      p_privacy_acknowledged: true,
+      p_privacy_acknowledged: privacyAcknowledged,
     }, responseKind: 'object' };
   }
 

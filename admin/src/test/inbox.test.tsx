@@ -256,19 +256,29 @@ describe('conversation detail', () => {
     });
   });
 
-  it('requires an email and a privacy acknowledgement before an enquiry can be created', async () => {
-    renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${CONVERSATION_ID}` });
+  it('allows creating an enquiry without email or a separate privacy prompt', async () => {
+    const { rpcCalls } = renderWithSession(<App />, {
+      role: 'booking_manager',
+      path: `/inbox/${CONVERSATION_ID}`,
+    });
     fireEvent.click(await screen.findByRole('button', { name: 'Create an enquiry' }));
 
     const submitButton = screen.getByRole('button', { name: 'Create the enquiry' });
     expect(submitButton).toBeDisabled();
+    expect(screen.queryByLabelText(/acknowledged the current privacy notice/i)).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Real Enquiry' } });
-    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'real@example.test' } });
-    expect(submitButton).toBeDisabled();
-
-    fireEvent.click(screen.getByLabelText(/acknowledged the current privacy notice/i));
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Synthetic No-Email Enquiry' } });
     expect(submitButton).not.toBeDisabled();
+    fireEvent.click(submitButton);
+
+    await waitFor(() => {
+      const call = rpcCalls.find((entry) => entry.name === 'create_enquiry_from_communication');
+      expect(call?.args?.p_client).toMatchObject({
+        full_name: 'Synthetic No-Email Enquiry',
+        email: null,
+      });
+      expect(call?.args?.p_privacy_acknowledged).toBe(false);
+    });
   });
 
   it('queues a reply against the conversation, never a recipient', async () => {
