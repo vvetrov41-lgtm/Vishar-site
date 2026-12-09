@@ -735,7 +735,8 @@ await test('transaction-only send-intent pgTAP harness matches its candidate sou
   const sql = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate.sql', import.meta.url), 'utf8');
   const fixture = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate-test.sql', import.meta.url), 'utf8');
   const generated = readFileSync(new URL('../supabase/tests/google_contacts_send_intent_candidate.sql', import.meta.url), 'utf8');
-  assert.equal(generated, "-- Candidate only: transactional PostgreSQL test; no production migration.\n" + fixture.replace('\\ir send-intent-candidate.sql\n', () => sql + '\n'));
+  const recovery = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate.sql', import.meta.url), 'utf8');
+  assert.equal(generated, "-- Candidate only: transactional PostgreSQL test; no production migration.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', () => recovery + '\n').replace('\\ir send-intent-candidate.sql\n', () => sql + '\n'));
 });
 
 // Synthetic trusted-binding adapter; no live Google or Supabase calls.
@@ -829,6 +830,134 @@ for (const [name, options, code, maxCalls] of [
     assert.equal(f.proofs.length, 0);
   });
 }
+
+
+// Exercise the actual drain with a shared synthetic durable permit store.
+// This proves overlapping JS calls respect the receipt contract; it does not
+// replace an independent concurrent PostgreSQL-session test.
+async function fencedDrainFixture(options = {}) {
+  const generation = 'd3333333-3333-4333-8333-333333333333';
+  const intentId = 'd5555555-5555-4555-8555-555555555555';
+  const binding = {
+    artistId, integrationKey: 'google_calendar_vladimir',
+    accountEmail: route().external_account_label, generation,
+    bindingUpdatedAt: '2026-12-09T10:00:00.000Z', enabled: true,
+  };
+  const envelope = await encryptTokenRecord({
+    refreshToken: 'test-refresh', accountEmail: binding.accountEmail,
+    scope: 'https://www.googleapis.com/auth/calendar.events ' + GOOGLE_CONTACTS_SCOPE,
+    oauthGeneration: options.legacy ? undefined : generation,
+  }, encryptionKey);
+  const env = {
+    GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED: 'true',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'service-role-test',
+    GOOGLE_OAUTH_CLIENT_ID: 'test-client',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'test-google-oauth-secret',
+    CALENDAR_TOKEN_ENCRYPTION_KEY: encryptionKey,
+    CALENDAR_OAUTH_TOKENS: { get: async () => envelope },
+  };
+  const calls = [];
+  let claimed = 0, permit = false, created = 0, positive = false;
+  let finishFailure = options.finishFailure === true;
+  let reserveFailure = options.reserveFailure === true;
+  let createStatus = options.createStatus || 200;
+  let enteredCreate, releaseCreate;
+  const entered = new Promise(resolve => { enteredCreate = resolve; });
+  const release = new Promise(resolve => { releaseCreate = resolve; });
+  const second = job({ outbox_id:'c2222222-2222-4222-8222-222222222222', client_id:'b2222222-2222-4222-8222-222222222222' });
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop(), args = JSON.parse(init.body || '{}');
+      calls.push({ name, args });
+      if (name === 'claim_google_contact_outbox') return Response.json([claimed++ === 0 ? job() : second]);
+      if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
+      if (name === 'record_google_contact_outbox_result') return Response.json({ status: args.p_succeeded ? 'succeeded' : 'failed' });
+      assert.equal(init.redirect, 'manual');
+      if (name === 'read_google_contacts_oauth_binding') return Response.json(options.stale ? {...binding, generation:'retired'} : binding);
+      assert.equal(args.p_generation, generation);
+      if (name === 'prepare_google_contact_send') {
+        if (args.p_observed_existing && positive) { permit = true; return Response.json({ status:'existing' }); }
+        if (permit) return Response.json({ status:'blocked' });
+        permit = true;
+        if (reserveFailure) { reserveFailure = false; throw new Error('lost reservation receipt'); }
+        return Response.json({ status:'reserved', intent_id:intentId });
+      }
+      if (name === 'finish_google_contact_send') {
+        assert.equal(args.p_intent_id, intentId);
+        if (finishFailure) { finishFailure = false; throw new Error('lost finish receipt'); }
+        if (args.p_disposition === 'definitive_rejection') permit = false;
+        return Response.json(true);
+      }
+      throw Error('unexpected RPC');
+    }
+    if (value === 'https://oauth2.googleapis.com/token') return Response.json({ access_token:'test-access' });
+    if (value.includes('people:searchContacts')) return Response.json({ results:positive ? [{ person:{ phoneNumbers:[{value:job().phone_normalized}] } }] : [] });
+    if (value.includes('people:createContact')) {
+      assert.equal(init.redirect, 'manual');
+      created++;
+      enteredCreate();
+      if (options.overlap) await release;
+      const status = createStatus;
+      createStatus = 200;
+      return Response.json(status === 200 ? {resourceName:'people/test'} : {error:{status:'RESOURCE_EXHAUSTED'}}, {status});
+    }
+    throw Error('unexpected provider call');
+  };
+  return { calls, entered, release: releaseCreate, get created(){return created;}, positive:()=>{positive=true;},
+    run: workerId => drainGoogleContactsOutbox(env, { fetchImpl, sleepImpl:async()=>{}, workerId }) };
+}
+
+await test('fenced drain allows exactly one create across overlapping workers', async () => {
+  const f = await fencedDrainFixture({ overlap:true });
+  const a = f.run('fence-worker-a');
+  const first = await Promise.race([f.entered.then(()=> 'entered'),a.then(()=> 'ended')]);
+  assert.equal(first,'entered','first worker must reach provider create');
+  let b;
+  try { b = await f.run('fence-worker-b'); }
+  finally { f.release(); }
+  assert.equal((await a).created,1);
+  assert.equal(b.failed,1);
+  assert.equal(f.created,1);
+  assert.equal(b.results[0].errorCode,'google_contacts_create_result_unknown');
+});
+await test('lost reservation receipt never permits a POST or fallback', async () => {
+  const f = await fencedDrainFixture({ reserveFailure:true });
+  assert.equal((await f.run('fence-worker-a')).failed,1);
+  assert.equal((await f.run('fence-worker-b')).failed,1);
+  assert.equal(f.created,0);
+});
+await test('lost finish acknowledgement keeps durable fence and positive search settles it', async () => {
+  const f = await fencedDrainFixture({ finishFailure:true });
+  assert.equal((await f.run('fence-worker-a')).failed,1);
+  assert.equal((await f.run('fence-worker-b')).failed,1);
+  assert.equal(f.created,1);
+  f.positive();
+  assert.equal((await f.run('fence-worker-c')).existing,1);
+  assert.equal(f.created,1);
+});
+await test('definitive provider rate limit releases only the reserved attempt', async () => {
+  const f = await fencedDrainFixture({createStatus:429});
+  assert.equal((await f.run('fence-worker-a')).results[0].errorCode,'google_contacts_provider_unavailable');
+  assert.equal((await f.run('fence-worker-b')).created,1);
+  assert.equal(f.created,2);
+});
+await test('ambiguous provider 503 never releases the permit', async () => {
+  const f = await fencedDrainFixture({createStatus:503});
+  assert.equal((await f.run('fence-worker-a')).failed,1);
+  assert.equal((await f.run('fence-worker-b')).failed,1);
+  assert.equal(f.created,1);
+  assert.equal(f.calls.filter(x=>x.name==='finish_google_contact_send').length,0);
+});
+await test('missing or stale generation prevents any fenced provider create', async () => {
+  for (const options of [{legacy:true},{stale:true}]) {
+    const f = await fencedDrainFixture(options);
+    assert.equal((await f.run('fence-worker-a')).failed,1);
+    assert.equal(f.created,0);
+    assert.equal(f.calls.filter(x=>x.name==='prepare_google_contact_send').length,0);
+  }
+});
 
 if (failures) {
   console.error(`\n${failures} Google Contacts test(s) failed, ${passes} passed.`);

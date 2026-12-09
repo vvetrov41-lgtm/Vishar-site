@@ -1,9 +1,10 @@
 -- Run in the disposable database only.
 begin;
+\ir oauth-recovery-candidate.sql
 \ir send-intent-candidate.sql
-select plan(16);
-select ok(not has_function_privilege('authenticated','public.prepare_google_contact_send(uuid,text,text,text,timestamptz,boolean)','EXECUTE'),'browser cannot reserve');
-select ok(not has_function_privilege('service_role','crm_private.google_contacts_intent_context(uuid,text,text,text,timestamptz)','EXECUTE'),'context helper is private');
+select plan(19);
+select ok(not has_function_privilege('authenticated','public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)','EXECUTE'),'browser cannot reserve');
+select ok(not has_function_privilege('service_role','crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)','EXECUTE'),'context helper is private');
 insert into public.artist_integrations
  (artist_id,integration_type,provider,integration_key,external_account_label,configuration,is_enabled)
 values ('a1111111-1111-4111-8111-111111111111','calendar','google','google_calendar_vladimir',
@@ -29,6 +30,8 @@ from public.integration_outbox o join public.artist_integrations i on i.artist_i
 where o.kind='google_contact_create' and i.integration_key='google_calendar_vladimir'
  and o.client_id in ('ca629999-9999-4999-8999-999999999999','ca629998-9999-4999-8999-999999999999');
 select is((select count(*)::integer from intent_fixture),2,'two eligible jobs share phone');
+select is(public.register_google_contacts_oauth_generation('a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-intent@example.test',
+ (select binding from intent_fixture limit 1),null,'d3333333-3333-4333-8333-333333333333')->>'changed','true','register current OAuth generation for send fence');
 -- Deterministically represent two workers with independently leased jobs.
 update public.integration_outbox o set status='leased',leased_by='intent-worker-a',leased_at=now(),lease_expires_at=clock_timestamp()+interval '2 minutes'
 where o.id=(select id from intent_fixture where client_id='ca629999-9999-4999-8999-999999999999');
@@ -36,25 +39,29 @@ update public.integration_outbox o set status='leased',leased_by='intent-worker-
 where o.id=(select id from intent_fixture where client_id='ca629998-9999-4999-8999-999999999999');
 create temp view intent_a as select * from intent_fixture where client_id='ca629999-9999-4999-8999-999999999999';
 create temp view intent_b as select * from intent_fixture where client_id='ca629998-9999-4999-8999-999999999999';
-select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test',binding,false) from intent_a$q$,
+select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) from intent_a$q$,
  '55000','Google Contacts intent lease invalid','wrong worker cannot reserve');
-select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901098','contacts-intent@example.test',binding,false) from intent_a$q$,
+select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901098','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) from intent_a$q$,
  '55000','Google Contacts intent phone changed','stale phone cannot reserve');
-select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','wrong@example.test',binding,false) from intent_a$q$,
+select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','wrong@example.test','d3333333-3333-4333-8333-333333333333',binding,false) from intent_a$q$,
  '55000','Google Contacts intent binding invalid','wrong account cannot reserve');
-create temp table permit_a as select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,false) as receipt from intent_a;
+create temp table permit_a as select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) as receipt from intent_a;
 select is((select receipt->>'status' from permit_a),'reserved','first worker obtains one permit');
-select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,false)->>'status' from intent_a),'blocked','lost reservation response cannot issue permit again');
-select is((select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test',binding,false)->>'status' from intent_b),'blocked','second independently leased job cannot issue POST');
-select is((select public.finish_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,(select (receipt->>'intent_id')::uuid from permit_a),'definitive_rejection') from intent_a),true,'explicit rejection releases exact live reservation');
-create temp table permit_b as select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test',binding,false) as receipt from intent_b;
+select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false)->>'status' from intent_a),'blocked','lost reservation response cannot issue permit again');
+select is((select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false)->>'status' from intent_b),'blocked','second independently leased job cannot issue POST');
+select is((select public.finish_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,(select (receipt->>'intent_id')::uuid from permit_a),'definitive_rejection') from intent_a),true,'explicit rejection releases exact live reservation');
+create temp table permit_b as select public.prepare_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) as receipt from intent_b;
 select is((select receipt->>'status' from permit_b),'reserved','second worker may reserve after definitive rejection');
 update public.integration_outbox set lease_expires_at=clock_timestamp()-interval '1 second' where id=(select id from intent_b);
-select throws_ok($q$select public.finish_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test',binding,(select (receipt->>'intent_id')::uuid from permit_b),'definitive_rejection') from intent_b$q$,
+select throws_ok($q$select public.finish_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,(select (receipt->>'intent_id')::uuid from permit_b),'definitive_rejection') from intent_b$q$,
  '55000','Google Contacts intent lease invalid','expired worker cannot release reservation');
-select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,false)->>'status' from intent_a),'blocked','intent survives expiration and negative search');
-select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,true)->>'status' from intent_a),'existing','positive search can settle ambiguous intent');
+select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false)->>'status' from intent_a),'blocked','intent survives expiration and negative search');
+select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,true)->>'status' from intent_a),'existing','positive search can settle ambiguous intent');
 select is((select state from crm_private.google_contacts_send_intents),'confirmed','positive observation recorded durably');
-select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test',binding,false)->>'status' from intent_a),'blocked','confirmed contact cannot be created again');
+select is((select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false)->>'status' from intent_a),'blocked','confirmed contact cannot be created again');
+select is(public.register_google_contacts_oauth_generation('a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-intent@example.test',
+ (select binding from intent_fixture limit 1),'d3333333-3333-4333-8333-333333333333','d4444444-4444-4444-8444-444444444444')->>'changed','true','rotate OAuth generation with same metadata timestamp');
+select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) from intent_a$q$,
+ '55000','Google Contacts generation binding changed','old generation cannot reserve after rotation');
 select * from finish();
 rollback;

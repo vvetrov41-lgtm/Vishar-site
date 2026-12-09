@@ -96,3 +96,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Implement trusted provider-proof adapter and 13 synthetic cases. Generation-aware database contract and actual callback integration remain open; exact-head validation required.
 
 - [x] Extend recovery candidate with immutable generation CAS, service-only binding read, generation-scoped receipt and 10 additional SQL assertions. Runtime callback and old-lease lifecycle proof remain open.
+
+- [x] Bind durable permit to current OAuth generation and integrate disabled-by-default existing drain path. Add six synthetic actual-drain cases and three SQL generation assertions. Independent concurrency and rollout prerequisites remain open.

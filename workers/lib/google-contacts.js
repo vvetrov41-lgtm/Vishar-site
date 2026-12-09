@@ -220,7 +220,7 @@ export function createGoogleContactsProvider({
     });
   }
 
-  async function createContact(job) {
+  async function createContact(job, { allowMinimalFallback = true } = {}) {
     const primary = buildGoogleContact(job);
 
     async function sendCreate(body, personFields) {
@@ -254,7 +254,7 @@ export function createGoogleContactsProvider({
       throw new CalendarConnectorError('google_contacts_create_result_unknown');
     }
 
-    if (response.status === 400) {
+    if (response.status === 400 && allowMinimalFallback) {
       // A 400 create response is an explicit rejection, so no contact was
       // committed. Retry once with Google's minimal documented create shape:
       // exact CRM display name plus canonical phone, with no optional fields.
@@ -265,7 +265,12 @@ export function createGoogleContactsProvider({
       }
     }
 
-    if (!response.ok) throw await peopleResponseError(response);
+    if (!response.ok) {
+      const error = await peopleResponseError(response);
+      // Explicit final provider refusal, not an ambiguous POST or redirect.
+      error.definitiveContactRejection = [400, 401, 403, 429].includes(response.status);
+      throw error;
+    }
     return { phone: primary.phone };
   }
 

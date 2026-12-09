@@ -1,4 +1,5 @@
 import { SupabaseError, createSupabaseClient } from './supabase.js';
+import { contactsBoundedFetch, createGoogleContactsFence, executeFencedContact } from './google-contacts-fence.js';
 import {
   CalendarConnectorError,
   loadArtistTokenRecord,
@@ -124,6 +125,32 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
 
   const resolved = await resolveGoogleContactsRoute(supabase, claimed);
   const route = firstRow(resolved);
+  // Disabled until the ordered migration, generation-aware OAuth callback,
+  // overlap test and release acceptance have passed. Once enabled, failure
+  // of a fence endpoint cannot fall back to the unfenced legacy writer.
+  if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true') {
+    validateGoogleContactsRoute(route, claimed);
+    const credential = validateGoogleContactsTokenScope(
+      await loadArtistTokenRecord(env, claimed, route),
+    );
+    const fence = createGoogleContactsFence(env, fetchImpl);
+    const binding = await fence.readBinding(claimed, route, credential);
+    const safeFetch = contactsBoundedFetch(fetchImpl);
+    const accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, safeFetch);
+    const provider = createGoogleContactsProvider({ accessToken, fetchImpl: safeFetch, sleepImpl });
+    const outcome = await executeFencedContact({ job: claimed, workerId, binding, provider, fence });
+    const success = { succeeded: true, resultCode: outcome };
+    try {
+      await recordResult(supabase, claimed, workerId, success);
+    } catch {
+      try {
+        await recordResult(supabase, claimed, workerId, success);
+      } catch {
+        throw new CalendarConnectorError('google_contacts_create_result_unknown');
+      }
+    }
+    return { outboxId: claimed.outbox_id, outcome };
+  }
   const state = await providerForJob(claimed, route, env, fetchImpl, sleepImpl, providerCache);
 
   const phone = claimed.phone_normalized;

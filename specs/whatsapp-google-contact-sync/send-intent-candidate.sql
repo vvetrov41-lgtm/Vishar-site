@@ -10,6 +10,7 @@ create table crm_private.google_contacts_send_intents (
   outbox_id uuid not null,
   worker_id text not null,
   binding_updated_at timestamptz not null,
+  oauth_generation uuid not null references crm_private.google_contacts_oauth_generations(generation),
   state text not null default 'reserved' check (state in ('reserved','confirmed')),
   created_at timestamptz not null default clock_timestamp(),
   primary key (artist_id, phone_hash),
@@ -24,7 +25,7 @@ revoke all on crm_private.google_contacts_send_intents from public, anon, authen
 -- Lock order integration -> job -> client, matching recovery's integration/job order.
 create or replace function crm_private.google_contacts_intent_context(
   p_outbox_id uuid, p_worker_id text, p_phone text,
-  p_account_label text, p_binding_updated_at timestamptz
+  p_account_label text, p_generation uuid, p_binding_updated_at timestamptz
 ) returns table(artist_id uuid, integration_id uuid, phone_hash bytea, account_hash bytea)
 language plpgsql security definer
 set search_path = pg_catalog, public, crm_private
@@ -42,7 +43,7 @@ begin
   if coalesce(p_worker_id,'') !~ '^[a-z][a-z0-9_-]{2,127}$'
     or coalesce(p_phone,'') !~ E'^\\+[1-9][0-9]{7,14}$'
     or nullif(btrim(p_account_label),'') is null
-    or p_binding_updated_at is null or not isfinite(p_binding_updated_at) then
+    or p_generation is null or p_binding_updated_at is null or not isfinite(p_binding_updated_at) then
     raise exception 'Google Contacts intent proof invalid' using errcode='22023';
   end if;
   select o.artist_id, a.slug into v_artist,v_slug
@@ -61,6 +62,9 @@ begin
     or not crm_private.google_contacts_sync_enabled(v_artist) then
     raise exception 'Google Contacts intent binding invalid' using errcode='55000';
   end if;
+  -- Recheck generation while holding the integration lock, in the same
+  -- transaction that grants or finishes a send permit.
+  perform public.read_google_contacts_oauth_binding(v_artist,v_integration.integration_key,p_account_label,p_generation);
   select o.* into v_job from public.integration_outbox o
   where o.id=p_outbox_id and o.kind='google_contact_create' and o.artist_id=v_artist for update;
   if not found or v_job.status<>'leased' or v_job.leased_by is distinct from p_worker_id
@@ -79,7 +83,7 @@ begin
     sha256(convert_to(lower(btrim(v_integration.external_account_label)),'UTF8'));
 end;
 $$;
-revoke all on function crm_private.google_contacts_intent_context(uuid,text,text,text,timestamptz)
+revoke all on function crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)
  from public,anon,authenticated,service_role;
 
 -- A positive exact-phone observation may confirm an unresolved intent, even
@@ -88,7 +92,7 @@ revoke all on function crm_private.google_contacts_intent_context(uuid,text,text
 -- request, including one whose response was lost, never returns that permit.
 create or replace function public.prepare_google_contact_send(
   p_outbox_id uuid,p_worker_id text,p_phone text,p_account_label text,
-  p_binding_updated_at timestamptz,p_observed_existing boolean default false
+  p_generation uuid,p_binding_updated_at timestamptz,p_observed_existing boolean default false
 ) returns jsonb
 language plpgsql security definer
 set search_path=pg_catalog,public,crm_private
@@ -99,11 +103,11 @@ begin
     raise exception 'Google Contacts intent observation invalid' using errcode='22023';
   end if;
   select * into v_ctx from crm_private.google_contacts_intent_context(
-    p_outbox_id,p_worker_id,p_phone,p_account_label,p_binding_updated_at);
+    p_outbox_id,p_worker_id,p_phone,p_account_label,p_generation,p_binding_updated_at);
   insert into crm_private.google_contacts_send_intents
-    (artist_id,phone_hash,account_hash,integration_id,outbox_id,worker_id,binding_updated_at,state)
+    (artist_id,phone_hash,account_hash,integration_id,outbox_id,worker_id,binding_updated_at,oauth_generation,state)
   values (v_ctx.artist_id,v_ctx.phone_hash,v_ctx.account_hash,v_ctx.integration_id,
-    p_outbox_id,p_worker_id,p_binding_updated_at,
+    p_outbox_id,p_worker_id,p_binding_updated_at,p_generation,
     case when p_observed_existing then 'confirmed' else 'reserved' end)
   on conflict do nothing returning intent_id into v_intent;
   if v_intent is not null then
@@ -124,9 +128,9 @@ begin
   return jsonb_build_object('status','blocked');
 end;
 $$;
-revoke all on function public.prepare_google_contact_send(uuid,text,text,text,timestamptz,boolean)
+revoke all on function public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)
  from public,anon,authenticated,service_role;
-grant execute on function public.prepare_google_contact_send(uuid,text,text,text,timestamptz,boolean) to service_role;
+grant execute on function public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean) to service_role;
 
 -- Only the exact original reservation, with live lease and unchanged binding,
 -- may be released after a definitive provider rejection. A timeout, ambiguous
@@ -134,7 +138,7 @@ grant execute on function public.prepare_google_contact_send(uuid,text,text,text
 -- The trusted adapter must classify the definitive rejection, not the browser.
 create or replace function public.finish_google_contact_send(
   p_outbox_id uuid,p_worker_id text,p_phone text,p_account_label text,
-  p_binding_updated_at timestamptz,p_intent_id uuid,p_disposition text
+  p_generation uuid,p_binding_updated_at timestamptz,p_intent_id uuid,p_disposition text
 ) returns boolean
 language plpgsql security definer
 set search_path=pg_catalog,public,crm_private
@@ -145,24 +149,26 @@ begin
     raise exception 'Google Contacts intent disposition invalid' using errcode='22023';
   end if;
   select * into v_ctx from crm_private.google_contacts_intent_context(
-    p_outbox_id,p_worker_id,p_phone,p_account_label,p_binding_updated_at);
+    p_outbox_id,p_worker_id,p_phone,p_account_label,p_generation,p_binding_updated_at);
   if p_disposition='confirmed' then
     update crm_private.google_contacts_send_intents i set state='confirmed'
     where i.intent_id=p_intent_id and i.outbox_id=p_outbox_id
       and i.worker_id=p_worker_id and i.artist_id=v_ctx.artist_id
       and i.integration_id=v_ctx.integration_id and i.account_hash=v_ctx.account_hash
-      and i.phone_hash=v_ctx.phone_hash and i.binding_updated_at=p_binding_updated_at;
+      and i.phone_hash=v_ctx.phone_hash and i.binding_updated_at=p_binding_updated_at
+      and i.oauth_generation=p_generation;
   else
     delete from crm_private.google_contacts_send_intents i
     where i.intent_id=p_intent_id and i.outbox_id=p_outbox_id
       and i.worker_id=p_worker_id and i.artist_id=v_ctx.artist_id
       and i.integration_id=v_ctx.integration_id and i.account_hash=v_ctx.account_hash
       and i.phone_hash=v_ctx.phone_hash and i.binding_updated_at=p_binding_updated_at
+      and i.oauth_generation=p_generation
       and i.state='reserved';
   end if;
   return found;
 end;
 $$;
-revoke all on function public.finish_google_contact_send(uuid,text,text,text,timestamptz,uuid,text)
+revoke all on function public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)
  from public,anon,authenticated,service_role;
-grant execute on function public.finish_google_contact_send(uuid,text,text,text,timestamptz,uuid,text) to service_role;
+grant execute on function public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text) to service_role;
