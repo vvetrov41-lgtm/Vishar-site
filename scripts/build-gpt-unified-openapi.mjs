@@ -116,6 +116,7 @@ function schemaFor(param) {
     case 'boolean': Object.assign(schema, { type: 'boolean' }); break;
     case 'enum': Object.assign(schema, { type: 'string', enum: [...param.values] }); break;
     case 'clock-array': Object.assign(schema, { type: 'array', maxItems: param.maxItems, items: { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$' } }); break;
+    case 'deposit-allocations': Object.assign(schema, {"type":"array","minItems":2,"maxItems":12,"items":{"type":"object","additionalProperties":false,"required":["session_id","amount"],"properties":{"session_id":{"type":"string","format":"uuid"},"amount":{"type":"number","minimum":0.01,"maximum":100000}}}}); break;
     case 'uuid-array': Object.assign(schema, { type: 'array', minItems: param.minItems ?? 1, maxItems: param.maxItems, uniqueItems: true, items: { type: 'string', format: 'uuid' } }); break;
     default: throw new Error(`unknown parameter type ${param.type}`);
   }

@@ -364,6 +364,14 @@ console.log('Marketing outage activation remains explicit and ordinary releases 
   assert.equal(preserve(live([flag('false')]),config('true')).ok,false);
   assert.equal(preserve(live([flag('true')]),config('false')).ok,false);
   assert.equal(preserve(live([flag('true'),flag('true')]),config('true')).ok,false);
+  const pilotName='MARKETING_CREATIVE_OBSERVATION_PILOT_AT';
+  const pilot={name:pilotName,type:'plain_text',text:'1796432700000'};
+  const noPilot=config('false');
+  const pinned={...noPilot,vars:{...noPilot.vars,[pilotName]:pilot.text},replaceableBindings:[...noPilot.replaceableBindings,pilotName]};
+  assert.equal(preserve(live([flag('false')]),pinned).ok,false);
+  assert.ok(preserve(live([flag('false')]),pinned).failures.some(f=>f.includes('must not set a creative observation pilot')));
+  assert.ok(preserve(live([flag('false'),pilot]),noPilot).failures.some(f=>f.includes('REMOVE live binding '+pilotName)));
+  assert.equal(preserve(live([flag('false'),pilot]),pinned).ok,false);
   assert.equal(evaluatePreflight({live:live([flag('true')]),desired:config('true'),allowMarketingSpend:true}).ok,false);
   assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[spend,meta,flag('true')]}})),{mode:'enabled',outage:'false',history:'true'});
   console.log('Creative observation release preserves verified enabled/disabled state; unauthorized transitions rejected');

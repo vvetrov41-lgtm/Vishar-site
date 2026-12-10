@@ -202,6 +202,31 @@ for (const projection of projections) {
 const projected = projections.flatMap((projection) => projection.operationIds);
 assert.equal(new Set(projected).size, projected.length, 'an operation is projected into exactly one domain');
 
+
+/* T061: only the scoped first-reply read is exposed; no attestation write. */
+const replyEvidencePlan = OPERATOR_PARITY.find(row => row.key === 'enquiries.reply_outside_crm.set');
+assert.equal(replyEvidencePlan.gpt.status, 'implement_now');
+assert.equal(replyEvidencePlan.consequence, 'write');
+assert.equal(replyEvidencePlan.capability, 'manage_enquiries');
+assert.deepEqual(replyEvidencePlan.serverContracts, ['public.set_enquiry_reply_outside_crm']);
+assert.equal(OPERATOR_PARITY.some(row => row.gpt.status === 'available' && row.serverContracts.includes('public.set_enquiry_reply_outside_crm')), false);
+const firstReplyRead = OPERATOR_PARITY.find(row => row.key === 'enquiries.reply_state.get');
+assert.equal(firstReplyRead.gpt.status, 'available');
+assert.equal(firstReplyRead.capability, 'view_enquiries');
+assert.equal(firstReplyRead.consequence, 'read');
+assert.equal(firstReplyRead.actionDomain, 'Projects');
+assert.deepEqual(firstReplyRead.serverContracts, ["public.gpt_get_enquiry_reply_state","public.get_enquiry_reply_state"]);
+const currentPluginParity = JSON.parse(read('docs/plugin-mcp/operation-parity.json'));
+assert.equal(currentPluginParity.operations.some(({ handler, operationId }) =>
+  handler?.includes('public.set_enquiry_reply_outside_crm') || operationId === 'setEnquiryReplyOutsideCrm'), false);
+assert.ok(currentPluginParity.stage2.some(row => row.operationId === 'setEnquiryReplyOutsideCrm'
+  && row.status === 'excluded_initial_release'));
+assert.ok(projected.includes('getEnquiryReplyState') && !projected.includes('setEnquiryReplyOutsideCrm'));
+const firstReplyTool = currentPluginParity.operations.find(row => row.operationId === 'getEnquiryReplyState');
+assert.equal(firstReplyTool.readWrite, 'read');
+assert.deepEqual(firstReplyTool.inputSchema.required, ['enquiry_id']);
+assert.deepEqual(firstReplyTool.outputShape.required, ["enquiry_id","answered","first_reply_at","first_reply_source","attestation_source","outside_crm_channel","outside_crm_recorded_at"]);
+
 // ------------------------------------------ UI-only is only the human step
 const uiOnly = OPERATOR_PARITY.filter((row) => row.gpt.status === 'ui_only').map((row) => row.key).sort();
 assert.deepEqual(uiOnly, [

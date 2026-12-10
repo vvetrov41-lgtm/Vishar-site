@@ -14,6 +14,7 @@ import { BookingCardStatusLine } from '../components/BookingCardStatusLine';
 import { SessionPricesPanel } from '../components/SessionPricesPanel';
 import { SessionCheckout } from '../components/SessionCheckout';
 import { ProjectDepositPanel } from '../components/ProjectDepositPanel';
+import { GroupedDepositReceiptPanel } from '../components/GroupedDepositReceiptPanel';
 import { ProjectInvoicesPanel } from '../components/ProjectInvoicesPanel';
 import { ProjectDepositRequirementControl } from '../components/ProjectDepositRequirementControl';
 import { ProjectEstimatePanel } from '../components/ProjectEstimatePanel';
@@ -468,6 +469,8 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
           <ProjectDepositRequirementControl project={project} onChanged={reloadAfterFinancialChange} />
           <ProjectDepositPanel project={project} finance={finance} appointments={appointments}
             refreshKey={financeRefreshKey} onChanged={reloadAfterFinancialChange} />
+          <GroupedDepositReceiptPanel key={project.id} appointments={appointments} sessionFinance={sessionFinance}
+            onChanged={reloadAfterFinancialChange} />
         </Section>
       ) : null}
 

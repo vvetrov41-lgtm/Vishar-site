@@ -191,6 +191,17 @@ export interface SessionReceiptResult {
   replayed: boolean;
 }
 
+export interface GroupedSessionDepositReceiptResult {
+  deposit_group_id: string;
+  payment_request_id: string;
+  payment_transaction_id: string;
+  amount: number;
+  currency: string;
+  session_count: number;
+  confirmed: boolean;
+  replayed: boolean;
+}
+
 export interface ManualPaymentResult {
   payment_transaction_id: string;
   payment_request_id: string;
@@ -504,6 +515,27 @@ export function createPaymentApi(client: CrmClient) {
           p_session_id: input.sessionId,
           p_request_id: input.requestId,
           p_purpose: input.purpose,
+          p_amount: input.amount,
+          p_method: input.method,
+          p_occurred_at: input.occurredAt ?? null,
+        }),
+        'record that manual payment'
+      );
+    },
+
+    async recordGroupedSessionDepositReceipt(input: {
+      requestId: string;
+      allocations: { sessionId: string; amount: number }[];
+      amount: number;
+      method: PaymentMethod;
+      occurredAt?: string;
+    }): Promise<GroupedSessionDepositReceiptResult> {
+      return unwrap<GroupedSessionDepositReceiptResult>(
+        await client.rpc('record_grouped_session_deposit_receipt', {
+          p_request_id: input.requestId,
+          p_allocations: input.allocations.map(({ sessionId, amount }) => ({
+            session_id: sessionId, amount,
+          })),
           p_amount: input.amount,
           p_method: input.method,
           p_occurred_at: input.occurredAt ?? null,

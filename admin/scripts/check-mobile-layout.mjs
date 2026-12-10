@@ -131,7 +131,41 @@ try {
       });
       if (shots) await page.screenshot({ path: join(shots, `statistics-${device.width}x${device.height}-${language}.png`) });
 
+      // Statistics text is operational information, including caveats and zeroes.
+      // Measure the rendered cascade, compositing the real ancestor backgrounds.
+      const contrast = await page.evaluate(() => {
+        const selectors = ['.stats-kpi-detail', '.stats-change.flat', '.stats-change-previous',
+          '.stats-caveat', '.stats-chart-tick', '.stats-funnel-rate', '.stats-money-none', '.stats-diary-tick'];
+        const rgba = value => {
+          if (value === 'transparent') return [0, 0, 0, 0];
+          const match = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+          if (!match) throw new Error('Unsupported computed color: ' + value);
+          return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+        };
+        const over = (front, back) => front.slice(0, 3).map((v, i) => v * front[3] + back[i] * (1 - front[3]));
+        const linear = n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+        const lum = rgb => .2126 * linear(rgb[0]) + .7152 * linear(rgb[1]) + .0722 * linear(rgb[2]);
+        return selectors.map(selector => {
+          const elements = [...document.querySelectorAll(selector)].filter(el => el.getClientRects().length && el.textContent.trim());
+          return { selector, ratios: elements.map(el => {
+            const chain = [];
+            for (let node = el; node; node = node.parentElement) chain.unshift(getComputedStyle(node));
+            let background = [255, 255, 255];
+            for (const style of chain) {
+              if (style.backgroundImage !== 'none' || Number(style.opacity) !== 1) throw new Error('Complex statistics background needs explicit contrast review');
+              background = over(rgba(style.backgroundColor), background);
+            }
+            const foreground = over(rgba(getComputedStyle(el).color), background);
+            const l1 = lum(foreground), l2 = lum(background);
+            return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
+          }) };
+        });
+      });
       const problems = [];
+      if (!contrast.find(x => x.selector === '.stats-kpi-detail')?.ratios.length) problems.push('statistics contrast fixture has no KPI details');
+      for (const { selector, ratios } of contrast) {
+        if (ratios.some(r => r < 4.5)) problems.push(selector + ' text contrast below 4.5:1: ' + Math.min(...ratios).toFixed(2));
+      }
       if (m.attentionHeading !== attentionHeading) problems.push(`rendered "${m.attentionHeading}", not the ${language} screen`);
       if (!m.tabbarVisible) problems.push('the bottom tab bar is not shown');
       if (m.kpiCount !== 4) problems.push(`${m.kpiCount} headline figures instead of 4`);
@@ -200,6 +234,48 @@ try {
           if (m.scrollWidth > m.innerWidth + 1 || m.left < -1 || m.right > m.innerWidth + 1) {
             problems.push('row/page overflows viewport');
           }
+          // Scoped readable navigation labels, using the actual browser cascade.
+          // Composite translucent text and transparent ancestors on the real
+          // page background. This is not a full accessibility conformance audit.
+          if (screen === 'clients') {
+            const mobile = width < 900;
+            const more = page.getByRole('button', { name: language === 'ru' ? 'Ещё' : 'More', exact: true });
+            if (mobile) await more.click();
+            const labels = page.locator(mobile ? '.nav-sheet-group h3' : '.sidebar-group-heading');
+            await labels.first().waitFor({ state: 'visible' });
+            const ratios = await labels.evaluateAll(elements => {
+              const rgba = value => {
+                if (value === 'transparent') return [0, 0, 0, 0];
+                const match = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+                if (!match) throw new Error('Unsupported computed color: ' + value);
+                return [Number(match[1]), Number(match[2]), Number(match[3]), match[4] === undefined ? 1 : Number(match[4])];
+              };
+              const over = (front, back) => front.slice(0, 3).map((v, i) => v * front[3] + back[i] * (1 - front[3]));
+              const linear = n => (n /= 255) <= .04045 ? n / 12.92 : ((n + .055) / 1.055) ** 2.4;
+              const luminance = rgb => .2126 * linear(rgb[0]) + .7152 * linear(rgb[1]) + .0722 * linear(rgb[2]);
+              return elements.filter(el => el.getClientRects().length).map(el => {
+                const chain = [];
+                for (let node = el; node; node = node.parentElement) chain.unshift(getComputedStyle(node));
+                let background = [255, 255, 255];
+                for (const style of chain) {
+                  if (style.backgroundImage !== 'none' || Number(style.opacity) !== 1) throw new Error('Complex background needs explicit contrast review');
+                  background = over(rgba(style.backgroundColor), background);
+                }
+                const foreground = over(rgba(getComputedStyle(el).color), background);
+                const light = luminance(foreground), dark = luminance(background);
+                return (Math.max(light, dark) + .05) / (Math.min(light, dark) + .05);
+              });
+            });
+            if (ratios.length === 0 || ratios.some(ratio => ratio < 4.5)) {
+              problems.push('navigation heading contrast below 4.5:1: ' + ratios.map(ratio => ratio.toFixed(2)).join(', '));
+            }
+            if (mobile) {
+              const links = await page.locator('.nav-sheet-link').evaluateAll(items => items.map(el => el.getBoundingClientRect().height));
+              if (links.length === 0 || links.some(height => height < 44)) problems.push('More menu link below 44px tap height');
+              await page.keyboard.press('Escape');
+              await page.locator('.nav-sheet').waitFor({ state: 'hidden' });
+            }
+          }
           if (shots) await page.screenshot({ path: join(shots, `${screen}-${width}-${language}.png`) });
           await row.click();
           await page.locator(screen === 'clients' ? '.client-workspace-header' : '.enquiry-summary').waitFor({ state: 'visible' });
@@ -214,6 +290,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${m.display}, ${m.columns}, ${Math.round(m.height)}px tap height`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
@@ -264,6 +341,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}: ${metrics.rows.length} rows, min height ${Math.round(Math.min(...metrics.rows.map(row => row.height)))}px`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
@@ -352,6 +430,7 @@ try {
           console.log(`${problems.length ? 'FAIL' : 'ok  '} ${label}`);
           failures.push(...problems.map(problem => `${label}: ${problem}`));
         } catch (error) {
+          console.error(`${label}: ${error instanceof Error ? error.message : String(error)}`);
           failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
         } finally {
           await context.close();
@@ -359,6 +438,57 @@ try {
       }
     }
   }
+
+  // Measure actual calendar date and hour labels in the rendered App.
+  // Adjacent-month dates are selectable, and the hour ruler is operational text.
+  for (const width of [390, 1280]) {
+    for (const { code: language } of LANGUAGES) {
+      const label = `calendar label contrast ${width}px ${language}`;
+      const context = await browser.newContext({ viewport: { width, height: 844 } });
+      await context.addInitScript(lang => localStorage.setItem('vishar-crm-language', lang), language);
+      const page = await context.newPage();
+      try {
+        await page.goto(url + '?screen=calendar', { waitUntil: 'networkidle' });
+        async function verify(selector) {
+          await page.waitForSelector(selector);
+          const ratios = await page.evaluate(sel => {
+            const rgba = value => {
+              if (value === 'transparent') return [0,0,0,0];
+              const m = /^rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)$/.exec(value);
+              if (!m) throw Error('Unsupported calendar color: ' + value);
+              return [Number(m[1]),Number(m[2]),Number(m[3]),m[4] === undefined ? 1 : Number(m[4])];
+            };
+            const over = (f,b) => f.slice(0,3).map((v,i)=>v*f[3]+b[i]*(1-f[3]));
+            const lin = n => (n/=255)<=.04045?n/12.92:((n+.055)/1.055)**2.4;
+            const lum = v => .2126*lin(v[0])+.7152*lin(v[1])+.0722*lin(v[2]);
+            return [...document.querySelectorAll(sel)].filter(el=>el.getClientRects().length&&el.textContent.trim()).map(el=>{
+              const chain=[];
+              for(let node=el;node;node=node.parentElement)chain.unshift(getComputedStyle(node));
+              let bg=[255,255,255];
+              for(const style of chain){
+                if(style.backgroundImage!=='none'||Number(style.opacity)!==1)throw Error('Complex calendar background needs explicit review');
+                bg=over(rgba(style.backgroundColor),bg);
+              }
+              const fg=over(rgba(getComputedStyle(el).color),bg),a=lum(fg),b=lum(bg);
+              return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+            });
+          }, selector);
+          if (!ratios.length) failures.push(label + ': no rendered text for ' + selector);
+          else {
+            const min=Math.min(...ratios);
+            console.log(`${label}: ${selector} minimum ${min.toFixed(2)}:1 (${ratios.length} labels)`);
+            if(min<4.5)failures.push(label + ': ' + selector + ' contrast below 4.5:1');
+          }
+        }
+        await verify('.calendar-day.outside-month .calendar-day-number');
+        await page.locator('.calendar-view-switch button').filter({hasText: language==='ru'?'Неделя':'Week'}).click();
+        await verify('.week-gutter-slot');
+      } catch(error) {
+        failures.push(label + ': ' + error.message);
+      } finally { await context.close(); }
+    }
+  }
+
 } finally {
   await browser.close();
   await server.close();

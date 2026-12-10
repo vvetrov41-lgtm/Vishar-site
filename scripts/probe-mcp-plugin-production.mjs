@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
 import { PLUGIN_MCP_TOOLS } from '../workers/lib/generated/mcp-plugin-tools.js';
 import { marketingMcpTools } from '../workers/lib/mcp-marketing.js';
 import { READ_TIMING_TOOL } from '../workers/lib/mcp-plugin-server.js';
@@ -54,7 +55,19 @@ if (process.env.MCP_EXPECT_MARKETING_TOOLS === 'true') {
   expectedTools.push(...marketingMcpTools({ MCP_MARKETING_READS_ENABLED: 'true' }).map(tool => tool.definition));
 }
 if (process.env.MCP_EXPECT_TIMING_TOOL === 'true') expectedTools.push(READ_TIMING_TOOL);
-assert.deepEqual(listing.result.tools, expectedTools);
+// The first-reply release alone may classify the EXACT reviewed predecessor
+// as temporarily stale. Never accept it, and never retry any other mismatch.
+// Offline release admission proves that removing this one definition yields
+// the complete pinned predecessor, including order and all schemas.
+if (process.argv[2] === '--classify-first-reply-predecessor') {
+  const name = 'crm_get_enquiry_reply_state';
+  assert.equal(expectedTools.filter(tool => tool.name === name).length, 1, 'Expected exactly one first-reply definition');
+  if (isDeepStrictEqual(listing.result.tools, expectedTools.filter(tool => tool.name !== name))) {
+    console.error('Exact previous catalogue observed; candidate acceptance pending');
+    process.exit(43);
+  }
+}
+assert.ok(isDeepStrictEqual(listing.result.tools, expectedTools), 'Production catalogue differs from exact expected definitions');
 assert.ok(listing.result.tools.length > 100, 'production serves the broad Plugin tool surface');
 console.log(`PASS all ${listing.result.tools.length} production tool definitions and schemas match source`);
 

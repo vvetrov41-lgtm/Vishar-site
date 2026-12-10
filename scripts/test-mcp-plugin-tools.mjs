@@ -118,6 +118,15 @@ assert(tools.length > 100, `expected a broad unified tool surface, got ${tools.l
   const legacy = tools.find(tool => tool.operationId === 'listActivity');
   assert.deepEqual(Object.keys(legacy.definition.inputSchema.properties), ['from','to','limit']);
 }
+{
+  const reply = tools.find(tool => tool.operationId === 'getEnquiryReplyState');
+  assert.equal(reply.name, 'crm_get_enquiry_reply_state');
+  assert.equal(reply.domain, 'Projects');
+  assert.equal(reply.method, 'GET');
+  assert.equal(reply.definition.annotations.readOnlyHint, true);
+  assert.deepEqual(reply.definition.inputSchema, { type: 'object', additionalProperties: false, properties: { enquiry_id: { type: 'string', format: 'uuid' } }, required: ['enquiry_id'] });
+  assert.ok(!tools.some(tool => tool.operationId === 'setEnquiryReplyOutsideCrm'));
+}
 assert.equal(new Set(tools.map((tool) => tool.name)).size, tools.length, 'MCP tool names are unique');
 assert.equal(new Set(tools.map((tool) => tool.operationId)).size, tools.length, 'operation IDs are unique');
 assert.equal(new Set(tools.map((tool) => tool.domain)).size, 13, 'all 13 Unified domains are represented');
@@ -586,6 +595,46 @@ for (const claims of [
   assert.equal(new URL(actionRequest.url).pathname, '/v1/clients');
   assert.equal(new URL(actionRequest.url).searchParams.get('limit'), '10');
   assert.equal(actionRequest.headers.get('authorization'), `Bearer ${accessToken}`);
+}
+
+// Scoped first-reply read through the generated adapter.
+{
+  const accessToken = token();
+  const row = { enquiry_id: USER, answered: true, first_reply_at: null, first_reply_source: null, attestation_source: 'operator_waiting_for_client', outside_crm_channel: null, outside_crm_recorded_at: null };
+  const calls = [];
+  let upstream = () => Response.json(row);
+  const actionService = { async fetch(request) {
+    const url = new URL(request.url);
+    assert.equal(url.hostname, 'gpt-projects.vishartattoo.com');
+    assert.equal(url.pathname, '/v1/enquiries/' + USER + '/reply-state');
+    assert.equal(url.search, '');
+    return handleGptActionsRequest(request, { GPT_ACTIONS_ENABLED: 'true', SUPABASE_URL: SUPABASE, SUPABASE_PUBLISHABLE_KEY: PUBLISHABLE }, async (rpcUrl, init) => {
+      calls.push({ url: rpcUrl, payload: JSON.parse(init.body), token: init.headers.authorization });
+      return upstream();
+    });
+  } };
+  const response = await handlePluginMcpRequest(rpcRequest('tools/call', { name: 'crm_get_enquiry_reply_state', arguments: { enquiry_id: USER } }, accessToken), env(actionService), authFetch(accessToken));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.result.isError, false);
+  assert.deepEqual(JSON.parse(result.result.content[0].text), row);
+  assert.deepEqual(calls, [{ url: SUPABASE + '/rest/v1/rpc/gpt_get_enquiry_reply_state', payload: { p_enquiry_id: USER }, token: 'Bearer ' + accessToken }]);
+  // A denied/missing or malformed read must not be interpreted as unanswered.
+  const call = () => handlePluginMcpRequest(rpcRequest('tools/call', { name: 'crm_get_enquiry_reply_state', arguments: { enquiry_id: USER } }, accessToken), env(actionService), authFetch(accessToken));
+  for (const status of [403, 404]) {
+    upstream = () => Response.json({ code: status === 403 ? '42501' : '23503', message: 'private scope detail' }, { status });
+    const failed = await (await call()).json();
+    assert.equal(failed.result.isError, true);
+    assert.doesNotMatch(JSON.stringify(failed.result), /private scope detail/);
+    assert.doesNotMatch(JSON.stringify(failed.result), /"answered":false/);
+  }
+  upstream = () => Response.json({ answered: false });
+  assert.equal((await (await call()).json()).result.isError, true);
+  const unanswered = { ...row, answered: false, attestation_source: null };
+  upstream = () => Response.json(unanswered);
+  const valid = await (await call()).json();
+  assert.equal(valid.result.isError, false);
+  assert.deepEqual(JSON.parse(valid.result.content[0].text), unanswered);
 }
 
 // Actual generated MCP adapter -> shared Action handler -> named SQL RPC.

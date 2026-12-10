@@ -15,7 +15,7 @@ import {
 } from '../components/WeekCalendarView';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useArtistScope } from '../lib/artist-scope';
-import { buildMonthCalendar, calendarMonthWindow, monthTimeOffReadWindow, startOfLocalDay, startOfLocalMonth } from '../lib/calendar-month';
+import { buildMonthCalendar, calendarMonthWindow, monthTimeOffReadWindow, monthCivilDay, startOfLocalMonth } from '../lib/calendar-month';
 import {
   DEFAULT_TIMEZONE,
   addZonedDays,
@@ -26,7 +26,7 @@ import {
   startOfZonedWeek,
   zonedTimeLabel,
 } from '../lib/calendar-week';
-import { formatDateTime } from '../lib/format';
+import { diaryDateTime } from '../lib/calendar-diary-time';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can, canManageArtistSessions } from '../lib/permissions';
 import { useApi, useSession } from '../lib/session';
@@ -37,7 +37,7 @@ import './AppointmentsPage.css';
 
 export { AppointmentRow, clientResponseLabel, typeLabel } from '../components/AppointmentRow';
 
-type PageData = { artistId: string | null; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; timeOffUnavailable: boolean; };
+type PageData = { artistId: string | null; windowKey: string; appointments: Appointment[]; projects: Project[]; enquiries: Enquiry[]; clients: Client[]; timeOff: AvailabilityBlock[]; timeOffUnavailable: boolean; };
 type TypeFilter = AppointmentType | 'all';
 type CalendarView = 'month' | 'week' | 'day';
 const TYPES: AppointmentType[] = ['tattoo_session', 'in_person_consultation', 'video_consultation', 'touch_up'];
@@ -54,9 +54,6 @@ export function AppointmentsPage() {
   const copy = COPY[language];
   const mayManage = can(profile?.role, 'manageSessions');
   const [view, setView] = useState<CalendarView>('month');
-  const [visibleMonth, setVisibleMonth] = useState(() => startOfLocalMonth(new Date()));
-  const [selectedDay, setSelectedDay] = useState<number | null>(null);
-  const monthWindow = useMemo(() => calendarMonthWindow(visibleMonth), [visibleMonth]);
   const artistTimeZones = useMemo(() => new Map(
     artists.map((artist) => [artist.id, artist.timezone || DEFAULT_TIMEZONE] as const)
   ), [artists]);
@@ -69,6 +66,9 @@ export function AppointmentsPage() {
       ?? (artists.length === 1 ? artists[0] : null);
     return scoped?.timezone || DEFAULT_TIMEZONE;
   }, [artists, selectedArtistId]);
+  const [visibleMonth, setVisibleMonth] = useState(() => startOfLocalMonth(monthCivilDay(Date.now(), timeZone)));
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+  const monthWindow = useMemo(() => calendarMonthWindow(visibleMonth), [visibleMonth]);
 
   const [anchor, setAnchor] = useState<number>(() => Date.now());
   const gridWindow = useMemo(() => {
@@ -83,6 +83,15 @@ export function AppointmentsPage() {
   // loaded the unbounded window and is left exactly as it was.
   const readFrom = view === 'month' ? null : new Date(gridWindow.start).toISOString();
   const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
+
+  // Bind every successful snapshot to the calendar range that requested it.
+  // useAsync deliberately retains data during reloads; a different range must
+  // not interpret that retained data as an authoritative empty calendar.
+  const windowKey = JSON.stringify([
+    view, timeZone,
+    ...(view === 'month' ? [monthWindow.start, monthWindow.end] : [gridWindow.start, gridWindow.end]),
+    [...artistTimeZones.entries()].sort(([left], [right]) => left.localeCompare(right)),
+  ]);
 
   const { data, loading, error, reload } = useAsync<PageData>(async () => {
     const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
@@ -111,7 +120,7 @@ export function AppointmentsPage() {
       calendarArtistIds.map(async (id) => {
         try {
           const window = view === 'month'
-            ? monthTimeOffReadWindow(monthWindow, artistTimeZones.get(id) || DEFAULT_TIMEZONE)
+            ? monthTimeOffReadWindow(monthWindow, artistTimeZones.get(id) || DEFAULT_TIMEZONE, timeZone)
             : gridWindow;
           return await api.listAvailabilityBlocks({
             artistId: id, from: new Date(window.start).toISOString(), to: new Date(window.end).toISOString(),
@@ -120,10 +129,10 @@ export function AppointmentsPage() {
       }),
     );
     const timeOff = timeOffResults.flatMap(rows => rows ?? []);
-    return { artistId: selectedArtistId, appointments, projects, enquiries, clients,
+    return { artistId: selectedArtistId, windowKey, appointments, projects, enquiries, clients,
       timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId),
       timeOffUnavailable: timeOffResults.some(rows => rows === null) };
-  }, [api, selectedArtistId, artistTimeZones, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
+  }, [api, selectedArtistId, artistTimeZones, timeZone, view, monthWindow.start, monthWindow.end, gridWindow.start, gridWindow.end, readFrom, readTo]);
 
   useAppointmentResponseRefresh(reload);
 
@@ -150,11 +159,11 @@ export function AppointmentsPage() {
   if (!data) return <EmptyState title={copy.none} />;
   // useAsync retains the last successful snapshot during a reload. Never
   // render the previous artist's appointment controls in a new scope.
-  if (data.artistId !== selectedArtistId) return <LoadingState label={copy.loading} />;
+  if (data.artistId !== selectedArtistId || data.windowKey !== windowKey) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
-  const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones });
-  const today = startOfLocalDay(nowDate);
+  const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones, timeZone });
+  const today = monthCivilDay(nowDate, timeZone);
   const defaultSelectedDay = month.days.find((day) => day.date === today && day.entries.length > 0)?.date
     ?? month.days.find((day) => day.date >= today && day.entries.length > 0)?.date
     ?? month.days.find((day) => day.date === today)?.date
@@ -278,8 +287,8 @@ export function AppointmentsPage() {
   function moveMonth(offset: number) { const current = new Date(visibleMonth); setVisibleMonth(new Date(current.getFullYear(), current.getMonth() + offset, 1).getTime()); setSelectedDay(null); }
   function showToday() {
     const current = new Date();
-    setVisibleMonth(startOfLocalMonth(current));
-    setSelectedDay(startOfLocalDay(current));
+    setVisibleMonth(startOfLocalMonth(monthCivilDay(current, timeZone)));
+    setSelectedDay(monthCivilDay(current, timeZone));
     setAnchor(current.getTime());
   }
 
@@ -318,14 +327,15 @@ export function AppointmentsPage() {
         <>
           <Section title={copy.title}>
             {controls}
-            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} />
+            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} timeZone={timeZone} />
+            <p className="meta">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
           </Section>
           <Section title={dayHeading(effectiveSelectedDay, language)}>
             <div className="calendar-selected-day">
               {!selectedCalendarDay || selectedCalendarDay.entries.length === 0 ? <EmptyState compact title={copy.dayFree} /> : selectedCalendarDay.entries.map((entry) => entry.kind === 'time_off' ? (
-                <div key={entry.key} className="row calendar-time-off-detail"><div className="title">{timeOffLabel(entry.block.block_kind, language)}</div><div className="meta">{entry.block.is_all_day ? copy.allDay : `${formatDateTime(entry.block.start_at, language)} - ${formatDateTime(entry.block.end_at, language)}`}{entry.block.note ? ` · ${entry.block.note}` : ''}</div></div>
+                <div key={entry.key} className="row calendar-time-off-detail"><div className="title">{timeOffLabel(entry.block.block_kind, language)}</div><div className="meta">{entry.block.is_all_day ? copy.allDay : `${diaryDateTime(entry.block.start_at, language, timeZone)} - ${diaryDateTime(entry.block.end_at, language, timeZone)}`}{entry.block.note ? ` · ${entry.block.note}` : ''}</div></div>
               ) : (
-                <AppointmentRow key={entry.key} appointment={entry.appointment} client={data.clients.find((client) => client.id === entry.appointment.client_id) ?? null} enquiry={data.enquiries.find((enquiry) => enquiry.id === entry.appointment.enquiry_id) ?? null} project={data.projects.find((project) => project.id === entry.appointment.project_id) ?? null} language={language} statusLabel={label('sessionStatus', entry.appointment.status)} paymentLabel={label('paymentStatus', entry.appointment.payment_status)} mayManage={mayManage} changing={changingAppointmentId === entry.appointment.id} onStatus={(status) => { void changeStatus(entry.appointment.id, status); }} onReschedule={(nextStartAt, nextEndAt) => rescheduleAppointment(entry.appointment.id, nextStartAt, nextEndAt)} />
+                <AppointmentRow key={entry.key} timeZone={timeZone} appointment={entry.appointment} client={data.clients.find((client) => client.id === entry.appointment.client_id) ?? null} enquiry={data.enquiries.find((enquiry) => enquiry.id === entry.appointment.enquiry_id) ?? null} project={data.projects.find((project) => project.id === entry.appointment.project_id) ?? null} language={language} statusLabel={label('sessionStatus', entry.appointment.status)} paymentLabel={label('paymentStatus', entry.appointment.payment_status)} mayManage={mayManage} changing={changingAppointmentId === entry.appointment.id} onStatus={(status) => { void changeStatus(entry.appointment.id, status); }} onReschedule={(nextStartAt, nextEndAt) => rescheduleAppointment(entry.appointment.id, nextStartAt, nextEndAt)} />
               ))}
             </div>
           </Section>
