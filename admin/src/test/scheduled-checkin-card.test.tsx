@@ -176,4 +176,71 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
     expect(onCancel).not.toHaveBeenCalled();
   });
 
+  it('never resurrects a receipt or confirmation after an A-B-A observation sequence', async () => {
+    const onCancel = vi.fn().mockResolvedValue('too_late_or_uncertain');
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel message' }));
+    rerender(<ScheduledCheckinCard message={{ ...message, revision: 'revision-b' }} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Confirm message cancellation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+  it('rejects an in-flight receipt across A-B-A even when the final revision matches', async () => {
+    const onCancel = vi.fn().mockResolvedValue('too_late_or_uncertain');
+    let deliver: (() => void) | undefined;
+    const onReconcile = vi.fn((request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      new Promise(resolve => { deliver = () => resolve({ ...request, outcome: 'safe_to_confirm_again' }); }));
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    rerender(<ScheduledCheckinCard message={{ ...message, revision: 'revision-b' }} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    await act(async () => { deliver?.(); });
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+  it('keeps an observed conflicting attempt blocked after ordinary clear refresh', async () => {
+    const onCancel = vi.fn().mockResolvedValue('too_late_or_uncertain');
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    await screen.findByRole('button', { name: 'Cancel message' });
+    const conflict: ScheduledCheckin = { ...message, recovery: { state: 'pending', attempt: {
+      ...onCancel.mock.calls[0][0], operationId: 'another-operation',
+    } } };
+    rerender(<ScheduledCheckinCard message={conflict} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh message status' })).not.toBeInTheDocument();
+  });
+  it('shows a pending submission without an uncertainty alert and treats unavailable as terminal', async () => {
+    let finish: ((outcome: CheckinCancelOutcome) => void) | undefined;
+    const onCancel = vi.fn(() => new Promise<CheckinCancelOutcome>(resolve => { finish = resolve; }));
+    const onReconcile = vi.fn();
+    render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    expect(screen.getByText('Cancelling message…')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await act(async () => { finish?.('not_available'); });
+    expect(screen.getByText('Message unavailable')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh message status' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onReconcile).not.toHaveBeenCalled();
+  });
+
 });
