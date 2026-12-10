@@ -28,7 +28,7 @@ function resolveBinding(input) {
   // Copy the trusted registry policy without aliasing a mutable store record.
   try {
     return { ok: true, scope: { provider, artist_ref: grant.artistRef, account_ref: grant.accountRef },
-      policy: structuredClone(grant.policy), expiresAt: grant.expiresMs, bindingEpoch: grant.bindingEpoch };
+      policy: structuredClone(grant.policy), expiresAt: grant.expiresMs, bindingEpoch: grant.bindingEpoch, providerAccountId: grant.providerAccountId };
   } catch {
     return deny();
   }
@@ -38,7 +38,7 @@ function resolveBinding(input) {
 export function resolveMuseWriteBinding(input) {
  const result = resolveBinding(input);
  if (!result.ok) return result;
- const {expiresAt, bindingEpoch, ...binding} = result;
+ const {expiresAt, bindingEpoch, providerAccountId, ...binding} = result;
  return binding;
 }
 
@@ -50,7 +50,7 @@ export function resolveMuseAdmissionGrant(value) {
  const binding = resolveBinding(input);
  if (!binding.ok || !Array.isArray(accountMappings)||accountMappings.length<1||accountMappings.length>32)
    return null;
- const {scope,policy,expiresAt,bindingEpoch}=binding;
+ const {scope,policy,expiresAt,bindingEpoch,providerAccountId}=binding;
  const sameScope=row=>row?.provider===provider && row.artist_ref===scope.artist_ref;
  const selected=accountMappings.filter(row=>sameScope(row)&&row.account_ref===scope.account_ref);
  if (selected.length!==1 || selected[0].verified!==true || !id(selected[0].storage_account))
@@ -60,7 +60,7 @@ export function resolveMuseAdmissionGrant(value) {
    return null;
  // Stable provider identity is not either scoped alias. A rebind never makes
  // an older grant valid again, even if the same artist returns.
- if (!id(accountId)||!time(bindingEpoch)||!Array.isArray(ownership)||ownership.length<1||ownership.length>32)
+ if (!id(providerAccountId)||providerAccountId!==accountId||!time(bindingEpoch)||!Array.isArray(ownership)||ownership.length<1||ownership.length>32)
    return null;
  const owners=ownership.filter(row=>row?.provider===provider&&row.provider_account_id===accountId);
  if (owners.length!==1) return null;

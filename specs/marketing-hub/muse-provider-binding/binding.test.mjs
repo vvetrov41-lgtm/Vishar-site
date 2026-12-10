@@ -6,7 +6,7 @@ const principal = {authenticated:true,provider:'muse',credentialId:'synthetic-a'
 const grant = {
   credentialId:'synthetic-a',provider:'muse',artistRef:'artist-a',accountRef:'account-a',
   enabled:true,revoked:false,authorization:'owner-approved',right:'m08:write',
-  notBeforeMs:100,expiresMs:200,bindingEpoch:1,policy:{account_ref:'account-a',definitions:{views:'views-v1'}},
+  notBeforeMs:100,expiresMs:200,bindingEpoch:1,providerAccountId:'stable-1',policy:{account_ref:'account-a',definitions:{views:'views-v1'}},
 };
 const run = (changes = {}) => resolve({principal,grants:[grant],nowMs:150,...changes});
 const denied = {ok:false,code:'not-authorized'};
@@ -73,7 +73,7 @@ test('admission requires one current verified owner for the stable provider acco
  const b={...a,artist_ref:'artist-b', storage_account:'warehouse-b'};
  const own=(row, epoch) => ({...row,active:true,binding_epoch:epoch,effective_from_ms:120});
  const check=(row, epoch, ownership) => admit({principal,nowMs:150,
-   grants:[{...grant,artistRef:row.artist_ref,bindingEpoch:epoch}],accountMappings:[a,row===a?b:row],ownership});
+   grants:[{...grant,artistRef:row.artist_ref,bindingEpoch:epoch,providerAccountId:row.provider_account_id}],accountMappings:[a,row===a?b:row],ownership});
  assert.equal(check(a,1,[own(a,1)])?.account,'warehouse-a');
  assert.equal(check(a,1,[own(b,2)]),null);
  assert.equal(check(b,2,[own(b,2)])?.account,'warehouse-b');
@@ -87,4 +87,16 @@ test('admission requires one current verified owner for the stable provider acco
  ]) assert.equal(check(a,1,[{...own(a,1),...fields}]),null);
  const other={...b,provider_account_id:'stable-2'};
  assert.equal(check(other,1,[own(a,1),own(other,1)])?.account,'warehouse-b','same alias, distinct provider identity');
+});
+
+test('reuse of the same artist alias and epoch cannot switch an unchanged grant to another provider account', () => {
+ const a={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',
+   storage_account:'warehouse-a',provider_account_id:'stable-1'};
+ const b={...a,storage_account:'warehouse-b',provider_account_id:'stable-2'};
+ const run=(row, grantFor=grant) => admit({principal,grants:[grantFor],nowMs:150,accountMappings:[row],
+   ownership:[{...row,active:true,binding_epoch:1,effective_from_ms:120}]});
+ assert.equal(run(a)?.account,'warehouse-a');
+ assert.equal(run(b),null);
+ assert.equal(run(a,{...grant,providerAccountId:undefined}),null);
+ assert.equal(run(b,{...grant,providerAccountId:'stable-2'})?.account,'warehouse-b');
 });

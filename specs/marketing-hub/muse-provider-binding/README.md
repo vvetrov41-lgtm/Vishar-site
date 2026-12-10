@@ -17,8 +17,9 @@ No new production grants, secrets or routes are created.
 
 The synthetic adapter now requires one active, verified ownership row for a
 stable provider account ID (not either display or storage alias). The current
-artist, both scoped aliases, effective time and the authenticated grant's
-binding epoch must agree. Reassigning A→B→A does not revive A's original grant.
+artist, both scoped aliases and effective time must agree. The authenticated
+grant must itself pin the stable account identity as well as the binding epoch;
+reusing an alias and epoch for a different account does not migrate a grant. Reassigning A→B→A does not revive A's original grant.
 Independent external accounts can still use the same display alias. This is
 only an admission snapshot: whole-window civil-time eligibility and atomic
 ownership verification at the write boundary remain required in #1539.
