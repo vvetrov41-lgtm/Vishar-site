@@ -6,11 +6,11 @@ set -euo pipefail
 [[ "${GITHUB_REF:-}" == refs/pull/1539/merge ]]
 [[ ! -e supabase/.temp/project-ref ]]
 [[ "$(supabase --version)" == 2.110.0 ]]
-base=17101b996e1c76b6c0b888a89098e87a7cd90b19
-intake=06b13b116cd41e04e7075b813e6fc75050471f6f
+base=fdd69e38c1a602e7ad8401c929895908f1568290
+intake=07fb94a6e8e8481ef10876840a0dbcac6921bb6c
 contacts=b83d055f8377e81d206df587b6890c10b78853b1
 muse=8b337e9d4ff6e10ca8a25bdf19158ad3c8818d6a
-expected_tree=a2a6404e1c39237da9dcbf3df49f99dbbb562238
+expected_tree=45de3ba8eac1c8c0f640da8111539bc8dd1f960f
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
