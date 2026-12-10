@@ -62,6 +62,61 @@ create trigger lifecycle_cancel_candidate_fence
 before insert or update of status,artist_id,session_id,message_purpose
 on public.automation_jobs for each row execute function crm_private.fence_lifecycle_cancel_candidate();
 
+-- Rollback-only schedule generation. Unlike a block snapshot, this
+-- advances even if a later edit restores exactly the previous dates.
+-- Coarse artist scope deliberately invalidates unrelated confirmations.
+-- Existing schedule writers are affected ONLY in this disposable test.
+create table crm_private.lifecycle_schedule_generation_candidate (
+ artist_id uuid primary key,
+ generation bigint not null check (generation>0)
+);
+alter table crm_private.lifecycle_schedule_generation_candidate enable row level security;
+revoke all on crm_private.lifecycle_schedule_generation_candidate from public,anon,authenticated,service_role;
+insert into crm_private.lifecycle_schedule_generation_candidate(artist_id,generation)
+select distinct artist_id,1 from public.sessions where artist_id is not null;
+
+create function crm_private.bump_lifecycle_schedule_generation_candidate()
+returns trigger language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $epoch$
+declare
+ affected uuid[];
+ a uuid;
+begin
+ if tg_table_name='artists' then
+   if old.timezone is not distinct from new.timezone then return null; end if;
+   affected:=array[new.id];
+ elsif tg_op='INSERT' then affected:=array[new.artist_id];
+ elsif tg_op='DELETE' then affected:=array[old.artist_id];
+ else
+   if row(old.id,old.artist_id,old.client_id,old.project_id,old.appointment_type,
+          old.status,old.start_at,old.end_at,old.actual_end_at)
+      is not distinct from
+      row(new.id,new.artist_id,new.client_id,new.project_id,new.appointment_type,
+          new.status,new.start_at,new.end_at,new.actual_end_at) then
+     return null;
+   end if;
+   affected:=array[old.artist_id,new.artist_id];
+ end if;
+ -- A writer commits its generation and changed session together. Reader
+ -- takes SHARE NOWAIT and never waits on a member row after taking it.
+ for a in select distinct x from unnest(affected) as ids(x) where x is not null order by x
+ loop
+   insert into crm_private.lifecycle_schedule_generation_candidate as g(artist_id,generation)
+   values(a,1) on conflict(artist_id) do update set generation=g.generation+1;
+ end loop;
+ return null;
+end;
+$epoch$;
+revoke all on function crm_private.bump_lifecycle_schedule_generation_candidate()
+ from public,anon,authenticated,service_role;
+create trigger lifecycle_schedule_generation_candidate
+after insert or delete or update of id,artist_id,client_id,project_id,appointment_type,status,start_at,end_at,actual_end_at
+on public.sessions for each row execute function crm_private.bump_lifecycle_schedule_generation_candidate();
+create trigger lifecycle_timezone_generation_candidate
+after update of timezone on public.artists
+for each row execute function crm_private.bump_lifecycle_schedule_generation_candidate();
+
 -- Test-only block-aware preflight. Same artist schedule lock as the
 -- executor; never wait behind a different member's schedule/status edit.
 -- A future confirmed final day may be explicitly cancelled in advance.
@@ -78,10 +133,20 @@ declare
  disposition text;
  target_status text;
  members jsonb;
+ schedule_generation bigint;
 begin
  if not pg_try_advisory_xact_lock(hashtextextended('crm:artist-schedule:'||p_artist::text,0)) then
    return null;
  end if;
+ -- Prevent any committed membership change while observing the block.
+ -- Missing generation is an invalid observation, never initialize on read.
+ begin
+   select g.generation into schedule_generation
+   from crm_private.lifecycle_schedule_generation_candidate g
+   where g.artist_id=p_artist for share nowait;
+   if not found then return null; end if;
+ exception when lock_not_available then return null;
+ end;
  select count(*) into expected from crm_private.session_lifecycle_block(p_session);
  begin
    with locked as materialized (
@@ -100,6 +165,7 @@ begin
  disposition:=crm_private.lifecycle_block_disposition(p_job);
  members:=crm_private.lifecycle_email_members(p_session,'post_session_checkin');
  return jsonb_build_object('anchor',anchor,'members',members,'disposition',disposition,
+   'schedule_generation',schedule_generation,
    'eligible',coalesce(anchor=p_session and expected>0 and (
      (target_status='completed' and disposition='eligible')
      or (target_status='confirmed' and disposition='defer')),false));
@@ -254,8 +320,8 @@ begin
  end if;
  now_locked:=clock_timestamp();
  -- Opaque snapshot includes the canonical block members and final anchor.
- -- It is not a monotonic schedule generation: unseen exact ABA remains
- -- a separate prerequisite for production integration.
+ -- The locked monotonic schedule generation fences unseen block ABA.
+ -- Job/rule version provenance and installed trigger compatibility remain open.
  revision:=encode(sha256(convert_to(jsonb_build_array(to_jsonb(j),to_jsonb(s),to_jsonb(r),block_context)::text,'UTF8')),'hex');
  eligible:=j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
    and r.is_enabled and r.version=j.rule_version
