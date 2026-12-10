@@ -5,7 +5,9 @@ create table crm_private.google_contacts_send_intents (
   artist_id uuid not null,
   phone_hash bytea not null,
   account_hash bytea not null,
-  integration_id uuid not null,
+  -- Tenant integration deletion removes its intents; deleting a generation alone
+  -- must not discard the durable duplicate-send fence.
+  integration_id uuid not null references public.artist_integrations(id) on delete cascade,
   intent_id uuid not null unique default gen_random_uuid(),
   outbox_id uuid not null,
   worker_id text not null,
