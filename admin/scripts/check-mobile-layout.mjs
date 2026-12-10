@@ -501,6 +501,29 @@ try {
             failures.push(label + ': Desktop calendar controls must retain their 38px minimum height');
           }
         }
+        if (width === 639 || width === 640) {
+          const problems = await page.locator('.calendar-view-switch button').evaluateAll(buttons => {
+            const rects = buttons.map(button => button.getBoundingClientRect());
+            const vw = document.documentElement.clientWidth;
+            const vh = document.documentElement.clientHeight;
+            const problems = [];
+            for (const [i, rect] of rects.entries()) {
+              if (rect.width <= 0 || rect.height <= 0 || rect.left < 0 || rect.right > vw ||
+                  rect.top < 0 || rect.bottom > vh) {
+                problems.push(`button ${i + 1} is outside the visible viewport`);
+                continue;
+              }
+              const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+              if (!hit || !buttons[i].contains(hit)) problems.push(`button ${i + 1} is not hit-testable`);
+              if (rects.slice(0, i).some(previous => rect.left < previous.right && rect.right > previous.left &&
+                  rect.top < previous.bottom && rect.bottom > previous.top)) {
+                problems.push(`button ${i + 1} overlaps another calendar control`);
+              }
+            }
+            return problems;
+          });
+          if (problems.length) failures.push(label + ': ' + problems.join('; '));
+        }
         await page.locator('.calendar-view-switch button').filter({hasText: language==='ru'?'Неделя':'Week'}).click();
         await verify('.week-gutter-slot');
       } catch(error) {
