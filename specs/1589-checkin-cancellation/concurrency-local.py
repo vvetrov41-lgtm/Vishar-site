@@ -7,7 +7,7 @@ The test commits synthetic fixtures across connections; destroy the
 dedicated local stack after the run. Do not execute in staging or production.
 The portable entry-point guards below replace the one-off local path.
 """
-import argparse, os, pathlib, re, select, subprocess, time
+import argparse, hashlib, os, pathlib, re, select, subprocess, time
 
 if not __debug__:
     raise SystemExit("Do not disable assertions")
@@ -21,6 +21,12 @@ HEAD = args.expected_head
 if not re.fullmatch(r"[0-9a-f]{40}", HEAD):
     raise SystemExit("Exact immutable commit SHA required")
 assert subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()==HEAD
+def committed_fixture(path):
+    payload = subprocess.check_output(['git','-C',str(ROOT),'show',HEAD+':'+path])
+    print('FIXTURE SHA256 '+hashlib.sha256(payload).hexdigest()+' '+path,flush=True)
+    return payload.decode('utf-8')
+manual = committed_fixture('supabase/tests/1589_lifecycle_manual_cancel_candidate.sql')
+baseline = committed_fixture('supabase/tests/1589_lifecycle_cancellation_baseline.sql')
 config = (ROOT/'supabase/config.toml').read_text()
 matches = re.findall(r'^project_id\s*=\s*"(vishar-1589-local-[a-z0-9]+)"\s*$',config,re.M)
 if len(matches)!=1 or (ROOT/'supabase/.temp/project-ref').exists():
@@ -89,8 +95,6 @@ def count_artifacts(n,prefix='c1589000'):
     return sql("select (select count(*) from public.email_messages where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_whatsapp_payloads where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_instagram_payloads where automation_job_id='"+job+"')")
 assert sql("select current_database()||'|'||(select count(*) from public.clients)||'|'||(select count(*) from public.sessions)")=='postgres|0|0'
 assert sql("select to_regclass('crm_private.lifecycle_manual_cancel_candidate') is null")=='t'
-manual=(ROOT/'supabase/tests/1589_lifecycle_manual_cancel_candidate.sql').read_text()
-baseline=(ROOT/'supabase/tests/1589_lifecycle_cancellation_baseline.sql').read_text()
 definition=manual[manual.index('-- A session/purpose'):manual.index('insert into public.workspaces')]
 fixtures=manual[manual.index('insert into public.workspaces'):manual.index('create function pg_temp.as_cancel_profile')]
 positive=baseline[baseline.index('-- Positive control'):baseline.index('-- Assert the guard')]
