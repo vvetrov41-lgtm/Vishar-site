@@ -225,6 +225,16 @@ verification.
 
 The [shared engineering standard](https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/6a6e5a030c47f0691827bfd2a5865be497125a2c/README.md) supplements these rules. Existing Spec Kit, constitution, local skills and approval gates remain authoritative. Use the local checklist in `docs/ai/shared-engineering-checklist.md` for implementation, debugging, security review and release verification. Do not fetch or execute third-party skills automatically.
 
-## Verified debugging skill
+## Vishar engineering skills
 
-For bugs, CI failures and completion verification use the reviewed repository-local `vishar-verified-debugging` skill: `.agents/skills/vishar-verified-debugging/SKILL.md` (Codex), `.claude/skills/vishar-verified-debugging/SKILL.md` (Claude Code). Local rules and existing release approvals remain authoritative. Never execute upstream hooks or fetch unreviewed instructions automatically. GitHub Actions checks that the two local copies match; existing project tests and review gates remain required.
+Reviewed Vishar skills, pinned to [Vishar-Engineering `4471c15`](https://github.com/vvetrov41-lgtm/Vishar-Engineering/tree/4471c15e4d218832132e7df169527a496b1db32c/skills), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
+
+- `vishar-verified-debugging`: bugs, failed CI and completion claims.
+- `vishar-plan-execution`: multi-step tasks and resuming after lost context.
+- `vishar-parallel-execution`: independent tasks run at the same time in isolated workspaces.
+- `vishar-independent-review`: exact-head review packages and handling findings.
+- `vishar-execution-diagnostics`: repeated checks, pending CI or review, and blockers.
+- `vishar-finishing-branch`: deciding whether to merge, hand off or stop.
+- `vishar-release-check`: release evidence.
+
+Local rules, Spec Kit, the constitution, repository-owned skills and existing release gates remain authoritative. No change category in this repository is admitted for automatic release unless this repository's release policy says so. Never execute upstream hooks or fetch unreviewed instructions automatically. Do not edit the copies by hand: re-render them with `tools/skill-pack.mjs` from Vishar-Engineering (see its `standards/skills-distribution.md`). `.github/workflows/vishar-skills-integrity.yml` checks the copies against `.vishar-skills.sha256`. Reject any diff that removes a `Pinned Vishar source:` line or a manifest entry while keeping the skill folder.
