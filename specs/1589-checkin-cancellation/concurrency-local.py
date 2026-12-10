@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local-only reproduction of the three real PostgreSQL concurrency cases.
+"""Local-only PostgreSQL cancellation concurrency harness.
 
 Originally executed on exact 4b260be21a7f93d89e4be8c50788759841390c1c,
 Supabase CLI 2.110.0, an isolated freshly migrated stack with no seed.
@@ -93,8 +93,57 @@ def execute(n,prefix='c1589000'):
 def count_artifacts(n,prefix='c1589000'):
     job=id(n,prefix)
     return sql("select (select count(*) from public.email_messages where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_whatsapp_payloads where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_instagram_payloads where automation_job_id='"+job+"')")
+def assert_ledger(expected, applied):
+    if expected != applied:
+        raise SystemExit(f"Exact migration ledger mismatch: "
+                         f"{len(set(expected) - set(applied))} missing, "
+                         f"{len(set(applied) - set(expected))} unexpected")
+
+def verify_schema():
+    # Bind actual migrated schema to the same immutable tree as fixtures.
+    if subprocess.check_output(
+        ['git', '-C', str(ROOT), 'status', '--porcelain=v1', '-z',
+         '--untracked-files=all', '--ignored=matching', '--', 'supabase/migrations/'],
+        text=True,
+    ):
+        raise SystemExit("Migration checkout has noncommitted migration files")
+    paths = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'ls-tree', '-rz', '--name-only', HEAD,
+         '--', 'supabase/migrations/'], text=True,
+    ).split("\0")
+    filenames = [p for p in paths if p]
+    names = [re.fullmatch(r"supabase/migrations/(\d{4}|\d{14})_[^/]+\.sql", p) for p in filenames]
+    if not names or any(m is None for m in names):
+        raise SystemExit("Unexpected committed migration files")
+    versions = sorted(m.group(1) for m in names)
+    if len(set(versions)) != len(versions):
+        raise SystemExit("Duplicate migration versions in committed ledger")
+    applied = sql("select version from supabase_migrations.schema_migrations "
+                  'order by version collate "C"').splitlines()
+    assert_ledger(versions, applied)
+    # Negative control does not mutate the database.
+    try:
+        assert_ledger(versions, applied[:-1])
+    except SystemExit as exc:
+        assert "Exact migration ledger mismatch" in str(exc)
+        print("PASS ledger negative control: missing version rejected", flush=True)
+    else:
+        raise AssertionError("Ledger mismatch accepted")
+    digest = hashlib.sha256(("\n".join(applied) + "\n").encode()).hexdigest()
+    print(f"SCHEMA LEDGER: {HEAD} {len(applied)} SHA256 {digest}", flush=True)
+    for signature in (
+        'crm_private.execute_client_lifecycle_job(uuid)',
+        'public.service_run_automation_tick(integer)',
+        'public.service_set_gmail_integration(uuid,text,text,text[])',
+    ):
+        digest = sql("select md5(pg_get_functiondef(to_regprocedure('" + signature + "')))")
+        if not re.fullmatch(r"[0-9a-f]{32}", digest):
+            raise SystemExit("Missing required database function: " + signature)
+        print(f"SCHEMA DEFINITION: {signature} MD5 {digest}", flush=True)
+
 assert sql("select current_database()||'|'||(select count(*) from public.clients)||'|'||(select count(*) from public.sessions)")=='postgres|0|0'
 assert sql("select to_regclass('crm_private.lifecycle_manual_cancel_candidate') is null")=='t'
+verify_schema()
 definition=manual[manual.index('-- A session/purpose'):manual.index('insert into public.workspaces')]
 fixtures=manual[manual.index('insert into public.workspaces'):manual.index('create function pg_temp.as_cancel_profile')]
 positive=baseline[baseline.index('-- Positive control'):baseline.index('-- Assert the guard')]
