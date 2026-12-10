@@ -62,6 +62,52 @@ create trigger lifecycle_cancel_candidate_fence
 before insert or update of status,artist_id,session_id,message_purpose
 on public.automation_jobs for each row execute function crm_private.fence_lifecycle_cancel_candidate();
 
+-- Test-only block-aware preflight. Same artist schedule lock as the
+-- executor; never wait behind a different member's schedule/status edit.
+-- A future confirmed final day may be explicitly cancelled in advance.
+-- A completed block must satisfy the canonical dispatch disposition.
+create function crm_private.lifecycle_cancel_block_candidate(p_artist uuid,p_session uuid,p_job uuid)
+returns jsonb language plpgsql
+set search_path=pg_catalog,public,crm_private
+set timezone='UTC'
+as $block$
+declare
+ expected integer;
+ locked_count integer;
+ anchor uuid;
+ disposition text;
+ target_status text;
+ members jsonb;
+begin
+ if not pg_try_advisory_xact_lock(hashtextextended('crm:artist-schedule:'||p_artist::text,0)) then
+   return null;
+ end if;
+ select count(*) into expected from crm_private.session_lifecycle_block(p_session);
+ begin
+   with locked as materialized (
+     select s.id from public.sessions s
+     join crm_private.session_lifecycle_block(p_session) b on b.session_id=s.id
+     where s.artist_id=p_artist
+     order by s.id for share of s nowait
+   ) select count(*) into locked_count from locked;
+ exception when lock_not_available then return null;
+ end;
+ if expected<>locked_count then return null; end if;
+ select b.session_id into anchor from crm_private.session_lifecycle_block(p_session) b
+ order by b.end_at desc,b.session_id desc limit 1;
+ select s.status::text into target_status from public.sessions s
+ where s.id=p_session and s.artist_id=p_artist;
+ disposition:=crm_private.lifecycle_block_disposition(p_job);
+ members:=crm_private.lifecycle_email_members(p_session,'post_session_checkin');
+ return jsonb_build_object('anchor',anchor,'members',members,'disposition',disposition,
+   'eligible',coalesce(anchor=p_session and expected>0 and (
+     (target_status='completed' and disposition='eligible')
+     or (target_status='confirmed' and disposition='defer')),false));
+end;
+$block$;
+revoke all on function crm_private.lifecycle_cancel_block_candidate(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+
 create function public.cancel_pending_lifecycle_job_candidate(
   p_artist_id uuid, p_job_id uuid, p_reason text default null
 ) returns jsonb
@@ -71,6 +117,7 @@ as $function$
 declare
   j public.automation_jobs%rowtype;
   v_reason text := coalesce(p_reason,'operator_requested');
+  v_block jsonb;
 begin
   if auth.uid() is null then
     raise exception 'operator sign-in required' using errcode='42501';
@@ -112,6 +159,10 @@ begin
     return jsonb_build_object('outcome','already_cancelled','job_id',j.id,'cancelled_at',j.cancelled_at);
   end if;
   if j.status<>'pending' or j.attempt_count<>0 or j.lifecycle_revision<>1 then
+    return jsonb_build_object('outcome','too_late_or_uncertain');
+  end if;
+  v_block:=crm_private.lifecycle_cancel_block_candidate(j.artist_id,j.session_id,j.id);
+  if v_block is null or (v_block->>'eligible') is distinct from 'true' then
     return jsonb_build_object('outcome','too_late_or_uncertain');
   end if;
   insert into crm_private.lifecycle_manual_cancel_candidate(artist_id,session_id,purpose,job_id,actor_id,reason)
@@ -166,6 +217,7 @@ declare
  o crm_private.lifecycle_cancel_operation_candidate%rowtype;
  actor uuid:=auth.uid();
  revision text;
+ block_context jsonb;
  eligible boolean;
  result text;
  reason_code text:=coalesce(p_reason,'operator_requested');
@@ -196,12 +248,20 @@ begin
    if not found then return jsonb_build_object('outcome','not_available'); end if;
  exception when lock_not_available then return jsonb_build_object('outcome','too_late_or_uncertain');
  end;
+ block_context:=crm_private.lifecycle_cancel_block_candidate(p_artist,p_session,p_job);
+ if block_context is null then
+   return jsonb_build_object('outcome','too_late_or_uncertain');
+ end if;
  now_locked:=clock_timestamp();
- -- Opaque observation, not a credential. Compare under the job lock.
- revision:=encode(sha256(convert_to(jsonb_build_array(to_jsonb(j),to_jsonb(s),to_jsonb(r))::text,'UTF8')),'hex');
+ -- Opaque snapshot includes the canonical block members and final anchor.
+ -- It is not a monotonic schedule generation: unseen exact ABA remains
+ -- a separate prerequisite for production integration.
+ revision:=encode(sha256(convert_to(jsonb_build_array(to_jsonb(j),to_jsonb(s),to_jsonb(r),block_context)::text,'UTF8')),'hex');
  eligible:=j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
    and r.is_enabled and r.version=j.rule_version
    and s.status in ('confirmed','completed')
+   and s.appointment_type=j.condition_appointment_type
+   and block_context->>'eligible'='true'
    and not exists(select 1 from crm_private.lifecycle_manual_cancel_candidate d where d.artist_id=p_artist and d.session_id=p_session and d.purpose=j.message_purpose)
    and not exists(select 1 from public.automation_jobs a where a.artist_id=p_artist and a.session_id=p_session and a.message_purpose=j.message_purpose and a.id<>p_job)
    and not exists(select 1 from public.email_messages m where m.automation_job_id=p_job)
