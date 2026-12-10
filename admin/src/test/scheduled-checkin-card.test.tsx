@@ -4,7 +4,7 @@ import { ScheduledCheckinCard, type ScheduledCheckin, type CheckinCancelOutcome,
 
 const message: ScheduledCheckin = {
   jobId: 'job-fixture', sessionId: 'session-fixture', artistId: 'artist-fixture',
-  revision: 'server-revision-a', scheduledAt: '2026-12-08T18:00:00Z', channel: 'unresolved', state: 'scheduled', canCancel: true,
+  revision: 'server-revision-a', scheduledAt: '2026-12-08T18:00:00Z', channel: 'unresolved', state: 'scheduled', canCancel: true, recovery: { state: 'clear' },
 };
 
 describe('ScheduledCheckinCard (isolated candidate)', () => {
@@ -129,4 +129,51 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
     expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+  it('fails closed if the caller has no authoritative recovery observation', () => {
+    const onCancel = vi.fn();
+    const { rerender } = render(<ScheduledCheckinCard message={{ ...message, recovery: undefined }} language="en" onCancel={onCancel} />);
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    rerender(<ScheduledCheckinCard message={{ ...message, recovery: { state: 'unavailable' } }} language="en" onCancel={onCancel} />);
+    expect(screen.getByText('Cancellation not confirmed')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+  it('restores the same attempt across unmount, and ordinary clear read cannot unlock it', async () => {
+    const onCancel = vi.fn().mockRejectedValueOnce(new Error('lost prepare response')).mockResolvedValueOnce('cancelled');
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const first = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    const originalAttempt = onCancel.mock.calls[0][0];
+    first.unmount();
+    const recovered: ScheduledCheckin = { ...message, canCancel: false, recovery: { state: 'pending', attempt: originalAttempt } };
+    const second = render(<ScheduledCheckinCard message={recovered} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    second.rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    await screen.findByRole('button', { name: 'Cancel message' });
+    expect(onReconcile).toHaveBeenCalledWith({ ...originalAttempt, currentRevision: message.revision, refreshId: expect.any(String) });
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancelled', { exact: true });
+    expect(onCancel).toHaveBeenCalledTimes(2);
+    expect(onCancel.mock.calls[1][0].operationId).not.toBe(originalAttempt.operationId);
+  });
+  it('does not use a recovered attempt belonging to another occurrence', () => {
+    const onCancel = vi.fn();
+    const onReconcile = vi.fn();
+    render(<ScheduledCheckinCard message={{ ...message, recovery: { state: 'pending', attempt: {
+      jobId: 'wrong-job', sessionId: message.sessionId, artistId: message.artistId,
+      operationId: 'unrelated-attempt', revision: message.revision,
+    } } }} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Refresh message status' })).not.toBeInTheDocument();
+    expect(onReconcile).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
 });
