@@ -13,12 +13,12 @@ const INPUT = {
 
 const SCOPED_OPTIONAL_EMAIL_CONTRACTS = new Map([
   ['crm_create_manual_enquiry', {
-    description: 'Email is optional when phone or instagram is supplied; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.',
+    description: 'Email is optional when phone or instagram is supplied; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.',
     required: ['request_id', 'client', 'enquiry'],
     clientRequired: ['full_name'],
   }],
   ['crm_create_enquiry_from_communication', {
-    description: 'Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails or prompt for separate privacy consent. Generate one UUID request_id and reuse it only for an identical retry.',
+    description: 'Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.',
     required: ['conversation_id', 'request_id', 'client', 'enquiry'],
     clientRequired: ['full_name'],
   }],
