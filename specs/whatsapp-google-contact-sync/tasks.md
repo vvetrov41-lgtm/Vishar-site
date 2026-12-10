@@ -108,3 +108,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Integrate bounded proof retries into existing Calendar scheduler (gate remains off); four synthetic retry tests. Exact-head CI pending.
 
 - [x] Atomic generation-scoped successful contact acknowledgement, seven SQL and two Worker cases. Exact-head CI pending.
+
+- [x] Author isolated two-session PostgreSQL race proof for commit and rollback. Hosted execution evidence pending; do not count sequential fixtures as real overlap.

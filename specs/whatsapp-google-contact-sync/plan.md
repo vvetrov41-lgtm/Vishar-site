@@ -259,3 +259,6 @@ The retry worker is integrated with the existing scheduled Calendar drain, behin
 
 ### Atomic fenced acknowledgement
 Success now calls a service-only completion RPC that revalidates current OAuth generation, lease, canonical phone and positive intent under the same lock as the outbox success. The fenced path cannot subsequently invoke legacy success acknowledgement. Seven SQL assertions and two actual-drain cases cover stale/expired completion and receipt. Ambiguous errors still follow the legacy bounded failure path; lifecycle and late failure fencing require separate proof. No activation.
+
+### Real two-session concurrency proof
+A dedicated PR #1595-only GitHub hosted job follows the existing isolated candidate SQL workflow pattern; it does not edit the shared CRM workflow owned by #1581. It checks out exact head, resets local Supabase with pinned CLI, installs candidate DDL and synthetic fixtures on that disposable stack only. Two actual psql sessions must be observed waiting on a PostgreSQL lock, and verify rollback lets the other reserve while commit blocks the other. Stack destroyed even on failure. This is a candidate-only proof job, not new runtime infrastructure or release permission. Remove the temporary PR-only workflow or integrate its test into the canonical suite with CI owner coordination before merge. Execution evidence pending.
