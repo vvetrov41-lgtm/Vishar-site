@@ -8,9 +8,9 @@ set -euo pipefail
 [[ "$(supabase --version)" == 2.110.0 ]]
 base=17101b996e1c76b6c0b888a89098e87a7cd90b19
 intake=06b13b116cd41e04e7075b813e6fc75050471f6f
-contacts=1f9c3c3ddca88f6aa77f29aabfc2a01f88b8f756
+contacts=b83d055f8377e81d206df587b6890c10b78853b1
 muse=8b337e9d4ff6e10ca8a25bdf19158ad3c8818d6a
-expected_tree=eecd72dc5697823734de97547b28f2545b5f4679
+expected_tree=a2a6404e1c39237da9dcbf3df49f99dbbb562238
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
