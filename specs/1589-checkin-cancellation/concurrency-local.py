@@ -287,6 +287,31 @@ try:
     assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
     assert count_artifacts(11,third)=='0,0,0'
     print('PASS 5 lost prepare reply/remount: uncommitted mapping stays uncertain, committed attempt restored to own actor only, recovers once, late cancel fenced, no artifacts',flush=True)
+
+    # Actual bound-adapter takeover, after the independent lost-reply case.
+    old_attempt=id(64,third); replacement_attempt=id(65,third)
+    assert bound_call('prepare',old_attempt,original)['outcome']=='prepared'
+    sql("update crm_private.lifecycle_cancel_operation_candidate o set created_at=clock_timestamp()-interval '16 minutes' from crm_private.lifecycle_cancel_attempt_binding_candidate b where b.operation_id=o.operation_id and b.actor_id='"+id(21,third)+"' and b.client_attempt_id='"+old_attempt+"'")
+    assert bound_observation()['client_attempt_id']==old_attempt
+    expired=bound_observation(23)
+    assert expired['recovery']=='clear' and expired['can_cancel'] is True and 'client_attempt_id' not in expired,expired
+    # Commit replacement in a separate transaction; a delayed old request
+    # arriving during that transaction cannot cross the same job lock.
+    replacement=holder.run("begin; set local statement_timeout='12s'; "+bound_actor(23)+bound('prepare',replacement_attempt,original))
+    assert json.loads(replacement.splitlines()[-1])['outcome']=='prepared'
+    assert bound_call('cancel',old_attempt,original)['outcome']=='still_uncertain'
+    holder.run('commit')
+    assert bound_call('cancel',old_attempt,original)['outcome']=='abandoned'
+    assert bound_call('reconcile',old_attempt,original,original,id(66,third))['outcome']=='still_uncertain'
+    assert bound_call('prepare',old_attempt,original)['outcome']=='still_uncertain'
+    assert bound_observation(23)['client_attempt_id']==replacement_attempt
+    assert sql("select count(*) from crm_private.lifecycle_cancel_operation_candidate where job_id='"+id(11,third)+"' and outcome is null")=='1'
+    assert sql("select status::text from public.automation_jobs where id='"+id(11,third)+"'")=='pending'
+    assert bound_call('reconcile',replacement_attempt,original,original,id(67,third),actor_number=23)['outcome']=='safe_to_confirm_again'
+    assert sql("select count(*) from crm_private.lifecycle_cancel_operation_candidate where job_id='"+id(11,third)+"' and outcome is null")=='0'
+    assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
+    assert count_artifacts(11,third)=='0,0,0'
+    print('PASS 6 bound takeover: expired original fenced before and after replacement commit; exact new binding, zero artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
