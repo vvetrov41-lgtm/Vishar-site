@@ -312,6 +312,40 @@ try:
     assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
     assert count_artifacts(11,third)=='0,0,0'
     print('PASS 6 bound takeover: expired original fenced before and after replacement commit; exact new binding, zero artifacts',flush=True)
+
+    # Real row/advisory contention against an independently committed
+    # predecessor in the same planned block. No provider or live records.
+    prior=id(71,third); later=id(72,third)
+    def insert_day(new_id, days):
+        return ("insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status) "
+                "select '"+new_id+"',artist_id,client_id,project_id,appointment_type,start_at+interval '"+str(days)+" days',end_at+interval '"+str(days)+" days','confirmed' "
+                "from public.sessions where id='"+id(6,third)+"'")
+    sql(insert_day(prior,-1))
+    before=bound_observation()
+    assert before['can_cancel'] is True and before['revision']!=original,before
+    block_attempt=id(70,third)
+    assert bound_call('prepare',block_attempt,before['revision'])['outcome']=='prepared'
+    # Existing booking/reschedule path owns the artist schedule lock.
+    holder.run("begin; set local statement_timeout='12s'; select pg_advisory_xact_lock(hashtextextended('crm:artist-schedule:'||'"+id(2,third)+"',0))")
+    assert bound_observation()=={'recovery':'unavailable','can_cancel':False}
+    assert bound_call('cancel',block_attempt,before['revision'])['outcome']=='still_uncertain'
+    holder.run('commit')
+    # A member can be locked by a status/completion edit independently.
+    holder.run("begin; set local statement_timeout='12s'; select id from public.sessions where id='"+prior+"' for update")
+    assert bound_call('cancel',block_attempt,before['revision'])['outcome']=='still_uncertain'
+    holder.run('commit')
+    assert bound_observation()['client_attempt_id']==block_attempt
+    sql(insert_day(later,1))
+    after=bound_observation()
+    assert after['revision']!=before['revision'] and after['can_cancel'] is False,after
+    assert bound_call('cancel',block_attempt,before['revision'])['outcome']=='stale_revision'
+    refused=bound_observation()
+    assert refused['recovery']=='clear' and refused['can_cancel'] is False,refused
+    assert bound_call('prepare',id(74,third),refused['revision'])['outcome']=='still_uncertain'
+    assert sql("select status::text from public.automation_jobs where id='"+id(11,third)+"'")=='pending'
+    assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
+    assert count_artifacts(11,third)=='0,0,0'
+    print('PASS 7 block-aware cancellation: artist schedule and member row contention refuse, appended final day fences stale attempt, zero artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
