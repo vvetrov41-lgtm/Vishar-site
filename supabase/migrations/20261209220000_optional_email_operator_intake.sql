@@ -113,6 +113,7 @@ declare
   v_effective_phone text;
   v_effective_phone_norm text;
   v_instagram text;
+  v_legacy_instagram_url boolean := false;
   v_effective_instagram text;
   v_has_instagram boolean := false;
   v_has_linked_contact boolean := false;
@@ -186,7 +187,12 @@ begin
 
   v_phone_norm := crm_private.client_phone_e164(v_phone, v_travelling_from);
   if v_instagram is not null and v_instagram !~ '^@?[A-Za-z0-9._]{1,30}$' then
-    raise exception 'a valid instagram handle is required' using errcode = '22023';
+    v_legacy_instagram_url := v_email is not null and v_privacy_ack
+      and p_conversation_id is null and p_linked_client_id is null and p_linked_channel is null
+      and v_instagram ~ '^https://(www[.])?instagram[.]com/[A-Za-z0-9._]{1,30}/?$';
+    if not v_legacy_instagram_url then
+      raise exception 'a valid instagram handle is required' using errcode = '22023';
+    end if;
   end if;
   if v_preferred_contact is not null
      and v_preferred_contact not in ('Email', 'WhatsApp', 'Instagram') then
@@ -257,6 +263,22 @@ begin
         using errcode = '23503';
     end if;
 
+    if v_legacy_instagram_url and (
+      v_existing.intake_fingerprint is null
+      or v_existing.intake_fingerprint is distinct from v_fingerprint
+      or v_existing.submitted_instagram is distinct from v_instagram
+      or auth.uid() is null
+      or not coalesce((
+        select count(*) = 1 and bool_and(a.actor_profile_id is not distinct from auth.uid())
+        from public.activity_log a
+        where a.event_type = 'enquiry.manual_created'
+          and a.artist_id = p_artist_id and a.enquiry_id = v_existing.id
+          and a.client_id = v_existing.client_id
+      ), false)
+    ) then
+      raise exception 'a valid instagram handle is required' using errcode = '22023';
+    end if;
+
     return jsonb_build_object(
       'enquiry_id', v_existing.id,
       'client_id', v_existing.client_id,
@@ -266,6 +288,10 @@ begin
       'client_conflict', v_existing.client_identifier_conflict,
       'client_match_method', 'replay'
     );
+  end if;
+
+  if v_legacy_instagram_url then
+    raise exception 'a valid instagram handle is required' using errcode = '22023';
   end if;
 
   if p_linked_client_id is not null then

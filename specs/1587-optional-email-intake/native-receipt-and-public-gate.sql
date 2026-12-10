@@ -9,9 +9,12 @@ end $$;
 insert into auth.users(id,email) values ('d4811111-1111-4111-8111-111111111111','dot1588-owner@example.test');
 insert into public.profiles(id,email,display_name,role,is_active)
 values ('d4811111-1111-4111-8111-111111111111','dot1588-owner@example.test','Isolated 1588 owner','owner',true);
+insert into auth.users(id,email) values ('d4811111-1111-4111-8111-111111111120','dot1588-other-owner@example.test');
+insert into public.profiles(id,email,display_name,role,is_active)
+values ('d4811111-1111-4111-8111-111111111120','dot1588-other-owner@example.test','Isolated alternate owner','owner',true);
 create temporary table fixture(kind text primary key,op uuid,client jsonb,enquiry jsonb,issued jsonb,replayed jsonb);
 insert into fixture(kind,op,client,enquiry) values
- ('manual','d4811111-1111-4111-8111-111111111112','{"full_name":"Synthetic Operator","email":"dot1588-operator@example.test"}','{"project_type":"Realism","placement":"Forearm","idea":"Synthetic operator receipt"}'),
+ ('manual','d4811111-1111-4111-8111-111111111112','{"full_name":"Synthetic Operator","email":"dot1588-operator@example.test","instagram":"https://www.instagram.com/synthetic_old_handle/"}','{"project_type":"Realism","placement":"Forearm","idea":"Synthetic operator receipt"}'),
  ('gpt',   'd4811111-1111-4111-8111-111111111113','{"full_name":"Synthetic GPT","email":"dot1588-gpt@example.test"}','{"project_type":"Realism","placement":"Calf","idea":"Synthetic GPT receipt"}');
 grant select,update on fixture to authenticated;
 set local role authenticated;
@@ -55,6 +58,40 @@ do $$ begin
      and issued->>'reference_number'=replayed->>'reference_number')<>2
  then raise exception 'manual/GPT durable replay changed or missing'; end if;
 end $$;
+set local role authenticated;
+do $legacy_url_negative$
+declare
+  f record;
+  actor constant uuid := 'd4811111-1111-4111-8111-111111111111';
+  other_actor constant uuid := 'd4811111-1111-4111-8111-111111111120';
+  artist constant uuid := 'a1111111-1111-4111-8111-111111111111';
+  attempt integer;
+  err text;
+begin
+  select * into strict f from fixture where kind = 'manual';
+  for attempt in 1..3 loop
+    perform set_config('request.jwt.claims', jsonb_build_object(
+      'sub',case when attempt=3 then other_actor else actor end,'role','authenticated'
+    )::text,true);
+    begin
+      perform public.create_manual_enquiry(
+        case when attempt=1 then 'd4811111-1111-4111-8111-111111111121'::uuid else f.op end,
+        artist,
+        case when attempt=2 then jsonb_set(f.client,'{instagram}','"https://www.instagram.com/different_handle/"') else f.client end,
+        f.enquiry,true
+      );
+      raise exception 'unexpected historical URL acceptance in negative case %', attempt;
+    exception when invalid_parameter_value then
+      get stacked diagnostics err = message_text;
+      if attempt=2 then
+        if err <> 'idempotency key was reused with a different manual intake payload' then raise; end if;
+      elsif err <> 'a valid instagram handle is required' then raise;
+      end if;
+    end;
+  end loop;
+end;
+$legacy_url_negative$;
+reset role;
 set local role service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 
