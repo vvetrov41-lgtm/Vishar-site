@@ -383,6 +383,11 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/booking-card-fast-path/candidate-test.sql
 
+      - name: Validate pinned ordered M08 joint migration composition
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1539 && github.base_ref == 'agent/platform-telegram-self-service'
+        shell: bash
+        run: bash specs/marketing-hub/muse-joint-migration-ci.sh
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
