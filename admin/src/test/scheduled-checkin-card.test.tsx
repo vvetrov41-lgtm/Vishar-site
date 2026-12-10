@@ -243,4 +243,79 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
     expect(onReconcile).not.toHaveBeenCalled();
   });
 
+  const recoveryGaps: { label: string; recovery: ScheduledCheckin['recovery'] }[] = [
+    { label: 'unavailable', recovery: { state: 'unavailable' } },
+    { label: 'missing', recovery: undefined },
+  ];
+
+  it.each(recoveryGaps)('invalidates accepted retry authorization across $label recovery gap', async ({ recovery }) => {
+    const onCancel = vi.fn().mockResolvedValueOnce('too_late_or_uncertain').mockResolvedValueOnce('cancelled');
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const card = (m: ScheduledCheckin) => <ScheduledCheckinCard message={m} language="en" onCancel={onCancel} onReconcile={onReconcile} />;
+    const { rerender } = render(card(message));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel message' }));
+    rerender(card({ ...message, recovery }));
+    expect(screen.queryByRole('button', { name: 'Refresh message status' })).not.toBeInTheDocument();
+    rerender(card(message));
+    expect(screen.queryByRole('button', { name: 'Confirm message cancellation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    await screen.findByRole('button', { name: 'Cancel message' });
+    expect(onReconcile).toHaveBeenCalledTimes(2);
+    expect(onReconcile.mock.calls[1][0].operationId).toBe(onCancel.mock.calls[0][0].operationId);
+    expect(onReconcile.mock.calls[1][0].refreshId).not.toBe(onReconcile.mock.calls[0][0].refreshId);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancelled', { exact: true });
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(recoveryGaps)('rejects delayed receipt across $label recovery gap at unchanged revision', async ({ recovery }) => {
+    const onCancel = vi.fn().mockResolvedValueOnce('too_late_or_uncertain').mockResolvedValueOnce('cancelled');
+    let deliver: (() => void) | undefined;
+    const onReconcile = vi.fn((request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      new Promise(resolve => { deliver = () => resolve({ ...request, outcome: 'safe_to_confirm_again' }); }));
+    const card = (m: ScheduledCheckin) => <ScheduledCheckinCard message={m} language="en" onCancel={onCancel} onReconcile={onReconcile} />;
+    const { rerender } = render(card(message));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancellation not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    rerender(card({ ...message, recovery }));
+    rerender(card(message));
+    await act(async () => { deliver?.(); });
+    expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    expect(onReconcile).toHaveBeenCalledTimes(2);
+    expect(onReconcile.mock.calls[1][0].operationId).toBe(onCancel.mock.calls[0][0].operationId);
+    await act(async () => { deliver?.(); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel message' }));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancelled', { exact: true });
+    expect(onCancel).toHaveBeenCalledTimes(2);
+  });
+
+  it('retains a fresh matching receipt across authoritative pending-to-clear recovery', async () => {
+    const attempt = { jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, operationId: 'restored-attempt', revision: message.revision };
+    const onCancel = vi.fn();
+    const onReconcile = vi.fn(async (request: Omit<CheckinReconciliation, 'outcome'>): Promise<CheckinReconciliation> =>
+      ({ ...request, outcome: 'safe_to_confirm_again' }));
+    const { rerender } = render(<ScheduledCheckinCard message={{ ...message, canCancel: false, recovery: { state: 'pending', attempt } }} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh message status' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh message status' })).toBeEnabled());
+    rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile} />);
+    await screen.findByRole('button', { name: 'Cancel message' });
+    expect(onReconcile).toHaveBeenCalledTimes(1);
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
 });
