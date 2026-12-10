@@ -44,7 +44,7 @@ export function resolveMuseWriteBinding(input) {
 
 // Optional synthetic bridge to the #1539 adapter contract. accountMappings
 // must be the trusted server registry's scoped pairs, not request data.
-export function resolveMuseAdmissionGrant(value) {
+export function resolveMuseAdmissionSnapshot(value) {
  if (!options(value)) return null;
  const {accountMappings, ownership, ...input} = value;
  const binding = resolveBinding(input);
@@ -69,6 +69,18 @@ export function resolveMuseAdmissionGrant(value) {
      owner.account_ref!==scope.account_ref||owner.storage_account!==account||
      owner.binding_epoch!==bindingEpoch||!time(owner.effective_from_ms)||owner.effective_from_ms>input.nowMs)
    return null;
- return {provider,artist:scope.artist_ref,account,active:true,permission:'muse:admit',
-  expires_at:expiresAt,policy};
+ return {
+  grant: {provider,artist:scope.artist_ref,account,active:true,permission:'muse:admit',
+   expires_at:expiresAt,policy},
+  // Server-internal evidence for the same validated snapshot, never a client
+  // field or a substitute for the atomic registry check at storage admission.
+  provenance: Object.freeze({version:1,provider,providerAccountId:accountId,
+   bindingEpoch,effectiveFromMs:owner.effective_from_ms,artistRef:scope.artist_ref,
+   accountRef:scope.account_ref,storageAccount:account}),
+ };
+}
+
+// Keep the existing strict seven-key #1539 adapter projection unchanged.
+export function resolveMuseAdmissionGrant(value) {
+ return resolveMuseAdmissionSnapshot(value)?.grant ?? null;
 }

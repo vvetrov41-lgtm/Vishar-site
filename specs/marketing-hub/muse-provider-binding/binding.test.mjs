@@ -100,3 +100,27 @@ test('reuse of the same artist alias and epoch cannot switch an unchanged grant 
  assert.equal(run(a,{...grant,providerAccountId:undefined}),null);
  assert.equal(run(b,{...grant,providerAccountId:'stable-2'})?.account,'warehouse-b');
 });
+
+
+test('trusted snapshot preserves stable account and epoch even when both aliases are reused', async () => {
+ const {resolveMuseAdmissionSnapshot} = await import('./binding.mjs');
+ const row={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',
+   storage_account:'warehouse-a',provider_account_id:'stable-1'};
+ const get=(mapping,epoch,start,currentGrant)=>({principal,nowMs:150,grants:[currentGrant],
+   accountMappings:[mapping],ownership:[{...mapping,active:true,binding_epoch:epoch,effective_from_ms:start}]});
+ const a=get(row,1,120,grant);
+ const b=get({...row,provider_account_id:'stable-2'},2,140,
+   {...grant,providerAccountId:'stable-2',bindingEpoch:2});
+ const one=resolveMuseAdmissionSnapshot(a);
+ const two=resolveMuseAdmissionSnapshot(b);
+ assert.deepEqual(one.grant,admit(a));
+ assert.deepEqual(two.grant,one.grant);
+ assert.deepEqual(one.provenance,{version:1,provider:'muse',providerAccountId:'stable-1',
+   bindingEpoch:1,effectiveFromMs:120,artistRef:'artist-a',accountRef:'account-a',storageAccount:'warehouse-a'});
+ assert.deepEqual(two.provenance,{...one.provenance,providerAccountId:'stable-2',bindingEpoch:2,effectiveFromMs:140});
+ assert.ok(Object.isFrozen(one.provenance));
+ a.ownership[0].effective_from_ms=150;
+ assert.equal(one.provenance.effectiveFromMs,120);
+ assert.equal(resolveMuseAdmissionSnapshot({...b,grants:[grant]}),null);
+ assert.equal(resolveMuseAdmissionSnapshot({...b,ownership:[]}),null);
+});
