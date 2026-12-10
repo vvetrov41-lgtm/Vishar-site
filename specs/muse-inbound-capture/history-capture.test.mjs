@@ -20,7 +20,7 @@ test('empty terminal history advances safely',()=>{
 });
 test('invalid or conflicting history cannot produce a checkpoint plan',()=>{
   for(const response of [null,page({historyId:'1'}),page({historyId:123}),page({nextPageToken:''}),page({history:null}),page({history:[record('90071992547409931','msg_1','thr_1'),record('90071992547409932','msg_1','thr_2')]}),page({history:[record('90071992547409932'),record('90071992547409931')]}),page({history:[record('90071992547409931','bad id')]}),page({history:[record('90071992547410000')]})]) assert.equal(planHistoryPage(start,response).state,'review_required');
-  assert.equal(planHistoryPage({...start,page:'token-2'},page({nextPageToken:'token-2'})).reason,'invalid_continuation');
+  assert.equal(planHistoryPage({...start,page:'token-2'},page({nextPageToken:'token-2'})).reason,'continuation_repeated');
 });
 test('provider 404 and temporary failure do not commit or reset',async()=>{
   let writes=0;

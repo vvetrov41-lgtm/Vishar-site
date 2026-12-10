@@ -67,3 +67,32 @@ test('commit ambiguity stays reviewable and no external content leaks',async()=>
   assert.deepEqual(await runGmailInboundCapture(args),{state:'review_required',reason:'commit_unconfirmed'});
   assert.deepEqual(calls,[['claim',scope],['read','100','GET']]);
 });
+
+test('repeated provider cursor records one fenced gap and a restored hold performs no provider read',async()=>{
+  const {args}=setup(); const active={...claim,checkpoint:{start:'100',page:'continuation_a'}};
+  let paused=false,reads=0,gaps=0;
+  args.store.claim=async()=>paused ? {state:'reconciliation_required'} : active;
+  args.fetchImpl=async()=>{reads++;return Response.json({...page,nextPageToken:'continuation_a'});};
+  args.store.commit=async()=>assert.fail('must not advance or save a repeated page');
+  args.store.reportGap=async input=>{
+    gaps++;
+    assert.deepEqual(input,{...identity,expected:active.checkpoint,reason:'continuation_repeated'});
+    paused=true;
+    return 'recorded';
+  };
+  assert.equal((await runGmailInboundCapture(args)).reason,'continuation_repeated');
+  assert.equal((await runGmailInboundCapture(args)).reason,'reconciliation_required');
+  assert.deepEqual([reads,gaps],[1,1]);
+});
+test('unconfirmed gap, malformed token and temporary provider error never become a committed page',async()=>{
+  const {args}=setup(); args.store.claim=async()=>({...claim,checkpoint:{start:'100',page:'continuation_a'}});
+  args.store.commit=async()=>assert.fail('must not commit');
+  let gaps=0;args.store.reportGap=async()=>{gaps++;throw Error('uncertain');};
+  args.fetchImpl=async()=>Response.json({...page,nextPageToken:'continuation_a'});
+  assert.equal((await runGmailInboundCapture(args)).reason,'gap_unconfirmed');
+  args.fetchImpl=async()=>Response.json({...page,nextPageToken:'invalid whitespace'});
+  assert.equal((await runGmailInboundCapture(args)).reason,'invalid_continuation');
+  args.fetchImpl=async()=>new Response('{}',{status:503});
+  assert.equal((await runGmailInboundCapture(args)).reason,'provider_unavailable');
+  assert.equal(gaps,1);
+});

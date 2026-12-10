@@ -12,7 +12,8 @@ export function planHistoryPage(checkpoint, response) {
   if (!object(response) || !historyId(response.historyId) ||
       BigInt(response.historyId) < BigInt(checkpoint.start)) return fail('invalid_history');
   const next = Object.hasOwn(response,'nextPageToken') ? response.nextPageToken : null;
-  if (next !== null && (!pageToken(next) || next === checkpoint.page)) return fail('invalid_continuation');
+  if (next !== null && !pageToken(next)) return fail('invalid_continuation');
+  if (next !== null && next === checkpoint.page) return fail('continuation_repeated');
   const rows = Object.hasOwn(response,'history') ? response.history : [];
   if (!Array.isArray(rows) || rows.length > 500) return fail('invalid_history');
   let previous = BigInt(checkpoint.start);

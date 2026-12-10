@@ -46,11 +46,11 @@ export async function runGmailInboundCapture({ enabled, mailbox, stored, profile
     readPage: cp => readGmailHistoryPage(accessToken,cp,fetchImpl),
     commitPage: plan => store.commit({...identity,expected:plan.expected,next:plan.next,candidates:plan.candidates}),
   });
-  if (result.state === 'review_required' && result.reason === 'history_expired') {
+  if (result.state === 'review_required' && ['history_expired','continuation_repeated'].includes(result.reason)) {
     // Only this lease's gap may be recorded; the store must fence this write
     // too. Lost acknowledgement must remain visible and never reset cursor.
     try {
-      if (await store.reportGap({...identity,expected:claim.checkpoint,reason:'history_expired'}) !== 'recorded')
+      if (await store.reportGap({...identity,expected:claim.checkpoint,reason:result.reason}) !== 'recorded')
         return review('gap_unconfirmed');
     } catch { return review('gap_unconfirmed'); }
   }
