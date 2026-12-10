@@ -1,4 +1,9 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const read = (path) => fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const workflow = read('.github/workflows/private-production-release.yml');
@@ -72,6 +77,68 @@ expectOrder(workflow, '- name: Verify exact Telegram production Worker secret na
 expectOrder(workflow, '- name: Telegram production preflight before mutation', '- name: Apply production migrations', 'pre-mutation Telegram control-plane check');
 expectOrder(workflow, '- name: Apply production migrations', '- name: Verify no production migrations remain', 'database readback');
 expectIncludes(deploySection, 'supabase db push --dry-run', 'database rollout');
+// Run the workflow's actual apply body and ledger checker with offline fixtures.
+expectIncludes(deploySection, "GITHUB_REF_TYPE\" = 'branch'", 'deploy requires branch ref');
+expectIncludes(deploySection, '      - name: Dry-run production migrations\n        run: supabase db push --dry-run\n', 'native dry run');
+expectOrder(deploySection, 'production-migrations.txt" --generic-release', '- name: Dry-run production migrations', 'early migration policy');
+const applyStep = deploySection.split('      - name: Apply production migrations\n')[1]
+  .split('\n      - name: ')[0];
+const applyBody = applyStep.split('        run: ')[1].replace(/^\|\n/, '').replace(/^ {10}/gm, '');
+const fixture = fs.mkdtempSync(join(tmpdir(), 'private-release-ledger-'));
+try {
+  const migrations = join(fixture, 'supabase/migrations');
+  fs.mkdirSync(migrations, { recursive: true });
+  const versions = ['0001', '20261209215959', '20261209220000', '20261209220001'];
+  const sha = 'a'.repeat(40);
+  for (const version of versions) fs.writeFileSync(join(migrations, version + '_fixture.sql'), '');
+  for (const [label, applied, checkout, dirty, status, diagnostic, remote = sha] of [
+    ['protected migration in middle of pending list', 1, sha, '', 1, /20261209220000.*Worker-first/],
+    ['protected migration first pending', 2, sha, '', 1, /20261209220000.*Worker-first/],
+    ['unrelated pending', 3, sha, '', 0],
+    ['no pending', 4, sha, '', 0],
+    ['wrong checkout', 4, 'b'.repeat(40), '', 1],
+    ['moved remote branch', 4, sha, '', 1, /Release branch moved/, 'b'.repeat(40)],
+    ['dirty source', 4, sha, '?? supabase/migrations/extra.sql', 1],
+    ['unreadable source status', 4, sha, null, 99],
+    ['unknown ledger', 0, sha, '', 1, /Empty production/],
+  ]) {
+    const result = spawnSync('bash', ['-e', '-c', `
+      git() {
+        case "$*" in
+          'rev-parse HEAD') printf '%s\n' "$CHECKOUT_SHA" ;;
+          'ls-remote --exit-code origin refs/heads/release/private-crm-rc9')
+            printf '%s\trefs/heads/release/private-crm-rc9\n' "$REMOTE_SHA" ;;
+          'status --short') [ "$STATUS_READABLE" = true ] || return 99; printf '%s\n' "$DIRTY_SOURCE" ;;
+          *) return 99 ;;
+        esac
+      }
+      supabase() {
+        case "$*" in
+          'migration list') printf '%s\n' "$LEDGER" ;;
+          'db push') echo PUSH_REACHED ;;
+          *) return 99 ;;
+        esac
+      }
+      node() { command node "$LEDGER_CHECKER" "\${@:2}"; }
+    ` + applyBody], {
+      cwd: fixture,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH, RUNNER_TEMP: fixture, GITHUB_SHA: sha,
+        GITHUB_REF_NAME: 'release/private-crm-rc9', REMOTE_SHA: remote,
+        CHECKOUT_SHA: checkout, DIRTY_SOURCE: dirty ?? '', STATUS_READABLE: String(dirty !== null),
+        LEDGER_CHECKER: fileURLToPath(new URL('./check-production-migration-ledger.mjs', import.meta.url)),
+        LEDGER: versions.map((version, i) => `${version} | ${i < applied ? version : ''} | t`).join('\n'),
+      },
+    });
+    assert.equal(result.status, status, label + ': ' + result.stderr);
+    assert.equal(result.stdout.includes('PUSH_REACHED'), status === 0, label);
+    if (diagnostic) assert.match(result.stderr, diagnostic, label);
+  }
+} finally {
+  fs.rmSync(fixture, { recursive: true, force: true });
+}
+
 expectIncludes(deploySection, "[ \"$CRM_PAGES_PROJECT\" = 'vishar-crm-production' ]", 'exact Pages target');
 expectIncludes(deploySection, 'node scripts/verify-crm-pages-production.mjs', 'Pages target and Access preflight');
 expectExcludes(deploySection, 'vishar-crm-production(-[a-z0-9-]+)?', 'Pages lookalike target');
