@@ -351,6 +351,10 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
         && ![401, 403, 408, 429].includes(response.status);
       const error = new SupabaseError(rejected ? 'database_rejected' : 'database_unavailable', response.status);
       error.supabaseCode = diagnostics.supabase_code;
+      if (rejected && diagnostics.rejection_reason === 'invalid_client_email'
+          && (name === 'create_trusted_enquiry_intake' || name === 'create_hosted_enquiry_intake')) {
+        error.rejectionReason = diagnostics.rejection_reason;
+      }
       throw error;
     }
 

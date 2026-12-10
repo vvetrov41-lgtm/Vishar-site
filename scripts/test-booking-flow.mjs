@@ -1469,6 +1469,33 @@ await test('v2: blank-email WhatsApp outage does not enter Gmail fallback while 
   assert.equal(fallbackCalls, 0);
 });
 
+await test('v2: guarded missing-email refusal is exact and cannot mask an outage', async () => {
+  const rejection = 'a valid client email is required';
+  const replayEnv = { ...env, BOOKING_GUARDED_LEGACY_EMAIL_REPLAY: 'true' };
+  for (const [status, message, expectedStatus, expectedCode] of [
+    [400, rejection, 400, 'invalid_email'],
+    [400, 'idempotency key was reused with a different manual intake payload', 400, 'enquiry_rejected'],
+    [503, rejection, 503, 'database_unavailable'],
+    [429, rejection, 503, 'database_unavailable'],
+  ]) {
+    stubBackend({
+      rpc: {
+        create_trusted_enquiry_intake: () => Response.json(
+          { code: '22023', message, details: 'synthetic-must-not-escape', hint: null },
+          { status },
+        ),
+      },
+    });
+    const result = await send(
+      v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+      { env: replayEnv },
+    );
+    assert.equal(result.response.status, expectedStatus, JSON.stringify(result.payload));
+    assert.equal(result.payload.code, expectedCode);
+    assert.equal(JSON.stringify(result.payload).includes('synthetic-must-not-escape'), false);
+  }
+});
+
 await test('v2: email first with a backup WhatsApp keeps both contacts', async () => {
   const calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
   const { response } = await send(v2Form({ fields: { preferredReply: 'Email', phone: '+34 612 345 678' } }));

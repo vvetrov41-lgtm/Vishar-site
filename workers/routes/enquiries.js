@@ -363,7 +363,9 @@ async function handleEnquiryIntakeInternal(
             ...commonIntakeArgs,
           });
     } catch (error) {
-      if (historicalV2NoEmailCandidate && /valid client email is required/i.test(String(error?.message || ''))) {
+      if (historicalV2NoEmailCandidate && error instanceof SupabaseError
+          && error.code === 'database_rejected' && error.status === 400
+          && error.rejectionReason === 'invalid_client_email') {
         throw new RequestError('invalid_email', 'A valid email is required.');
       }
       throw error;
