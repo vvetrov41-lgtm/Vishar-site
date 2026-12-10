@@ -58,6 +58,10 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     if (restoredAttempt && !attempt) setAttempt(restoredAttempt);
   }, [restoredAttempt, attempt]);
   const activeAttempt = attempt ?? restoredAttempt;
+  // A known pending attempt is authoritative; a missing or malformed
+  // observation is not. Pending -> clear may carry a valid reconciliation,
+  // but an intervening availability gap always invalidates it.
+  const recoveryAvailable = recovery?.state === 'clear' || Boolean(restoredAttempt);
   const conflictingAttempt = Boolean(attempt && restoredAttempt && (attempt.operationId !== restoredAttempt.operationId
     || attempt.revision !== restoredAttempt.revision));
   const [busy, setBusy] = useState(false);
@@ -73,9 +77,9 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     receiptGeneration.current += 1;
     setReconciled(null);
     if (conflictingAttempt) setHasConflict(true);
-  }, [receiptObservation, conflictingAttempt]);
+  }, [receiptObservation, conflictingAttempt, recoveryAvailable]);
   useLayoutEffect(() => { setConfirmation(null); }, [observation]);
-  const validReceipt = !blockedByConflict && activeAttempt && reconciled?.observation === receiptObservation
+  const validReceipt = recoveryAvailable && !blockedByConflict && activeAttempt && reconciled?.observation === receiptObservation
     && reconciled.operationId === activeAttempt.operationId && reconciled.revision === activeAttempt.revision ? reconciled.outcome : null;
   const cancelled = result === 'cancelled' || result === 'already_cancelled' || message.state === 'cancelled' || validReceipt === 'cancelled';
   const notAvailable = result === 'not_available';
@@ -118,7 +122,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
   }
 
   async function reconcile() {
-    if (!onReconcile || !activeAttempt || blockedByConflict || notAvailable || !uncertain || inFlight.current) return;
+    if (!onReconcile || !activeAttempt || !recoveryAvailable || blockedByConflict || notAvailable || !uncertain || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setConfirmation(null);
@@ -151,7 +155,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
       <p className="meta">{formatDateTime(message.scheduledAt, language)} · {channel}</p>
       <p role="status">{stateLabel}</p>
       {uncertain ? <p role="alert">{ru ? 'Обнови статус перед повторным действием. Сообщение могло быть передано на отправку.' : 'Refresh the status before another action. Delivery may already have started.'}</p> : null}
-      {uncertain && !cancelled && activeAttempt && !blockedByConflict && !notAvailable && onReconcile ? <button type="button" disabled={busy} onClick={() => { void reconcile(); }}>{ru ? 'Проверить статус сообщения' : 'Refresh message status'}</button> : null}
+      {uncertain && !cancelled && activeAttempt && recoveryAvailable && !blockedByConflict && !notAvailable && onReconcile ? <button type="button" disabled={busy} onClick={() => { void reconcile(); }}>{ru ? 'Проверить статус сообщения' : 'Refresh message status'}</button> : null}
       {allowed && !confirming ? <button type="button" disabled={busy} onClick={() => setConfirmation(observation)}>{ru ? 'Отменить сообщение' : 'Cancel message'}</button> : null}
       {allowed && confirming ? (
         <div className="stack">
