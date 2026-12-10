@@ -252,29 +252,41 @@ try:
     def bound_call(action,attempt,original,current=None,refresh=None,actor_number=21):
         response=sql("begin; "+bound_actor(actor_number)+bound(action,attempt,original,current,refresh)+"; commit")
         return json.loads(response.splitlines()[-1])
-    response=sql("begin; "+bound_actor(21)+"select public.lifecycle_cancel_operation_candidate('"+id(2,third)+"','"+id(6,third)+"','"+id(11,third)+"','observe')::text; commit")
-    original=json.loads(response.splitlines()[-1])['revision']
+    def bound_observation(actor_number=21):
+        response=sql("begin; "+bound_actor(actor_number)+"select public.lifecycle_cancel_bound_observation_candidate('"+id(2,third)+"','"+id(6,third)+"','"+id(11,third)+"')::text; commit")
+        return json.loads(response.splitlines()[-1])
+    initial=bound_observation()
+    assert initial['recovery']=='clear' and initial['can_cancel'] is True,initial
+    original=initial['revision']
     attempt=id(61,third); challenge=id(62,third)
     # Hold the prepare transaction open while a different connection tries
     # reconciliation; the uncommitted mapping must not authorize anything.
     prepared=holder.run("begin; set local statement_timeout='12s'; "+bound_actor(21)+bound('prepare',attempt,original))
     assert json.loads(prepared.splitlines()[-1])['outcome']=='prepared'
     assert bound_call('reconcile',attempt,original,original,challenge)['outcome']=='still_uncertain'
+    during=bound_observation()
+    assert during=={'recovery':'unavailable','can_cancel':False},during
     holder.run('commit')
     # Deliberately do not consume the server reservation identifier.
     del prepared
+    remounted=bound_observation()
+    assert remounted=={'recovery':'pending','can_cancel':False,'revision':original,'client_attempt_id':attempt,'original_revision':original,'artist_id':id(2,third),'session_id':id(6,third),'job_id':id(11,third)},remounted
+    other=bound_observation(23)
+    assert other=={'recovery':'unavailable','can_cancel':False,'revision':original},other
     assert bound_call('prepare',attempt,original)['outcome']=='still_uncertain'
     assert bound_call('reconcile',attempt,original,original,challenge,actor_number=23)['outcome']=='still_uncertain'
     assert bound_call('reconcile',attempt,'wrong-revision',original,challenge)['outcome']=='still_uncertain'
     recovered=bound_call('reconcile',attempt,original,original,challenge)
     assert recovered=={'outcome':'safe_to_confirm_again','artist_id':id(2,third),'session_id':id(6,third),'job_id':id(11,third),'client_attempt_id':attempt,'revision':original,'current_revision':original,'refresh_id':challenge},recovered
     assert bound_call('cancel',attempt,original)['outcome']=='abandoned'
+    settled=bound_observation()
+    assert settled['recovery']=='clear' and settled['can_cancel'] is True and 'client_attempt_id' not in settled,settled
     assert sql("select count(*) from crm_private.lifecycle_cancel_operation_candidate where job_id='"+id(11,third)+"'")=='1'
     assert sql("select count(*) from crm_private.lifecycle_cancel_attempt_binding_candidate where job_id='"+id(11,third)+"'")=='1'
     assert sql("select status::text from public.automation_jobs where id='"+id(11,third)+"'")=='pending'
     assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
     assert count_artifacts(11,third)=='0,0,0'
-    print('PASS 5 lost prepare reply: uncommitted mapping stays uncertain, committed binding recovers once, late cancel fenced, no artifacts',flush=True)
+    print('PASS 5 lost prepare reply/remount: uncommitted mapping stays uncertain, committed attempt restored to own actor only, recovers once, late cancel fenced, no artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
