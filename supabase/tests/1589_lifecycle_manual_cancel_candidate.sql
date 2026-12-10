@@ -611,6 +611,27 @@ select ok((public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-40
 reset role;
 select is((select count(*)::int from crm_private.lifecycle_cancel_attempt_binding_candidate where client_attempt_id='c1589000-0000-4000-8000-000000000061'),1,'exactly one binding survives replay');
 select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate where job_id='c1589000-0000-4000-8000-000000000011' and outcome is null),1,'one unresolved reservation before recovery');
+-- Expired own binding remains recoverable. An authorized different manager
+-- may explicitly prepare a replacement after expiry, but observation alone
+-- cannot settle the earlier reservation or reveal its identity.
+update crm_private.lifecycle_cancel_operation_candidate o set created_at=clock_timestamp()-interval '16 minutes'
+where o.operation_id=(select b.operation_id from crm_private.lifecycle_cancel_attempt_binding_candidate b
+ where b.actor_id='c1589000-0000-4000-8000-000000000021' and b.client_attempt_id='c1589000-0000-4000-8000-000000000061');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','pending','expired own bound reservation restored on remount');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'client_attempt_id','c1589000-0000-4000-8000-000000000061','expired own binding keeps exact client attempt');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'can_cancel','false','expired own attempt requires reconciliation before fresh confirmation');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','clear','authorized second manager can explicitly confirm after expiry');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'can_cancel','true','expiry does not strand the new authorized operator');
+select ok((public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'client_attempt_id') is null and (public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'operation_id') is null,'expired foreign observation leaks neither identifier');
+reset role;
+select ok((select o.outcome is null and o.settled_at is null from crm_private.lifecycle_cancel_operation_candidate o
+ join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.operation_id=o.operation_id
+ where b.actor_id='c1589000-0000-4000-8000-000000000021' and b.client_attempt_id='c1589000-0000-4000-8000-000000000061'),'expired observation is read-only for both actors');
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
 set local role authenticated;
 select set_config('test.bound_receipt',public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')::text,true);
