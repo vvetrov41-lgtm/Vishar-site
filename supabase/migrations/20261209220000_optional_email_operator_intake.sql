@@ -358,9 +358,8 @@ begin
   elsif v_email_client is not null
      and v_phone_client is not null
      and v_email_client <> v_phone_client then
-    v_conflict := true;
-    v_client_id := v_email_client;
-    v_match_method := 'email_with_phone_conflict';
+    raise exception 'the enquiry email and phone match different clients'
+      using errcode = '23514';
   elsif v_email_client is not null then
     v_client_id := v_email_client;
     v_match_method := 'email';

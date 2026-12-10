@@ -85,6 +85,11 @@ values
   ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login',
    'vladimir-opt-email-ig', '{"instagram_user_id":"17841400000000999"}'::jsonb, true);
 
+-- Two unrelated existing cards used only for the contradictory-contact regression.
+insert into public.clients (id, full_name, email, phone) values
+  ('e5271111-1111-4111-8111-111111111111', 'Synthetic Match By Email', 'opt-email-match@example.test', null),
+  ('e5272222-2222-4222-8222-222222222222', 'Synthetic Match By Phone', null, '+447700950087');
+
 -- Synthetic linked WhatsApp client (no email, no consent record)
 insert into public.clients (id, full_name, email, phone) values
   ('e5211111-1111-4111-8111-111111111111', 'Synthetic Linked WA', null, '+447700950001'),
@@ -216,6 +221,19 @@ select is(
 set local role authenticated;
 select set_config('request.jwt.claims',
   '{"sub":"e5111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+
+select throws_ok(
+  $$select public.create_manual_enquiry(
+    'e5311111-1111-4111-8111-111111111187',
+    'a1111111-1111-4111-8111-111111111111',
+    '{"full_name":"Synthetic Crossed Manual Contacts","email":"opt-email-match@example.test","phone":"+447700950087"}'::jsonb,
+    '{}'::jsonb,
+    false
+  )$$,
+  '23514',
+  'the enquiry email and phone match different clients',
+  'new operator intake rejects identifiers of two different clients'
+);
 
 create temporary table t_manual_ig as
 select public.create_manual_enquiry(
@@ -499,6 +517,27 @@ select ok(
   (select email = 'later-added@example.test'
    from public.clients where id = 'e5222222-2222-4222-8222-222222222222'),
   'replay after later email addition preserves the later email'
+);
+
+select is(
+  (select count(*) from public.enquiries where idempotency_key = 'e5311111-1111-4111-8111-111111111187'),
+  0::bigint,
+  'contradictory operator request leaves no enquiry or replay receipt'
+);
+
+select is(
+  (select count(*) from public.activity_log
+   where client_id in ('e5271111-1111-4111-8111-111111111111', 'e5272222-2222-4222-8222-222222222222')
+     and event_type in ('client.identifier_conflict', 'enquiry.manual_created')),
+  0::bigint,
+  'rejected operator conflict emits no successful mutation audit events'
+);
+
+select ok(
+  (select count(*) = 2 from public.clients
+   where (id = 'e5271111-1111-4111-8111-111111111111' and email = 'opt-email-match@example.test' and phone is null)
+      or (id = 'e5272222-2222-4222-8222-222222222222' and email is null and phone = '+447700950087')),
+  'both synthetic client cards remain unchanged'
 );
 
 select * from finish();
