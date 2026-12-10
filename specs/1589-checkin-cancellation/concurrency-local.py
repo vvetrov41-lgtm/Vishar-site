@@ -236,6 +236,45 @@ try:
     assert sql("select count(*) from public.activity_log where artist_id='"+id(2)+"' and event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11)+"'")=='1'
     assert count_artifacts(11)=='0,0,0'
     print('PASS 4 expired reservation: second manager commits fresh operation; old concurrent request refuses then replays abandoned; one audit, no artifacts',flush=True)
+
+    # Fresh committed prepare with deliberately discarded response. Use a
+    # separate synthetic artist/session from the already-cancelled controls.
+    # Use a third independent fixture copy without altering earlier cases.
+    third='c1589200'
+    third_fixtures=fixtures.replace('c1589000',third).replace('cancel-baseline','cancel-lost-reply').replace('cancel-manager','cancel-lost-manager').replace('cancel-reader','cancel-lost-reader')
+    sql("begin; "+third_fixtures+"commit")
+    def bound_actor(number):
+        return ("select set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\""+
+                id(number,third)+"\"}',true); set local role authenticated;")
+    def bound(action, attempt, original, current=None, refresh=None):
+        values=[id(2,third),id(6,third),id(11,third),action,attempt,original,current,refresh]
+        return "select public.lifecycle_cancel_bound_attempt_candidate("+",".join("null" if v is None else "'"+v+"'" for v in values)+")::text"
+    def bound_call(action,attempt,original,current=None,refresh=None,actor_number=21):
+        response=sql("begin; "+bound_actor(actor_number)+bound(action,attempt,original,current,refresh)+"; commit")
+        return json.loads(response.splitlines()[-1])
+    response=sql("begin; "+bound_actor(21)+"select public.lifecycle_cancel_operation_candidate('"+id(2,third)+"','"+id(6,third)+"','"+id(11,third)+"','observe')::text; commit")
+    original=json.loads(response.splitlines()[-1])['revision']
+    attempt=id(61,third); challenge=id(62,third)
+    # Hold the prepare transaction open while a different connection tries
+    # reconciliation; the uncommitted mapping must not authorize anything.
+    prepared=holder.run("begin; set local statement_timeout='12s'; "+bound_actor(21)+bound('prepare',attempt,original))
+    assert json.loads(prepared.splitlines()[-1])['outcome']=='prepared'
+    assert bound_call('reconcile',attempt,original,original,challenge)['outcome']=='still_uncertain'
+    holder.run('commit')
+    # Deliberately do not consume the server reservation identifier.
+    del prepared
+    assert bound_call('prepare',attempt,original)['outcome']=='still_uncertain'
+    assert bound_call('reconcile',attempt,original,original,challenge,actor_number=23)['outcome']=='still_uncertain'
+    assert bound_call('reconcile',attempt,'wrong-revision',original,challenge)['outcome']=='still_uncertain'
+    recovered=bound_call('reconcile',attempt,original,original,challenge)
+    assert recovered=={'outcome':'safe_to_confirm_again','artist_id':id(2,third),'session_id':id(6,third),'job_id':id(11,third),'client_attempt_id':attempt,'revision':original,'current_revision':original,'refresh_id':challenge},recovered
+    assert bound_call('cancel',attempt,original)['outcome']=='abandoned'
+    assert sql("select count(*) from crm_private.lifecycle_cancel_operation_candidate where job_id='"+id(11,third)+"'")=='1'
+    assert sql("select count(*) from crm_private.lifecycle_cancel_attempt_binding_candidate where job_id='"+id(11,third)+"'")=='1'
+    assert sql("select status::text from public.automation_jobs where id='"+id(11,third)+"'")=='pending'
+    assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
+    assert count_artifacts(11,third)=='0,0,0'
+    print('PASS 5 lost prepare reply: uncommitted mapping stays uncertain, committed binding recovers once, late cancel fenced, no artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
