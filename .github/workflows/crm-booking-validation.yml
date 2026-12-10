@@ -319,6 +319,9 @@ jobs:
       # GHCR/Public ECR throttle shared runners. Pre-cache the exact amd64
       # image by digest, then tag for the Supabase CLI's configured registry.
       # This does not skip or weaken any pgTAP assertions.
+      - name: Exercise dormant M08 Worker against installed local SQL
+        run: node specs/marketing-hub/muse-crm-installed-integration.mjs
+
       - name: Pre-cache verified pgTAP test runner
         shell: bash
         run: |

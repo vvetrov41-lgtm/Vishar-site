@@ -40,13 +40,16 @@ async function readBody(request){
  if(length!==null&&(!/^\d{1,8}$/.test(length)||Number(length)>MAX_BODY))return {status:413};
  if(!request.body)return {status:422};
  const reader=request.body.getReader(),chunks=[];
- let size=0;
+ let size=0,timer;
+ const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve({timedOut:true}),5000);});
  try{
   while(true){
-   const {done,value}=await reader.read();
+   const result=await Promise.race([reader.read(),deadline]);
+   if(result.timedOut){void reader.cancel().catch(()=>{});return {status:408};}
+   const {done,value}=result;
    if(done)break;
    size+=value.byteLength;
-   if(size>MAX_BODY){await reader.cancel().catch(()=>{});return {status:413};}
+   if(size>MAX_BODY){void reader.cancel().catch(()=>{});return {status:413};}
    chunks.push(value);
   }
   const bytes=new Uint8Array(size);
@@ -54,7 +57,7 @@ async function readBody(request){
   for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
   return {input:JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))};
  }catch{return {status:422};}
- finally{reader.releaseLock();}
+ finally{clearTimeout(timer);reader.releaseLock();}
 }
 export async function handleMuseM08Request(request,env,{fetchImpl=fetch,clock=Date.now,dbFactory=createMuseM08SupabaseClient}={}){
  if(env?.MUSE_M08_RECEIVE_ENABLED!=='true'||!isMuseM08Path(request))return response(404,{code:'not_found'});
@@ -75,7 +78,7 @@ export async function handleMuseM08Request(request,env,{fetchImpl=fetch,clock=Da
   if(limited?.success!==true)return unavailable();
   if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers.get('content-type')||''))return response(415,{code:'unsupported_media_type'});
   const body=await readBody(request);
-  if(body.status)return response(body.status,{code:body.status===413?'body_too_large':'invalid_batch'});
+  if(body.status)return response(body.status,{code:body.status===413?'body_too_large':body.status===408?'request_timeout':'invalid_batch'});
   let db;
   const rpc=(name,args)=>{db??=dbFactory(env,fetchImpl);return db.rpc(name,args);};
   const result=await runMuseCrmTransaction({mode:paths.get(url.pathname),credential,input:body.input,

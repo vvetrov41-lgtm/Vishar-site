@@ -53,3 +53,10 @@ test('revocation and uncertain RPC outcome cannot manufacture success',async()=>
   const h=harness({},out),r=await h.run(req(mode));assert.equal(r.status,status);assert.equal(h.calls.length,1);assert(!Object.hasOwn(await r.json(),'receipt_id'));
  }
 });
+
+test('slow streaming body is bounded and cannot invoke RPC',async()=>{
+ const h=harness();let cancelled=false;
+ const body=new ReadableStream({cancel(){cancelled=true;}});
+ const request=new Request('https://synthetic.example/internal/marketing-muse/v1/admit',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body,duplex:'half'});
+ const res=await h.run(request);assert.equal(res.status,408);assert.equal(cancelled,true);assert.equal(h.calls.length,0);
+});
