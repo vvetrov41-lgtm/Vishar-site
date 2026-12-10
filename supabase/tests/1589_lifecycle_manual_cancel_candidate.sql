@@ -111,7 +111,7 @@ $epoch$;
 revoke all on function crm_private.bump_lifecycle_schedule_generation_candidate()
  from public,anon,authenticated,service_role;
 create trigger lifecycle_schedule_generation_candidate
-after insert or delete or update of id,artist_id,client_id,project_id,appointment_type,status,start_at,end_at,actual_end_at
+after insert or delete or update
 on public.sessions for each row execute function crm_private.bump_lifecycle_schedule_generation_candidate();
 create trigger lifecycle_timezone_generation_candidate
 after update of timezone on public.artists
@@ -853,6 +853,35 @@ select is((select count(*)::int from public.activity_log where event_type='autom
 select ok(not exists(select 1 from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000011')
  and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011')
  and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011'),'block-change checks create no outbound artifacts');
+-- The visible block returns to A, but two committed schedule mutations
+-- must not revive the old confirmation. No-op edits and reads do not bump.
+select set_config('test.block_aba_generation',(select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002')::text,true);
+select set_config('test.block_aba_members',crm_private.lifecycle_email_members('c1589000-0000-4000-8000-000000000006','post_session_checkin')::text,true);
+set local role authenticated;
+select set_config('test.block_aba_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000075',current_setting('test.block_aba_revision'))->>'outcome','prepared','prepare on split block before unseen ABA');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',current_setting('test.block_aba_revision'),'repeated observation keeps same revision');
+reset role;
+select is((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002'),current_setting('test.block_aba_generation')::bigint,'ordinary observation and prepare do not mutate schedule generation');
+update public.sessions set start_at=start_at,end_at=end_at where id='c1589000-0000-4000-8000-000000000072';
+select is((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002'),current_setting('test.block_aba_generation')::bigint,'no-op schedule update does not bump generation');
+update public.sessions set start_at=start_at-interval '8 days',end_at=end_at-interval '8 days' where id='c1589000-0000-4000-8000-000000000072';
+update public.sessions set start_at=start_at+interval '8 days',end_at=end_at+interval '8 days' where id='c1589000-0000-4000-8000-000000000072';
+select is(crm_private.lifecycle_email_members('c1589000-0000-4000-8000-000000000006','post_session_checkin')::text,current_setting('test.block_aba_members'),'original canonical members restored exactly');
+select is((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002'),current_setting('test.block_aba_generation')::bigint+2,'both schedule transitions advance generation');
+set local role authenticated;
+select isnt(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',current_setting('test.block_aba_revision'),'unseen exact block ABA invalidates previous revision');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000075',current_setting('test.block_aba_revision'))->>'outcome','stale_revision','ABA cannot revive old bound confirmation');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','true','fresh confirmation remains available after schedule settles');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','ABA test keeps job pending');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'ABA test creates no cancel audit');
+select set_config('test.timezone_generation',(select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002')::text,true);
+update public.artists set timezone='UTC' where id='c1589000-0000-4000-8000-000000000002';
+update public.artists set timezone='Europe/London' where id='c1589000-0000-4000-8000-000000000002';
+select is((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002'),current_setting('test.timezone_generation')::bigint+2,'timezone round trip also advances generation');
+select ok(not has_table_privilege('authenticated','crm_private.lifecycle_schedule_generation_candidate','select') and not has_table_privilege('authenticated','crm_private.lifecycle_schedule_generation_candidate','update'),'generation storage remains private');
+
 -- Clean up only these synthetic schedule members before the independent
 -- competing-rule tests. Retain earlier test operations and the target job.
 update public.sessions set status='cancelled',cancelled_at=now() where id in ('c1589000-0000-4000-8000-000000000071','c1589000-0000-4000-8000-000000000072');
