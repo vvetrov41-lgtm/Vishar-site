@@ -887,6 +887,10 @@ async function fencedDrainFixture(options = {}) {
         observedAt:'2026-12-09T10:00:01.000Z',
       });
       assert.equal(args.p_generation, generation);
+      if (name === 'fail_google_contact_send') {
+        if(options.rotateBeforeComplete) return Response.json({}, {status:409});
+        return Response.json({status:'failed'});
+      }
       if (name === 'prepare_google_contact_send') {
         if (args.p_observed_existing && positive) { permit = true; return Response.json({ status:'existing' }); }
         if (permit) return Response.json({ status:'blocked' });
@@ -968,10 +972,11 @@ await test('ambiguous provider 503 never releases the permit', async () => {
 await test('rotation after People create prevents legacy success acknowledgement',async()=>{
   const f=await fencedDrainFixture({rotateBeforeComplete:true});
   const result=await f.run('fence-worker-a');
-  assert.equal(result.failed,1);
+  assert.equal(result.unrecorded,1);
   assert.equal(f.created,1);
   assert.equal(f.calls.filter(x=>x.name==='complete_google_contact_send').length,1);
-  assert.equal(f.calls.filter(x=>x.name==='record_google_contact_outbox_result'&&x.args.p_succeeded).length,0);
+  assert.equal(f.calls.filter(x=>x.name==='fail_google_contact_send').length,1);
+  assert.equal(f.calls.filter(x=>x.name==='record_google_contact_outbox_result').length,0);
   await f.run('fence-worker-b');
   assert.equal(f.created,1);
 });
@@ -981,11 +986,20 @@ await test('fenced success uses atomic completion, never legacy success RPC',asy
   assert.equal(f.calls.filter(x=>x.name==='complete_google_contact_send').length,1);
   assert.equal(f.calls.filter(x=>x.name==='record_google_contact_outbox_result'&&x.args.p_succeeded).length,0);
 });
+await test('current temporary failure uses fenced failure RPC only',async()=>{
+  const f=await fencedDrainFixture({createStatus:503});
+  assert.equal((await f.run('fence-worker-a')).failed,1);
+  const failures=f.calls.filter(x=>x.name==='fail_google_contact_send');
+  assert.equal(failures.length,1);
+  assert.equal(failures[0].args.p_error_code,'google_contacts_create_result_unknown');
+  assert.equal(f.calls.filter(x=>x.name==='record_google_contact_outbox_result').length,0);
+});
 await test('missing or stale generation prevents any fenced provider create', async () => {
   for (const options of [{legacy:true},{stale:true}]) {
     const f = await fencedDrainFixture(options);
-    assert.equal((await f.run('fence-worker-a')).failed,1);
+    assert.equal((await f.run('fence-worker-a')).unrecorded,1);
     assert.equal(f.created,0);
+    assert.equal(f.calls.filter(x=>x.name==='record_google_contact_outbox_result').length,0);
     assert.equal(f.calls.filter(x=>x.name==='prepare_google_contact_send').length,0);
   }
 });

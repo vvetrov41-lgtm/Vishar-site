@@ -620,7 +620,40 @@ revoke all on function public.complete_google_contact_send(uuid,text,text,text,u
   from public,anon,authenticated,service_role;
 grant execute on function public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text) to service_role;
 
-select plan(26);
+-- A late error from a retired grant is not evidence that the current grant
+-- failed. The same current generation and live lease checks apply to failures.
+create or replace function public.fail_google_contact_send(
+  p_outbox_id uuid,p_worker_id text,p_phone text,p_account_label text,
+  p_generation uuid,p_binding_updated_at timestamptz,p_error_code text
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_ctx record; v_status public.outbox_status;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Google Contacts failure is backend-only' using errcode='42501';
+  end if;
+  if coalesce(p_error_code,'') !~ '^[a-z][a-z0-9_]{2,63}$' then
+    raise exception 'Google Contacts failure code invalid' using errcode='22023';
+  end if;
+  -- A lost completion receipt may be followed by an error. Read-only
+  -- acknowledgement of an already-succeeded job cannot change its state.
+  select o.status into v_status from public.integration_outbox o
+    where o.id=p_outbox_id and o.kind='google_contact_create';
+  if v_status='succeeded' then
+    return jsonb_build_object('status','succeeded','changed',false);
+  end if;
+  select * into v_ctx from crm_private.google_contacts_intent_context(
+    p_outbox_id,p_worker_id,p_phone,p_account_label,p_generation,p_binding_updated_at);
+  return public.record_google_contact_outbox_result(p_outbox_id,p_worker_id,false,null,p_error_code);
+end;
+$$;
+revoke all on function public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text) to service_role;
+
+select plan(32);
 select ok(not has_function_privilege('authenticated','public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)','EXECUTE'),'browser cannot reserve');
 select ok(not has_function_privilege('service_role','crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)','EXECUTE'),'context helper is private');
 insert into public.artist_integrations
@@ -690,5 +723,14 @@ select throws_ok($q$select public.complete_google_contact_send(id,'intent-worker
 select is((select public.complete_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d4444444-4444-4444-8444-444444444444',binding,null,'existing')->>'status' from intent_a),'succeeded','current lease and positive observation complete atomically');
 select is((select status::text from public.integration_outbox where id=(select id from intent_a)),'succeeded','success persisted in original job');
 select is((select attempt_count from public.integration_outbox where id=(select id from intent_a)),1,'success counted once');
+select ok(not has_function_privilege('authenticated','public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text)','EXECUTE'),'browser cannot acknowledge fenced failure');
+select throws_ok($q$select public.fail_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,'calendar_oauth_expired') from intent_b$q$,
+ '55000','Google Contacts generation binding changed','retired grant failure cannot kill current queue');
+select throws_ok($q$select public.fail_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d4444444-4444-4444-8444-444444444444',binding,'calendar_oauth_expired') from intent_b$q$,
+ '55000','Google Contacts intent lease invalid','expired lease failure cannot kill current queue');
+select is((select public.fail_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,'calendar_oauth_expired')->>'status' from intent_a),'succeeded','lost success receipt is read-only');
+update public.integration_outbox set lease_expires_at=clock_timestamp()+interval '2 minutes' where id=(select id from intent_b);
+select is((select public.fail_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d4444444-4444-4444-8444-444444444444',binding,'google_contacts_create_result_unknown')->>'status' from intent_b),'failed','current failure uses existing bounded retry');
+select is((select attempt_count from public.integration_outbox where id=(select id from intent_b)),1,'only valid failure consumes attempt');
 select * from finish();
 rollback;

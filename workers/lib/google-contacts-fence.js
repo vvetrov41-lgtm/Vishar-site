@@ -63,6 +63,13 @@ export function createGoogleContactsFence(env, fetchImpl = fetch) {
         p_binding_updated_at: binding.bindingUpdatedAt, p_observed_existing: existing,
       });
     },
+    async fail(job,workerId,binding,errorCode) {
+      return call('fail_google_contact_send',{
+        p_outbox_id:job.outbox_id,p_worker_id:workerId,p_phone:job.phone_normalized,
+        p_account_label:binding.accountEmail,p_generation:binding.generation,
+        p_binding_updated_at:binding.bindingUpdatedAt,p_error_code:errorCode,
+      });
+    },
     async complete(job, workerId, binding, intentId, resultCode) {
       return call('complete_google_contact_send', {
         p_outbox_id:job.outbox_id,p_worker_id:workerId,p_phone:job.phone_normalized,

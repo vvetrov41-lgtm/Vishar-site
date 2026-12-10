@@ -114,7 +114,7 @@ async function providerForJob(job, route, env, fetchImpl, sleepImpl, cache) {
   return promise;
 }
 
-async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, providerCache) {
+async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, providerCache, attempt) {
   const claimed = validateClaimedJob(job);
   if (claimed.job_valid !== true) {
     await recordResult(supabase, claimed, workerId, {
@@ -136,8 +136,10 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     const snapshot = await backend.inspect(identity);
     const expected = { ...identity, generation: snapshot.generation, accountEmail: route.external_account_label };
     const binding = await backend.readBinding(expected);
-    const credential = await loadVersionedContactsCredential(env, expected);
     const fence = createGoogleContactsFence(env, fetchImpl);
+    attempt.binding=binding;
+    attempt.fence=fence;
+    const credential = await loadVersionedContactsCredential(env, expected);
     const safeFetch = contactsBoundedFetch(fetchImpl);
     const accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, safeFetch);
     const provider = createGoogleContactsProvider({ accessToken, fetchImpl: safeFetch, sleepImpl });
@@ -221,6 +223,7 @@ export async function drainGoogleContactsOutbox(env, {
 
   for (const rawJob of jobs) {
     let job = rawJob;
+    const attempt={};
     try {
       job = validateClaimedJob(rawJob);
       results.push(await processJob(
@@ -231,15 +234,21 @@ export async function drainGoogleContactsOutbox(env, {
         fetchImpl,
         sleepImpl,
         providerCache,
+        attempt,
       ));
     } catch (error) {
       const errorCode = safeErrorCode(error);
       if (job?.outbox_id) {
         try {
-          const receipt = firstRow(await recordResult(supabase, job, workerId, {
-            succeeded: false,
-            errorCode,
-          }));
+          // No failure acknowledgement through the legacy path once fenced.
+          // Without a validated generation, leave the lease for safe reclaim.
+          if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true' && job.job_valid === true && !attempt.binding) {
+            results.push({outboxId:job.outbox_id,outcome:'unrecorded',errorCode});
+            continue;
+          }
+          const receipt = firstRow(attempt.binding
+            ? await attempt.fence.fail(job,workerId,attempt.binding,errorCode)
+            : await recordResult(supabase, job, workerId, {succeeded:false,errorCode}));
           // The first acknowledgement may have committed even if its response
           // was lost. The SQL RPC never downgrades a succeeded row.
           if (receipt?.status === 'succeeded') {

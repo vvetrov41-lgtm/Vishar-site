@@ -217,3 +217,36 @@ $$;
 revoke all on function public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)
   from public,anon,authenticated,service_role;
 grant execute on function public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text) to service_role;
+
+-- A late error from a retired grant is not evidence that the current grant
+-- failed. The same current generation and live lease checks apply to failures.
+create or replace function public.fail_google_contact_send(
+  p_outbox_id uuid,p_worker_id text,p_phone text,p_account_label text,
+  p_generation uuid,p_binding_updated_at timestamptz,p_error_code text
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_ctx record; v_status public.outbox_status;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Google Contacts failure is backend-only' using errcode='42501';
+  end if;
+  if coalesce(p_error_code,'') !~ '^[a-z][a-z0-9_]{2,63}$' then
+    raise exception 'Google Contacts failure code invalid' using errcode='22023';
+  end if;
+  -- A lost completion receipt may be followed by an error. Read-only
+  -- acknowledgement of an already-succeeded job cannot change its state.
+  select o.status into v_status from public.integration_outbox o
+    where o.id=p_outbox_id and o.kind='google_contact_create';
+  if v_status='succeeded' then
+    return jsonb_build_object('status','succeeded','changed',false);
+  end if;
+  select * into v_ctx from crm_private.google_contacts_intent_context(
+    p_outbox_id,p_worker_id,p_phone,p_account_label,p_generation,p_binding_updated_at);
+  return public.record_google_contact_outbox_result(p_outbox_id,p_worker_id,false,null,p_error_code);
+end;
+$$;
+revoke all on function public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text) to service_role;
