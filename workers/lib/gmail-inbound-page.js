@@ -49,6 +49,7 @@ export async function captureOnePage(checkpoint,{readPage,commitPage}) {
   if (plan.state !== 'commit_required') return plan;
   try {
     const result = await commitPage(plan);
+    if (result === 'continuation_held') return fail('continuation_held');
     if (result !== 'committed') return fail('commit_unconfirmed');
   } catch { return fail('commit_unconfirmed'); }
   return {state:'committed',more:plan.next.page !== null,candidate_count:plan.candidates.length};

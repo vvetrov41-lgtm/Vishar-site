@@ -96,3 +96,22 @@ test('unconfirmed gap, malformed token and temporary provider error never become
   assert.equal((await runGmailInboundCapture(args)).reason,'provider_unavailable');
   assert.equal(gaps,1);
 });
+
+test('database continuation hold is visible and does not send a second gap RPC',async()=>{
+  const {args}=setup();
+  let held=false,reads=0,commits=0;
+  const active={...claim,checkpoint:{start:'100',page:'B'}};
+  args.store.claim=async()=>held?{state:'reconciliation_required'}:active;
+  args.fetchImpl=async()=>{reads++;return Response.json({...page,nextPageToken:'A'});};
+  args.store.commit=async p=>{
+    commits++;
+    assert.deepEqual(p.expected,active.checkpoint);
+    assert.deepEqual(p.next,{start:'100',page:'A'});
+    held=true;
+    return 'continuation_held';
+  };
+  args.store.reportGap=async()=>assert.fail('SQL already committed the hold');
+  assert.deepEqual(await runGmailInboundCapture(args),{state:'review_required',reason:'continuation_held'});
+  assert.deepEqual(await runGmailInboundCapture(args),{state:'review_required',reason:'reconciliation_required'});
+  assert.deepEqual([reads,commits],[1,1]);
+});
