@@ -2,7 +2,7 @@
 -- psql -X -v ON_ERROR_STOP=1 -f specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql
 begin;
 \ir oauth-recovery-candidate.sql
-select plan(48);
+select plan(58);
 select ok(not has_function_privilege('authenticated',
  'public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)','EXECUTE'),
  'browser cannot recover contacts');
@@ -191,5 +191,35 @@ select is(public.record_google_contacts_recovery_check_failure('d6666666-6666-46
  (select (claims->0->>'attemptId')::uuid from retry_second),'authorization'),true,'revoked grant requires new consent');
 update crm_private.google_contacts_oauth_generations set recovery_next_attempt_at=clock_timestamp()-interval '1 second' where generation='d6666666-6666-4666-8666-666666666666';
 select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'authorization failure is not retried automatically');
+
+-- Simulate a crash/lost acknowledgement after the last allowed scheduled claim.
+select public.register_google_contacts_oauth_generation(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ (select updated_at from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_key='google_calendar_vladimir'),
+ 'd6666666-6666-4666-8666-666666666666','d8888888-8888-4888-8888-888888888888');
+update crm_private.google_contacts_oauth_generations
+ set recovery_attempt_count=7,recovery_next_attempt_at=clock_timestamp()-interval '1 second'
+ where generation='d8888888-8888-4888-8888-888888888888';
+create temp table final_probe as select public.claim_google_contacts_recovery_checks(2)->0 as result;
+select is((select (result->>'attemptCount')::integer from final_probe),8,'last scheduled claim consumes attempt eight');
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'final attempt not reclaimed before due');
+select is((select recovery_terminal from crm_private.google_contacts_oauth_generations where generation='d8888888-8888-4888-8888-888888888888'),false,'final attempt is not prematurely terminal');
+update crm_private.google_contacts_oauth_generations
+ set recovery_next_attempt_at=clock_timestamp()-interval '1 second'
+ where generation='d8888888-8888-4888-8888-888888888888';
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'final expiry does not claim a ninth attempt');
+select is((select recovery_error from crm_private.google_contacts_oauth_generations where generation='d8888888-8888-4888-8888-888888888888'),'exhausted','final expiry records actionable status');
+select ok((select recovery_terminal and recovery_attempt_id is null
+ from crm_private.google_contacts_oauth_generations where generation='d8888888-8888-4888-8888-888888888888'),'exhaustion settles unacknowledged attempt');
+select is(public.recover_google_contacts_after_oauth(
+ 'a1111111-1111-4111-8111-111111111111','google_calendar_vladimir','contacts-recovery@example.test',
+ 'd8888888-8888-4888-8888-888888888888',
+ (select updated_at from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_key='google_calendar_vladimir'),
+ clock_timestamp()),0,'fresh positive proof can settle exhausted binding without old backlog');
+select ok((select not recovery_terminal and recovery_attempt_id is null and recovery_error is null
+ from crm_private.google_contacts_oauth_generations where generation='d8888888-8888-4888-8888-888888888888'),'positive receipt supersedes exhaustion diagnostics');
+select is(public.record_google_contacts_recovery_check_failure('d8888888-8888-4888-8888-888888888888',
+ (select (result->>'attemptId')::uuid from final_probe),'temporary'),false,'late failure cannot clobber receipt');
+select is(jsonb_array_length(public.claim_google_contacts_recovery_checks(2)),0,'verified receipt prevents new claims after exhaustion');
 select * from finish();
 rollback;

@@ -20,7 +20,7 @@ create table crm_private.google_contacts_oauth_generations (
   recovery_attempt_count integer not null default 0 check(recovery_attempt_count between 0 and 8),
   recovery_next_attempt_at timestamptz not null default (clock_timestamp()+interval '1 minute'),
   recovery_attempt_id uuid,
-  recovery_error text check(recovery_error is null or recovery_error in ('temporary','authorization','binding','provider','internal')),
+  recovery_error text check(recovery_error is null or recovery_error in ('temporary','authorization','binding','provider','internal','exhausted')),
   recovery_terminal boolean not null default false,
   retired_at timestamptz
 );
@@ -259,6 +259,11 @@ begin
   values (v_integration.id, p_generation, p_binding_updated_at, p_verified_at)
   on conflict do nothing;
   if not found then return 0; end if;
+  -- A recent positive proof for this current binding is authoritative, even
+  -- when its final scheduled attempt was already marked exhausted.
+  update crm_private.google_contacts_oauth_generations
+    set recovery_attempt_id=null,recovery_error=null,recovery_terminal=false
+    where generation=p_generation;
   select g.recovery_not_before into v_recovery_floor
     from crm_private.google_contacts_oauth_generations g where g.generation=p_generation;
   if v_recovery_floor is null then return 0; end if;
@@ -317,6 +322,32 @@ begin
   if p_limit is null or p_limit<1 or p_limit>4 then
     raise exception 'Google Contacts recovery claim limit invalid' using errcode='22023';
   end if;
+
+  -- An interrupted final attempt has no failure acknowledgement. Once its
+  -- window has elapsed, surface exhausted without scheduling another request.
+  -- Bound the maintenance work and preserve the binding/receipt fences.
+  with exhausted as (
+    select g.generation
+    from crm_private.google_contacts_oauth_generations g
+    join public.artist_integrations i on i.id=g.integration_id
+    join public.artists a on a.id=i.artist_id
+    where g.retired_at is null and not g.recovery_terminal
+      and g.recovery_attempt_count=8 and g.recovery_attempt_id is not null
+      and g.recovery_next_attempt_at<=v_now
+      and i.is_enabled and i.integration_type='calendar' and i.provider='google'
+      and i.integration_key='google_calendar_'||a.slug and a.is_active
+      and crm_private.google_contacts_sync_enabled(i.artist_id)
+      and g.binding_updated_at=i.updated_at
+      and g.account_hash=sha256(convert_to(lower(btrim(i.external_account_label)),'UTF8'))
+      and not exists(select 1 from crm_private.google_contacts_recovery_receipts r
+        where r.integration_id=i.id and r.generation=g.generation)
+    order by g.recovery_next_attempt_at,g.generation limit p_limit
+    for update of g skip locked
+  )
+  update crm_private.google_contacts_oauth_generations g
+    set recovery_error='exhausted',recovery_attempt_id=null,recovery_terminal=true
+    from exhausted e where g.generation=e.generation;
+
   with candidates as (
     select g.generation
     from crm_private.google_contacts_oauth_generations g
