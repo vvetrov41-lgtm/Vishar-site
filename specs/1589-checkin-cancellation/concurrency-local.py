@@ -138,6 +138,55 @@ try:
     assert sql("select count(*) from public.automation_jobs where rule_id='"+id(51,prefix)+"' and session_id='"+id(6,prefix)+"' and status='pending'")=='1'
     assert sql("select count(*) from public.email_messages m join public.automation_jobs j on j.id=m.automation_job_id where j.session_id='"+id(5,prefix)+"'")=='0'
     print('PASS 3 materialization contention: 40001 before commit, retry fences replacement rule, other session pending',flush=True)
+
+    # Committed reserve -> expiry -> new operator. Use a future session so
+    # the existing due-message executor controls remain independent.
+    def receipt(action, revision=None, operation=None, actor_number=21):
+        params = ["'"+id(2)+"'", "'"+id(6)+"'", "'"+id(11)+"'", "'"+action+"'",
+                  "null" if revision is None else "'"+revision+"'",
+                  "null" if operation is None else "'"+operation+"'"]
+        return ("select public.lifecycle_cancel_operation_candidate("+",".join(params)+")::text")
+    def as_actor(number):
+        return ("select set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\""+
+                id(number)+"\"}',true); set local role authenticated;")
+    def receipt_call(action, revision=None, operation=None, actor_number=21):
+        import json
+        output=sql("begin; "+as_actor(actor_number)+receipt(action,revision,operation)+"; commit")
+        return json.loads(output.splitlines()[-1])
+    import json
+    observed=receipt_call('observe')
+    assert observed['outcome']=='observed' and observed['can_cancel'] is True,observed
+    revision=observed['revision']
+    first=receipt_call('prepare',revision)
+    assert first['outcome']=='prepared',first
+    original=first['operation_id']
+    other=receipt_call('observe',actor_number=23)
+    assert other['outcome']=='unsettled' and other.get('operation_id') is None,other
+    sql("update crm_private.lifecycle_cancel_operation_candidate set created_at=clock_timestamp()-interval '16 minutes' where operation_id='"+original+"'")
+    sql("update public.artist_memberships set is_active=false where artist_id='"+id(2)+"' and profile_id='"+id(21)+"'")
+    expired=receipt_call('observe',actor_number=23)
+    assert expired['can_cancel'] is True and expired.get('operation_id') is None,expired
+    assert sql("select outcome is null from crm_private.lifecycle_cancel_operation_candidate where operation_id='"+original+"'")=='t'
+    # Restore the old operator only to prove that the old request is fenced
+    # even with valid access. No stale identity bypass can account for this.
+    sql("update public.artist_memberships set is_active=true where artist_id='"+id(2)+"' and profile_id='"+id(21)+"'")
+    prepared=holder.run("begin; set local statement_timeout='12s'; "+as_actor(23)+receipt('prepare',expired['revision']))
+    replacement=json.loads(prepared.splitlines()[-1])
+    assert replacement['outcome']=='prepared' and replacement['operation_id']!=original,replacement
+    contender=launch("begin; "+as_actor(21)+receipt('cancel',revision,original)+"; commit",'cancel-1589-expired-contender')
+    out,err=contender.communicate(timeout=18)
+    assert contender.returncode==0,(out,err)
+    assert json.loads(out.strip().splitlines()[-1])['outcome']=='too_late_or_uncertain',(out,err)
+    holder.run('commit')
+    late=receipt_call('cancel',revision,original)
+    assert late['outcome']=='abandoned',late
+    assert sql("select status::text from public.automation_jobs where id='"+id(11)+"'")=='pending'
+    fresh=receipt_call('cancel',replacement['revision'],replacement['operation_id'],actor_number=23)
+    assert fresh['outcome']=='cancelled',fresh
+    assert receipt_call('cancel',replacement['revision'],replacement['operation_id'],actor_number=23)==fresh
+    assert sql("select count(*) from public.activity_log where artist_id='"+id(2)+"' and event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11)+"'")=='1'
+    assert count_artifacts(11)=='0,0,0'
+    print('PASS 4 expired reservation: second manager commits fresh operation; old concurrent request refuses then replays abandoned; one audit, no artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
