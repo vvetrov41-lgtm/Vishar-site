@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { formatDateTime } from '../lib/format';
 import type { Language } from '../lib/i18n';
 
@@ -64,17 +64,32 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
   const [result, setResult] = useState<CheckinCancelOutcome | 'error' | null>(null);
   const [reconciled, setReconciled] = useState<{ observation: string; operationId: string; revision: string; outcome: CheckinReconciliation['outcome'] } | null>(null);
   const inFlight = useRef(false);
-  const validReceipt = !conflictingAttempt && activeAttempt && reconciled?.observation === receiptObservation
+  const [hasConflict, setHasConflict] = useState(false);
+  const blockedByConflict = hasConflict || conflictingAttempt;
+  const receiptGeneration = useRef(0);
+  // Compare committed transitions, not just equality with the latest value.
+  // An A -> B -> A poll sequence cannot resurrect an old receipt or dialog.
+  useLayoutEffect(() => {
+    receiptGeneration.current += 1;
+    setReconciled(null);
+    if (conflictingAttempt) setHasConflict(true);
+  }, [receiptObservation, conflictingAttempt]);
+  useLayoutEffect(() => { setConfirmation(null); }, [observation]);
+  const validReceipt = !blockedByConflict && activeAttempt && reconciled?.observation === receiptObservation
     && reconciled.operationId === activeAttempt.operationId && reconciled.revision === activeAttempt.revision ? reconciled.outcome : null;
   const cancelled = result === 'cancelled' || result === 'already_cancelled' || message.state === 'cancelled' || validReceipt === 'cancelled';
-  const uncertain = !cancelled && (message.state === 'unknown' || recovery?.state !== 'clear' || conflictingAttempt
-    || (Boolean(activeAttempt) && validReceipt !== 'safe_to_confirm_again') || result === 'too_late_or_uncertain' && validReceipt !== 'safe_to_confirm_again'
-    || result === 'error' && validReceipt !== 'safe_to_confirm_again');
+  const notAvailable = result === 'not_available';
+  const [submitting, setSubmitting] = useState(false);
+  const uncertain = !cancelled && !notAvailable && (message.state === 'unknown' || recovery?.state !== 'clear' || blockedByConflict
+    || (!submitting && Boolean(activeAttempt) && validReceipt !== 'safe_to_confirm_again')
+    || !submitting && (result === 'too_late_or_uncertain' || result === 'error') && validReceipt !== 'safe_to_confirm_again');
   const allowed = Boolean(message.revision) && message.state === 'scheduled' && message.canCancel === true && !cancelled && !uncertain
-    && recovery?.state === 'clear' && (result === null && !activeAttempt || validReceipt === 'safe_to_confirm_again');
+    && !busy && !notAvailable && !blockedByConflict && recovery?.state === 'clear'
+    && (result === null && !activeAttempt || validReceipt === 'safe_to_confirm_again');
   const stateLabel = cancelled ? (ru ? 'Отменено' : 'Cancelled')
+    : notAvailable ? (ru ? 'Сообщение недоступно' : 'Message unavailable')
+    : submitting ? (ru ? 'Отмена сообщения…' : 'Cancelling message…')
     : uncertain ? (ru ? 'Отмена не подтверждена' : 'Cancellation not confirmed')
-    : result === 'not_available' ? (ru ? 'Сообщение недоступно' : 'Message unavailable')
     : message.state === 'sent' ? (ru ? 'Отправлено' : 'Sent')
     : message.state === 'queued' ? (ru ? 'В очереди' : 'Queued')
     : (ru ? 'Запланировано' : 'Scheduled');
@@ -85,6 +100,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     if (!allowed || !confirming || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
+    setSubmitting(true);
     try {
       const current = { jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, revision: message.revision, operationId: crypto.randomUUID() };
       setReconciled(null);
@@ -96,18 +112,21 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     } finally {
       inFlight.current = false;
       setConfirmation(null);
+      setSubmitting(false);
       setBusy(false);
     }
   }
 
   async function reconcile() {
-    if (!onReconcile || !activeAttempt || conflictingAttempt || !uncertain || inFlight.current) return;
+    if (!onReconcile || !activeAttempt || blockedByConflict || notAvailable || !uncertain || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setConfirmation(null);
     try {
+      const generation = receiptGeneration.current;
       const request = { ...activeAttempt, currentRevision: message.revision, refreshId: crypto.randomUUID() };
       const response = await onReconcile(request);
+      if (generation !== receiptGeneration.current) return;
       if (response.jobId !== request.jobId || response.artistId !== request.artistId
         || response.sessionId !== request.sessionId || response.operationId !== request.operationId
         || response.refreshId !== request.refreshId || response.revision !== request.revision
@@ -132,7 +151,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
       <p className="meta">{formatDateTime(message.scheduledAt, language)} · {channel}</p>
       <p role="status">{stateLabel}</p>
       {uncertain ? <p role="alert">{ru ? 'Обнови статус перед повторным действием. Сообщение могло быть передано на отправку.' : 'Refresh the status before another action. Delivery may already have started.'}</p> : null}
-      {uncertain && !cancelled && activeAttempt && !conflictingAttempt && onReconcile ? <button type="button" disabled={busy} onClick={() => { void reconcile(); }}>{ru ? 'Проверить статус сообщения' : 'Refresh message status'}</button> : null}
+      {uncertain && !cancelled && activeAttempt && !blockedByConflict && !notAvailable && onReconcile ? <button type="button" disabled={busy} onClick={() => { void reconcile(); }}>{ru ? 'Проверить статус сообщения' : 'Refresh message status'}</button> : null}
       {allowed && !confirming ? <button type="button" disabled={busy} onClick={() => setConfirmation(observation)}>{ru ? 'Отменить сообщение' : 'Cancel message'}</button> : null}
       {allowed && confirming ? (
         <div className="stack">
