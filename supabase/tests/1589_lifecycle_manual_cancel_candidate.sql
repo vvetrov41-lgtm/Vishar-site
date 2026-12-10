@@ -141,7 +141,7 @@ create table crm_private.lifecycle_cancel_operation_candidate (
   revision text not null,
   reason text not null check (reason in ('operator_requested','client_already_updated')),
   outcome text check (outcome in ('cancelled','already_cancelled','too_late_or_uncertain','stale_revision','abandoned')),
-  created_at timestamptz not null default now(),
+  created_at timestamptz not null default clock_timestamp(),
   settled_at timestamptz,
   check ((outcome is null) = (settled_at is null))
 );
@@ -169,6 +169,8 @@ declare
  eligible boolean;
  result text;
  reason_code text:=coalesce(p_reason,'operator_requested');
+ now_locked timestamptz;
+ lease_length constant interval := interval '15 minutes';
 begin
  if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
  perform crm_private.require_artist_access(p_artist,'manage_automations');
@@ -194,6 +196,7 @@ begin
    if not found then return jsonb_build_object('outcome','not_available'); end if;
  exception when lock_not_available then return jsonb_build_object('outcome','too_late_or_uncertain');
  end;
+ now_locked:=clock_timestamp();
  -- Opaque observation, not a credential. Compare under the job lock.
  revision:=encode(sha256(convert_to(jsonb_build_array(to_jsonb(j),to_jsonb(s),to_jsonb(r))::text,'UTF8')),'hex');
  eligible:=j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
@@ -207,7 +210,7 @@ begin
  if p_action in ('observe','prepare') then
    select * into o from crm_private.lifecycle_cancel_operation_candidate a
    where a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job and a.outcome is null;
-   if found then
+   if found and o.created_at > now_locked-lease_length then
      return jsonb_build_object('outcome','unsettled','revision',revision,'can_cancel',false,
        'operation_id',case when o.actor_id=actor then o.operation_id end,
        'operation_revision',case when o.actor_id=actor then o.revision end);
@@ -217,6 +220,12 @@ begin
    end if;
    if not eligible or p_revision is distinct from revision then
      return jsonb_build_object('outcome','stale_or_unavailable','can_cancel',false);
+   end if;
+   -- Fence an expired reservation under the same occurrence lock. An
+   -- observation alone never settles it or reveals the earlier actor's ID.
+   if o.operation_id is not null then
+     update crm_private.lifecycle_cancel_operation_candidate a set outcome='abandoned',settled_at=now_locked
+     where a.operation_id=o.operation_id and a.outcome is null;
    end if;
    insert into crm_private.lifecycle_cancel_operation_candidate(artist_id,session_id,job_id,actor_id,revision,reason)
    values(p_artist,p_session,p_job,actor,revision,reason_code) returning * into o;
@@ -230,7 +239,9 @@ begin
    if o.outcome is not null then
      return jsonb_build_object('outcome',o.outcome,'operation_id',o.operation_id,'revision',o.revision);
    end if;
-   if o.revision is distinct from revision then result:='stale_revision';
+   -- The original actor cannot execute after expiry, even without a replacement.
+   if o.created_at <= now_locked-lease_length then result:='abandoned';
+   elsif o.revision is distinct from revision then result:='stale_revision';
    elsif not eligible then result:='too_late_or_uncertain';
    else
      result:=public.cancel_pending_lifecycle_job_candidate(p_artist,p_job,o.reason)->>'outcome';
@@ -316,6 +327,13 @@ values
  ('c1589000-0000-4000-8000-000000000021','c1589000-0000-4000-8000-000000000002','manager',false,false,false,true,true,'explicit'),
  ('c1589000-0000-4000-8000-000000000022','c1589000-0000-4000-8000-000000000002','read_only',false,false,false,false,true,'explicit');
 
+-- Second authorized manager: recovery must not rely on the original actor.
+insert into auth.users(id,email) values ('c1589000-0000-4000-8000-000000000023','cancel-manager-secondary@example.test');
+insert into public.profiles(id,email,display_name,role,is_active) values
+ ('c1589000-0000-4000-8000-000000000023','cancel-manager-secondary@example.test','Second Cancel Manager','booking_manager',true);
+insert into public.artist_memberships(profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active,grant_source)
+values ('c1589000-0000-4000-8000-000000000023','c1589000-0000-4000-8000-000000000002','manager',false,false,false,true,true,'explicit');
+
 create function pg_temp.as_cancel_profile(p uuid) returns void language sql as $$
  select set_config('request.jwt.claims',jsonb_build_object('sub',p,'role','authenticated')::text,true)::void;
 $$;
@@ -353,7 +371,52 @@ select isnt(current_setting('test.cancel_revision_v2'),current_setting('test.can
 select set_config('test.cancel_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'))->>'operation_id',true);
 select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','reconcile',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','safe_to_confirm_again','reconcile settles and fences unused reservation');
 select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','abandoned','late original submission cannot mutate after reconciliation');
-select set_config('test.cancel_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'),null,'client_already_updated')->>'operation_id',true);
+-- Expiry is a test-only 15-minute candidate, not an operational policy.
+select set_config('test.expired_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'))->>'operation_id',true);
+reset role;
+update crm_private.lifecycle_cancel_operation_candidate set created_at=clock_timestamp()-interval '16 minutes'
+where operation_id=current_setting('test.expired_operation')::uuid;
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.expired_operation')::uuid)->>'outcome','abandoned','expired operation cannot cancel even without a replacement');
+select set_config('test.expired_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'))->>'operation_id',true);
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'outcome','unsettled','second manager cannot take a live reservation');
+select ok((public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'operation_id') is null,'other manager never sees original operation id');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','reconcile',current_setting('test.cancel_revision_v2'),current_setting('test.expired_operation')::uuid)->>'outcome','not_available','other manager cannot reconcile original operation directly');
+reset role;
+update public.artist_memberships set is_active=false where profile_id='c1589000-0000-4000-8000-000000000021' and artist_id='c1589000-0000-4000-8000-000000000002';
+update crm_private.lifecycle_cancel_operation_candidate set created_at=clock_timestamp()-interval '16 minutes'
+where operation_id=current_setting('test.expired_operation')::uuid;
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'can_cancel','true','expired reservation permits a fresh explicit confirmation');
+select ok((public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'operation_id') is null,'expired observation does not expose original operation id');
+reset role;
+select ok((select outcome is null and settled_at is null from crm_private.lifecycle_cancel_operation_candidate where operation_id=current_setting('test.expired_operation')::uuid),
+ 'ordinary observation does not settle expired reservation');
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare', 'wrong-revision')->>'outcome','stale_or_unavailable','stale replacement request does not settle reservation');
+reset role;
+select ok((select outcome is null from crm_private.lifecycle_cancel_operation_candidate where operation_id=current_setting('test.expired_operation')::uuid),'stale prepare leaves original reservation unchanged');
+set local role authenticated;
+select set_config('test.replacement_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'),null,'client_already_updated')->>'operation_id',true);
+select isnt(current_setting('test.replacement_operation'),current_setting('test.expired_operation'),'second manager receives new operation identity');
+reset role;
+select is((select outcome from crm_private.lifecycle_cancel_operation_candidate where operation_id=current_setting('test.expired_operation')::uuid),'abandoned','fresh prepare fences old operation atomically');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select throws_ok($expired$select public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.expired_operation')::uuid)$expired$,'42501',null,'revoked manager cannot cancel');
+reset role;
+update public.artist_memberships set is_active=true where profile_id='c1589000-0000-4000-8000-000000000021' and artist_id='c1589000-0000-4000-8000-000000000002';
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.expired_operation')::uuid)->>'outcome','abandoned','late original request after restored access cannot cancel');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000010'),'pending','old request leaves actual job pending');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select set_config('test.cancel_operation',current_setting('test.replacement_operation'),true);
+
 select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','fresh prepared confirmation cancels exactly once');
 select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','same operation returns its original committed receipt');
 select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','reconcile',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'revision',current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','reconciliation reads committed successful receipt');
