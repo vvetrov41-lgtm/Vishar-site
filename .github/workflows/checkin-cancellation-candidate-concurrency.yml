@@ -1,0 +1,80 @@
+name: Check-in cancellation candidate concurrency
+on:
+  pull_request:
+    paths:
+      - 'specs/1589-checkin-cancellation/**'
+      - 'supabase/tests/1589_lifecycle_*candidate.sql'
+      - 'supabase/tests/1589_lifecycle_cancellation_baseline.sql'
+      - '.github/workflows/checkin-cancellation-candidate-concurrency.yml'
+permissions:
+  contents: read
+concurrency:
+  group: checkin-cancellation-candidate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  isolated-concurrency:
+    if: github.event.pull_request.number == 1590 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate and prepare dedicated unlinked config
+        id: isolate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          test ! -f supabase/.temp/project-ref
+          test -z "${DOCKER_HOST:-}${DOCKER_CONTEXT:-}"
+          docker context inspect --format '{{.Endpoints.docker.Host}}' | grep -q '^unix://'
+          test -z "$(docker ps -a --filter name=supabase_db_vishar-1589-local-ci --format '{{.Names}}')"
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('supabase/config.toml')
+          s = p.read_text()
+          import re
+          s, n = re.subn(r'^project_id\s*=\s*"[^"]+"\s*$', 'project_id = "vishar-1589-local-ci"', s, flags=re.M)
+          assert n == 1
+          p.write_text(s)
+          PY
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Bootstrap disposable Supabase
+        shell: bash
+        run: |
+          set -uo pipefail
+          for registry in docker.io ghcr.io public.ecr.aws; do
+            export SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry"
+            if supabase start -x studio,edge-runtime,imgproxy,logflare,vector,mailpit,supavisor,kong,postgrest,postgres-meta >"$RUNNER_TEMP/checkin-cancel-start.log" 2>&1; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            grep -Ei 'error|failed|unable|timeout' "$RUNNER_TEMP/checkin-cancel-start.log" | tail -12 || true
+            supabase stop --no-backup || true
+          done
+          exit 1
+      - name: Reset canonical database without development seed
+        run: supabase db reset --local --no-seed
+      - name: Verify schema provenance and exercise four independent-connection scenarios
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m py_compile specs/1589-checkin-cancellation/concurrency-local.py
+          python3 specs/1589-checkin-cancellation/concurrency-local.py --checkout . --expected-head "$EXPECTED_SHA" --disposable-local-stack
+      - name: Stop dedicated disposable stack
+        if: always() && steps.isolate.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q '^project_id = "vishar-1589-local-ci"$' supabase/config.toml
+          test ! -f supabase/.temp/project-ref
+          supabase stop --no-backup
+          test -z "$(docker ps -a --filter name=vishar-1589-local-ci --format '{{.Names}}')"
