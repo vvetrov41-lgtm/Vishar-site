@@ -646,6 +646,47 @@ select is((select count(*)::int from public.activity_log where event_type='autom
 select is((select count(*)::int from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000011'),0,'reconciliation creates no email');
 select ok(not has_table_privilege('authenticated','crm_private.lifecycle_cancel_attempt_binding_candidate','select'),'binding storage remains private');
 
+-- Bound takeover, not just the underlying unbound operation primitive.
+-- Preserve the earlier lost-reply recovery test and the future job.
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000064',current_setting('test.bound_revision'))->>'outcome','prepared','original manager creates a distinct bound reservation');
+reset role;
+update crm_private.lifecycle_cancel_operation_candidate o set created_at=clock_timestamp()-interval '16 minutes'
+where o.operation_id=(select b.operation_id from crm_private.lifecycle_cancel_attempt_binding_candidate b
+ where b.actor_id='c1589000-0000-4000-8000-000000000021' and b.client_attempt_id='c1589000-0000-4000-8000-000000000064');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000065',current_setting('test.bound_revision'))->>'outcome','prepared','second manager atomically prepares replacement after expiry');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'client_attempt_id','c1589000-0000-4000-8000-000000000065','new manager restores own replacement attempt');
+reset role;
+select is((select o.outcome from crm_private.lifecycle_cancel_operation_candidate o
+ join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.operation_id=o.operation_id
+ where b.actor_id='c1589000-0000-4000-8000-000000000021' and b.client_attempt_id='c1589000-0000-4000-8000-000000000064'),'abandoned','superseded bound operation is terminal');
+select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate
+ where artist_id='c1589000-0000-4000-8000-000000000002' and session_id='c1589000-0000-4000-8000-000000000006' and job_id='c1589000-0000-4000-8000-000000000011' and outcome is null),1,'one unresolved operation under partial unique index');
+select is((select o.actor_id::text from crm_private.lifecycle_cancel_operation_candidate o
+ where o.artist_id='c1589000-0000-4000-8000-000000000002' and o.session_id='c1589000-0000-4000-8000-000000000006' and o.job_id='c1589000-0000-4000-8000-000000000011' and o.outcome is null),'c1589000-0000-4000-8000-000000000023','replacement is owned by second manager');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000064',current_setting('test.bound_revision'))->>'outcome','abandoned','old bound cancel cannot execute after takeover');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000064',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000066')->>'outcome','still_uncertain','superseded reconcile cannot rearm while replacement is outstanding');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000064',current_setting('test.bound_revision'))->>'outcome','still_uncertain','superseded attempt cannot prepare again');
+reset role;
+select ok((select o.outcome is null and o.settled_at is null from crm_private.lifecycle_cancel_operation_candidate o
+ join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.operation_id=o.operation_id
+ where b.actor_id='c1589000-0000-4000-8000-000000000023' and b.client_attempt_id='c1589000-0000-4000-8000-000000000065'),'old requests leave replacement unresolved');
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','takeover alone does not cancel the job');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000065',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000067')->>'outcome','safe_to_confirm_again','new owner can independently settle its own replacement');
+reset role;
+select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate where job_id='c1589000-0000-4000-8000-000000000011' and outcome is null),0,'no unresolved reservation after replacement owner reconciles');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'takeover and reconcile do not produce cancel audit');
+select ok(not exists(select 1 from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000011')
+ and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011')
+ and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011'),'bound takeover produces no channel artifacts');
+
 -- An attempted job cannot be claimed cancelled by this initial API.
 update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8000-000000000011';
 set local role authenticated;
