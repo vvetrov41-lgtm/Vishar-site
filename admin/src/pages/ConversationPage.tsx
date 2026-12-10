@@ -631,6 +631,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
             <CreateEnquiryPanel
               copy={copy}
               busy={busy}
+              channel={conversation.channel}
               defaultName={label === copy.unknownSender ? '' : label}
               defaultInstagram={
                 conversation.channel === 'instagram' && conversation.external_username
@@ -1207,10 +1208,11 @@ function CreateClientPanel({
 }
 
 function CreateEnquiryPanel({
-  copy, busy, defaultName, defaultInstagram, onCreate,
+  copy, busy, channel, defaultName, defaultInstagram, onCreate,
 }: {
   copy: Copy;
   busy: boolean;
+  channel: string;
   defaultName: string;
   defaultInstagram: string;
   onCreate: (payload: {
@@ -1229,6 +1231,11 @@ function CreateEnquiryPanel({
   // A stable key means a double submit replays the same intake instead of
   // creating a second enquiry.
   const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const preferredContact = channel === 'whatsapp'
+    ? 'WhatsApp'
+    : channel === 'instagram'
+      ? 'Instagram'
+      : null;
 
   return (
     <form
@@ -1242,7 +1249,7 @@ function CreateEnquiryPanel({
             email: email.trim() || null,
             phone: phone || null,
             instagram: instagram || null,
-            preferred_contact: 'Instagram',
+            preferred_contact: preferredContact,
           },
           enquiry: { project_type: projectType || null, idea: idea || null },
           privacyAcknowledged: false,

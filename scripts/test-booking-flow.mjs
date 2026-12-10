@@ -1401,6 +1401,57 @@ await test('v2: WhatsApp-first enquiry still requires a valid email on public se
   assert.equal(args.p_client.preferred_contact, 'WhatsApp');
 });
 
+await test('v2: blank-email WhatsApp outage does not enter Gmail fallback while valid-email outage still falls back', async () => {
+  let fallbackCalls = 0;
+  const fallbackEnv = {
+    ...env,
+    BOOKING_FALLBACK_ENABLED: 'true',
+    BOOKING_FALLBACK_GMAIL_SERVICE: {
+      async deliverFailedBooking() {
+        fallbackCalls += 1;
+        return { accepted: true, deduplicated: false };
+      },
+    },
+  };
+
+  stubBackend({
+    rpc: {
+      create_trusted_enquiry_intake: () => new Response('upstream unavailable', { status: 503 }),
+    },
+  });
+  let result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 503);
+  assert.equal(fallbackCalls, 0);
+
+  result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: 'vera@example.test', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 202);
+  assert.equal(result.payload.emailFallback, true);
+  assert.equal(fallbackCalls, 1);
+
+  fallbackCalls = 0;
+  stubBackend({
+    state: {
+      replayed: true,
+      intakeState: 'complete',
+      enquiryId: '11111111-1111-4111-8111-111111111119',
+      fileIds: V2_FILE_IDS,
+    },
+  });
+  result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 200);
+  assert.equal(result.payload.replayed, true);
+  assert.equal(fallbackCalls, 0);
+});
+
 await test('v2: email first with a backup WhatsApp keeps both contacts', async () => {
   const calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
   const { response } = await send(v2Form({ fields: { preferredReply: 'Email', phone: '+34 612 345 678' } }));

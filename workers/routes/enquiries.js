@@ -266,7 +266,7 @@ async function handleEnquiryIntakeInternal(
       && origin === 'https://www.kristinavishar.com' ? 'kristina'
       : bookingConfig.sourceKey === 'vladimir-website'
         && origin === 'https://vishartattoo.com' ? 'vladimir' : null;
-    if (fallbackArtist && enquiry.privacyAcknowledged === true) {
+    if (!historicalV2NoEmailCandidate && fallbackArtist && enquiry.privacyAcknowledged === true) {
       fallbackContext = {
         artist: fallbackArtist, origin, idempotencyKey,
         name: enquiry.name, email: enquiry.email, phone: enquiry.phone,
