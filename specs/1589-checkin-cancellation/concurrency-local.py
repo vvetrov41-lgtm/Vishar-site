@@ -346,6 +346,42 @@ try:
     assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
     assert count_artifacts(11,third)=='0,0,0'
     print('PASS 7 block-aware cancellation: artist schedule and member row contention refuse, appended final day fences stale attempt, zero artifacts',flush=True)
+
+    # A truly unseen A-B-A across committed transactions. The visible
+    # canonical block snapshot returns byte-identically to A, but the
+    # generation must invalidate the already prepared bound attempt.
+    def move_later(days):
+        return ("update public.sessions set start_at=start_at+interval '"+str(days)+" days',"
+                "end_at=end_at+interval '"+str(days)+" days' where id='"+later+"'")
+    def schedule_generation():
+        return int(sql("select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='"+id(2,third)+"'"))
+    def block_members():
+        return sql("select crm_private.lifecycle_email_members('"+id(6,third)+"','post_session_checkin')::text")
+    sql(move_later(8))
+    aba_before=bound_observation()
+    assert aba_before['can_cancel'] is True,aba_before
+    aba_members=block_members(); aba_generation=schedule_generation()
+    aba_attempt=id(75,third)
+    assert bound_call('prepare',aba_attempt,aba_before['revision'])['outcome']=='prepared'
+    # Independent writer holding generation row must not be waited on by
+    # the cancel/read path while it already owns a job/session lock.
+    holder.run("begin; set local statement_timeout='12s'; select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='"+id(2,third)+"' for update")
+    assert bound_observation()=={'recovery':'unavailable','can_cancel':False}
+    assert bound_call('cancel',aba_attempt,aba_before['revision'])['outcome']=='still_uncertain'
+    holder.run('commit')
+    assert schedule_generation()==aba_generation
+    assert bound_observation()['revision']==aba_before['revision']
+    sql(move_later(-8))
+    sql(move_later(8))
+    assert block_members()==aba_members
+    assert schedule_generation()==aba_generation+2
+    assert bound_observation()['revision']!=aba_before['revision']
+    assert bound_call('cancel',aba_attempt,aba_before['revision'])['outcome']=='stale_revision'
+    assert bound_observation()['can_cancel'] is True
+    assert sql("select status::text from public.automation_jobs where id='"+id(11,third)+"'")=='pending'
+    assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
+    assert count_artifacts(11,third)=='0,0,0'
+    print('PASS 8 schedule generation: lock contention refuses, committed exact ABA cannot revive old confirmation, zero artifacts',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
