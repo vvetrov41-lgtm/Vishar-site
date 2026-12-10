@@ -32,3 +32,11 @@ No data or runtime changes; no tests claimed. Resume T03, then T04. No customer 
 - Fresh local environment check: git ls-remote fails DNS for github.com; no full checkout or Supabase CLI. Source-level implementation and migration generation must run in an environment with verified checkout. Do not use production SQL for DDL or tests.
 
 Next: handoff to Dot via existing PR workflow, no new schedule or paid routing. Start with checkout verification and full write-claim comparison, then T03/T04. Preserve #1573 work. Dot acceptance/execution not yet observed.
+
+### Mixed-version rollout gate (before changing any production setting)
+
+The previous Worker can classify a database missing-email refusal as a generic enquiry rejection and invoke emergency email. The new Worker must not ask the previous database to reconcile a blank-email request, because the old RPC can create a fresh row before returning `replayed: false`. Do not rely on a schema-first rollout with the old Worker still active.
+
+1. Independently review and release the new Worker with `BOOKING_GUARDED_LEGACY_EMAIL_REPLAY` absent/false. It rejects blank email before any persistence RPC or emergency dispatch. Valid-email fallback retains its existing behavior. Read back the exact production Worker version and default-off policy using the protected release checks.
+2. Apply and verify the ordered database migration through the protected release. Confirm the exact schema version and blank-email guard without client mutations. Keep nullable fields and existing records on any app rollback; do not roll back to the previous Worker while the new schema is active.
+3. Release the matching verified Admin/plugin after the schema is confirmed. Enable historical blank-email receipt lookup only as a separate, verified subsequent flag step once the guarded database is active. Missing confirmation leaves it disabled. Test the staged policy and rollback in a disposable environment; do not send synthetic enquiries or emergency email to production.

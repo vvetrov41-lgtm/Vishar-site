@@ -1361,6 +1361,7 @@ await test('v2: WhatsApp-first enquiry still requires a valid email on public se
   let result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
   assert.equal(result.response.status, 400);
   assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0, 'default phase refuses receipt writes against the old DB');
 
   // Historical pre-rollout v2 WhatsApp receipt with matching idempotency key reconciles cleanly.
   calls = stubBackend({
@@ -1372,7 +1373,7 @@ await test('v2: WhatsApp-first enquiry still requires a valid email on public se
       fileIds: V2_FILE_IDS,
     },
   });
-  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }), {env:{...env,BOOKING_GUARDED_LEGACY_EMAIL_REPLAY:'true'}});
   assert.equal(result.response.status, 200, JSON.stringify(result.payload));
   assert.equal(result.payload.replayed, true);
   assert.equal(result.payload.reference, 'ENQ-2026-0001');
@@ -1401,11 +1402,27 @@ await test('v2: WhatsApp-first enquiry still requires a valid email on public se
   assert.equal(args.p_client.preferred_contact, 'WhatsApp');
 });
 
+await test('v2: pre-migration Worker rejects blank email without a persistence call or emergency email', async () => {
+  const calls = stubBackend({ state: { replayed: false, fileIds: V2_FILE_IDS } });
+  let fallbackCalls = 0;
+  const {response,payload} = await send(
+    v2Form({fields:{preferredReply:'WhatsApp',email:'',phone:'07700 900123'}}),
+    {env:{...env,BOOKING_FALLBACK_ENABLED:'true',BOOKING_FALLBACK_GMAIL_SERVICE:{
+      async deliverFailedBooking(){fallbackCalls += 1;return {accepted:true};},
+    }}},
+  );
+  assert.equal(response.status,400,JSON.stringify(payload));
+  assert.equal(payload.code,'invalid_email');
+  assert.deepEqual(calls.rpc,[]);
+  assert.equal(fallbackCalls,0);
+});
+
 await test('v2: blank-email WhatsApp outage does not enter Gmail fallback while valid-email outage still falls back', async () => {
   let fallbackCalls = 0;
   const fallbackEnv = {
     ...env,
     BOOKING_FALLBACK_ENABLED: 'true',
+    BOOKING_GUARDED_LEGACY_EMAIL_REPLAY: 'true',
     BOOKING_FALLBACK_GMAIL_SERVICE: {
       async deliverFailedBooking() {
         fallbackCalls += 1;

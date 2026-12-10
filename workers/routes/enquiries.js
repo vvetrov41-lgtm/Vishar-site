@@ -194,7 +194,11 @@ async function handleEnquiryIntakeInternal(
         && String(form.get('preferredReply') || '').trim() === 'WhatsApp'
         && String(form.get('email') || '').trim() === ''
         && form.get('preflight') !== '1';
-      if (!isHistoricalV2WhatsAppRetry) throw error;
+      // Never ask the prior schema to reconcile a missing-email receipt:
+      // it can create a fresh record before the Worker sees replayed=false.
+      // The release owner enables this only after verifying the SQL guard
+      // in the actual target database.
+      if (!isHistoricalV2WhatsAppRetry || env?.BOOKING_GUARDED_LEGACY_EMAIL_REPLAY !== 'true') throw error;
       parsedEnquiry = parseEnquiryFields(form, { allowHistoricalV2WhatsAppEmailOmission: true });
       historicalV2NoEmailCandidate = true;
     }
