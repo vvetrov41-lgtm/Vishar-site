@@ -569,7 +569,9 @@ function PulseSummary({ pulse }: { pulse: TodayPulse }) {
   const medians = pulse.artists
     .map((artist) => artist.median_first_reply_hours)
     .filter((value): value is number => typeof value === 'number');
-  const staleGmail = pulse.artists.some((artist) => artist.sources?.gmail_snapshot === 'stale');
+  const gmailSnapshots = pulse.artists.map((artist) => artist.sources?.gmail_snapshot);
+  const gmailNotice = gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable'
+    : gmailSnapshots.includes('stale') ? 'today.gmailStale' : null;
   return (
     <div className="today-pulse-summary">
       <p className="meta">
@@ -581,7 +583,7 @@ function PulseSummary({ pulse }: { pulse: TodayPulse }) {
         })}
         {medians.length ? <>{' · '}{t('today.medianFirstReply', { hours: Math.max(...medians) })}</> : null}
       </p>
-      {staleGmail ? <p className="notice warn">{t('today.gmailStale')}</p> : null}
+      {gmailNotice ? <p className="notice warn">{t(gmailNotice)}</p> : null}
     </div>
   );
 }

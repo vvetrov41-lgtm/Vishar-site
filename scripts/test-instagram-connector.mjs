@@ -120,7 +120,11 @@ await test('a sealed token round-trips and is not readable as plaintext', async 
 await test('a tampered envelope is refused', async () => {
   const sealed = await sealToken({ ...tokenRecord(), v: 1 }, ENCRYPTION_KEY);
   const parts = sealed.split('.');
-  const tampered = `${parts[0]}.${parts[1]}.${parts[2].slice(0, -2)}AA`;
+  // Alter a significant base64url digit, never a possibly identical suffix.
+  const ciphertext = parts[2];
+  const changed = `${ciphertext[0] === 'A' ? 'B' : 'A'}${ciphertext.slice(1)}`;
+  assert.notDeepEqual(Buffer.from(changed, 'base64url'), Buffer.from(ciphertext, 'base64url'));
+  const tampered = `${parts[0]}.${parts[1]}.${changed}`;
   await assert.rejects(() => openToken(tampered, ENCRYPTION_KEY), InstagramError);
 });
 
