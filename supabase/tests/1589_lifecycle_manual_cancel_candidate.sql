@@ -376,6 +376,56 @@ revoke all on function public.lifecycle_cancel_bound_attempt_candidate(uuid,uuid
  from public,anon,authenticated,service_role;
 grant execute on function public.lifecycle_cancel_bound_attempt_candidate(uuid,uuid,uuid,text,uuid,text,text,uuid,text) to authenticated;
 
+-- Read-only remount contract. No server reservation ID leaves this boundary.
+-- "clear" means no blocking committed reservation was observed under lock;
+-- it is NOT evidence that a previously transmitted request cannot arrive.
+-- The future caller must also restore any durable local in-flight attempt
+-- journal written before transmission; absent/unknown journal fails closed.
+create function public.lifecycle_cancel_bound_observation_candidate(
+ p_artist uuid,p_session uuid,p_job uuid
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $observation$
+declare
+ observed jsonb;
+ actor uuid:=auth.uid();
+ b crm_private.lifecycle_cancel_attempt_binding_candidate%rowtype;
+begin
+ if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
+ perform crm_private.require_artist_access(p_artist,'manage_automations');
+ perform crm_private.require_active_artist(p_artist);
+ -- This acquires and retains the occurrence lock until transaction end.
+ -- Never make an independent unlocked lookup before this read.
+ observed:=public.lifecycle_cancel_operation_candidate(p_artist,p_session,p_job,'observe');
+ if observed->>'outcome' not in ('observed','unsettled')
+    or nullif(observed->>'revision','') is null then
+   return jsonb_build_object('recovery','unavailable','can_cancel',false);
+ end if;
+ select a.* into b from crm_private.lifecycle_cancel_attempt_binding_candidate a
+ join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=a.operation_id
+ where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+   and o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.job_id=p_job
+   and o.revision=a.original_revision and o.outcome is null;
+ if found then
+   -- Restore the caller's own client attempt, even if its lease expired.
+   return jsonb_build_object('recovery','pending','can_cancel',false,'revision',observed->>'revision',
+     'client_attempt_id',b.client_attempt_id,'original_revision',b.original_revision,
+     'artist_id',p_artist,'session_id',p_session,'job_id',p_job);
+ end if;
+ if observed->>'outcome'='unsettled' then
+   -- Other actor or legacy unbound test reservation: no identity disclosure.
+   return jsonb_build_object('recovery','unavailable','can_cancel',false,'revision',observed->>'revision');
+ end if;
+ return jsonb_build_object('recovery','clear','can_cancel',coalesce((observed->>'can_cancel')::boolean,false),
+   'revision',observed->>'revision','status',observed->>'status',
+   'artist_id',p_artist,'session_id',p_session,'job_id',p_job);
+end;
+$observation$;
+revoke all on function public.lifecycle_cancel_bound_observation_candidate(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.lifecycle_cancel_bound_observation_candidate(uuid,uuid,uuid) to authenticated;
+
 insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
 values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
 insert into public.artists (id, workspace_id, slug, display_name, timezone, default_currency, is_active)
@@ -538,8 +588,16 @@ select is((select status::text from public.automation_jobs where id='c1589000-00
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
 set local role authenticated;
 select set_config('test.bound_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','clear','bound observation reports no committed unresolved attempt initially');
+select ok(not has_function_privilege('anon','public.lifecycle_cancel_bound_observation_candidate(uuid,uuid,uuid)','execute'),'anonymous observation denied');
+
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000063',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','missing binding cannot attest safety');
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','prepared','prepare binds exact client attempt in the reservation transaction');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','pending','server observation restores committed attempt on remount');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'client_attempt_id','c1589000-0000-4000-8000-000000000061','restore client attempt rather than server reservation id');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'original_revision',current_setting('test.bound_revision'),'restored attempt carries original revision');
+select ok((public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'operation_id') is null,'bound observation never exposes server reservation id');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'can_cancel','false','pending observation cannot authorize fresh confirmation');
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','still_uncertain','lost prepare reply cannot create a second reservation');
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061','wrong-revision',current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','wrong original revision cannot reconcile');
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'), 'wrong-current','c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','wrong current revision cannot reconcile');
@@ -548,6 +606,8 @@ reset role;
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
 set local role authenticated;
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','second manager cannot recover first manager attempt');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','unavailable','other manager cannot observe private attempt identity');
+select ok((public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'client_attempt_id') is null,'other manager sees no client attempt id');
 reset role;
 select is((select count(*)::int from crm_private.lifecycle_cancel_attempt_binding_candidate where client_attempt_id='c1589000-0000-4000-8000-000000000061'),1,'exactly one binding survives replay');
 select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate where job_id='c1589000-0000-4000-8000-000000000011' and outcome is null),1,'one unresolved reservation before recovery');
@@ -558,6 +618,7 @@ select is(current_setting('test.bound_receipt')::jsonb->>'outcome','safe_to_conf
 select is(current_setting('test.bound_receipt')::jsonb->>'client_attempt_id','c1589000-0000-4000-8000-000000000061','receipt echoes exact client attempt only after validation');
 select is(current_setting('test.bound_receipt')::jsonb->>'refresh_id','c1589000-0000-4000-8000-000000000062','receipt matches fresh challenge');
 select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','abandoned','delayed bound cancel cannot mutate after recovery');
+select is(public.lifecycle_cancel_bound_observation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011')->>'recovery','clear','settled attempt no longer blocks committed observation');
 reset role;
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','reconciliation never cancels a message');
 select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'reconciliation writes no cancel audit');
