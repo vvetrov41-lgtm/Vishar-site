@@ -1,8 +1,31 @@
--- Generated from the two candidate files in specs/whatsapp-google-contact-sync/.
--- Candidate DDL is transaction-local and rolled back; never a production migration.
+-- Generated from the Google Contacts recovery fixture/candidate sources.
+-- Uses the complete installed schema or bootstraps a wholly absent candidate in the test transaction.
 -- Run ONLY on a disposable local database reset to the canonical schema.
 -- psql -X -v ON_ERROR_STOP=1 -f specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql
 begin;
+-- The installed schema is tested in place. Before promotion, load the
+-- candidate only if none of its related tables or RPCs exist.
+do $contacts_test_fixture$
+declare v_objects integer;
+begin
+  select (to_regclass('crm_private.google_contacts_oauth_generations') is not null)::integer +
+    (to_regclass('crm_private.google_contacts_recovery_receipts') is not null)::integer +
+    (to_regclass('crm_private.google_contacts_send_intents') is not null)::integer +
+    (to_regprocedure('crm_private.google_contacts_current_integration(uuid,text,text)') is not null)::integer +
+    (to_regprocedure('public.register_google_contacts_oauth_generation(uuid,text,text,timestamptz,uuid,uuid)') is not null)::integer +
+    (to_regprocedure('public.read_google_contacts_oauth_binding(uuid,text,text,uuid)') is not null)::integer +
+    (to_regprocedure('public.inspect_google_contacts_oauth_connection(uuid,text)') is not null)::integer +
+    (to_regprocedure('public.connect_google_contacts_oauth_generation(uuid,text,text,uuid,timestamptz,uuid,uuid)') is not null)::integer +
+    (to_regprocedure('public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)') is not null)::integer +
+    (to_regprocedure('public.claim_google_contacts_recovery_checks(integer)') is not null)::integer +
+    (to_regprocedure('public.record_google_contacts_recovery_check_failure(uuid,uuid,text)') is not null)::integer +
+    (to_regprocedure('crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)') is not null)::integer +
+    (to_regprocedure('public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)') is not null)::integer +
+    (to_regprocedure('public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)') is not null)::integer +
+    (to_regprocedure('public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)') is not null)::integer +
+    (to_regprocedure('public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text)') is not null)::integer into v_objects;
+  if v_objects = 0 then
+    execute $contacts_test_candidate$
 -- #1594: candidate only; NOT an installed migration.
 -- Caller must be the trusted OAuth Worker after same pinned account verification,
 -- successful People read with refreshed credential, and metadata enablement.
@@ -433,6 +456,12 @@ revoke all on function public.record_google_contacts_recovery_check_failure(uuid
   from public,anon,authenticated,service_role;
 grant execute on function public.record_google_contacts_recovery_check_failure(uuid,uuid,text) to service_role;
 
+$contacts_test_candidate$;
+  elsif v_objects <> 16 then
+    raise exception 'Google Contacts fixture found a partial installed schema' using errcode='55000';
+  end if;
+end;
+$contacts_test_fixture$;
 select plan(58);
 select ok(not has_function_privilege('authenticated',
  'public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)','EXECUTE'),

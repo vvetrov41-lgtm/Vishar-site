@@ -724,19 +724,24 @@ await test('invalid claimed state is acknowledged without provider routing or Go
   assert.deepEqual(calls, ['claim_google_contact_outbox', 'record_google_contact_outbox_result']);
 });
 
-await test('transaction-only recovery pgTAP harness matches its candidate sources', () => {
+function contactsPgTapSchemaGate(sql) {
+  assert.ok(!sql.includes('$contacts_test_candidate$') && !sql.includes('$contacts_test_fixture$'));
+  return "-- The installed schema is tested in place. Before promotion, load the\n-- candidate only if none of its related tables or RPCs exist.\ndo $contacts_test_fixture$\ndeclare v_objects integer;\nbegin\n  select (to_regclass('crm_private.google_contacts_oauth_generations') is not null)::integer +\n    (to_regclass('crm_private.google_contacts_recovery_receipts') is not null)::integer +\n    (to_regclass('crm_private.google_contacts_send_intents') is not null)::integer +\n    (to_regprocedure('crm_private.google_contacts_current_integration(uuid,text,text)') is not null)::integer +\n    (to_regprocedure('public.register_google_contacts_oauth_generation(uuid,text,text,timestamptz,uuid,uuid)') is not null)::integer +\n    (to_regprocedure('public.read_google_contacts_oauth_binding(uuid,text,text,uuid)') is not null)::integer +\n    (to_regprocedure('public.inspect_google_contacts_oauth_connection(uuid,text)') is not null)::integer +\n    (to_regprocedure('public.connect_google_contacts_oauth_generation(uuid,text,text,uuid,timestamptz,uuid,uuid)') is not null)::integer +\n    (to_regprocedure('public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamptz,timestamptz)') is not null)::integer +\n    (to_regprocedure('public.claim_google_contacts_recovery_checks(integer)') is not null)::integer +\n    (to_regprocedure('public.record_google_contacts_recovery_check_failure(uuid,uuid,text)') is not null)::integer +\n    (to_regprocedure('crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)') is not null)::integer +\n    (to_regprocedure('public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)') is not null)::integer +\n    (to_regprocedure('public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)') is not null)::integer +\n    (to_regprocedure('public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)') is not null)::integer +\n    (to_regprocedure('public.fail_google_contact_send(uuid,text,text,text,uuid,timestamptz,text)') is not null)::integer into v_objects;\n  if v_objects = 0 then\n    execute $contacts_test_candidate$\n" + sql + "\n$contacts_test_candidate$;\n  elsif v_objects <> 16 then\n    raise exception 'Google Contacts fixture found a partial installed schema' using errcode='55000';\n  end if;\nend;\n$contacts_test_fixture$;\n";
+}
+
+await test('dual-mode recovery pgTAP harness matches its fixture and candidate sources', () => {
   const sql = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate.sql', import.meta.url), 'utf8');
   const fixture = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate-test.sql', import.meta.url), 'utf8');
   const generated = readFileSync(new URL('../supabase/tests/google_contacts_oauth_recovery_candidate.sql', import.meta.url), 'utf8');
-  assert.equal(generated, "-- Generated from the two candidate files in specs/whatsapp-google-contact-sync/.\n-- Candidate DDL is transaction-local and rolled back; never a production migration.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', () => sql + '\n'));
+  assert.equal(generated, "-- Generated from the Google Contacts recovery fixture/candidate sources.\n-- Uses the complete installed schema or bootstraps a wholly absent candidate in the test transaction.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', () => contactsPgTapSchemaGate(sql)));
 });
 
-await test('transaction-only send-intent pgTAP harness matches its candidate sources', () => {
+await test('dual-mode send-intent pgTAP harness matches its fixture and candidate sources', () => {
   const sql = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate.sql', import.meta.url), 'utf8');
   const fixture = readFileSync(new URL('../specs/whatsapp-google-contact-sync/send-intent-candidate-test.sql', import.meta.url), 'utf8');
   const generated = readFileSync(new URL('../supabase/tests/google_contacts_send_intent_candidate.sql', import.meta.url), 'utf8');
   const recovery = readFileSync(new URL('../specs/whatsapp-google-contact-sync/oauth-recovery-candidate.sql', import.meta.url), 'utf8');
-  assert.equal(generated, "-- Candidate only: transactional PostgreSQL test; no production migration.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n', () => recovery + '\n').replace('\\ir send-intent-candidate.sql\n', () => sql + '\n'));
+  assert.equal(generated, "-- Generated from the Google Contacts send intent fixture/candidate sources.\n-- Uses the complete installed schema or bootstraps a wholly absent candidate in the test transaction.\n" + fixture.replace('\\ir oauth-recovery-candidate.sql\n\\ir send-intent-candidate.sql\n', () => contactsPgTapSchemaGate(recovery + '\n' + sql)));
 });
 
 // Synthetic trusted-binding adapter; no live Google or Supabase calls.
