@@ -271,6 +271,111 @@ revoke all on function public.lifecycle_cancel_operation_candidate(uuid,uuid,uui
  from public,anon,authenticated,service_role;
 grant execute on function public.lifecycle_cancel_operation_candidate(uuid,uuid,uuid,text,text,uuid,text) to authenticated;
 
+-- Test-only public-facing adapter contract. The client generates one attempt
+-- before prepare. A committed prepare and its mapping are inseparable.
+-- Legacy primitive above remains a rollback-only test seam, not an API to mount.
+create table crm_private.lifecycle_cancel_attempt_binding_candidate (
+ actor_id uuid not null,
+ client_attempt_id uuid not null,
+ artist_id uuid not null,
+ session_id uuid not null,
+ job_id uuid not null,
+ original_revision text not null,
+ operation_id uuid not null unique references crm_private.lifecycle_cancel_operation_candidate(operation_id),
+ reason text not null check (reason in ('operator_requested','client_already_updated')),
+ primary key (actor_id,client_attempt_id)
+);
+alter table crm_private.lifecycle_cancel_attempt_binding_candidate enable row level security;
+revoke all on crm_private.lifecycle_cancel_attempt_binding_candidate from public,anon,authenticated,service_role;
+
+create function public.lifecycle_cancel_bound_attempt_candidate(
+ p_artist uuid,p_session uuid,p_job uuid,p_action text,p_client_attempt uuid,
+ p_original_revision text,p_current_revision text default null,p_refresh uuid default null,p_reason text default null
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $binding$
+declare
+ b crm_private.lifecycle_cancel_attempt_binding_candidate%rowtype;
+ actor uuid:=auth.uid();
+ receipt jsonb;
+ operation uuid;
+ reason_code text:=coalesce(p_reason,'operator_requested');
+begin
+ if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
+ perform crm_private.require_artist_access(p_artist,'manage_automations');
+ perform crm_private.require_active_artist(p_artist);
+ if p_action not in ('prepare','cancel','reconcile') or p_action is null
+    or p_client_attempt is null or nullif(p_original_revision,'') is null
+    or reason_code not in ('operator_requested','client_already_updated') then
+   return jsonb_build_object('outcome','still_uncertain');
+ end if;
+ select * into b from crm_private.lifecycle_cancel_attempt_binding_candidate a
+ where a.actor_id=actor and a.client_attempt_id=p_client_attempt;
+ if found then
+   if b.artist_id is distinct from p_artist or b.session_id is distinct from p_session
+      or b.job_id is distinct from p_job or b.original_revision is distinct from p_original_revision then
+     return jsonb_build_object('outcome','still_uncertain');
+   end if;
+   -- A prepare replay is never a new authorization. Recover using reconcile.
+   if p_action='prepare' then
+     return jsonb_build_object('outcome','still_uncertain');
+   end if;
+ elsif p_action='prepare' then
+   -- The savepoint makes a competing binding insert roll back its entire
+   -- prepare, including any expired-reservation settlement.
+   begin
+     receipt:=public.lifecycle_cancel_operation_candidate(p_artist,p_session,p_job,'prepare',p_original_revision,null,reason_code);
+     if receipt->>'outcome' is distinct from 'prepared'
+        or receipt->>'revision' is distinct from p_original_revision then
+       return jsonb_build_object('outcome','still_uncertain');
+     end if;
+     operation:=(receipt->>'operation_id')::uuid;
+     if operation is null then raise exception 'missing operation in prepared receipt'; end if;
+     insert into crm_private.lifecycle_cancel_attempt_binding_candidate
+       (actor_id,client_attempt_id,artist_id,session_id,job_id,original_revision,operation_id,reason)
+     values(actor,p_client_attempt,p_artist,p_session,p_job,p_original_revision,operation,reason_code);
+     return jsonb_build_object('outcome','prepared','client_attempt_id',p_client_attempt,'revision',p_original_revision);
+   exception when unique_violation then
+     return jsonb_build_object('outcome','still_uncertain');
+   end;
+ else
+   -- Missing mapping is not proof that a delayed prepare cannot commit.
+   return jsonb_build_object('outcome','still_uncertain');
+ end if;
+ if p_action='cancel' then
+   receipt:=public.lifecycle_cancel_operation_candidate(p_artist,p_session,p_job,'cancel',b.original_revision,b.operation_id,b.reason);
+   if receipt->>'operation_id' is distinct from b.operation_id::text
+      or receipt->>'revision' is distinct from b.original_revision then
+     return jsonb_build_object('outcome','still_uncertain');
+   end if;
+   return jsonb_build_object('outcome',receipt->>'outcome','client_attempt_id',p_client_attempt,'revision',b.original_revision);
+ end if;
+ if p_refresh is null or nullif(p_current_revision,'') is null then
+   return jsonb_build_object('outcome','still_uncertain');
+ end if;
+ receipt:=public.lifecycle_cancel_operation_candidate(p_artist,p_session,p_job,'reconcile',p_current_revision,b.operation_id,b.reason);
+ if receipt->>'operation_id' is distinct from b.operation_id::text
+    or receipt->>'revision' is distinct from b.original_revision
+    or receipt->>'current_revision' is distinct from p_current_revision
+    or receipt->>'outcome' not in ('safe_to_confirm_again','cancelled','still_uncertain') then
+   return jsonb_build_object('outcome','still_uncertain');
+ end if;
+ -- The bound operation was validated under the occurrence lock. An old
+ -- settled operation cannot re-arm an occurrence reserved by someone else.
+ if receipt->>'outcome'='safe_to_confirm_again' and exists (
+   select 1 from crm_private.lifecycle_cancel_operation_candidate a
+   where a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+     and a.operation_id<>b.operation_id and a.outcome is null
+ ) then return jsonb_build_object('outcome','still_uncertain'); end if;
+ return jsonb_build_object('outcome',receipt->>'outcome','artist_id',p_artist,'session_id',p_session,'job_id',p_job,
+   'client_attempt_id',p_client_attempt,'revision',b.original_revision,'current_revision',p_current_revision,'refresh_id',p_refresh);
+end;
+$binding$;
+revoke all on function public.lifecycle_cancel_bound_attempt_candidate(uuid,uuid,uuid,text,uuid,text,text,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.lifecycle_cancel_bound_attempt_candidate(uuid,uuid,uuid,text,uuid,text,text,uuid,text) to authenticated;
+
 insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
 values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
 insert into public.artists (id, workspace_id, slug, display_name, timezone, default_currency, is_active)
@@ -428,6 +533,36 @@ select is((select count(*)::int from public.activity_log where artist_id='c15890
 select results_eq($$select status::text,attempt_count from public.automation_jobs where id='c1589000-0000-4000-8000-000000000010'$$,
  $$values ('cancelled'::text,0)$$,'original job stays cancelled and unattempted');
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','future session unaffected');
+
+-- Bound client attempt recovery: independent of the actual job-10 cancel.
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select set_config('test.bound_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000063',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','missing binding cannot attest safety');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','prepared','prepare binds exact client attempt in the reservation transaction');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','still_uncertain','lost prepare reply cannot create a second reservation');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061','wrong-revision',current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','wrong original revision cannot reconcile');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'), 'wrong-current','c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','wrong current revision cannot reconcile');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'),current_setting('test.bound_revision'),null)->>'outcome','still_uncertain','missing refresh challenge cannot reconcile');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')->>'outcome','still_uncertain','second manager cannot recover first manager attempt');
+reset role;
+select is((select count(*)::int from crm_private.lifecycle_cancel_attempt_binding_candidate where client_attempt_id='c1589000-0000-4000-8000-000000000061'),1,'exactly one binding survives replay');
+select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate where job_id='c1589000-0000-4000-8000-000000000011' and outcome is null),1,'one unresolved reservation before recovery');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select set_config('test.bound_receipt',public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','reconcile','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'),current_setting('test.bound_revision'),'c1589000-0000-4000-8000-000000000062')::text,true);
+select is(current_setting('test.bound_receipt')::jsonb->>'outcome','safe_to_confirm_again','lost response recovered by original client attempt');
+select is(current_setting('test.bound_receipt')::jsonb->>'client_attempt_id','c1589000-0000-4000-8000-000000000061','receipt echoes exact client attempt only after validation');
+select is(current_setting('test.bound_receipt')::jsonb->>'refresh_id','c1589000-0000-4000-8000-000000000062','receipt matches fresh challenge');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000061',current_setting('test.bound_revision'))->>'outcome','abandoned','delayed bound cancel cannot mutate after recovery');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','reconciliation never cancels a message');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'reconciliation writes no cancel audit');
+select is((select count(*)::int from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000011'),0,'reconciliation creates no email');
+select ok(not has_table_privilege('authenticated','crm_private.lifecycle_cancel_attempt_binding_candidate','select'),'binding storage remains private');
 
 -- An attempted job cannot be claimed cancelled by this initial API.
 update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8000-000000000011';
