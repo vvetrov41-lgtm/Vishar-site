@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Local-only reproduction of the three real PostgreSQL concurrency cases.
+
+Originally executed on exact 4b260be21a7f93d89e4be8c50788759841390c1c,
+Supabase CLI 2.110.0, an isolated freshly migrated stack with no seed.
+The test commits synthetic fixtures across connections; destroy the
+dedicated local stack after the run. Do not execute in staging or production.
+The portable entry-point guards below replace the one-off local path.
+"""
+import argparse, os, pathlib, re, select, subprocess, time
+
+if not __debug__:
+    raise SystemExit("Do not disable assertions")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--checkout", type=pathlib.Path, required=True)
+parser.add_argument("--expected-head", required=True)
+parser.add_argument("--disposable-local-stack", action="store_true", required=True)
+args = parser.parse_args()
+ROOT = args.checkout.resolve()
+HEAD = args.expected_head
+if not re.fullmatch(r"[0-9a-f]{40}", HEAD):
+    raise SystemExit("Exact immutable commit SHA required")
+assert subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip()==HEAD
+config = (ROOT/'supabase/config.toml').read_text()
+matches = re.findall(r'^project_id\s*=\s*"(vishar-1589-local-[a-z0-9]+)"\s*$',config,re.M)
+if len(matches)!=1 or (ROOT/'supabase/.temp/project-ref').exists():
+    raise SystemExit("Fresh task-specific, unlinked local stack required")
+DB = 'supabase_db_' + matches[0]
+# Refuse remote TCP/SSH Docker contexts and unverified container names.
+if os.environ.get('DOCKER_HOST') or os.environ.get('DOCKER_CONTEXT'):
+    raise SystemExit("Unexpected Docker context override")
+endpoint = subprocess.check_output(['docker','context','inspect','--format','{{.Endpoints.docker.Host}}'],text=True).strip()
+if not endpoint.startswith('unix://'):
+    raise SystemExit("Local Unix-socket Docker context required")
+container_name = subprocess.check_output(['docker','inspect','--format','{{.Name}}',DB],text=True).strip()
+if container_name != '/' + DB:
+    raise SystemExit("Wrong container")
+def cmd(name):
+    return ['docker','exec','-i','-e','PGAPPNAME='+name,DB,'psql','-X','-qAt','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1','-v','VERBOSITY=verbose']
+def sql(q,name='cancel-1589-control'):
+    p=subprocess.run(cmd(name),input=q+';\n',capture_output=True,text=True,timeout=25)
+    if p.returncode: raise AssertionError(p.stderr[-3000:])
+    return p.stdout.strip()
+def launch(q,name):
+    return subprocess.Popen(cmd(name)+['-c',"set statement_timeout='12s'; "+q],stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+class Session:
+    def __init__(self,name):
+        self.p=subprocess.Popen(cmd(name),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+        self.buf=b''
+    def run(self,q):
+        self.p.stdin.write((q+';\n\\echo fixture_ready\n').encode());self.p.stdin.flush()
+        end=time.monotonic()+15;lines=[]
+        while time.monotonic()<end:
+            while b'\n' in self.buf:
+                line,self.buf=self.buf.split(b'\n',1)
+                if line==b'fixture_ready':return '\n'.join(lines)
+                lines.append(line.decode())
+            ready,_,_=select.select([self.p.stdout],[],[],max(0,end-time.monotonic()))
+            if not ready:break
+            data=os.read(self.p.stdout.fileno(),4096)
+            if not data:raise AssertionError(self.p.stderr.read().decode()[-3000:])
+            self.buf+=data
+        raise AssertionError('holder did not finish')
+    def close(self):
+        if self.p.poll() is None:self.p.terminate()
+        self.p.communicate(timeout=5)
+def wait_blocked(p,name):
+    end=time.monotonic()+7
+    while time.monotonic()<end:
+        if p.poll() is not None:raise AssertionError('contender exited early '+str(p.communicate()))
+        if sql("select count(*) from pg_stat_activity where application_name='"+name+"' and wait_event_type='Lock' and cardinality(pg_blocking_pids(pid))>0")=='1':return
+        time.sleep(.08)
+    raise AssertionError('no actual lock wait')
+def finish(p,expected):
+    out,err=p.communicate(timeout=18)
+    assert p.returncode==0,(out,err)
+    assert out.strip().splitlines()[-1]==expected,(out,err,expected)
+def id(n,prefix='c1589000'):
+    return prefix+'-0000-4000-8000-'+str(n).zfill(12)
+def cancel(n,prefix='c1589000'):
+    return "select public.cancel_pending_lifecycle_job_candidate('"+id(2,prefix)+"','"+id(n,prefix)+"','operator_requested')->>'outcome'"
+def auth(prefix='c1589000'):
+    return "select set_config('request.jwt.claims','{\"role\":\"authenticated\",\"sub\":\""+id(21,prefix)+"\"}',true); set local role authenticated;"
+service="select set_config('request.jwt.claims','{\"role\":\"service_role\"}',true);"
+def execute(n,prefix='c1589000'):
+    return "select crm_private.execute_client_lifecycle_job('"+id(n,prefix)+"')"
+def count_artifacts(n,prefix='c1589000'):
+    job=id(n,prefix)
+    return sql("select (select count(*) from public.email_messages where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_whatsapp_payloads where automation_job_id='"+job+"')||','||(select count(*) from crm_private.lifecycle_instagram_payloads where automation_job_id='"+job+"')")
+assert sql("select current_database()||'|'||(select count(*) from public.clients)||'|'||(select count(*) from public.sessions)")=='postgres|0|0'
+assert sql("select to_regclass('crm_private.lifecycle_manual_cancel_candidate') is null")=='t'
+manual=(ROOT/'supabase/tests/1589_lifecycle_manual_cancel_candidate.sql').read_text()
+baseline=(ROOT/'supabase/tests/1589_lifecycle_cancellation_baseline.sql').read_text()
+definition=manual[manual.index('-- A session/purpose'):manual.index('insert into public.workspaces')]
+fixtures=manual[manual.index('insert into public.workspaces'):manual.index('create function pg_temp.as_cancel_profile')]
+positive=baseline[baseline.index('-- Positive control'):baseline.index('-- Assert the guard')]
+second=fixtures.replace('c1589000','c1589100').replace('cancel-baseline','cancel-race').replace('cancel-manager','cancel-race-manager').replace('cancel-reader','cancel-race-reader')
+sql("begin; "+definition+fixtures+positive+second+"commit")
+sql("begin; "+service+"set local role service_role; select public.service_set_gmail_integration('"+id(2)+"','google_gmail_cancel_control','cancel-control-sender@example.test',array['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send']::text[]); commit")
+print('FIXTURES: exact candidate functions, isolated migrated database, synthetic clients only',flush=True)
+holder=Session('cancel-1589-holder')
+contender=None
+try:
+    result=holder.run("begin; set local statement_timeout='12s'; "+auth()+cancel(10))
+    assert result.splitlines()[-1]=='cancelled',result
+    contender=launch("begin; "+service+execute(10)+"; commit",'cancel-1589-executor-wait')
+    wait_blocked(contender,'cancel-1589-executor-wait')
+    holder.run('commit')
+    finish(contender,'skipped')
+    assert count_artifacts(10)=='0,0,0'
+    print('PASS 1 cancel first: real executor waited on job row, then skipped; artifacts 0/0/0',flush=True)
+
+    result=holder.run("begin; set local statement_timeout='12s'; "+service+execute(36))
+    assert result.splitlines()[-1]=='queued',result
+    contender=launch("begin; "+auth()+cancel(36)+"; commit",'cancel-1589-operator-wait')
+    wait_blocked(contender,'cancel-1589-operator-wait')
+    holder.run('commit')
+    finish(contender,'too_late_or_uncertain')
+    assert count_artifacts(36)=='1,0,0'
+    assert sql("select count(*) from public.integration_outbox o join public.email_messages m on o.email_message_id=m.id where m.automation_job_id='"+id(36)+"' and o.kind='approved_email' and o.status='pending'")=='1'
+    print('PASS 2 executor first: cancel waited and refused; exactly one queued email, no provider call',flush=True)
+
+    prefix='c1589100'
+    sql("insert into public.automation_rules (id,artist_id,name,trigger_event_type,action_type,action_title,action_priority,schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled) values ('"+id(51,prefix)+"','"+id(2,prefix)+"','Replacement race rule','appointment.scheduled','send_client_message','Replacement race rule','normal','session_end',1440,'tattoo_session','post_session_checkin','email','en',true)")
+    result=holder.run("begin; set local statement_timeout='12s'; "+auth(prefix)+cancel(10,prefix))
+    assert result.splitlines()[-1]=='cancelled',result
+    contender=launch("begin; "+service+"set local role service_role; select * from public.service_run_automation_tick(500); commit",'cancel-1589-tick-contention')
+    out,err=contender.communicate(timeout=18)
+    assert contender.returncode!=0 and '40001' in err and 'lifecycle occurrence decision busy' in err,(out,err)
+    holder.run('commit')
+    sql("begin; "+service+"set local role service_role; select * from public.service_run_automation_tick(500); select * from public.service_run_automation_tick(500); commit")
+    assert sql("select count(*) from public.automation_jobs where session_id='"+id(5,prefix)+"' and message_purpose='post_session_checkin' and status<>'cancelled'")=='0'
+    assert sql("select count(*) from public.automation_jobs where rule_id='"+id(51,prefix)+"' and session_id='"+id(5,prefix)+"' and status='cancelled'")=='1'
+    assert sql("select count(*) from public.automation_jobs where rule_id='"+id(51,prefix)+"' and session_id='"+id(6,prefix)+"' and status='pending'")=='1'
+    assert sql("select count(*) from public.email_messages m join public.automation_jobs j on j.id=m.automation_job_id where j.session_id='"+id(5,prefix)+"'")=='0'
+    print('PASS 3 materialization contention: 40001 before commit, retry fences replacement rule, other session pending',flush=True)
+finally:
+    if contender is not None and contender.poll() is None:
+        contender.terminate();contender.communicate(timeout=5)
+    holder.close()
