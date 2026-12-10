@@ -129,6 +129,137 @@ revoke all on function public.cancel_pending_lifecycle_job_candidate(uuid,uuid,t
  from public,anon,authenticated,service_role;
 grant execute on function public.cancel_pending_lifecycle_job_candidate(uuid,uuid,text) to authenticated;
 
+-- Receipt protocol candidate: reserve before submitting the cancellation.
+-- This is rollback-only, not an exposed production API. The original
+-- primitive is retained for the earlier concurrency tests only.
+create table crm_private.lifecycle_cancel_operation_candidate (
+  operation_id uuid primary key default gen_random_uuid(),
+  artist_id uuid not null,
+  session_id uuid not null,
+  job_id uuid not null,
+  actor_id uuid not null,
+  revision text not null,
+  reason text not null check (reason in ('operator_requested','client_already_updated')),
+  outcome text check (outcome in ('cancelled','already_cancelled','too_late_or_uncertain','stale_revision','abandoned')),
+  created_at timestamptz not null default now(),
+  settled_at timestamptz,
+  check ((outcome is null) = (settled_at is null))
+);
+create unique index lifecycle_cancel_one_unsettled_candidate
+on crm_private.lifecycle_cancel_operation_candidate(artist_id,session_id,job_id)
+where outcome is null;
+alter table crm_private.lifecycle_cancel_operation_candidate enable row level security;
+revoke all on crm_private.lifecycle_cancel_operation_candidate from public,anon,authenticated,service_role;
+
+create function public.lifecycle_cancel_operation_candidate(
+  p_artist uuid,p_session uuid,p_job uuid,p_action text,
+  p_revision text default null,p_operation uuid default null,p_reason text default null
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+set timezone='UTC'
+as $receipt$
+declare
+ j public.automation_jobs%rowtype;
+ s public.sessions%rowtype;
+ r public.automation_rules%rowtype;
+ o crm_private.lifecycle_cancel_operation_candidate%rowtype;
+ actor uuid:=auth.uid();
+ revision text;
+ eligible boolean;
+ result text;
+ reason_code text:=coalesce(p_reason,'operator_requested');
+begin
+ if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
+ perform crm_private.require_artist_access(p_artist,'manage_automations');
+ perform crm_private.require_active_artist(p_artist);
+ if p_action is null or p_action not in ('observe','prepare','cancel','reconcile')
+    or reason_code not in ('operator_requested','client_already_updated') then
+   raise exception 'unsupported operation' using errcode='22023';
+ end if;
+ -- Lock in the same direction as the tested job executor; never wait
+ -- behind a competing scheduler/session edit while retaining these locks.
+ begin
+   select * into j from public.automation_jobs a
+   where a.id=p_job and a.artist_id=p_artist and a.session_id=p_session
+   and a.action_type='send_client_message' and a.message_purpose='post_session_checkin'
+   for update nowait;
+   if not found then return jsonb_build_object('outcome','not_available'); end if;
+   if not pg_try_advisory_xact_lock(crm_private.lifecycle_cancel_candidate_lock(p_artist,p_session,j.message_purpose)) then
+     return jsonb_build_object('outcome','too_late_or_uncertain');
+   end if;
+   select * into s from public.sessions a where a.id=p_session and a.artist_id=p_artist for share nowait;
+   if not found then return jsonb_build_object('outcome','not_available'); end if;
+   select * into r from public.automation_rules a where a.id=j.rule_id and a.artist_id=p_artist for share nowait;
+   if not found then return jsonb_build_object('outcome','not_available'); end if;
+ exception when lock_not_available then return jsonb_build_object('outcome','too_late_or_uncertain');
+ end;
+ -- Opaque observation, not a credential. Compare under the job lock.
+ revision:=encode(sha256(convert_to(jsonb_build_array(to_jsonb(j),to_jsonb(s),to_jsonb(r))::text,'UTF8')),'hex');
+ eligible:=j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
+   and r.is_enabled and r.version=j.rule_version
+   and s.status in ('confirmed','completed')
+   and not exists(select 1 from crm_private.lifecycle_manual_cancel_candidate d where d.artist_id=p_artist and d.session_id=p_session and d.purpose=j.message_purpose)
+   and not exists(select 1 from public.automation_jobs a where a.artist_id=p_artist and a.session_id=p_session and a.message_purpose=j.message_purpose and a.id<>p_job)
+   and not exists(select 1 from public.email_messages m where m.automation_job_id=p_job)
+   and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads m where m.automation_job_id=p_job)
+   and not exists(select 1 from crm_private.lifecycle_instagram_payloads m where m.automation_job_id=p_job);
+ if p_action in ('observe','prepare') then
+   select * into o from crm_private.lifecycle_cancel_operation_candidate a
+   where a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job and a.outcome is null;
+   if found then
+     return jsonb_build_object('outcome','unsettled','revision',revision,'can_cancel',false,
+       'operation_id',case when o.actor_id=actor then o.operation_id end,
+       'operation_revision',case when o.actor_id=actor then o.revision end);
+   end if;
+   if p_action='observe' then
+     return jsonb_build_object('outcome','observed','revision',revision,'can_cancel',eligible,'status',j.status);
+   end if;
+   if not eligible or p_revision is distinct from revision then
+     return jsonb_build_object('outcome','stale_or_unavailable','can_cancel',false);
+   end if;
+   insert into crm_private.lifecycle_cancel_operation_candidate(artist_id,session_id,job_id,actor_id,revision,reason)
+   values(p_artist,p_session,p_job,actor,revision,reason_code) returning * into o;
+   return jsonb_build_object('outcome','prepared','operation_id',o.operation_id,'revision',revision);
+ end if;
+ select * into o from crm_private.lifecycle_cancel_operation_candidate a
+ where a.operation_id=p_operation and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job and a.actor_id=actor;
+ if not found then return jsonb_build_object('outcome','not_available'); end if;
+ if p_action='cancel' then
+   if p_revision is distinct from o.revision then return jsonb_build_object('outcome','not_available'); end if;
+   if o.outcome is not null then
+     return jsonb_build_object('outcome',o.outcome,'operation_id',o.operation_id,'revision',o.revision);
+   end if;
+   if o.revision is distinct from revision then result:='stale_revision';
+   elsif not eligible then result:='too_late_or_uncertain';
+   else
+     result:=public.cancel_pending_lifecycle_job_candidate(p_artist,p_job,o.reason)->>'outcome';
+     if result not in ('cancelled','already_cancelled','too_late_or_uncertain') then result:='too_late_or_uncertain'; end if;
+   end if;
+   update crm_private.lifecycle_cancel_operation_candidate a set outcome=result,settled_at=now()
+   where a.operation_id=o.operation_id;
+   return jsonb_build_object('outcome',result,'operation_id',o.operation_id,'revision',o.revision);
+ end if;
+ -- Reconcile a known reservation, never infer "not committed" from absence.
+ -- Settling it under the job lock fences any delayed first cancellation.
+ if p_revision is distinct from revision then
+   return jsonb_build_object('outcome','still_uncertain','can_cancel',false);
+ end if;
+ if o.outcome in ('cancelled','already_cancelled') then
+   return jsonb_build_object('outcome','cancelled','operation_id',o.operation_id,'revision',o.revision,'current_revision',revision);
+ end if;
+ if o.outcome is null then
+   update crm_private.lifecycle_cancel_operation_candidate a set outcome='abandoned',settled_at=now()
+   where a.operation_id=o.operation_id;
+ end if;
+ return jsonb_build_object('outcome',case when eligible then 'safe_to_confirm_again' else 'still_uncertain' end,
+    'operation_id',o.operation_id,'revision',o.revision,'current_revision',revision);
+end;
+$receipt$;
+revoke all on function public.lifecycle_cancel_operation_candidate(uuid,uuid,uuid,text,text,uuid,text)
+ from public,anon,authenticated,service_role;
+grant execute on function public.lifecycle_cancel_operation_candidate(uuid,uuid,uuid,text,text,uuid,text) to authenticated;
+
 insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
 values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
 insert into public.artists (id, workspace_id, slug, display_name, timezone, default_currency, is_active)
@@ -207,8 +338,25 @@ select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000
  'not_available','unknown job has no exposed data');
 select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','untrusted arbitrary reason')$$,
  '22023',null,'reason is constrained');
-select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
- 'cancelled','authorized pre-enqueue cancellation succeeds');
+-- The receipt protocol requires a prepared operation before any mutation.
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel', 'invented', gen_random_uuid())->>'outcome','not_available','unreserved operation cannot cancel');
+select set_config('test.cancel_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'revision',true);
+select set_config('test.cancel_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision'))->>'operation_id',true);
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'outcome','unsettled','fresh page read sees unresolved reservation');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision'))->>'operation_id',current_setting('test.cancel_operation'),'duplicate prepare cannot create another operation');
+reset role;
+update public.automation_jobs set scheduled_at=scheduled_at+interval '5 minutes' where id='c1589000-0000-4000-8000-000000000010';
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision'),current_setting('test.cancel_operation')::uuid)->>'outcome','stale_revision','old displayed revision refused inside the locked operation');
+select set_config('test.cancel_revision_v2',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'revision',true);
+select isnt(current_setting('test.cancel_revision_v2'),current_setting('test.cancel_revision'),'schedule edit changes revision');
+select set_config('test.cancel_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'))->>'operation_id',true);
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','reconcile',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','safe_to_confirm_again','reconcile settles and fences unused reservation');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','abandoned','late original submission cannot mutate after reconciliation');
+select set_config('test.cancel_operation',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','prepare',current_setting('test.cancel_revision_v2'),null,'client_already_updated')->>'operation_id',true);
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','fresh prepared confirmation cancels exactly once');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','cancel',current_setting('test.cancel_revision_v2'),current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','same operation returns its original committed receipt');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','reconcile',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005','c1589000-0000-4000-8000-000000000010','observe')->>'revision',current_setting('test.cancel_operation')::uuid)->>'outcome','cancelled','reconciliation reads committed successful receipt');
 select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
  'already_cancelled','repeat does not mutate the terminal row');
 reset role;
