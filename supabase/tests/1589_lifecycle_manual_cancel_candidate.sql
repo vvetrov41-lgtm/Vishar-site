@@ -747,6 +747,50 @@ select ok(not exists(select 1 from public.email_messages where automation_job_id
  and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011')
  and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011'),'bound takeover produces no channel artifacts');
 
+-- Multi-day candidate: the planned last session stays independently
+-- cancellable, but a changed member snapshot or a new last day invalidates
+-- the earlier explicit confirmation. No real appointments are involved.
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select set_config('test.block_before',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','true','standalone future check-in may be cancelled in advance');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000070',current_setting('test.block_before'))->>'outcome','prepared','prepare against initial final-day snapshot');
+reset role;
+insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+select 'c1589000-0000-4000-8000-000000000071',artist_id,client_id,project_id,appointment_type,start_at-interval '1 day',end_at-interval '1 day','confirmed'
+from public.sessions where id='c1589000-0000-4000-8000-000000000006';
+set local role authenticated;
+select set_config('test.block_with_previous',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select isnt(current_setting('test.block_before'),current_setting('test.block_with_previous'),'adding earlier day changes revision even when target remains final day');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000070',current_setting('test.block_before'))->>'outcome','stale_revision','old confirmation cannot cancel after block membership changes');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','true','planned last day remains eligible after predecessor is added');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000073',current_setting('test.block_with_previous'))->>'outcome','prepared','new confirmation binds current two-day block');
+reset role;
+insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+select 'c1589000-0000-4000-8000-000000000072',artist_id,client_id,project_id,appointment_type,start_at+interval '1 day',end_at+interval '1 day','confirmed'
+from public.sessions where id='c1589000-0000-4000-8000-000000000006';
+set local role authenticated;
+select set_config('test.block_with_next',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select isnt(current_setting('test.block_with_previous'),current_setting('test.block_with_next'),'adding later day changes revision and final anchor');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000073',current_setting('test.block_with_previous'))->>'outcome','stale_revision','old final-day confirmation cannot cancel after later day is appended');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','false','non-final day is not eligible for wellbeing cancellation');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000074',current_setting('test.block_with_next'))->>'outcome','still_uncertain','non-final day cannot prepare through bound adapter');
+select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000011',null)->>'outcome','too_late_or_uncertain','primitive also rejects non-final day');
+reset role;
+update public.sessions set start_at=start_at+interval '8 days',end_at=end_at+interval '8 days' where id='c1589000-0000-4000-8000-000000000072';
+set local role authenticated;
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','true','moving later day out restores target as final anchor for fresh confirmation');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000073',current_setting('test.block_with_previous'))->>'outcome','stale_revision','settled stale attempt remains fenced after block splits');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','block-change checks do not cancel job');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'stale block confirmations create no cancellation audit');
+select ok(not exists(select 1 from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000011')
+ and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011')
+ and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000011'),'block-change checks create no outbound artifacts');
+-- Clean up only these synthetic schedule members before the independent
+-- competing-rule tests. Retain earlier test operations and the target job.
+update public.sessions set status='cancelled',cancelled_at=now() where id in ('c1589000-0000-4000-8000-000000000071','c1589000-0000-4000-8000-000000000072');
+
 -- An attempted job cannot be claimed cancelled by this initial API.
 update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8000-000000000011';
 set local role authenticated;
