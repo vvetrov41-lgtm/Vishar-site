@@ -28,7 +28,7 @@ function resolveBinding(input) {
   // Copy the trusted registry policy without aliasing a mutable store record.
   try {
     return { ok: true, scope: { provider, artist_ref: grant.artistRef, account_ref: grant.accountRef },
-      policy: structuredClone(grant.policy), expiresAt: grant.expiresMs };
+      policy: structuredClone(grant.policy), expiresAt: grant.expiresMs, bindingEpoch: grant.bindingEpoch };
   } catch {
     return deny();
   }
@@ -38,7 +38,7 @@ function resolveBinding(input) {
 export function resolveMuseWriteBinding(input) {
  const result = resolveBinding(input);
  if (!result.ok) return result;
- const {expiresAt, ...binding} = result;
+ const {expiresAt, bindingEpoch, ...binding} = result;
  return binding;
 }
 
@@ -46,17 +46,28 @@ export function resolveMuseWriteBinding(input) {
 // must be the trusted server registry's scoped pairs, not request data.
 export function resolveMuseAdmissionGrant(value) {
  if (!options(value)) return null;
- const {accountMappings, ...input} = value;
+ const {accountMappings, ownership, ...input} = value;
  const binding = resolveBinding(input);
  if (!binding.ok || !Array.isArray(accountMappings)||accountMappings.length<1||accountMappings.length>32)
    return null;
- const {scope,policy,expiresAt}=binding;
+ const {scope,policy,expiresAt,bindingEpoch}=binding;
  const sameScope=row=>row?.provider===provider && row.artist_ref===scope.artist_ref;
  const selected=accountMappings.filter(row=>sameScope(row)&&row.account_ref===scope.account_ref);
  if (selected.length!==1 || selected[0].verified!==true || !id(selected[0].storage_account))
    return null;
- const account=selected[0].storage_account;
+ const {storage_account:account, provider_account_id:accountId}=selected[0];
  if (accountMappings.filter(row=>sameScope(row)&&row.storage_account===account).length!==1)
+   return null;
+ // Stable provider identity is not either scoped alias. A rebind never makes
+ // an older grant valid again, even if the same artist returns.
+ if (!id(accountId)||!time(bindingEpoch)||!Array.isArray(ownership)||ownership.length<1||ownership.length>32)
+   return null;
+ const owners=ownership.filter(row=>row?.provider===provider&&row.provider_account_id===accountId);
+ if (owners.length!==1) return null;
+ const owner=owners[0];
+ if (owner.verified!==true||owner.active!==true||owner.artist_ref!==scope.artist_ref||
+     owner.account_ref!==scope.account_ref||owner.storage_account!==account||
+     owner.binding_epoch!==bindingEpoch||!time(owner.effective_from_ms)||owner.effective_from_ms>input.nowMs)
    return null;
  return {provider,artist:scope.artist_ref,account,active:true,permission:'muse:admit',
   expires_at:expiresAt,policy};

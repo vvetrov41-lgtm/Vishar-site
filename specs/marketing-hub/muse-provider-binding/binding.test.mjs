@@ -6,7 +6,7 @@ const principal = {authenticated:true,provider:'muse',credentialId:'synthetic-a'
 const grant = {
   credentialId:'synthetic-a',provider:'muse',artistRef:'artist-a',accountRef:'account-a',
   enabled:true,revoked:false,authorization:'owner-approved',right:'m08:write',
-  notBeforeMs:100,expiresMs:200,policy:{account_ref:'account-a',definitions:{views:'views-v1'}},
+  notBeforeMs:100,expiresMs:200,bindingEpoch:1,policy:{account_ref:'account-a',definitions:{views:'views-v1'}},
 };
 const run = (changes = {}) => resolve({principal,grants:[grant],nowMs:150,...changes});
 const denied = {ok:false,code:'not-authorized'};
@@ -43,8 +43,9 @@ test('fails closed after revocation, disabling, absent approval or wrong right',
 });
 
 test('maps wire and storage account aliases only through one verified registry pair', () => {
- const row={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',storage_account:'warehouse-a'};
- const options={principal,grants:[grant],nowMs:150,accountMappings:[row]};
+ const row={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',storage_account:'warehouse-a',provider_account_id:'stable-1'};
+ const owner={...row,active:true,binding_epoch:1,effective_from_ms:100};
+ const options={principal,grants:[grant],nowMs:150,accountMappings:[row],ownership:[owner]};
  const good=admit(options);
  assert.deepEqual(good,{provider:'muse',artist:'artist-a',account:'warehouse-a',active:true,
    permission:'muse:admit',expires_at:200,policy:grant.policy});
@@ -64,4 +65,26 @@ test('malformed or missing trusted adapter output is an authorization denial', (
   assert.deepEqual(resolve(value), denied);
   assert.equal(admit(value), null);
  }
+});
+
+test('admission requires one current verified owner for the stable provider account', () => {
+ const a={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',
+   storage_account:'warehouse-a',provider_account_id:'stable-1'};
+ const b={...a,artist_ref:'artist-b', storage_account:'warehouse-b'};
+ const own=(row, epoch) => ({...row,active:true,binding_epoch:epoch,effective_from_ms:120});
+ const check=(row, epoch, ownership) => admit({principal,nowMs:150,
+   grants:[{...grant,artistRef:row.artist_ref,bindingEpoch:epoch}],accountMappings:[a,row===a?b:row],ownership});
+ assert.equal(check(a,1,[own(a,1)])?.account,'warehouse-a');
+ assert.equal(check(a,1,[own(b,2)]),null);
+ assert.equal(check(b,2,[own(b,2)])?.account,'warehouse-b');
+ assert.equal(check(a,1,[own(a,3)]),null,'A→B→A must not revive first grant');
+ assert.equal(check(a,3,[own(a,3)])?.account,'warehouse-a');
+ assert.equal(check(a,1,[own(a,1),own(b,2)]),null,'ambiguous stable identity');
+ assert.equal(check(a,1,[]),null);
+ for (const fields of [
+   {verified:false},{active:false},{binding_epoch:'1'},{effective_from_ms:151},
+   {account_ref:'not-account-a'},{storage_account:'not-warehouse-a'},
+ ]) assert.equal(check(a,1,[{...own(a,1),...fields}]),null);
+ const other={...b,provider_account_id:'stable-2'};
+ assert.equal(check(other,1,[own(a,1),own(other,1)])?.account,'warehouse-b','same alias, distinct provider identity');
 });
