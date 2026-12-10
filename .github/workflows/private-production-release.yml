@@ -376,6 +376,10 @@ jobs:
             echo 'Only the repository owner may authorize an automatic private production release.' >&2
             exit 1
           }
+          [ "$GITHUB_REF_TYPE" = 'branch' ] || {
+            echo 'Private production release requires a branch ref.' >&2
+            exit 1
+          }
           case "$GITHUB_REF_NAME" in
             release/private-crm-rc*-backend-auth*) echo 'Backend auth refs must use the scheduler-only workflow.' >&2; exit 1 ;;
             release/private-crm-rc*-calendar-public-oauth-rollout-*)
@@ -484,7 +488,7 @@ jobs:
         run: |
           set -euo pipefail
           supabase migration list > "$RUNNER_TEMP/production-migrations.txt"
-          node scripts/check-production-migration-ledger.mjs "$RUNNER_TEMP/production-migrations.txt"
+          node scripts/check-production-migration-ledger.mjs "$RUNNER_TEMP/production-migrations.txt" --generic-release
 
       - name: Dry-run production migrations
         run: supabase db push --dry-run
@@ -523,7 +527,28 @@ jobs:
           rm -f "$preflight_config"
 
       - name: Apply production migrations
-        run: supabase db push
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          checkout_status="$(git status --short)"
+          [ -z "$checkout_status" ]
+          supabase migration list > "$RUNNER_TEMP/production-migrations.txt"
+          node scripts/check-production-migration-ledger.mjs "$RUNNER_TEMP/production-migrations.txt" --generic-release
+          release_ref="refs/heads/${GITHUB_REF_NAME}"
+          remote_sha="$(git ls-remote --exit-code origin "$release_ref" |
+            awk -F '\t' -v ref="$release_ref" '
+              NR == 1 && NF == 2 && $2 == ref { sha = $1 }
+              END { if (NR != 1 || sha == "") exit 1; print sha }
+            ')" || {
+            echo 'Release branch is missing, ambiguous, or unavailable; refusing production migrations.' >&2
+            exit 1
+          }
+          [ "$remote_sha" = "$GITHUB_SHA" ] || {
+            echo 'Release branch moved before apply; refusing production migrations.' >&2
+            exit 1
+          }
+          supabase db push
 
       - name: Verify no production migrations remain
         run: |
