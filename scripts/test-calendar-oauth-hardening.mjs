@@ -20,6 +20,7 @@ import {
   __testing as securityTesting,
 } from '../workers/lib/calendar-oauth-security.js';
 import { __testing as workerTesting } from '../workers/calendar-oauth.js';
+import { __testing as publicTesting } from '../workers/calendar-public-oauth.js';
 
 let passes = 0;
 let failures = 0;
@@ -643,7 +644,7 @@ async function contactsCallbackFixture(options = {}) {
     accountEmail:'vvetrov41@gmail.com',
     bindingUpdatedAt:'2026-12-08T10:00:00.000Z',generation:null,
   };
-  const callbackEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:'true',
+  const callbackEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:options.disabled?'false':'true',
     CALENDAR_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64url'),
     CALENDAR_OAUTH_STATE:namespace,
     CALENDAR_OAUTH_TOKENS:{
@@ -656,6 +657,8 @@ async function contactsCallbackFixture(options = {}) {
     if(value.includes('/rest/v1/rpc/')){
       const name=value.split('/').pop(),args=JSON.parse(init.body||'{}');
       calls.push(name);
+      if(name==='set_calendar_connection_metadata'||name==='set_google_contacts_sync') return Response.json({ok:true});
+      if(name==='authorize_calendar_actor'&&options.denied) return Response.json(false);
       if(name==='inspect_google_contacts_oauth_connection') return Response.json(prior);
       if(name==='connect_google_contacts_oauth_generation'){
         assert.equal(args.p_expected_integration_id,prior.integrationId);
@@ -695,7 +698,9 @@ async function contactsCallbackFixture(options = {}) {
   };
   const request=requestWithToken(await accessToken(),'vvetrov41@gmail.com',
     'https://calendar-staging.vishartattoo.com/oauth/google/callback?state='+state+'&code=test-code');
-  return {calls,tokens,run:()=>workerTesting.callback(request,callbackEnv,fetchImpl)};
+  return {calls,tokens,run:()=>options.publicRoute
+    ? publicTesting.publicCallback(new Request(request.url),callbackEnv,fetchImpl)
+    : workerTesting.callback(request,callbackEnv,fetchImpl)};
 }
 
 await test('gated OAuth callback commits one generation then verifies and recovers',async()=>{
@@ -724,6 +729,39 @@ await test('failed People probe leaves connected Calendar and reports recovery p
   assert.equal(new URL(response.headers.get('location')).searchParams.get('contacts_recovery'),'pending');
   assert.ok(!f.calls.includes('recover_google_contacts_after_oauth'));
   assert.equal(f.tokens.size,2);
+});
+
+
+await test('production public OAuth callback uses the same generation recovery path',async()=>{
+  const f=await contactsCallbackFixture({publicRoute:true});
+  const response=await f.run();
+  assert.equal(response.status,302);
+  assert.equal(new URL(response.headers.get('location')).searchParams.get('contacts_recovery'),'verified');
+  assert.equal(f.calls.filter(x=>x==='connect_google_contacts_oauth_generation').length,1);
+  assert.equal(f.calls.filter(x=>x==='recover_google_contacts_after_oauth').length,1);
+});
+await test('production public callback refuses stale CAS without replacing old token',async()=>{
+  const f=await contactsCallbackFixture({publicRoute:true,casRejected:true});
+  f.tokens.set('artist:'+VLADIMIR_ID,'previous-envelope');
+  await assert.rejects(f.run(),error=>error.code==='google_contacts_recovery_binding_changed');
+  assert.equal(f.tokens.get('artist:'+VLADIMIR_ID),'previous-envelope');
+  assert.ok(!f.calls.includes('recover_google_contacts_after_oauth'));
+});
+await test('production public callback keeps legacy behavior when fence disabled',async()=>{
+  const f=await contactsCallbackFixture({publicRoute:true,disabled:true});
+  const response=await f.run();
+  assert.equal(response.status,302);
+  assert.equal(new URL(response.headers.get('location')).searchParams.has('contacts_recovery'),false);
+  assert.ok(f.calls.includes('set_calendar_connection_metadata'));
+  assert.ok(f.calls.includes('set_google_contacts_sync'));
+  assert.ok(!f.calls.includes('inspect_google_contacts_oauth_connection'));
+  assert.equal(f.tokens.size,1);
+});
+await test('production public callback requires current artist capability before writing',async()=>{
+  const f=await contactsCallbackFixture({publicRoute:true,denied:true});
+  await assert.rejects(f.run(),error=>error.code==='calendar_artist_access_denied');
+  assert.equal(f.tokens.size,0);
+  assert.ok(!f.calls.includes('inspect_google_contacts_oauth_connection'));
 });
 
 if (failures) {

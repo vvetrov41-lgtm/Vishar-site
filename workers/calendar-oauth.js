@@ -334,6 +334,66 @@ async function startOAuth(request, artistRef, env, fetchImpl = fetch) {
   return Response.redirect(`${GOOGLE_AUTH_URL}?${params}`, 302);
 }
 
+export async function persistCalendarConnection({config,actorEmail,tokens,accountEmail,eventLabelId,env,fetchImpl,contactsBackend,before}) {
+  const fenced=Boolean(contactsBackend);
+  const identity={artistId:config.artistId,integrationKey:config.integrationKey};
+  const tokenKey = `artist:${config.artistId}`;
+  let contactsRecovery = null;
+  if (fenced) {
+    const expected = { ...identity, accountEmail, generation: crypto.randomUUID() };
+    const record = {
+      refreshToken: tokens.refresh_token, scope: tokens.scope || OAUTH_SCOPE,
+      accountEmail, connectedAt: new Date().toISOString(), eventLabelId,
+    };
+    // Stage a version-specific token first, then commit metadata and generation
+    // atomically. A failed or ambiguous CAS must never revoke/delete another
+    // callback's credential or disable a newer integration.
+    await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
+    const envelope = await storeVersionedContactsCredential(env, expected, record);
+    await contactsBackend.connect(expected, before);
+    await contactsBackend.readBinding(expected);
+    // Preserve the existing Calendar reader contract. Contacts uses only the
+    // versioned token and authoritative DB generation. Calendar/disconnect
+    // lifecycle race tests and cleanup remain rollout prerequisites.
+    await env.CALENDAR_OAUTH_TOKENS.put(tokenKey, envelope);
+    try {
+      await recoverVerifiedGoogleContacts({
+        env, expected, readBinding: contactsBackend.readBinding,
+        recover: contactsBackend.recover, fetchImpl,
+      });
+      contactsRecovery = 'verified';
+    } catch {
+      // Connection metadata committed; a failed recovery proof is not a reason
+      // to revoke the grant or roll back the whole Calendar connection.
+      contactsRecovery = 'pending';
+    }
+  } else {
+    await env.CALENDAR_OAUTH_TOKENS.put(
+      tokenKey,
+      await encryptTokenRecord({
+        refreshToken: tokens.refresh_token,
+        scope: tokens.scope || OAUTH_SCOPE,
+        accountEmail,
+        connectedAt: new Date().toISOString(),
+        eventLabelId,
+      }, env.CALENDAR_TOKEN_ENCRYPTION_KEY),
+    );
+
+    try {
+      await updateIntegrationMetadata(config, accountEmail, true, env, fetchImpl);
+      await updateGoogleContactsSyncMetadata(config, true, env, fetchImpl);
+    } catch (error) {
+      await updateGoogleContactsSyncMetadata(config, false, env, fetchImpl).catch(() => null);
+      await updateIntegrationMetadata(config, accountEmail, false, env, fetchImpl).catch(() => null);
+      await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
+      await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
+      throw error;
+    }
+  }
+
+  return contactsRecovery;
+}
+
 async function callback(request, env, fetchImpl = fetch) {
   const actorEmail = await verifiedCalendarActorEmail(request, env, fetchImpl);
   assertOAuthCallbackConfiguration(env);
@@ -403,59 +463,7 @@ async function callback(request, env, fetchImpl = fetch) {
     throw error;
   }
 
-  const tokenKey = `artist:${config.artistId}`;
-  let contactsRecovery = null;
-  if (fenced) {
-    const expected = { ...identity, accountEmail, generation: crypto.randomUUID() };
-    const record = {
-      refreshToken: tokens.refresh_token, scope: tokens.scope || OAUTH_SCOPE,
-      accountEmail, connectedAt: new Date().toISOString(), eventLabelId,
-    };
-    // Stage a version-specific token first, then commit metadata and generation
-    // atomically. A failed or ambiguous CAS must never revoke/delete another
-    // callback's credential or disable a newer integration.
-    await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
-    const envelope = await storeVersionedContactsCredential(env, expected, record);
-    await contactsBackend.connect(expected, before);
-    await contactsBackend.readBinding(expected);
-    // Preserve the existing Calendar reader contract. Contacts uses only the
-    // versioned token and authoritative DB generation. Calendar/disconnect
-    // lifecycle race tests and cleanup remain rollout prerequisites.
-    await env.CALENDAR_OAUTH_TOKENS.put(tokenKey, envelope);
-    try {
-      await recoverVerifiedGoogleContacts({
-        env, expected, readBinding: contactsBackend.readBinding,
-        recover: contactsBackend.recover, fetchImpl,
-      });
-      contactsRecovery = 'verified';
-    } catch {
-      // Connection metadata committed; a failed recovery proof is not a reason
-      // to revoke the grant or roll back the whole Calendar connection.
-      contactsRecovery = 'pending';
-    }
-  } else {
-    await env.CALENDAR_OAUTH_TOKENS.put(
-      tokenKey,
-      await encryptTokenRecord({
-        refreshToken: tokens.refresh_token,
-        scope: tokens.scope || OAUTH_SCOPE,
-        accountEmail,
-        connectedAt: new Date().toISOString(),
-        eventLabelId,
-      }, env.CALENDAR_TOKEN_ENCRYPTION_KEY),
-    );
-  
-    try {
-      await updateIntegrationMetadata(config, accountEmail, true, env, fetchImpl);
-      await updateGoogleContactsSyncMetadata(config, true, env, fetchImpl);
-    } catch (error) {
-      await updateGoogleContactsSyncMetadata(config, false, env, fetchImpl).catch(() => null);
-      await updateIntegrationMetadata(config, accountEmail, false, env, fetchImpl).catch(() => null);
-      await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
-      await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
-      throw error;
-    }
-  }
+  const contactsRecovery=await persistCalendarConnection({config,actorEmail,tokens,accountEmail,eventLabelId,env,fetchImpl,contactsBackend,before});
 
   const destination = new URL(
     env.CRM_RETURN_URL || 'https://vishar-crm-staging.pages.dev/#/appointments',

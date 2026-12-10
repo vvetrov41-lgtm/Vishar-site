@@ -8,7 +8,9 @@ import {
   validateGoogleAccount,
   validateTokenExchange,
 } from './lib/calendar-oauth-security.js';
-import { encryptTokenRecord, revokeGoogleRefreshToken } from './lib/google-calendar.js';
+import { revokeGoogleRefreshToken } from './lib/google-calendar.js';
+import { persistCalendarConnection } from './calendar-oauth.js';
+import { createContactsConnectionBackend } from './lib/google-contacts-connection.js';
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -137,6 +139,10 @@ async function publicCallback(request, env, fetchImpl = fetch) {
   }
   await calendar.authorizeCalendarActor(config, actorEmail, env, fetchImpl);
 
+  const contactsBackend=env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED==='true'
+    ? createContactsConnectionBackend(env,fetchImpl) : null;
+  const before=contactsBackend ? await contactsBackend.inspect({artistId:config.artistId,integrationKey:config.integrationKey}) : null;
+
   const tokenResponse = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -178,31 +184,12 @@ async function publicCallback(request, env, fetchImpl = fetch) {
     throw error;
   }
 
-  const tokenKey = `artist:${config.artistId}`;
-  await env.CALENDAR_OAUTH_TOKENS.put(
-    tokenKey,
-    await encryptTokenRecord({
-      refreshToken: tokens.refresh_token,
-      scope: tokens.scope || OAUTH_SCOPE,
-      accountEmail,
-      connectedAt: new Date().toISOString(),
-      eventLabelId,
-    }, env.CALENDAR_TOKEN_ENCRYPTION_KEY),
-  );
-  try {
-    await calendar.updateIntegrationMetadata(config, accountEmail, true, env, fetchImpl);
-    await calendar.updateGoogleContactsSyncMetadata(config, true, env, fetchImpl);
-  } catch (error) {
-    await calendar.updateGoogleContactsSyncMetadata(config, false, env, fetchImpl).catch(() => null);
-    await calendar.updateIntegrationMetadata(config, accountEmail, false, env, fetchImpl).catch(() => null);
-    await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
-    await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
-    throw error;
-  }
+  const contactsRecovery=await persistCalendarConnection({config,actorEmail,tokens,accountEmail,eventLabelId,env,fetchImpl,contactsBackend,before});
 
   const destination = new URL(env.CRM_RETURN_URL || 'https://crm.vishartattoo.com/#/appointments');
   destination.searchParams.set('calendar', 'connected');
   destination.searchParams.set('artist', stored.alias);
+  if(contactsRecovery) destination.searchParams.set('contacts_recovery',contactsRecovery);
   return Response.redirect(destination.toString(), 302);
 }
 

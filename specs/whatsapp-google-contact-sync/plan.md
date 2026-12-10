@@ -265,3 +265,6 @@ A dedicated PR #1595-only GitHub hosted job follows the existing isolated candid
 
 ### Late failure fencing
 Exact 5370ca4 hosted PostgreSQL concurrency job passed both real overlapping session scenarios (run 48444800978). New service-only failure RPC validates generation, phone and live lease before invoking bounded legacy result logic. Already-succeeded readback is non-mutating. Fenced jobs without verified binding retain the lease for safe reclaim, rather than attributing old authorization failure to new grant. Six SQL assertions and one added Worker test, with strengthened stale cases. Missing generation needs rollout admission/health warning to avoid indefinite reclaim; lifecycle still blocks activation.
+
+### Production callback parity
+Exact local checkout revealed that production enters through calendar-public-oauth.js, not the protected staging callback. Both now use the same persistence/recovery helper behind the unchanged disabled flag, retaining their distinct authentication and state handling. Four production-entrypoint regressions cover current grant, stale CAS, disabled flag and revoked artist capability. No deployment; mutable Calendar token/disconnect lifecycle remains a separate blocker.

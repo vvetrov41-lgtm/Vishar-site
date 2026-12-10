@@ -113,3 +113,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 
 - [x] Hosted PostgreSQL overlapping transaction proof 2/2 on 5370ca4.
 - [x] Add fenced failure acknowledgement and stale lease regressions; exact new-head CI pending.
+
+- [x] Wire the actual public production OAuth callback to the same gated persistence and recovery helper; four local synthetic regression cases.
