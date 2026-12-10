@@ -84,3 +84,22 @@ export function resolveMuseAdmissionSnapshot(value) {
 export function resolveMuseAdmissionGrant(value) {
  return resolveMuseAdmissionSnapshot(value)?.grant ?? null;
 }
+
+
+const receiptBindingFields = ['version','provider','providerAccountId','bindingEpoch',
+ 'effectiveFromMs','artistRef','accountRef','storageAccount'];
+const validReceiptBinding = value => options(value)
+ && Object.keys(value).length === receiptBindingFields.length
+ && receiptBindingFields.every(k => Object.hasOwn(value,k))
+ && value.version === 1 && value.provider === provider
+ && id(value.providerAccountId) && time(value.bindingEpoch)
+ && time(value.effectiveFromMs) && id(value.artistRef)
+ && id(value.accountRef) && id(value.storageAccount);
+
+// For a trusted existing record, equality is required before calling it a
+// replay. False means reconcile, never overwrite, reattribute or infer absence.
+// The storage transaction still owns the authoritative row and registry checks.
+export function sameMuseReceiptBinding(current, stored) {
+ return validReceiptBinding(current) && validReceiptBinding(stored)
+   && receiptBindingFields.every(k => current[k] === stored[k]);
+}

@@ -23,3 +23,7 @@ reusing an alias and epoch for a different account does not migrate a grant. Rea
 Independent external accounts can still use the same display alias. This is
 only an admission snapshot: whole-window civil-time eligibility and atomic
 ownership verification at the write boundary remain required in #1539.
+
+## Receipt replay boundary (offline)
+
+Resolve a single trusted admission snapshot. For an existing receipt, only matching versioned binding provenance permits readback as a duplicate. Missing, legacy, or different provenance means reconciliation, not a new receipt, rewrite or historical reattribution. Use the comparison inside the existing admission transaction, with an authoritative registry recheck and coverage of the full reporting period; this candidate does not implement either persistence or that transaction.

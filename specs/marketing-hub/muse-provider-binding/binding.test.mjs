@@ -124,3 +124,24 @@ test('trusted snapshot preserves stable account and epoch even when both aliases
  assert.equal(resolveMuseAdmissionSnapshot({...b,grants:[grant]}),null);
  assert.equal(resolveMuseAdmissionSnapshot({...b,ownership:[]}),null);
 });
+
+
+test('receipt replay requires a complete matching storage binding snapshot', async () => {
+ const {sameMuseReceiptBinding,resolveMuseAdmissionSnapshot} = await import('./binding.mjs');
+ const row={verified:true,provider:'muse',artist_ref:'artist-a',account_ref:'account-a',
+   storage_account:'warehouse-a',provider_account_id:'stable-1'};
+ const snapshot=resolveMuseAdmissionSnapshot({principal,grants:[grant],nowMs:150,
+   accountMappings:[row],ownership:[{...row,active:true,binding_epoch:1,effective_from_ms:120}]});
+ const current=snapshot.provenance;
+ const saved=JSON.parse(JSON.stringify(current));
+ const {providerAccountId,...legacy}=saved;
+ assert.equal(sameMuseReceiptBinding(current,saved),true);
+ assert.equal(sameMuseReceiptBinding(current,Object.fromEntries(Object.entries(saved).reverse())),true);
+ for(const stored of [null, [], legacy, {...saved,version:2}, {...saved,provider:'other'},
+   {...saved,providerAccountId:providerAccountId+'-next'}, {...saved,bindingEpoch:2},
+   {...saved,effectiveFromMs:121}, {...saved,artistRef:'artist-b'},
+   {...saved,accountRef:'different-wire'}, {...saved,storageAccount:'different-storage'},
+   {...saved,extra:'unexpected'},
+ ]) assert.equal(sameMuseReceiptBinding(current,stored),false);
+ assert.equal(sameMuseReceiptBinding(legacy,legacy),false);
+});
