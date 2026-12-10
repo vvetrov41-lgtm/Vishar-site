@@ -106,3 +106,5 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Add durable bounded recovery proof retry claim/result and 12 regression assertions; runtime scheduled adapter and CI pending.
 
 - [x] Integrate bounded proof retries into existing Calendar scheduler (gate remains off); four synthetic retry tests. Exact-head CI pending.
+
+- [x] Atomic generation-scoped successful contact acknowledgement, seven SQL and two Worker cases. Exact-head CI pending.

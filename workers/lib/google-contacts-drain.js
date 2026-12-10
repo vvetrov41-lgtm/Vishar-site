@@ -142,16 +142,8 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     const accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, safeFetch);
     const provider = createGoogleContactsProvider({ accessToken, fetchImpl: safeFetch, sleepImpl });
     const outcome = await executeFencedContact({ job: claimed, workerId, binding, provider, fence });
-    const success = { succeeded: true, resultCode: outcome };
-    try {
-      await recordResult(supabase, claimed, workerId, success);
-    } catch {
-      try {
-        await recordResult(supabase, claimed, workerId, success);
-      } catch {
-        throw new CalendarConnectorError('google_contacts_create_result_unknown');
-      }
-    }
+    // Fenced success is committed by complete_google_contact_send under the
+    // exact live binding/lease. Do not follow it with an unfenced success RPC.
     return { outboxId: claimed.outbox_id, outcome };
   }
   const state = await providerForJob(claimed, route, env, fetchImpl, sleepImpl, providerCache);

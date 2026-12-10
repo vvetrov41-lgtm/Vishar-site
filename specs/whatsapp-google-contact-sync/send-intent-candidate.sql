@@ -172,3 +172,48 @@ $$;
 revoke all on function public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)
  from public,anon,authenticated,service_role;
 grant execute on function public.finish_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text) to service_role;
+
+-- Positive evidence and the outbox success must commit under the same
+-- generation/lease lock. Never acknowledge success through the legacy RPC
+-- after releasing the fence transaction.
+create or replace function public.complete_google_contact_send(
+  p_outbox_id uuid,p_worker_id text,p_phone text,p_account_label text,
+  p_generation uuid,p_binding_updated_at timestamptz,p_intent_id uuid,p_result_code text
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $$
+declare v_ctx record; v_result jsonb;
+begin
+  if p_result_code is null or p_result_code not in ('created','existing')
+    or (p_result_code='created' and p_intent_id is null)
+    or (p_result_code='existing' and p_intent_id is not null) then
+    raise exception 'Google Contacts completion invalid' using errcode='22023';
+  end if;
+  select * into v_ctx from crm_private.google_contacts_intent_context(
+    p_outbox_id,p_worker_id,p_phone,p_account_label,p_generation,p_binding_updated_at);
+  if p_result_code='created' then
+    if not public.finish_google_contact_send(p_outbox_id,p_worker_id,p_phone,p_account_label,
+      p_generation,p_binding_updated_at,p_intent_id,'confirmed') then
+      raise exception 'Google Contacts completion permit invalid' using errcode='55000';
+    end if;
+  else
+    -- The trusted provider adapter has performed a positive exact-phone
+    -- observation for this job; prepare recorded that observation.
+    if not exists(select 1 from crm_private.google_contacts_send_intents i
+      where i.artist_id=v_ctx.artist_id and i.integration_id=v_ctx.integration_id
+        and i.account_hash=v_ctx.account_hash and i.phone_hash=v_ctx.phone_hash
+        and i.state='confirmed') then
+      raise exception 'Google Contacts completion observation missing' using errcode='55000';
+    end if;
+  end if;
+  v_result:=public.record_google_contact_outbox_result(p_outbox_id,p_worker_id,true,p_result_code,null);
+  if v_result->>'status' is distinct from 'succeeded' then
+    raise exception 'Google Contacts completion acknowledgement invalid' using errcode='55000';
+  end if;
+  return v_result;
+end;
+$$;
+revoke all on function public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text) to service_role;

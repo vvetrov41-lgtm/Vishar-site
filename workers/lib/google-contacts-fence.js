@@ -63,6 +63,13 @@ export function createGoogleContactsFence(env, fetchImpl = fetch) {
         p_binding_updated_at: binding.bindingUpdatedAt, p_observed_existing: existing,
       });
     },
+    async complete(job, workerId, binding, intentId, resultCode) {
+      return call('complete_google_contact_send', {
+        p_outbox_id:job.outbox_id,p_worker_id:workerId,p_phone:job.phone_normalized,
+        p_account_label:binding.accountEmail,p_generation:binding.generation,
+        p_binding_updated_at:binding.bindingUpdatedAt,p_intent_id:intentId,p_result_code:resultCode,
+      });
+    },
     async finish(job, workerId, binding, intentId, disposition) {
       return call('finish_google_contact_send', {
         p_outbox_id: job.outbox_id, p_worker_id: workerId, p_phone: job.phone_normalized,
@@ -79,6 +86,8 @@ export async function executeFencedContact({ job, workerId, binding, provider, f
   const permit = await fence.prepare(job, workerId, binding, existing);
   if (existing) {
     if (permit?.status !== 'existing') throw bindingChanged();
+    const receipt=await fence.complete(job,workerId,binding,null,'existing');
+    if(receipt?.status!=='succeeded') throw unknown();
     return 'existing';
   }
   if (permit?.status !== 'reserved' || !UUID.test(permit?.intent_id || '')) throw unknown();
@@ -100,7 +109,7 @@ export async function executeFencedContact({ job, workerId, binding, provider, f
     throw unknown();
   }
   try {
-    if (await fence.finish(job, workerId, binding, intent, 'confirmed') !== true) throw unknown();
+    if ((await fence.complete(job, workerId, binding, intent, 'created'))?.status !== 'succeeded') throw unknown();
   } catch {
     throw unknown();
   }

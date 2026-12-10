@@ -2,7 +2,7 @@
 begin;
 \ir oauth-recovery-candidate.sql
 \ir send-intent-candidate.sql
-select plan(19);
+select plan(26);
 select ok(not has_function_privilege('authenticated','public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamptz,boolean)','EXECUTE'),'browser cannot reserve');
 select ok(not has_function_privilege('service_role','crm_private.google_contacts_intent_context(uuid,text,text,text,uuid,timestamptz)','EXECUTE'),'context helper is private');
 insert into public.artist_integrations
@@ -63,5 +63,14 @@ select is(public.register_google_contacts_oauth_generation('a1111111-1111-4111-8
  (select binding from intent_fixture limit 1),'d3333333-3333-4333-8333-333333333333','d4444444-4444-4444-8444-444444444444')->>'changed','true','rotate OAuth generation with same metadata timestamp');
 select throws_ok($q$select public.prepare_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,false) from intent_a$q$,
  '55000','Google Contacts generation binding changed','old generation cannot reserve after rotation');
+select ok(not has_function_privilege('authenticated','public.complete_google_contact_send(uuid,text,text,text,uuid,timestamptz,uuid,text)','EXECUTE'),'browser cannot finalize send');
+select throws_ok($q$select public.complete_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d3333333-3333-4333-8333-333333333333',binding,null,'existing') from intent_a$q$,
+ '55000','Google Contacts generation binding changed','late success after rotation cannot acknowledge');
+select is((select status::text from public.integration_outbox where id=(select id from intent_a)),'leased','stale success leaves job unchanged');
+select throws_ok($q$select public.complete_google_contact_send(id,'intent-worker-b','+447700901099','contacts-intent@example.test','d4444444-4444-4444-8444-444444444444',binding,null,'existing') from intent_b$q$,
+ '55000','Google Contacts intent lease invalid','expired lease cannot acknowledge positive observation');
+select is((select public.complete_google_contact_send(id,'intent-worker-a','+447700901099','contacts-intent@example.test','d4444444-4444-4444-8444-444444444444',binding,null,'existing')->>'status' from intent_a),'succeeded','current lease and positive observation complete atomically');
+select is((select status::text from public.integration_outbox where id=(select id from intent_a)),'succeeded','success persisted in original job');
+select is((select attempt_count from public.integration_outbox where id=(select id from intent_a)),1,'success counted once');
 select * from finish();
 rollback;
