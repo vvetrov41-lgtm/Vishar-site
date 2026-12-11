@@ -193,3 +193,36 @@ regressions pass; the ordinary single-line dates remain unchanged. The
 candidate still rejects an oversized rendered body rather than truncating.
 The known absence of v5 approval before enqueue retains an eligible v4 path;
 an already queued v5 is never regenerated as v4.
+
+## Installed-schema formatter and queue proof (2026-12-11)
+
+On exact Worker head 7100055ee2497d90f8e29b28221bac8c1e3c7850,
+a disposable local Supabase 2.110.0 stack installed every canonical migration
+through 20261206190040. The observed function manifest matched the committed
+manifest byte-for-byte. No seed, hosted project link, provider or client data.
+
+    python3 specs/readable-booking-confirmation/build-installed-formatter-proof.py > /tmp/readable-installed-proof.sql
+
+Run the generated SQL ONLY in an isolated, freshly migrated local test DB.
+It extends the existing rollback-only 3383 grouped receipt pgTAP fixture
+with the actual v5 formatter; the fixture calls the real receipt RPC, real
+card generation and trigger, real claim/resolver, and creator replay.
+16/16 assertions passed, including existing v4, exact v5 totals/per-date dues,
+one actual queue job, lease ownership, and idempotent replay. The fixture
+advances only its synthetic job's due time because transaction-stable now()
+precedes the trigger's wall-clock next_attempt_at. The original two failed
+claim assertions were due to that fixture timing, not a production defect.
+
+An additional blocker is now proven against the actual installed constraint:
+booking_card_whatsapp_payloads_body_parameters_check accepts 1–10 parameters,
+rejects 11 and 16 (23514). The test copies its expression to a temporary table
+without modifying the real payload table. The future forward migration must
+replace this check with exact v5 identity-specific arities (5–16), preserving
+1–10 for the legacy family, rejecting unknown v5 names, and retaining JSON
+array validation. Do not broaden the global limit.
+
+This proves the real canonical formatter/v4 queue and constraint behavior,
+not v5 enqueue or provider acceptance. The v5 creator/resolver, authoritative
+private approval store, transaction fence, manifest and RPC allow-list are
+still pending coordinated migration. Disposable stack stopped and its
+volumes removed; no production change.
