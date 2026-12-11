@@ -30,7 +30,7 @@ begin
     integration_key=p_key,waba_id=p_waba,phone_number_id=p_phone,
     credential_generation=p_generation,authority_epoch=p_epoch,
     enabled=false,pinned_provider_template_id=null,observed_provider_template_id=null,
-    approval_status='UNKNOWN',verified_at=null,last_failure_code=null,
+    approval_status='UNKNOWN',verified_at=null,evidence_revision=null,last_failure_code=null,
     readback_claim_id=claim,readback_claim_expires_at=clock_timestamp()+interval '5 minutes'
    where artist_id=p_artist and template_name=p_name;
  elsif t.readback_claim_expires_at>clock_timestamp() then return null;
@@ -73,6 +73,7 @@ begin
   observed_provider_template_id=case when p_failure is null and p_status='APPROVED' then p_provider_id else null end,
   -- Conservative lower bound on observation time, not client-supplied clock.
   verified_at=case when p_failure is null then t.readback_claim_expires_at-interval '5 minutes' else null end,
+  evidence_revision=case when p_failure is null and p_status='APPROVED' then p_claim else null end,
   last_failure_code=p_failure,readback_claim_id=null,readback_claim_expires_at=null
  where artist_id=p_artist and template_name=p_name;
  return true;

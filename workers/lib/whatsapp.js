@@ -223,7 +223,7 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
   const location = message?.location;
   const readableArity=readableCount(templateName);
   if (isReadableFamily(templateName) && (
-    !readableBookingIntentMatches(message,message?.readableIntentDeadline)
+    !readableBookingIntentMatches(message,message?.readableIntentDeadline,message?.readableIntentAuthority)
     || !readableBookingSendAllowed(env,route,{...message,templateName,language,bodyParameters})
   )) return { delivered: false, errorCode: 'whatsapp_readable_preflight_refused' };
   const reviewedBookingArity = readableArity!==null ? readableArity+4 : ({

@@ -34,7 +34,7 @@ assert.equal(evidence.phoneNumberId,'10002');
 assert.ok(!JSON.stringify(evidence).includes(credentials.accessToken));
 checks++;
 const message={templateName:name,language:'en_GB'};
-const approved={...evidence,status:'APPROVED',lastFailureCode:null},opt={...evidence,enabled:true};
+const approved={...evidence,authorityEpoch:'1',evidenceRevision:'33333333-3333-4333-8333-333333333333',status:'APPROVED',lastFailureCode:null},opt={...evidence,authorityEpoch:'1',enabled:true};
 assert.equal(bindingEvidenceMatches(env(),route,message,approved,opt,now),true);checks++;
 for(const c of [
  {...credentials,wabaId:'20001'},{...credentials,phoneNumberId:'20002'},

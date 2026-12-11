@@ -42,13 +42,14 @@ create table crm_private.readable_booking_template_authority (
   approval_status text not null default 'UNKNOWN'
     check(approval_status in ('UNKNOWN','PENDING','APPROVED','REJECTED','PAUSED')),
   verified_at timestamptz,
+  evidence_revision uuid check(evidence_revision::text ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
   last_failure_code text check(last_failure_code ~ '^[a-z][a-z0-9_]{2,63}$'),
   readback_claim_id uuid,
   readback_claim_expires_at timestamptz,
   primary key(artist_id,template_name),
   check(not enabled or pinned_provider_template_id is not null),
   check(approval_status<>'APPROVED' or
-    (observed_provider_template_id is not null and verified_at is not null)),
+    (observed_provider_template_id is not null and verified_at is not null and evidence_revision is not null)),
   check((readback_claim_id is null)=(readback_claim_expires_at is null))
 );
 alter table crm_private.readable_booking_template_authority enable row level security;

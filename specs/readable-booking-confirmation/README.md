@@ -322,3 +322,55 @@ pin and enable through separate authorized lifecycle, connect permanent
 authority to enqueue/resolver/intent with real concurrent intent versus
 revocation and account rotation proof. Provider approval and deployment
 remain outstanding. All new functionality remains disabled.
+
+## Authority revision fence (Dot recheck)
+
+The independent scoped recheck of d2374f8 confirmed expiry handling but
+identified same-deadline authority changes. The Worker now requires the
+intent receipt's exact artist/route/template/language/WABA/phone/generation/
+provider-ID/epoch/evidence-revision identity as well as the exact deadline.
+Epoch is a decimal string (no JS integer precision loss). Each successful
+approved readback stores its consumed one-time claim UUID as evidence
+revision; failed or superseded evidence has no revision. Missing or changed
+authority receipt is a definite local refusal, with no Graph call.
+
+The unmerged dormant storage DDL now requires evidence_revision on APPROVED.
+No additional table access or runtime grants. The existing storage migration
+has not been released; shared function manifest and RPC allow-list remain
+unchanged.
+
+authority-snapshot-candidate.sql and build-permanent-v5-proof.py connect the
+real persistent private tables to the existing receipt, creator, queue,
+lease, resolver candidate and installed send-intent function in a disposable
+local schema. The actual intent locks route then template and returns the
+snapshot it checked; the existing review guard remains. The candidate
+resolver wrapper is private and not yet wired as a production API. Real
+enablement and its authorized writer remain unimplemented.
+
+Local setup passed 14/14 pgTAP assertions for three sessions. Separate
+connections then passed 14 revision/intent checks: revocation lock blocks
+actual intent without a durable marker; a new valid readback with the exact
+same timestamp carries a new claim/revision; real SQL receipt matches the
+new resolver snapshot and not the old one in the exact Worker contract;
+one durable intent, repeated intent remains unknown, one queue job. The
+synthetic timestamp was aligned only to reproduce the reviewer's boundary.
+No Graph call. No claim of physical provider-call serialization after the
+intent transaction commits.
+
+Reproduction ONLY in a new isolated Supabase stack named
+vishar-1608-revision, with all canonical migrations and the unmerged storage
+migration, never a hosted DB. Generate with VISHAR_DISPOSABLE_REVISION_PROOF=yes
+python3 specs/readable-booking-confirmation/build-permanent-v5-proof.py 3.
+The generated SQL commits synthetic data and requires the session setting
+vishar.disposable_revision_proof=yes; missing setting was tested and refused.
+Apply the generated SQL only to that disposable DB, install
+authority-readback-candidate.sql, then run with
+VISHAR_DISPOSABLE_REVISION_PROOF=yes python3
+specs/readable-booking-confirmation/test-permanent-v5-revision-local.py.
+Destroy only that stack and its volumes. The tested stack was stopped and
+removed. Guard was added after the successful proof and its negative path
+checked separately.
+
+Permanent production migration, resolver evidence API, trusted readback
+wiring, pin/enable lifecycle, ordered shared manifest/RPC integration,
+qualified independent review and Meta approval remain gated.

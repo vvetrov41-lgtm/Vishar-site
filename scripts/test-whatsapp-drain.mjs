@@ -877,12 +877,13 @@ function readableFixture(templateName,bodyParameters){
     [bindingNameFor('whatsapp',VLADIMIR_KEY)]:JSON.stringify(credentials)};
   const identity={artistId:route().artist_id,integrationKey:VLADIMIR_KEY,templateName,
     language:'en_GB',wabaId:credentials.wabaId,phoneNumberId:credentials.phoneNumberId,
-    credentialGeneration:credentials.credentialGeneration,providerTemplateId:'10003'};
-  const approved={...identity,status:'APPROVED',lastFailureCode:null,verifiedAt:new Date().toISOString()};
+    credentialGeneration:credentials.credentialGeneration,providerTemplateId:'10003',authorityEpoch:'1'};
+  const approved={...identity,evidenceRevision:'33333333-3333-4333-8333-333333333333',status:'APPROVED',lastFailureCode:null,verifiedAt:new Date().toISOString()};
   const optIn={...identity,enabled:true};
   const message={to:'447700900001',templateName,language:'en_GB',bodyParameters,
     location:null,quickReplies:[],readableApproval:approved,readableOptIn:optIn,
-    readableIntentDeadline:new Date(Date.parse(approved.verifiedAt)+86400000).toISOString()};
+    readableIntentDeadline:new Date(Date.parse(approved.verifiedAt)+86400000).toISOString(),
+    readableIntentAuthority:{...identity,evidenceRevision:approved.evidenceRevision}};
   const payload={is_booking_card:true,booking_card_id:'8b111111-1111-4111-8111-111111111111',
     communication_message_id:claimedJob().whatsapp_message_id,artist_id:route().artist_id,
     template_name:templateName,template_language:'en_GB',body_parameters:bodyParameters,
@@ -895,7 +896,7 @@ function readableFixture(templateName,bodyParameters){
 
 function readableIntent(payload){
   const verified=Date.parse(payload?.readable_approval?.verifiedAt);
-  return {proceed:true,readable_approval_deadline:Number.isFinite(verified)?new Date(verified+86400000).toISOString():null};
+  return {proceed:true,readable_authority:payload?.readable_approval,readable_approval_deadline:Number.isFinite(verified)?new Date(verified+86400000).toISOString():null};
 }
 
 await test('v5 exact arities, matching approval and body-only serialization',async()=>{
@@ -1025,9 +1026,14 @@ await test('v5 requires exact deadline-bound intent; legacy result cannot author
   const params=['Alex','16 Jan 2030, 10:00–17:00','£980','£250','£730'];
   const {enabledEnv,payload,message}=readableFixture('booking_card_tattoo_cash_single_v5',params);
   for(const [label,intent,expected] of [
-    ['missing deadline',{proceed:true},'whatsapp_readable_preflight_refused'],
-    ['invalid deadline',{proceed:true,readable_approval_deadline:'invalid'},'whatsapp_readable_preflight_refused'],
-    ['mismatched deadline',{proceed:true,readable_approval_deadline:new Date(Date.parse(payload.readable_approval.verifiedAt)+86400001).toISOString()},'whatsapp_readable_preflight_refused'],
+    ['missing deadline',{...readableIntent(payload),readable_approval_deadline:undefined},'whatsapp_readable_preflight_refused'],
+    ['missing authority',{...readableIntent(payload),readable_authority:undefined},'whatsapp_readable_preflight_refused'],
+    ...['artistId','integrationKey','templateName','language','wabaId','phoneNumberId','credentialGeneration','providerTemplateId','authorityEpoch','evidenceRevision'].map(key=>[
+      'same deadline different '+key,{...readableIntent(payload),readable_authority:{...payload.readable_approval,[key]:'other'}},
+      'whatsapp_readable_preflight_refused']),
+    ['same deadline missing revision',{...readableIntent(payload),readable_authority:{...payload.readable_approval,evidenceRevision:undefined}},'whatsapp_readable_preflight_refused'],
+    ['invalid deadline',{...readableIntent(payload),readable_approval_deadline:'invalid'},'whatsapp_readable_preflight_refused'],
+    ['mismatched deadline',{...readableIntent(payload),readable_approval_deadline:new Date(Date.parse(payload.readable_approval.verifiedAt)+86400001).toISOString()},'whatsapp_readable_preflight_refused'],
     ['definite ineligible',{proceed:false,reason:'readable_booking_ineligible'},'whatsapp_readable_preflight_refused'],
     ['unknown outcome',{proceed:false,reason:'send_result_unknown'},'communication_send_result_unknown'],
   ]){

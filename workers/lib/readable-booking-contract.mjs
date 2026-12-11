@@ -32,6 +32,7 @@ export function readableAllowed(name,language,artistId,parameters){
 const ID=/^[0-9]{5,32}$/;
 const GENERATION=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MAX_AGE=24*60*60*1000;
+const EPOCH=/^[1-9][0-9]{0,18}$/;
 
 // The flag alone cannot permit a send: require matching private evidence
 // from the authoritative booking resolver. The existing SQL returns neither
@@ -49,7 +50,10 @@ export function readableBookingSendAllowed(env,route,message,nowMs=Date.now()){
       ||typeof phoneNumberId!=='string'||!ID.test(phoneNumberId)
       ||typeof credentialGeneration!=='string'||!GENERATION.test(credentialGeneration)
       ||typeof accessToken!=='string'||accessToken.length<20||/\s/.test(accessToken)
-      ||optIn?.enabled!==true||approved?.status!=='APPROVED'||approved?.lastFailureCode!==null)
+      ||optIn?.enabled!==true||approved?.status!=='APPROVED'||approved?.lastFailureCode!==null
+      ||typeof approved.authorityEpoch!=='string'||!EPOCH.test(approved.authorityEpoch)
+      ||approved.authorityEpoch!==optIn.authorityEpoch
+      ||typeof approved.evidenceRevision!=='string'||!GENERATION.test(approved.evidenceRevision))
       return false;
     const date=Date.parse(approved.verifiedAt);
     if(!Number.isFinite(nowMs)||!Number.isFinite(date)||date>nowMs||date<=nowMs-MAX_AGE)return false;
@@ -64,9 +68,17 @@ export function readableBookingSendAllowed(env,route,message,nowMs=Date.now()){
 
 // The authoritative intent transaction must return the exact deadline from
 // the approval it actually checked. A bare legacy proceed=true is not v5
-// permission. Timestamp comparison is at the Worker's millisecond precision.
-export function readableBookingIntentMatches(message,deadline){
-  const verified=Date.parse(message?.readableApproval?.verifiedAt);
-  return typeof deadline==='string'&&Number.isFinite(verified)
-    &&Date.parse(deadline)===verified+MAX_AGE;
+// permission. The deadline alone cannot distinguish same-time revisions.
+// The transaction returns the exact non-secret authority identity it locked.
+export function readableBookingIntentMatches(message,deadline,authority){
+  const a=message?.readableApproval;
+  const verified=Date.parse(a?.verifiedAt);
+  if(typeof deadline!=='string'||!Number.isFinite(verified)
+    ||Date.parse(deadline)!==verified+MAX_AGE
+    ||!authority||typeof authority!=='object'||Array.isArray(authority)
+    ||typeof a?.authorityEpoch!=='string'||!EPOCH.test(a.authorityEpoch)
+    ||typeof a.evidenceRevision!=='string'||!GENERATION.test(a.evidenceRevision))return false;
+  const keys=['artistId','integrationKey','templateName','language','wabaId','phoneNumberId',
+    'credentialGeneration','providerTemplateId','authorityEpoch','evidenceRevision'];
+  return keys.every(key=>typeof a[key]==='string'&&a[key]===authority[key]);
 }

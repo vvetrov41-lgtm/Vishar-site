@@ -352,6 +352,7 @@ export async function processClaimedWhatsappJob(env, {
           readableApproval: bookingTemplate.readableApproval,
           readableOptIn: bookingTemplate.readableOptIn,
           readableIntentDeadline: intent.readable_approval_deadline,
+          readableIntentAuthority: intent.readable_authority,
         },
         fetchImpl
       )
