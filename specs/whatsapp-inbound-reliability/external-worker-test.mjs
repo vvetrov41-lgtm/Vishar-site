@@ -45,4 +45,60 @@ await assert.rejects(()=>adapter.capture({...scope,artistId:'a1111111-1111-4111-
 const noAck=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,db:{...db,capture:async()=>[]}});
 await assert.rejects(()=>noAck.capture(scope,[item]));pass('missing admission acknowledgement rejected');
 claimOverride={...row,scope:{...scope,keyVersion:2},fence:1};await assert.rejects(()=>adapter.processOne(scope));pass('wrong claimed key version denied');
+// Claim shape is part of the trust boundary. Missing fields are neither
+// valid roots nor evidence of corruption in a stored envelope.
+const probe=await cipher.seal(scope,crypto.randomUUID(),item);
+const validClaim={receiptId:probe.receiptId,scope,parentId:null,envelope:probe,fence:1};
+for(const bad of [
+ {...validClaim,parentId:undefined},
+ {...validClaim,parentId:'not-a-uuid'},
+ {...validClaim,receiptId:'not-a-uuid'},
+ {...validClaim,scope:null},
+ {...validClaim,fence:0}
+]){
+ let transitions=0;
+ const isolated=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,
+   db:{claim:async()=>bad,quarantine:async()=>{transitions++;return 'quarantine';},
+     effect:async()=>{transitions++;return 'committed';},transfer:async()=>{transitions++;return [];}}});
+ await assert.rejects(()=>isolated.processOne(scope));
+ assert.equal(transitions,0);
+ pass('malformed claim cannot mutate a receipt');
+}
+const other={...item,change:{...item.change,value:{...item.change.value,future_field:{sample:2}}}};
+const repeatedId=crypto.randomUUID();
+const ambiguous=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,
+ db:{capture:async()=>[repeatedId,repeatedId]}});
+await assert.rejects(()=>ambiguous.capture(scope,[item,other]));
+pass('distinct fingerprints cannot share one receipt identifier');
+assert.deepEqual((await ambiguous.capture(scope,[item,item])).receipt_ids,[repeatedId,repeatedId]);
+pass('identical fingerprints may share one receipt identifier');
+const noKey=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>{throw new Error('synthetic unavailable key');},
+ db:{claim:async()=>validClaim,quarantine:async()=>{throw new Error('unexpected quarantine');}}});
+await assert.rejects(()=>noKey.processOne(scope),/synthetic unavailable key/);
+pass('unavailable key leaves lease recoverable');
+let active=0,maxActive=0;
+const bounded=createExternalReceiptAdapter({resolve:async()=>({scope}),
+ cipher:async()=>({seal:async(s,id,x)=>{active++;maxActive=Math.max(maxActive,active);
+  await new Promise(r=>setTimeout(r,2));try{return await cipher.seal(s,id,x);}finally{active--;}}}),
+ db:{capture:async(s,items)=>items.map(x=>x.receiptId)}});
+await bounded.capture(scope,Array.from({length:20},(_,i)=>({sample:i})));
+assert.ok(maxActive<=8);
+pass('encryption work bounded to eight concurrent operations');
+for(const outcome of [null,undefined,{},'unexpected']){
+ const childId=crypto.randomUUID(),parentId=crypto.randomUUID();
+ const envelope=await cipher.seal(scope,childId,{kind:'inbound_message_v1',parent:parentId,item:{type:'text'}});
+ const worker=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,
+ db:{claim:async()=>({scope,receiptId:childId,parentId,envelope,fence:1}),effect:async()=>outcome}});
+ await assert.rejects(()=>worker.processOne(scope));
+}
+pass('ambiguous child outcome rejected');
+const badHistory=await cipher.seal(scope,crypto.randomUUID(),history);
+const noQuarantineAck=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,
+ db:{claim:async()=>({scope,receiptId:badHistory.receiptId,parentId:null,envelope:badHistory,fence:1}),quarantine:async()=>null}});
+await assert.rejects(()=>noQuarantineAck.processOne(scope));
+pass('missing quarantine acknowledgement rejected');
+const badTransfer=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,
+ db:{claim:async()=>validClaim,transfer:async()=>Array(3).fill('invalid')}});
+await assert.rejects(()=>badTransfer.processOne(scope));
+pass('invalid transfer acknowledgement rejected');
 console.log('External Worker adapter tests: '+n+'/'+n);
