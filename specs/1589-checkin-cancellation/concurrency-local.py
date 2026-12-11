@@ -454,6 +454,45 @@ try:
     assert schedule_generation()==a_before+1
     assert generation_for(other_artist)==b_before+1
     print('PASS 11 opposite artist order: losing transaction rolled back both edits, no new deadlock',flush=True)
+    # Product reschedule RPC with an authorized synthetic manager. A
+    # separate reader holds the generation row, not the appointment row.
+    # The rejected call must not alter time, version, audit or outbox.
+    writer=id(90,third)
+    artist_id=id(2,third)
+    sql(f"""begin;
+      insert into auth.users(id,email) values ('{writer}','cancel-schedule-writer@example.test');
+      insert into public.profiles(id,email,display_name,role,is_active) values
+      ('{writer}','cancel-schedule-writer@example.test','Synthetic Schedule Writer','booking_manager',true);
+      insert into public.artist_memberships(profile_id,artist_id,access_level,can_view_finance,can_manage_finance,can_manage_sessions,can_manage_integrations,is_active,grant_source) values
+      ('{writer}','{artist_id}','manager',false,false,true,false,true,'explicit');
+      commit""")
+    def writer_state():
+        return sql(f"""select jsonb_build_object('start',s.start_at,'end',s.end_at,'version',s.calendar_version,
+          'audit',(select count(*) from public.activity_log where session_id=s.id and event_type='appointment.rescheduled'),
+          'outbox',(select count(*) from public.integration_outbox where session_id=s.id))::text
+          from public.sessions s where s.id='{later}'""")
+    original_state=json.loads(writer_state())
+    writer_revision=schedule_generation()
+    target_start=sql(f"select (start_at+interval '40 days')::text from public.sessions where id='{later}'")
+    target_end=sql(f"select (end_at+interval '40 days')::text from public.sessions where id='{later}'")
+    claims=json.dumps({'role':'authenticated','sub':writer})
+    write_rpc=f"select set_config('request.jwt.claims','{claims}',true); set local role authenticated; select public.reschedule_appointment('{later}','{target_start}','{target_end}')->>'changed'"
+    holder.run(f"begin; set local statement_timeout='12s'; select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='{artist_id}' for share")
+    contender=launch('begin; '+write_rpc+'; commit','cancel-1589-product-reschedule')
+    refused_writer(contender)
+    assert json.loads(writer_state())==original_state
+    holder.run('commit')
+    assert schedule_generation()==writer_revision
+    assert sql('begin; '+write_rpc+'; commit').splitlines()[-1]=='true'
+    updated_state=json.loads(writer_state())
+    assert updated_state['version']==original_state['version']+1
+    assert updated_state['audit']==original_state['audit']+1
+    assert updated_state['outbox']==original_state['outbox']+1
+    assert schedule_generation()==writer_revision+1
+    assert sql('begin; '+write_rpc+'; commit').splitlines()[-1]=='false'
+    assert json.loads(writer_state())==updated_state
+    assert schedule_generation()==writer_revision+1
+    print('PASS 12 protected reschedule: conflict rolls back, fresh retry commits exactly once, identical replay no-op',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
