@@ -5,6 +5,10 @@
 -- This is not the provider maximum. Larger events require the durable
 -- receipt route and a chunked reader, never truncation or success on loss.
 begin;
+-- Candidate operational limits; confirm against the actual release runner.
+-- Fail closed on contention rather than waiting indefinitely for a write lock.
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
 alter table public.communication_messages
   drop constraint communication_messages_body_length,
   add constraint communication_messages_body_length check (
@@ -180,6 +184,19 @@ begin
        or v_existing.direction <> 'inbound'::public.communication_direction
        or v_existing.origin <> 'contact'::public.communication_origin then
       raise exception 'provider message id conflicts with an existing message'
+        using errcode = '23514';
+    end if;
+
+    -- A replay must not acknowledge a different extended body or timestamp.
+    -- Limit the change to extended inbound WhatsApp messages so historical
+    -- short-body normalization and the other channel keep their contract.
+    if p_channel = 'whatsapp'
+       and (char_length(coalesce(v_body, '')) > 4096
+         or char_length(coalesce(v_existing.body, '')) > 4096)
+       and (v_existing.message_type is distinct from p_message_type
+         or v_existing.body is distinct from v_body
+         or v_existing.provider_timestamp is distinct from p_provider_timestamp) then
+      raise exception 'provider message id conflicts with an existing extended message'
         using errcode = '23514';
     end if;
 

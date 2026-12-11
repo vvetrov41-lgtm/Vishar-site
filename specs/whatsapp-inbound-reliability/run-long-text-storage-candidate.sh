@@ -8,7 +8,8 @@ C="wa-receipt-real-$$"
 IMG=public.ecr.aws/supabase/postgres:17.6.1.143
 D=specs/whatsapp-inbound-reliability
 test "$(find "$SOURCE/supabase/migrations" -name '*.sql' | wc -l | tr -d ' ')" = 452
-trap 'docker rm -f "$C" >/dev/null 2>&1 || true' EXIT
+T=$(mktemp -d)
+trap 'docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 docker run --pull never --network none --name "$C" -d --user postgres \
  -v "$SOURCE/supabase/migrations:/src/migrations:ro" \
  -v "$SOURCE/scripts/test-support/supabase-shim.sql:/src/shim.sql:ro" \
@@ -44,7 +45,11 @@ if [ "${2:-}" = signed ]; then
   exit 0
 fi
 run_length_test false
+bash "$D/long-text-migration-lock.sh" "$C" "$D"
+docker exec -i "$C" psql -X -Atq -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 < "$SOURCE/scripts/function-manifest.sql" > "$T/before.tsv"
 apply long-text-storage-candidate.sql
+docker exec -i "$C" psql -X -Atq -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 < "$SOURCE/scripts/function-manifest.sql" > "$T/after.tsv"
+python3 "$D/long-text-manifest-check.py" "$T/before.tsv" "$T/after.tsv"
 run_length_test true
 docker exec "$C" bash -c '
 set -euo pipefail
