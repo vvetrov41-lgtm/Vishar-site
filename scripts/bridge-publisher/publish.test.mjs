@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { mkdtempSync,writeFileSync,rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { admit,publish,r2Store } from './publish.mjs';
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
 const key=publicKey.export({format:'pem',type:'spki'});
@@ -66,3 +69,44 @@ test('storage adapter refuses non-route object names without invoking CLI',async
   await assert.rejects(s.createOnly('other/secret',archive),/invalid object/);await assert.rejects(s.read('../other'),/invalid object/);
 });
 
+test('reject signed JSON duplicate keys and noncanonical representation',()=>{
+  const i=input(),raw=i.permitBytes.toString();
+  for(const text of [raw.replace('"v":1','"v":1,"v":1'),' '+raw]){
+    const permitBytes=Buffer.from(text);
+    assert.equal(admit({...i,permitBytes,signature:sign(null,permitBytes,privateKey)},trusted,now).reason,'noncanonical_permit');
+  }
+});
+test('archive snapshot cannot be changed by storage callback',async()=>{
+  const i=input();i.archive=Buffer.from(archive);
+  const m=memory(),create=m.createOnly;
+  m.createOnly=async(k,b)=>{i.archive.fill(0);return create(k,b);};
+  assert.equal((await publish(i,trusted,m,clock)).status,'stored_verified');
+  assert.deepEqual([...m.data.values()][1],archive);
+});
+test('credential format fails before spawning an adapter',()=>{
+  for(const cfg of [{accessKeyId:1},{secretAccessKey:'bad\nvalue'},{sessionToken:'bad token'}])
+    assert.throws(()=>r2Store({accountId:'e'.repeat(32),accessKeyId:'synthetic',secretAccessKey:'synthetic',awsPath:'/nonexistent',...cfg}),/invalid storage configuration/);
+});
+test('real subprocess adapter classifies only explicit service rejection and never leaks stderr',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'bridge-aws-stub-'));
+  const k='bridge/releases/123/'+'a'.repeat(40)+'/456/1/claim.json';
+  try{
+    const awsPath=join(dir,'aws');
+    const make=body=>writeFileSync(awsPath,'#!/bin/sh\n'+body+'\n',{mode:0o700});
+    const s=r2Store({accountId:'e'.repeat(32),accessKeyId:'synthetic',secretAccessKey:'synthetic',sessionToken:'synthetic-session',awsPath});
+    make('test "$AWS_MAX_ATTEMPTS" = 1 && test "$AWS_SESSION_TOKEN" = synthetic-session && test "$AWS_EC2_METADATA_DISABLED" = true || exit 9\ncase "$*" in *"--if-none-match *"*) exit 0;; *) exit 8;; esac');
+    assert.equal(await s.createOnly(k,archive),'created');
+    for(const code of ['PreconditionFailed','ObjectLockedByBucketPolicy']){
+      make('echo "An error occurred ('+code+') when calling the PutObject operation: synthetic" >&2\nexit 254');
+      assert.equal(await s.createOnly(k,archive),'exists');
+    }
+    make('echo "An error occurred (PreconditionFailed) when calling the PutObject operation: synthetic" >&2\nexit 255');
+    await assert.rejects(s.createOnly(k,archive),e=>e.message==='storage outcome not confirmed');
+    make('echo "synthetic secret must not appear" >&2\nexit 254');
+    await assert.rejects(s.createOnly(k,archive),e=>e.message==='storage outcome not confirmed');
+    make('for a in "$@"; do last="$a"; done\nprintf abc > "$last"');
+    assert.deepEqual(await s.read(k),Buffer.from('abc'));
+    make('for a in "$@"; do last="$a"; done\ndd if=/dev/zero of="$last" bs=262145 count=1 2>/dev/null');
+    await assert.rejects(s.read(k),/oversized object/);
+  }finally{rmSync(dir,{recursive:true,force:true});}
+});

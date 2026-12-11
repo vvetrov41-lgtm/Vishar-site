@@ -41,6 +41,7 @@ export function admit({permitBytes, signature, archive}, trusted, now = Date.now
     if (key.asymmetricKeyType !== 'ed25519' || sha(key.export({format:'der',type:'spki'})) !== trusted.issuerKeySha256 ||
         !verify(null,permitBytes,key,signature)) return hold('bad_signature');
     const p = JSON.parse(permitBytes.toString('utf8'));
+    if (!Buffer.from(JSON.stringify(p)).equals(permitBytes)) return hold('noncanonical_permit');
     if (!fields(p,['v','route','bucket','accountId','source','publisher','archiveSha256','archiveBytes','issuedAt','expiresAt']) ||
         p.v !== 1 || p.route !== ROUTE || p.bucket !== BUCKET || p.accountId !== trusted.accountId ||
         !sourceOK(p.source) || !publisherOK(p.publisher) ||
@@ -58,9 +59,14 @@ export function admit({permitBytes, signature, archive}, trusted, now = Date.now
 // Both writes MUST be atomic create-only at the storage service. An ambiguous claim
 // is terminal for this invocation: do not retry, even if a read currently says missing.
 export async function publish(input,trusted,store,clock=Date.now) {
-  const gate = admit(input,trusted,clock());
+  // Copy bounded input before verification, including shared backing buffers.
+  if (!input || !Buffer.isBuffer(input.permitBytes) || input.permitBytes.length>8192 ||
+      !Buffer.isBuffer(input.signature) || input.signature.length!==64 ||
+      !Buffer.isBuffer(input.archive) || input.archive.length>LIMIT) return hold('invalid_input');
+  const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
+  const gate = admit(snapshot,trusted,clock());
   if (gate.status !== 'eligible') return gate;
-  const archive = Buffer.from(input.archive);
+  const archive = snapshot.archive;
   const marker = Buffer.from(JSON.stringify({v:1,permitSha256:gate.permitDigest,archiveSha256:gate.digest}));
   const claimKey = gate.prefix + '/claim.json';
   const objectKey = gate.prefix + '/archive.tar.gz';
@@ -81,19 +87,27 @@ export async function publish(input,trusted,store,clock=Date.now) {
 // Real adapter for a trusted runner. No credentials from candidate or CLI output.
 // Requires independently provisioned bucket-item credentials and AWS CLI v2.
 // This adapter is not a permit issuer, and is not yet wired to a live workflow.
-export function r2Store({accountId,accessKeyId,secretAccessKey,awsPath}) {
-  if (!hex(accountId,32) || !accessKeyId || !secretAccessKey ||
+export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsPath}) {
+  const credential = v => typeof v==='string' && /^[!-~]{1,8192}$/.test(v);
+  if (!hex(accountId,32) || !credential(accessKeyId) || !credential(secretAccessKey) ||
+      (sessionToken!==undefined && !credential(sessionToken)) ||
       typeof awsPath !== 'string' || !awsPath.startsWith('/')) throw Error('invalid storage configuration');
   const endpoint = 'https://' + accountId + '.r2.cloudflarestorage.com';
   const validKey = k => /^bridge\/releases\/[1-9][0-9]{0,19}\/[a-f0-9]{40}\/[1-9][0-9]{0,19}\/[1-9][0-9]{0,19}\/(claim\.json|archive\.tar\.gz)$/.test(k);
   function operation(args,dir) {
     const result = spawnSync(awsPath,['--endpoint-url',endpoint,'--region','auto','--no-cli-pager','s3api',...args],{
       cwd:dir,env:{PATH:'/usr/bin:/bin',HOME:dir,AWS_ACCESS_KEY_ID:accessKeyId,AWS_SECRET_ACCESS_KEY:secretAccessKey,
+        ...(sessionToken===undefined?{}:{AWS_SESSION_TOKEN:sessionToken}),
         AWS_MAX_ATTEMPTS:'1',AWS_RETRY_MODE:'standard',AWS_EC2_METADATA_DISABLED:'true',AWS_PAGER:'',
         AWS_CONFIG_FILE:join(dir,'empty-config'),AWS_SHARED_CREDENTIALS_FILE:join(dir,'empty-credentials')},
       timeout:20000,maxBuffer:65536,encoding:'utf8',stdio:['ignore','pipe','pipe']
     });
+    // AWS CLI v2 exit 254 denotes an explicit service rejection; only exact PutObject
+    // collision codes are conclusive. Never classify a transport failure by loose text.
+    if (!result.error && !result.signal && result.status===254 && args[0]==='put-object' &&
+        /^\s*An error occurred \((PreconditionFailed|ObjectLockedByBucketPolicy)\) when calling the PutObject operation:/m.test(result.stderr??'')) return 'exists';
     if (result.error || result.signal || result.status !== 0) throw Error('storage outcome not confirmed');
+    return 'ok';
   }
   function temporary(fn) {
     const dir=mkdtempSync(join(tmpdir(),'bridge-publisher-'));
@@ -105,9 +119,9 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,awsPath}) {
       return temporary(dir=>{
         const f=join(dir,'body');
         writeFileSync(f,bytes,{flag:'wx',mode:0o600});
-        operation(['put-object','--bucket',BUCKET,'--key',k,'--body',f,
+        const result=operation(['put-object','--bucket',BUCKET,'--key',k,'--body',f,
           '--content-type','application/octet-stream','--if-none-match','*'],dir);
-        return 'created';
+        return result==='exists'?'exists':'created';
       });
     },
     async read(k) {
