@@ -529,7 +529,10 @@ try:
     assert after_tick['status']=='completed'
     assert after_tick['version']==before_tick['version']+1
     assert after_tick['audit']==before_tick['audit']+1
-    assert after_tick['calendar']==before_tick['calendar']+1
+    # The canonical calendar eligibility helper permits only confirmed
+    # sessions (0004); auto-completion must not create a new Calendar job.
+    assert sql("select public.session_is_calendar_eligible('completed'::public.session_status)")=="f"
+    assert after_tick['calendar']==before_tick['calendar'],(before_tick,after_tick)
     assert schedule_generation()==tick_generation+1
     sql(tick_rpc)
     assert tick_state()==after_tick and schedule_generation()==tick_generation+1
