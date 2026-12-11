@@ -1,0 +1,154 @@
+// R2 publication only. This module never deploys, executes, or extracts a candidate.
+import { createHash, createPublicKey, verify } from 'node:crypto';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const ROUTE = 'bridge-artifact-publisher-v1';
+const BUCKET = 'vishar-release-artifacts';
+const LIMIT = 256 * 1024;
+// Module-private registration binds immutable adapter methods to their actual destination.
+const storeDestinations = new WeakMap();
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const hex = (v, n) => typeof v === 'string' && v.length === n && /^[a-f0-9]+$/.test(v);
+const id = v => typeof v === 'string' && /^[1-9][0-9]{0,19}$/.test(v);
+const fields = (o, names) => o && typeof o === 'object' && !Array.isArray(o) &&
+  Object.keys(o).sort().join(',') === [...names].sort().join(',');
+const hold = reason => ({ status: 'hold', reason });
+const sourceFields = ['repoId', 'sha', 'tree', 'workflowSha', 'runId', 'jobId', 'attempt'];
+const publisherFields = ['repoId', 'ref', 'workflowSha', 'runId', 'jobId', 'attempt'];
+const equal = (a,b,keys) => fields(a,keys) && fields(b,keys) && keys.every(k => a[k] === b[k]);
+const sourceOK = s => fields(s,sourceFields) && id(s.repoId) && hex(s.sha,40) &&
+  hex(s.tree,40) && hex(s.workflowSha,40) && id(s.runId) && id(s.jobId) && id(s.attempt);
+const publisherOK = p => fields(p,publisherFields) && id(p.repoId) &&
+  p.ref === 'refs/heads/release/bridge-publisher' && hex(p.workflowSha,40) &&
+  id(p.runId) && id(p.jobId) && p.attempt === '1';
+const keyFor = s => 'bridge/releases/' + s.repoId + '/' + s.sha + '/' + s.runId + '/' + s.attempt;
+
+// trusted is supplied by a separate authority/runtime, never from permit JSON or the archive.
+// The issuer must independently establish current CI/review, canonical source, route and identity.
+// A valid signature alone is NOT evidence that the issuer was properly enrolled.
+export function admit({permitBytes, signature, archive}, trusted, now = Date.now()) {
+  try {
+    if (!Buffer.isBuffer(permitBytes) || permitBytes.length > 8192 ||
+        !Buffer.isBuffer(signature) || signature.length !== 64 ||
+        !Buffer.isBuffer(archive) || archive.length < 1 || archive.length > LIMIT ||
+        !trusted || trusted.route !== ROUTE || trusted.bucket !== BUCKET ||
+        !hex(trusted.accountId,32) || !sourceOK(trusted.source) || !publisherOK(trusted.publisher) ||
+        trusted.routeActive !== true || trusted.independentIssuerVerified !== true ||
+        trusted.providerEvidenceVerified !== true || trusted.privacyVerified !== true ||
+        trusted.budgetVerified !== true) return hold('trusted_context_missing');
+    const key = createPublicKey(trusted.issuerPublicKey);
+    if (key.asymmetricKeyType !== 'ed25519' || sha(key.export({format:'der',type:'spki'})) !== trusted.issuerKeySha256 ||
+        !verify(null,permitBytes,key,signature)) return hold('bad_signature');
+    const p = JSON.parse(permitBytes.toString('utf8'));
+    if (!Buffer.from(JSON.stringify(p)).equals(permitBytes)) return hold('noncanonical_permit');
+    if (!fields(p,['v','route','bucket','accountId','source','publisher','archiveSha256','archiveBytes','issuedAt','expiresAt']) ||
+        p.v !== 1 || p.route !== ROUTE || p.bucket !== BUCKET || p.accountId !== trusted.accountId ||
+        !sourceOK(p.source) || !publisherOK(p.publisher) ||
+        !equal(p.source,trusted.source,sourceFields) || !equal(p.publisher,trusted.publisher,publisherFields))
+      return hold('wrong_binding');
+    if (!Number.isSafeInteger(now) || !Number.isSafeInteger(p.issuedAt) || !Number.isSafeInteger(p.expiresAt) ||
+        p.issuedAt > now || p.expiresAt <= now || p.expiresAt <= p.issuedAt || p.expiresAt-p.issuedAt > 600000)
+      return hold('expired_or_invalid_permit');
+    if (!hex(p.archiveSha256,64) || p.archiveBytes !== archive.length || p.archiveSha256 !== sha(archive))
+      return hold('archive_mismatch');
+    return {status:'eligible', prefix:keyFor(p.source), accountId:p.accountId, bucket:p.bucket, digest:p.archiveSha256, permitDigest:sha(permitBytes), expiresAt:p.expiresAt};
+  } catch { return hold('invalid_permit'); }
+}
+
+// Both writes MUST be atomic create-only at the storage service. An ambiguous claim
+// is terminal for this invocation: do not retry, even if a read currently says missing.
+export async function publish(input,trusted,store,clock=Date.now) {
+  // Copy bounded input before verification, including shared backing buffers.
+  if (!input || !Buffer.isBuffer(input.permitBytes) || input.permitBytes.length>8192 ||
+      !Buffer.isBuffer(input.signature) || input.signature.length!==64 ||
+      !Buffer.isBuffer(input.archive) || input.archive.length>LIMIT) return hold('invalid_input');
+  const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
+  let admittedAt;
+  try { admittedAt = clock(); }
+  catch { return hold('clock_invalid_before_claim'); }
+  if (!Number.isSafeInteger(admittedAt)) return hold('clock_invalid_before_claim');
+  const gate = admit(snapshot,trusted,admittedAt);
+  if (gate.status !== 'eligible') return gate;
+  const destination = storeDestinations.get(store);
+  if (!destination || destination.accountId !== gate.accountId || destination.bucket !== gate.bucket)
+    return hold('storage_destination_mismatch');
+  const archive = snapshot.archive;
+  const marker = Buffer.from(JSON.stringify({v:1,permitSha256:gate.permitDigest,archiveSha256:gate.digest}));
+  const claimKey = gate.prefix + '/claim.json';
+  const objectKey = gate.prefix + '/archive.tar.gz';
+  try { if (await store.createOnly(claimKey,marker) !== 'created') return hold('claim_not_acquired'); }
+  catch { return hold('claim_uncertain_no_retry'); }
+  // A spent permit stays spent even if expiry or a failure prevents publishing.
+  let afterClaim;
+  try { afterClaim = clock(); }
+  catch { return hold('clock_invalid_after_claim'); }
+  if (!Number.isSafeInteger(afterClaim) || afterClaim < admittedAt)
+    return hold('clock_invalid_after_claim');
+  if (afterClaim >= gate.expiresAt) return hold('expired_after_claim');
+  try { if (await store.createOnly(objectKey,archive) !== 'created') return hold('archive_not_created'); }
+  catch { return hold('archive_uncertain_no_retry'); }
+  try {
+    const stored = await store.read(objectKey);
+    if (!Buffer.isBuffer(stored) || stored.length !== archive.length || sha(stored) !== gate.digest)
+      return hold('readback_mismatch');
+  } catch { return hold('readback_unavailable'); }
+  return {status:'stored_verified',objectKey,sha256:gate.digest,bytes:archive.length};
+}
+
+// Real adapter for a trusted runner. No credentials from candidate or CLI output.
+// Requires independently provisioned bucket-item credentials and AWS CLI v2.
+// This adapter is not a permit issuer, and is not yet wired to a live workflow.
+export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsPath}) {
+  const credential = v => typeof v==='string' && /^[!-~]{1,8192}$/.test(v);
+  if (!hex(accountId,32) || !credential(accessKeyId) || !credential(secretAccessKey) ||
+      (sessionToken!==undefined && !credential(sessionToken)) ||
+      typeof awsPath !== 'string' || !awsPath.startsWith('/')) throw Error('invalid storage configuration');
+  const endpoint = 'https://' + accountId + '.r2.cloudflarestorage.com';
+  const validKey = k => /^bridge\/releases\/[1-9][0-9]{0,19}\/[a-f0-9]{40}\/[1-9][0-9]{0,19}\/[1-9][0-9]{0,19}\/(claim\.json|archive\.tar\.gz)$/.test(k);
+  function operation(args,dir) {
+    const result = spawnSync(awsPath,['--endpoint-url',endpoint,'--region','auto','--no-cli-pager','s3api',...args],{
+      cwd:dir,env:{PATH:'/usr/bin:/bin',HOME:dir,AWS_ACCESS_KEY_ID:accessKeyId,AWS_SECRET_ACCESS_KEY:secretAccessKey,
+        ...(sessionToken===undefined?{}:{AWS_SESSION_TOKEN:sessionToken}),
+        AWS_MAX_ATTEMPTS:'1',AWS_RETRY_MODE:'standard',AWS_EC2_METADATA_DISABLED:'true',AWS_PAGER:'',
+        AWS_CONFIG_FILE:join(dir,'empty-config'),AWS_SHARED_CREDENTIALS_FILE:join(dir,'empty-credentials')},
+      timeout:20000,maxBuffer:65536,encoding:'utf8',stdio:['ignore','pipe','pipe']
+    });
+    // AWS CLI v2 exit 254 denotes an explicit service rejection; only exact PutObject
+    // collision codes are conclusive. Never classify a transport failure by loose text.
+    if (!result.error && !result.signal && result.status===254 && args[0]==='put-object' &&
+        /^\s*An error occurred \((PreconditionFailed|ObjectLockedByBucketPolicy)\) when calling the PutObject operation(?: \(reached max retries: 0\))?:/m.test(result.stderr??'')) return 'exists';
+    if (result.error || result.signal || result.status !== 0) throw Error('storage outcome not confirmed');
+    return 'ok';
+  }
+  function temporary(fn) {
+    const dir=mkdtempSync(join(tmpdir(),'bridge-publisher-'));
+    try { return fn(dir); } finally { rmSync(dir,{recursive:true,force:true}); }
+  }
+  const store = Object.freeze({
+    async createOnly(k,bytes) {
+      if (!validKey(k) || !Buffer.isBuffer(bytes) || bytes.length>LIMIT) throw Error('invalid object');
+      return temporary(dir=>{
+        const f=join(dir,'body');
+        writeFileSync(f,bytes,{flag:'wx',mode:0o600});
+        const result=operation(['put-object','--bucket',BUCKET,'--key',k,'--body',f,
+          '--content-type','application/octet-stream','--if-none-match','*'],dir);
+        return result==='exists'?'exists':'created';
+      });
+    },
+    async read(k) {
+      if (!validKey(k)) throw Error('invalid object');
+      return temporary(dir=>{
+        const f=join(dir,'body');
+        operation(['get-object','--bucket',BUCKET,'--key',k,'--range','bytes=0-'+LIMIT,f],dir);
+        if (statSync(f).size>LIMIT) throw Error('oversized object');
+        return readFileSync(f);
+      });
+    }
+  });
+  storeDestinations.set(store,Object.freeze({accountId,bucket:BUCKET}));
+  return store;
+}
+
