@@ -1,5 +1,5 @@
 {
-  "source_head": "b73f7eea353cf488dcc4a23d999c56e3c765e20f",
+  "source_head": "c398c411cfe2e7129c57d4c3324a9b4ab2de4346",
   "canonical_base": "f48fd04b4e5ae5ba648397eb118335e21c552322",
   "ordered_migrations": [
     {
@@ -28,9 +28,13 @@
     "20261211204322_readable_booking_authority_integration.sql"
   ],
   "composition": "exact source SQL migration files and 8 upstream pgTAP files; explicit ACL union, not full Worker/PR merge",
-  "function_count": 1199,
+  "function_count": 1200,
   "pgtap_files": 312,
-  "pgtap_assertions": 7905,
-  "patch_sha256": "59c98a92ad0d45648f89c048773dd7d29851f1ff1ee4c1ec0136c70829acae45",
-  "manifest_sha256": "79b6ddbfd30b635ced57c6c67149e4a985c53133f49fce00481f76cebf523ce8"
+  "pgtap_assertions": 7913,
+  "patch_sha256": "79344976e38487e94ec6c2d042575d0a2456f945d38cb96253a95766eabd2872",
+  "manifest_sha256": "58a6b9ab1908686ecd5b7fab56b740152611b0d91bd2b5eef08bb94c9fa0d176",
+  "permanent_pgtap_assertions": 35,
+  "rollout_concurrency_checks": 8,
+  "rollout_fixture_setup_assertions": 17,
+  "prior_patch_sha256": "59c98a92ad0d45648f89c048773dd7d29851f1ff1ee4c1ec0136c70829acae45"
 }

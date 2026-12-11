@@ -45,3 +45,79 @@ registration/readback and pin-enable are subject to existing release gates.
 The private pin/enable function is not granted to API roles. Actual Meta
 approval, safe operator lifecycle, final joint Worker composition, formal
 independent approval and hosted release/acceptance remain unverified.
+
+## Rollout corrections from Dot review 6306421110
+
+The revised promotion package replaces the earlier tested patch (preserved
+in Git history). It now has a separate, default-false enqueue_enabled
+switch, independent of the route/template delivery authority. The private
+pin operation cannot enroll a booking. The private rollout operation
+locks the route, validates the exact generation and epoch, and checks fresh
+authority before enabling enrollment. The real creator holds a share lock
+on that route through its enqueue transaction. Pause takes the conflicting
+exclusive lock, so its count cannot miss a just-created v5 job.
+
+**Authorized release order, after shared migration/CI/review gates:**
+
+1. Deploy and verify the compatible Worker, with both new flags OFF and
+   enrollment OFF. Apply the reviewed migrations in the approved order.
+2. Separately authorize and register exact templates, stage exact provider
+   identities, enable readback, verify actual Meta approval. Pin only the
+   reviewed identity and evidence revision. Enrollment remains OFF.
+3. Enable the compatible v5 transport Worker and verify its exact active
+   version, bindings, both artist boundaries and readiness. The SQL
+   primitive cannot attest a Cloudflare deployment; the release operator
+   must verify this before the separate owner enrollment operation.
+4. Only then enroll v5 with the current generation/epoch and verify the
+   authorized end-to-end booking. No retroactive resend.
+
+**Orderly rollback:** pause enrollment first, leave delivery authority,
+credentials and compatible transport ON. The owner-only rollout primitive
+reports active, dead and unknown v5 job counts and a safe_to_disable_worker
+verdict. Existing queued v5 jobs retain their identity and resolve normally;
+new bookings use the legacy format. Repeat the pause/readback until active,
+dead and unknown counts are all zero. Any dead or uncertain result blocks
+automatic disable and requires a separately reviewed owner disposition;
+no automatic regeneration, deletion or retry of an ambiguous send. Only
+then may the transport flag be disabled or a compatible prior Worker
+restored, subject to the release gate. In an emergency revoke authority
+without waiting, preserve pending jobs for reviewed disposition, and never
+treat an unknown provider result as permission to resend. A plain Worker
+flag-off is not a normal rollback: if accidentally disabled, v5 is left
+unrecorded under its existing lease, without acknowledgement or consuming
+a retry attempt; it can be reclaimed after lease expiry. Do not leave the
+feature accidentally paused indefinitely.
+
+Readback now runs after outbound delivery via Cloudflare execution-context
+waitUntil, not awaited by the normal response. A single claim per pass
+has a 20-second aggregate abort signal, composed with existing per-request
+DB timeouts; no execution context means no new readback. This is independent
+of normal outbound delivery, not a separate cron or paid resource.
+
+Revised tests: 35/35 permanent pgTAP (including real pre-enrollment v4,
+pause/pending, successful completion and unknown-result barrier); 17/17
+concurrency fixture setup and 8/8 separate-connection checks, including
+actual receipt waiting on pause and choosing v4 after commit, and pause
+waiting on an uncommitted v5 receipt. The initial lock-timeout probe was
+not sufficient because the receipt handler catches delivery exceptions;
+the revised test observes pg_blocking_pids, releases pause, and verifies
+the actual template. Full composed SQL 312 files / 7913 assertions passed;
+initial run used four old upstream test versions, restored exact previously
+tested versions before successful rerun. 1200-function installed manifest
+identical before and after suite/concurrency. Worker modules 81/81, drain
+41/41, readback 21/21, scheduler and template maintenance passed, including
+six nonblocking drain controls and aggregate abort. Test stack stopped
+and volumes removed. No provider calls or hosted changes.
+
+Reproduce the additional concurrency proof only on a new disposable
+Supabase stack named vishar-1608-rollout with the exact composed migrations,
+seed disabled and distinct ports. Run the full pgTAP suite first, then
+VISHAR_DISPOSABLE_ROLLOUT_PROOF=yes python3
+specs/readable-booking-confirmation/promotion/test-rollout-concurrency-local.py
+/path/to/promoted/supabase/tests/407_readable_booking_permanent.sql.
+It commits synthetic fixtures in that disposable database; remove the exact
+stack and its volumes. Never use a hosted or shared database.
+
+The new package still requires actual shared-file reservation, ordered
+merge composition, exact-head CI, independent release review and authorized
+Meta registration/activation. The earlier review is not formal approval.
