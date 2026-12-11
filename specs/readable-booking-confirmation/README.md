@@ -273,3 +273,52 @@ No claim of actual provider approval, deployment or production acceptance.
 After both rollback-only executions the installed canonical function manifest
 matched the committed baseline byte-for-byte. The disposable stack was
 stopped and its volumes removed.
+
+## Dormant private authority storage and concurrent readback
+
+Migration 20261211195532 (CLI-created) adds only two empty private tables,
+with RLS and explicit denial of all API-role table privileges. No function
+manifest change, no active settings, no grants, no provider registration.
+Route authority defaults off, is scoped to Vladimir and the existing exact
+WhatsApp route; template authority records a snapshot of route, account,
+phone, generation, epoch, pinned/observed template IDs and readback lease.
+Removing the owning integration cascades only this private metadata; it does
+not block the existing account-deletion lifecycle. New rows and expiry
+constraints passed 17/17 pgTAP assertions in the networkless exact-table
+fixture and again on the complete local Supabase 2.110.0 migration chain.
+
+Corrected build-intent-candidate.py to patch the *installed* function rather
+than replace the old November 6 body, preserving the November 25 review
+request guard. Both actual-schema v5 grouped proof variants passed 22/22
+after the patch, with the original guard present and baseline ACL/definitions
+unchanged after rollback. The first generated patch had a parentheses error;
+corrected before the successful test, no production impact.
+
+authority-readback-candidate.sql contains three private, invoker-scoped,
+non-granted candidate writers. These are not yet in the migration chain.
+Every writer locks route then template; exact account identity, generation,
+epoch and unexpired one-time claim fence the record operation. Revocation
+advances epoch and disables authority; rotation cannot silently refresh old
+evidence. A successful provider readback cannot enable or pin a template.
+A failed readback clears approval evidence. No credential or token is stored.
+
+The 21-case test-authority-readback-local.py proof used the complete local
+schema with committed synthetic rows and two independent DB connections.
+Actual lock-timeout probes showed competing claim and stale readback cannot
+bypass the locked route. After commit, stale claim/epoch/generation rejected;
+fresh readback succeeds once, expiry/replacement and failure reject stale
+results. To reproduce, use ONLY a newly created disposable stack named
+vishar-1608-storage-installed, install the candidate SQL in its local DB, then
+run VISHAR_DISPOSABLE_AUTHORITY_PROOF=yes python3
+specs/readable-booking-confirmation/test-authority-readback-local.py.
+Never run on a shared or hosted database. Stop that exact disposable stack
+with volume cleanup after the proof.
+
+The observed manifest differed from canonical only by the three disposable
+candidate functions, not any existing function. No shared manifest edited.
+Remaining: coordinate migration order and manifest/allow-list claims,
+promote the private writers, provide gated trusted readback RPC/envelope,
+pin and enable through separate authorized lifecycle, connect permanent
+authority to enqueue/resolver/intent with real concurrent intent versus
+revocation and account rotation proof. Provider approval and deployment
+remain outstanding. All new functionality remains disabled.
