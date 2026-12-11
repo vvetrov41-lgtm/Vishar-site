@@ -99,3 +99,35 @@ v4 eligibility and revalidate v5 approval/opt-in without changing old
 payloads. Do not silently reroute or regenerate an already queued v5 send.
 All other card kinds and artists stay on their current routes. Coordinate
 the shared manifest and migration ordering before touching them.
+
+## Isolated enqueue and send-time approval integration
+
+    bash specs/readable-booking-confirmation/run-candidate.sh --integration > /tmp/readable-booking-previews.jsonl
+
+The optional integration run uses the exact canonical creator, resolver,
+group summary and compact-money function bodies. An exact-marker generator
+patches only those functions in an ephemeral synthetic PostgreSQL database.
+The temporary opt-in is keyed by artist, exact template identity, integration
+key and verified provider ID. It defaults to off. Existing v4 settings stay
+unchanged. Fresh approval (strictly less than 24 hours old, not future-dated,
+no failed readback) and an unambiguous current route are required at both
+enqueue and send resolution. Stored v5 body and parameters must match the
+canonical snapshot; the comparison never rewrites them. Opt-out or revocation
+holds an existing v5 payload, rather than silently rerouting it as v4.
+
+Coverage: 47 scenarios, including all 12 arities, idempotent creator replay,
+queued v4 compatibility after opt-in, approval/identity/route/lease failures
+and immutable stored payload checks. The existing 39 parameter scenarios run
+in the same harness. The test constructs synthetic outbox leases manually;
+it does not exercise the complete installed-schema queue/trigger pipeline.
+Fixture tables and dependency functions are deliberately minimal stand-ins,
+not production RLS or grants evidence.
+
+Before integration, resolve sender overlap #1207 and migration/manifest
+ownership. The real activation design must bind approved provider identity
+to the actual WABA and integration credential generation (route key alone
+does not establish that a credential rotation preserves the WABA). Confirm
+provider readback freshness and claim scheduling for each version. Use
+private durable opt-in state with explicit activation, reviewed grants and
+a rollback path; no temporary objects in the real migration. No registration,
+provider calls, active runtime edits, or production mutations in this slice.

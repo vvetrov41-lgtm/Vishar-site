@@ -20,6 +20,12 @@ for path,name in [
 PY
   cat specs/readable-booking-confirmation/parameter-candidate.sql
   cat specs/readable-booking-confirmation/test-parameter-candidate.sql
+  if [[ "${1:-}" == "--integration" ]]; then
+    cat specs/readable-booking-confirmation/integration-fixture.sql
+    cat specs/readable-booking-confirmation/approval-candidate.sql
+    python3 specs/readable-booking-confirmation/build-integration-candidate.py
+    cat specs/readable-booking-confirmation/test-integration-candidate.sql
+  fi
 } | docker run --rm -i --network none --user postgres --entrypoint sh "$IMAGE" -c '
   set -eu
   d=$(mktemp -d /tmp/readable-booking.XXXXXX)
