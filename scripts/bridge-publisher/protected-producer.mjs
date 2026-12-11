@@ -157,11 +157,12 @@ export async function inspectProducer(pins,input,ports){
   const read=async()=>structuredClone(await ports.read(p.runId,'1',p.packageId,p.artifactId));
   const r=await read();
   if(!recordsMatch(p,r,c))return hold('binding');
+  if(verifyProofZip(bytes,p.expected).status!=='zip_and_archive_bytes_match')return hold('bytes');
+  if(!recordsMatch(p,await read(),c))return hold('drift');
+  // Bind the source privacy/head snapshot to the final producer read.
   const source=await observeSource(p.ci,ports.get);
   if(source.status!=='source_records_match'||!equal(source.source,p.expected.proof.source)||
      source.expectedWorkerSha256!==p.expected.proof.workerSha256)return hold('source');
-  if(verifyProofZip(bytes,p.expected).status!=='zip_and_archive_bytes_match')return hold('bytes');
-  if(!recordsMatch(p,await read(),c))return hold('drift');
   const before=ports.clock();
   if(before<start||!fresh(c,before))return hold('time');
   stage='reservation_uncertain';
@@ -170,12 +171,16 @@ export async function inspectProducer(pins,input,ports){
    'artifact/'+c.repository_id+'/'+p.artifactId];
   const result=await ports.reserve(keys);
   if(result!==true)return hold(result===false?'replay':stage);
+  // The reservation remains spent if this final check detects source drift.
+  const settledSource=await observeSource(p.ci,ports.get);
+  if(settledSource.status!=='source_records_match'||!equal(settledSource.source,p.expected.proof.source)||
+     settledSource.expectedWorkerSha256!==p.expected.proof.workerSha256)return hold('spent_source');
   const end=ports.clock();
   if(end<before||!fresh(c,end))return hold('spent_time');
-  const resultRecord={status:'producer_records_match',source:source.source,artifactId:p.artifactId,
+  const resultRecord={status:'producer_records_match',source:settledSource.source,artifactId:p.artifactId,
    audience:c.aud,archiveSha256:p.expected.proof.archiveSha256,authorized:false,
    publicationBlocked:true,independentReviewVerified:false};
-  receipts.set(resultRecord,{source:structuredClone(source.source),digest:p.expected.proof.archiveSha256,
+  receipts.set(resultRecord,{source:structuredClone(settledSource.source),digest:p.expected.proof.archiveSha256,
    observed:end,expires:c.exp});
   return resultRecord;
  }catch{return hold(stage);}

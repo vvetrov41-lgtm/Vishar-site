@@ -168,6 +168,28 @@ test('lost acknowledgement never retried and expires while spent',async t=>{
  const g=setup();let times=[now,now,now+120];g.ports.clock=()=>times.shift();
  assert.equal((await g.check()).reason,'spent_time');assert.equal(g.spent.size,3);
 });
+test('privacy change after final producer read holds before reservation',async t=>{
+ synthetic(t);const f=setup();let reads=0;
+ f.ports.read=async()=>{
+  if(++reads===2)f.ports.get=fixture(r=>r[''].private=false);
+  return structuredClone(f.records);
+ };
+ assert.equal((await f.check()).reason,'source');
+ assert.equal(f.spent.size,0);
+});
+test('privacy change during reservation burns the reservation',async t=>{
+ synthetic(t);const f=setup(),reserve=f.ports.reserve;
+ f.ports.reserve=async keys=>{
+  const result=await reserve(keys);
+  f.ports.get=fixture(r=>r[''].private=false);
+  return result;
+ };
+ assert.equal((await f.check()).reason,'spent_source');
+ assert.equal(f.spent.size,3);
+ f.ports.reserve=reserve;
+ f.ports.get=fixture();
+ assert.equal((await f.check()).reason,'replay');
+});
 import {DatabaseSync} from 'node:sqlite';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
