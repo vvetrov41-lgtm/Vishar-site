@@ -16,7 +16,7 @@ const otherId = '22222222-bbbb-4bbb-8bbb-222222222222';
 const d = { id:validId,environment:'production',deployment_trigger:{metadata:{branch:'production',commit_hash:commit}},latest_stage:{name:'deploy',status:'success'} };
 const p = { name:'vishar-crm-internal',production_branch:'production',canonical_deployment:d };
 const envelope = result => ({success:true,result});
-const mock = (values, probes = [302,302]) => {
+const mock = (values, probes = [302,302], receipt = validId) => {
   const calls = [];
   const api = async path => {
     calls.push(path);
@@ -26,8 +26,8 @@ const mock = (values, probes = [302,302]) => {
     return values.shift();
   };
   const httpStatus = async url => {calls.push(url);return {status:probes.shift()};};
-  const after = Function('api','list','ACCOUNT_ID','INTERNAL_PROJECT','INTERNAL_HOST','INTERNAL_SUBDOMAIN','COMMIT','httpStatus','isAccessGated','console', body+'\nreturn afterDeployInternal;')(
-    api,x=>x.result,'test-account','vishar-crm-internal','app.vishartattoo.com','vishar-crm-internal.pages.dev',commit,httpStatus,x=>x.status===302,{log(){}},
+  const after = Function('api','list','ACCOUNT_ID','INTERNAL_PROJECT','INTERNAL_HOST','INTERNAL_SUBDOMAIN','COMMIT','httpStatus','isAccessGated','console','process', body+'\nreturn afterDeployInternal;')(
+    api,x=>x.result,'test-account','vishar-crm-internal','app.vishartattoo.com','vishar-crm-internal.pages.dev',commit,httpStatus,x=>x.status===302,{log(){}},{env:{INTERNAL_PAGES_EXPECTED_DEPLOYMENT_ID:receipt}},
   );
   return {calls,after};
 };
@@ -58,4 +58,51 @@ test('rejects new ID for the exact same commit while Access is checked', async (
 });
 test('still refuses an ungated hostname', async () => {
   const m = mock([envelope(p)],[200]); await assert.rejects(m.after(), /without Access/);
+});
+
+test('does not accept a matching commit that was deployed under a different ID', async () => {
+  const m = mock([envelope(p),envelope(p)],[302,302],otherId);
+  await assert.rejects(m.after(), /Cannot prove/);
+  assert.equal(m.calls.length,1);
+});
+for (const receipt of [null,'invalid-id','00000000-0000-0000-0000-000000000000']) {
+  test('rejects unproven receipt before calling Cloudflare: '+receipt, async () => {
+    const m = mock([envelope(p),envelope(p)], [302,302],receipt);
+    await assert.rejects(m.after(), /Missing same-run upload receipt/);
+    assert.equal(m.calls.length,0);
+  });
+}
+
+const {parseInternalPagesUpload} = await import('./read-internal-pages-upload-receipt.mjs');
+const receiptRows = () => [
+  {type:'wrangler-session',version:1,wrangler_version:'4.153.0',command_line_args:['pages','deploy','dist','--project-name','vishar-crm-internal','--branch','production','--commit-hash',commit,'--commit-dirty=false']},
+  {type:'pages-deploy',version:1,pages_project:'vishar-crm-internal',deployment_id:validId},
+  {type:'pages-deploy-detailed',version:1,pages_project:'vishar-crm-internal',deployment_id:validId,environment:'production',production_branch:'production',deployment_trigger:{metadata:{commit_hash:commit}}},
+];
+const ndjson = rows => rows.map(row => JSON.stringify(row)).join('\n')+'\n';
+test('matches short and detailed records to one exact Wrangler deployment', () => {
+  assert.deepEqual(parseInternalPagesUpload(ndjson(receiptRows()),commit,0),{
+    deploymentId:validId,project:'vishar-crm-internal',environment:'production',commit,
+  });
+});
+for (const [name,alter] of Object.entries({
+  extraAttempt: rows => rows.push(...receiptRows()),
+  missingDetailed: rows => rows.pop(),
+  wrongVersion: rows => rows[0].wrangler_version='4.171.0',
+  wrongArgs: rows => rows[0].command_line_args.push('--dry-run'),
+  wrongProject: rows => rows[1].pages_project='vishar-crm-production',
+  wrongId: rows => rows[1].deployment_id=otherId,
+  wrongEnvironment: rows => rows[2].environment='preview',
+  wrongBranch: rows => rows[2].production_branch='preview',
+  wrongCommit: rows => rows[2].deployment_trigger.metadata.commit_hash='b'.repeat(40),
+  oversizedLine: rows => rows[2].artifact='a'.repeat(4200),
+})) test('rejects receipt '+name, () => {
+  const rows=receiptRows();
+  alter(rows);
+  assert.throws(()=>parseInternalPagesUpload(ndjson(rows),commit,0),/Invalid internal Pages upload receipt/);
+});
+test('rejects unknown process outcome or incomplete capture', () => {
+  const txt=ndjson(receiptRows());
+  assert.throws(()=>parseInternalPagesUpload(txt,commit,1),/Invalid internal Pages upload receipt/);
+  assert.throws(()=>parseInternalPagesUpload(txt.slice(0,-1),commit,0),/Invalid internal Pages upload receipt/);
 });

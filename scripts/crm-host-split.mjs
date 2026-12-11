@@ -360,7 +360,13 @@ async function assertCanonicalInternalDeployment(expectedId) {
 }
 
 async function afterDeployInternal(zone) {
-  const deploymentId = await assertCanonicalInternalDeployment();
+  const expectedId = process.env.INTERNAL_PAGES_EXPECTED_DEPLOYMENT_ID;
+  if (typeof expectedId !== 'string'
+    || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(expectedId)
+    || expectedId === '00000000-0000-0000-0000-000000000000') {
+    throw new Error('Missing same-run upload receipt for the internal CRM.');
+  }
+  const deploymentId = await assertCanonicalInternalDeployment(expectedId);
   // Both names that now serve. The subdomain is the one that caught us out.
   for (const hostname of [INTERNAL_HOST, INTERNAL_SUBDOMAIN]) {
     let gated = false;

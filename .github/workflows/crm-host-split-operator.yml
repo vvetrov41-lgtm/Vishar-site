@@ -307,12 +307,19 @@ jobs:
             || startsWith(github.ref_name, 'release/private-crm-rc') && contains(github.ref_name, '-inventory-host-split-deploy-internal-')
           }}
         working-directory: admin
-        run: >-
-          ../node_modules/.bin/wrangler pages deploy dist
-          --project-name "$INTERNAL_PAGES_PROJECT"
-          --branch production
-          --commit-hash "$RELEASE_SHA"
-          --commit-dirty=false
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          receipt_dir="$(mktemp -d "${RUNNER_TEMP:?}/crm-pages-upload.XXXXXXXX")"
+          trap 'rm -rf -- "$receipt_dir"' EXIT
+          receipt="$receipt_dir/wrangler.ndjson"
+          WRANGLER_OUTPUT_FILE_PATH="$receipt" ../node_modules/.bin/wrangler pages deploy dist \
+            --project-name "$INTERNAL_PAGES_PROJECT" --branch production \
+            --commit-hash "$RELEASE_SHA" --commit-dirty=false
+          deployment_id="$(node ../scripts/read-internal-pages-upload-receipt.mjs "$receipt" "$RELEASE_SHA")"
+          GITHUB_SHA="$RELEASE_SHA" INTERNAL_PAGES_EXPECTED_DEPLOYMENT_ID="$deployment_id" \
+            node ../scripts/crm-host-split.mjs deploy-internal-readback
 
       - name: Deploy the public build to the public Pages project
         if: >-
@@ -331,9 +338,7 @@ jobs:
       - name: Complete the stage and read production back
         if: >-
           ${{
-            inputs.stage == 'deploy-internal'
-            || inputs.stage == 'open-public'
-            || startsWith(github.ref_name, 'release/private-crm-rc') && contains(github.ref_name, '-inventory-host-split-deploy-internal-')
+            inputs.stage == 'open-public'
             || startsWith(github.ref_name, 'release/private-crm-rc') && contains(github.ref_name, '-inventory-host-split-open-public-')
           }}
         shell: bash
