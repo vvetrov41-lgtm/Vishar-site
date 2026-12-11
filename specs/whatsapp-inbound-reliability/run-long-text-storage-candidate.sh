@@ -7,7 +7,19 @@ SOURCE="$(cd "${1:?pass directory containing exact base migrations and shim}" &&
 C="wa-receipt-real-$$"
 IMG=public.ecr.aws/supabase/postgres:17.6.1.143
 D=specs/whatsapp-inbound-reliability
-test "$(find "$SOURCE/supabase/migrations" -name '*.sql' | wc -l | tr -d ' ')" = 452
+count="$(find "$SOURCE/supabase/migrations" -name '*.sql' | wc -l | tr -d ' ')"
+if [ "${3:-}" = prefix-1611 ]; then
+  test "$count" = 453
+  python3 - "$SOURCE/supabase/migrations/20261206230935_muse_inbound_queue.sql" <<'PYHASH'
+import hashlib,sys
+from pathlib import Path
+b=Path(sys.argv[1]).read_bytes()
+assert hashlib.sha1(b'blob '+str(len(b)).encode()+b'\0'+b).hexdigest()=='2cb7bfe2b3c5a197b4d12a7e8288dc36094e263e'
+print('Verified #1611 migration blob')
+PYHASH
+else
+  test "$count" = 452
+fi
 T=$(mktemp -d)
 trap 'docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$T"' EXIT
 docker run --pull never --network none --name "$C" -d --user postgres \

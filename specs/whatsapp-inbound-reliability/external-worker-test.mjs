@@ -156,3 +156,62 @@ assert.equal(effects.length,4);
 assert.equal(await recovering.processOne(scope),null);
 pass('recoverable open succeeds after reclaim with one effect');
 console.log('External Worker adapter tests: '+n+'/'+n);
+
+// Dot's four/five deterministic conflict regression. Actual signed handler
+// and AES-GCM/HMAC; the storage/effect outcomes are deliberately simulated.
+// This is not proof of the external SQL contract or scheduled drain.
+const {handleWhatsappWebhook}=await import('../../workers/lib/whatsapp-webhook.js');
+const {createHmac}=await import('node:crypto');
+const secret='synthetic-long-conflict-batch';
+const env={WHATSAPP_KRISTINA_ARTIST_ID:scope.artistId,
+ ARTIST_WHATSAPP_KRISTINA_HPRODUCTION:JSON.stringify({phoneNumberId:scope.phoneNumberId,wabaId:scope.wabaId,appSecret:secret})};
+for(const conflicts of [4,5]){
+ const rows=new Map(), fps=new Map(), canonical=new Map();
+ const body='  ### Synthetic brief\n'+('**Detail:** 😀 https://example.invalid/design\n').repeat(150)+'  ';
+ assert.ok(Array.from(body).length>4096);
+ const messages=Array.from({length:conflicts+1},(_,i)=>({from:'447700910080',id:'wamid.SYNTHETICBATCH'+i,
+  timestamp:'1786777200',type:'text',text:{body:i===conflicts?body:'z'.repeat(4097)}}));
+ for(let i=0;i<conflicts;i++)canonical.set(messages[i].id,'x'.repeat(4097));
+ function admit(items,parentId=null){
+  return items.map(envelope=>{
+   if(fps.has(envelope.fingerprint))return fps.get(envelope.fingerprint);
+   rows.set(envelope.receiptId,{receiptId:envelope.receiptId,envelope,parentId,scope,state:'pending',fence:0});
+   fps.set(envelope.fingerprint,envelope.receiptId);return envelope.receiptId;
+  });
+ }
+ let loseAck=true;
+ const store={
+  async capture(s,items){assert.deepEqual(s,scope);const ids=admit(items);if(loseAck)throw new Error('synthetic ACK loss');return ids;},
+  async claim(){const q=[...rows.values()].find(x=>x.state==='pending');if(!q)return null;q.state='leased';q.fence++;return structuredClone(q);},
+  async transfer(s,q,children){const ids=admit(children,q.receiptId);rows.get(q.receiptId).state='transferred';return ids;},
+  async effect(s,q,item){const old=canonical.get(item.item.id);const result=old!==undefined&&old!==item.item.text.body?'quarantine':'committed';
+   if(result==='committed')canonical.set(item.item.id,item.item.text.body);
+   rows.get(q.receiptId).state=result;return result;},
+  async quarantine(s,q){rows.get(q.receiptId).state='quarantine';return 'quarantine';}
+ };
+ const worker=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,db:store});
+ const payload={object:'whatsapp_business_account',entry:[{id:scope.wabaId,changes:[{field:'messages',value:{metadata:{phone_number_id:scope.phoneNumberId},messages}}]}]};
+ const request=()=>{const raw=JSON.stringify(payload);return new Request('https://example.invalid/webhook',{method:'POST',body:raw,headers:{'content-type':'application/json','x-hub-signature-256':'sha256='+createHmac('sha256',secret).update(raw).digest('hex')}});};
+ const noDirect={async rpc(){throw new Error('unexpected legacy RPC');}};
+ assert.equal((await handleWhatsappWebhook(request(),env,noDirect,worker)).status,503);
+ assert.equal(rows.size,1);
+ loseAck=false;
+ assert.equal((await handleWhatsappWebhook(request(),env,noDirect,worker)).status,200);
+ assert.equal(rows.size,1);
+ assert.equal(await worker.processOne(scope),'transferred');
+ for(let i=0;i<conflicts;i++)assert.equal(await worker.processOne(scope),'quarantine');
+ assert.equal(await worker.processOne(scope),'committed');
+ assert.equal(await worker.processOne(scope),null);
+ assert.equal(canonical.get(messages[conflicts].id),body);
+ assert.equal([...rows.values()].filter(x=>x.state==='quarantine').length,conflicts);
+ for(const q of rows.values())if(q.state==='quarantine'){
+  const decoded=await cipher.open(scope,q.receiptId,q.envelope);
+  assert.equal(decoded.item.text.body,'z'.repeat(4097));
+  assert.equal(canonical.get(decoded.item.id),'x'.repeat(4097));
+ }
+ assert.equal((await handleWhatsappWebhook(request(),env,noDirect,worker)).status,200);
+ assert.equal(rows.size,conflicts+2);
+ assert.equal(await worker.processOne(scope),null);
+ pass('signed encrypted fixture: '+conflicts+' conflicts retain original bytes and later long sibling commits once');
+}
+console.log('External adapter including conflict batches: '+n+'/'+n);
