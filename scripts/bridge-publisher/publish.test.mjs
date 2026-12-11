@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { mkdtempSync,writeFileSync,rmSync } from 'node:fs';
+import { mkdtempSync,writeFileSync,rmSync,readFileSync,existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { admit,publish,r2Store } from './publish.mjs';
@@ -20,10 +20,37 @@ function input(overrides={}) {
     archiveSha256:hash(archive),archiveBytes:archive.length,issuedAt:now-1,expiresAt:now+1000,...overrides};
   const permitBytes=Buffer.from(JSON.stringify(p));return {permitBytes,signature:sign(null,permitBytes,privateKey),archive};
 }
-function memory() {
-  const data=new Map();let writes=0;
-  return {data,get writes(){return writes;},async createOnly(k,b){writes++;if(data.has(k))return 'exists';data.set(k,Buffer.from(b));return 'created';},
-    async read(k){return data.get(k);}};
+// All publication tests exercise the same registered immutable R2 adapter.
+// The executable is a local file-backed fixture and never performs networking.
+const fixtures=[];
+after(()=>{for(const dir of fixtures)rmSync(dir,{recursive:true,force:true});});
+function storageFixture(accountId=trusted.accountId) {
+  const dir=mkdtempSync(join(tmpdir(),'bridge-store-fixture-'));fixtures.push(dir);
+  const awsPath=join(dir,'aws');
+  const script=`#!${process.execPath}
+const fs=require('node:fs'),path=require('node:path'),dir=__dirname;
+const args=process.argv.slice(2),arg=k=>args[args.indexOf(k)+1];
+if(arg('--endpoint-url')!=='https://${accountId}.r2.cloudflarestorage.com'||arg('--bucket')!=='vishar-release-artifacts'||process.env.AWS_ACCESS_KEY_ID!=='synthetic'||process.env.AWS_MAX_ATTEMPTS!=='1')process.exit(9);
+const file=path.join(dir,path.basename(arg('--key'))),mode=fs.existsSync(path.join(dir,'mode'))?fs.readFileSync(path.join(dir,'mode'),'utf8'):'';
+fs.appendFileSync(path.join(dir,'calls'),args.includes('put-object')?'P':'G');
+if(args.includes('put-object')){
+ if(arg('--if-none-match')!=='*')process.exit(9);
+ try{fs.writeFileSync(file,fs.readFileSync(arg('--body')),{flag:'wx'});}catch(e){
+  if(e.code!=='EEXIST')process.exit(9);
+  console.error('An error occurred (PreconditionFailed) when calling the PutObject operation (reached max retries: 0): fixture');process.exit(254);
+ }
+ if((mode==='lost_claim'&&file.endsWith('claim.json'))||(mode==='lost_archive'&&file.endsWith('archive.tar.gz')))process.exit(255);
+}else if(args.includes('get-object')){
+ if(mode==='read_unavailable'||arg('--range')!=='bytes=0-262144')process.exit(9);
+ fs.writeFileSync(args.at(-1),mode==='read_corrupt'?Buffer.from('wrong'):fs.readFileSync(file));
+}else process.exit(9);
+`;
+  writeFileSync(awsPath,script,{mode:0o700});
+  const store=r2Store({accountId,accessKeyId:'synthetic',secretAccessKey:'synthetic',awsPath});
+  const calls=()=>existsSync(join(dir,'calls'))?readFileSync(join(dir,'calls'),'utf8'):'';
+  return {store,get writes(){return calls().split('P').length-1;},get calls(){return calls().length;},
+    get data(){return new Map(['claim.json','archive.tar.gz'].filter(n=>existsSync(join(dir,n))).map(n=>[n,readFileSync(join(dir,n))]));},
+    set mode(v){writeFileSync(join(dir,'mode'),v);}};
 }
 test('exact signed tuple admitted',()=>assert.equal(admit(input(),trusted,now).status,'eligible'));
 for(const [name,change] of Object.entries({wrong_sha:{source:{...source,sha:'f'.repeat(40)}},wrong_tree:{source:{...source,tree:'f'.repeat(40)}},
@@ -31,7 +58,7 @@ for(const [name,change] of Object.entries({wrong_sha:{source:{...source,sha:'f'.
   wrong_publisher_run:{publisher:{...publisher,runId:'100'}},wrong_workflow:{publisher:{...publisher,workflowSha:'f'.repeat(40)}},
   wrong_recipient:{bucket:'other'},wrong_account:{accountId:'f'.repeat(32)},expired:{expiresAt:now},future:{issuedAt:now+1},
   excessive_lifetime:{expiresAt:now+700000},bad_digest:{archiveSha256:'f'.repeat(64)},bad_size:{archiveBytes:1}})){
-  test(name,async()=>{const m=memory();assert.equal((await publish(input(change),trusted,m,clock)).status,'hold');assert.equal(m.writes,0);});
+  test(name,async()=>{const m=storageFixture();assert.equal((await publish(input(change),trusted,m.store,clock)).status,'hold');assert.equal(m.calls,0);});
 }
 test('tampered signature, key or bytes rejected',()=>{
   const i=input();i.signature[0]^=1;assert.equal(admit(i,trusted,now).reason,'bad_signature');
@@ -39,31 +66,31 @@ test('tampered signature, key or bytes rejected',()=>{
   assert.equal(admit({...input(),archive:Buffer.from('changed')},trusted,now).reason,'archive_mismatch');
 });
 for(const flag of ['routeActive','independentIssuerVerified','providerEvidenceVerified','privacyVerified','budgetVerified']){
-  test('missing '+flag,async()=>{const m=memory();assert.equal((await publish(input(),{...trusted,[flag]:false},m,clock)).status,'hold');assert.equal(m.writes,0);});
+  test('missing '+flag,async()=>{const m=storageFixture();assert.equal((await publish(input(),{...trusted,[flag]:false},m.store,clock)).status,'hold');assert.equal(m.calls,0);});
 }
 test('concurrent duplicate permits store exactly one archive',async()=>{
-  const m=memory();const results=await Promise.all(Array.from({length:12},()=>publish(input(),trusted,m,clock)));
+  const m=storageFixture();const results=await Promise.all(Array.from({length:12},()=>publish(input(),trusted,m.store,clock)));
   assert.equal(results.filter(r=>r.status==='stored_verified').length,1);assert.equal(m.data.size,2);
 });
 test('different publisher attempt cannot republish same source CI',async()=>{
-  const m=memory();assert.equal((await publish(input(),trusted,m,clock)).status,'stored_verified');
-  const p={...publisher,runId:'222'};assert.equal((await publish(input({publisher:p}),{...trusted,publisher:p},m,clock)).reason,'claim_not_acquired');
+  const m=storageFixture();assert.equal((await publish(input(),trusted,m.store,clock)).status,'stored_verified');
+  const p={...publisher,runId:'222'};assert.equal((await publish(input({publisher:p}),{...trusted,publisher:p},m.store,clock)).reason,'claim_not_acquired');
 });
 test('lost claim response spends permit; no upload or retry',async()=>{
-  const m=memory(),real=m.createOnly;m.createOnly=async(k,b)=>{await real(k,b);throw Error('lost');};
-  assert.equal((await publish(input(),trusted,m,clock)).reason,'claim_uncertain_no_retry');assert.equal(m.data.size,1);
-  m.createOnly=real;assert.equal((await publish(input(),trusted,m,clock)).reason,'claim_not_acquired');assert.equal(m.data.size,1);
+  const m=storageFixture();m.mode='lost_claim';
+  assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_uncertain_no_retry');assert.equal(m.data.size,1);assert.equal(m.calls,1);
+  m.mode='';assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_not_acquired');assert.equal(m.data.size,1);
 });
 test('expiry after claim prevents archive',async()=>{
-  const m=memory();let n=0;assert.equal((await publish(input(),trusted,m,()=>n++?now+1000:now)).reason,'expired_after_claim');assert.equal(m.data.size,1);
+  const m=storageFixture();let n=0;assert.equal((await publish(input(),trusted,m.store,()=>n++?now+1000:now)).reason,'expired_after_claim');assert.equal(m.data.size,1);assert.equal(m.calls,1);
 });
 test('lost archive response cannot publish twice',async()=>{
-  const m=memory(),real=m.createOnly;m.createOnly=async(k,b)=>{const r=await real(k,b);if(k.endsWith('.gz'))throw Error('lost');return r;};
-  assert.equal((await publish(input(),trusted,m,clock)).reason,'archive_uncertain_no_retry');assert.equal(m.data.size,2);
-  m.createOnly=real;assert.equal((await publish(input(),trusted,m,clock)).reason,'claim_not_acquired');
+  const m=storageFixture();m.mode='lost_archive';
+  assert.equal((await publish(input(),trusted,m.store,clock)).reason,'archive_uncertain_no_retry');assert.equal(m.data.size,2);assert.equal(m.calls,2);
+  m.mode='';assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_not_acquired');
 });
-test('corrupt readback not success',async()=>{const m=memory();m.read=async()=>Buffer.from('wrong');assert.equal((await publish(input(),trusted,m,clock)).reason,'readback_mismatch');});
-test('unavailable readback not success',async()=>{const m=memory();m.read=async()=>{throw Error('unavailable');};assert.equal((await publish(input(),trusted,m,clock)).reason,'readback_unavailable');});
+test('corrupt readback not success',async()=>{const m=storageFixture();m.mode='read_corrupt';assert.equal((await publish(input(),trusted,m.store,clock)).reason,'readback_mismatch');});
+test('unavailable readback not success',async()=>{const m=storageFixture();m.mode='read_unavailable';assert.equal((await publish(input(),trusted,m.store,clock)).reason,'readback_unavailable');});
 test('storage adapter refuses non-route object names without invoking CLI',async()=>{
   const s=r2Store({accountId:'e'.repeat(32),accessKeyId:'synthetic',secretAccessKey:'synthetic',awsPath:'/nonexistent'});
   await assert.rejects(s.createOnly('other/secret',archive),/invalid object/);await assert.rejects(s.read('../other'),/invalid object/);
@@ -76,11 +103,10 @@ test('reject signed JSON duplicate keys and noncanonical representation',()=>{
     assert.equal(admit({...i,permitBytes,signature:sign(null,permitBytes,privateKey)},trusted,now).reason,'noncanonical_permit');
   }
 });
-test('archive snapshot cannot be changed by storage callback',async()=>{
+test('archive snapshot cannot be changed after admission',async()=>{
   const i=input();i.archive=Buffer.from(archive);
-  const m=memory(),create=m.createOnly;
-  m.createOnly=async(k,b)=>{i.archive.fill(0);return create(k,b);};
-  assert.equal((await publish(i,trusted,m,clock)).status,'stored_verified');
+  const m=storageFixture();let n=0;
+  assert.equal((await publish(i,trusted,m.store,()=>{if(n++)i.archive.fill(0);return now;})).status,'stored_verified');
   assert.deepEqual([...m.data.values()][1],archive);
 });
 test('credential format fails before spawning an adapter',()=>{
@@ -119,4 +145,23 @@ test('real subprocess adapter classifies only explicit service rejection and nev
     make('for a in "$@"; do last="$a"; done\ndd if=/dev/zero of="$last" bs=262145 count=1 2>/dev/null');
     await assert.rejects(s.read(k),/oversized object/);
   }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('mismatched registered adapter destination holds before any CLI call',async()=>{
+  const m=storageFixture('f'.repeat(32));
+  assert.equal((await publish(input(),trusted,m.store,clock)).reason,'storage_destination_mismatch');
+  assert.equal(m.calls,0);
+});
+test('unregistered, cloned or proxied adapter cannot impersonate registered destination',async()=>{
+  const m=storageFixture();
+  const fake={accountId:trusted.accountId,bucket:trusted.bucket,createOnly:m.store.createOnly,read:m.store.read};
+  for(const store of [fake,{...m.store},new Proxy(m.store,{}),null,undefined]){
+    assert.equal((await publish(input(),trusted,store,clock)).reason,'storage_destination_mismatch');
+  }
+  assert.equal(m.calls,0);
+  assert(Object.isFrozen(m.store));
+  assert.throws(()=>{m.store.createOnly=()=>{};},TypeError);
+  assert.throws(()=>{m.store.read=()=>{};},TypeError);
+  assert.equal((await publish(input(),trusted,m.store,clock)).status,'stored_verified');
+  assert.equal(m.calls,3);
 });

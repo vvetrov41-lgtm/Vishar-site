@@ -8,6 +8,8 @@ import { join } from 'node:path';
 const ROUTE = 'bridge-artifact-publisher-v1';
 const BUCKET = 'vishar-release-artifacts';
 const LIMIT = 256 * 1024;
+// Module-private registration binds immutable adapter methods to their actual destination.
+const storeDestinations = new WeakMap();
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const hex = (v, n) => typeof v === 'string' && v.length === n && /^[a-f0-9]+$/.test(v);
 const id = v => typeof v === 'string' && /^[1-9][0-9]{0,19}$/.test(v);
@@ -52,7 +54,7 @@ export function admit({permitBytes, signature, archive}, trusted, now = Date.now
       return hold('expired_or_invalid_permit');
     if (!hex(p.archiveSha256,64) || p.archiveBytes !== archive.length || p.archiveSha256 !== sha(archive))
       return hold('archive_mismatch');
-    return {status:'eligible', prefix:keyFor(p.source), digest:p.archiveSha256, permitDigest:sha(permitBytes), expiresAt:p.expiresAt};
+    return {status:'eligible', prefix:keyFor(p.source), accountId:p.accountId, bucket:p.bucket, digest:p.archiveSha256, permitDigest:sha(permitBytes), expiresAt:p.expiresAt};
   } catch { return hold('invalid_permit'); }
 }
 
@@ -66,6 +68,9 @@ export async function publish(input,trusted,store,clock=Date.now) {
   const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
   const gate = admit(snapshot,trusted,clock());
   if (gate.status !== 'eligible') return gate;
+  const destination = storeDestinations.get(store);
+  if (!destination || destination.accountId !== gate.accountId || destination.bucket !== gate.bucket)
+    return hold('storage_destination_mismatch');
   const archive = snapshot.archive;
   const marker = Buffer.from(JSON.stringify({v:1,permitSha256:gate.permitDigest,archiveSha256:gate.digest}));
   const claimKey = gate.prefix + '/claim.json';
@@ -113,7 +118,7 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsP
     const dir=mkdtempSync(join(tmpdir(),'bridge-publisher-'));
     try { return fn(dir); } finally { rmSync(dir,{recursive:true,force:true}); }
   }
-  return {
+  const store = Object.freeze({
     async createOnly(k,bytes) {
       if (!validKey(k) || !Buffer.isBuffer(bytes) || bytes.length>LIMIT) throw Error('invalid object');
       return temporary(dir=>{
@@ -133,6 +138,8 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsP
         return readFileSync(f);
       });
     }
-  };
+  });
+  storeDestinations.set(store,Object.freeze({accountId,bucket:BUCKET}));
+  return store;
 }
 
