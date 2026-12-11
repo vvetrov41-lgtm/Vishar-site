@@ -165,3 +165,24 @@ test('unregistered, cloned or proxied adapter cannot impersonate registered dest
   assert.equal((await publish(input(),trusted,m.store,clock)).status,'stored_verified');
   assert.equal(m.calls,3);
 });
+
+test('invalid or regressing clock after claim cannot publish an archive',async()=>{
+  for(const invalid of [NaN,Infinity,-Infinity,now-1,now+0.5,undefined]){
+    const m=storageFixture();let n=0;
+    assert.equal((await publish(input(),trusted,m.store,()=>n++?invalid:now)).reason,'clock_invalid_after_claim');
+    assert.equal(m.calls,1);assert.equal(m.data.size,1);
+    assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_not_acquired');
+  }
+});
+test('clock failure after claim remains a controlled hold',async()=>{
+  const m=storageFixture();let n=0;
+  assert.equal((await publish(input(),trusted,m.store,()=>{if(n++)throw Error('clock unavailable');return now;})).reason,'clock_invalid_after_claim');
+  assert.equal(m.calls,1);assert.equal(m.data.size,1);
+});
+test('invalid or unavailable initial clock never reserves a claim',async()=>{
+  for(const bad of [()=>undefined,()=>NaN,()=>Infinity,()=>now+0.5,()=>{throw Error('clock unavailable');}]){
+    const m=storageFixture();
+    assert.equal((await publish(input(),trusted,m.store,bad)).reason,'clock_invalid_before_claim');
+    assert.equal(m.calls,0);
+  }
+});

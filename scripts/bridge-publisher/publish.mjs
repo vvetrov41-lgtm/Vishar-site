@@ -66,7 +66,11 @@ export async function publish(input,trusted,store,clock=Date.now) {
       !Buffer.isBuffer(input.signature) || input.signature.length!==64 ||
       !Buffer.isBuffer(input.archive) || input.archive.length>LIMIT) return hold('invalid_input');
   const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
-  const gate = admit(snapshot,trusted,clock());
+  let admittedAt;
+  try { admittedAt = clock(); }
+  catch { return hold('clock_invalid_before_claim'); }
+  if (!Number.isSafeInteger(admittedAt)) return hold('clock_invalid_before_claim');
+  const gate = admit(snapshot,trusted,admittedAt);
   if (gate.status !== 'eligible') return gate;
   const destination = storeDestinations.get(store);
   if (!destination || destination.accountId !== gate.accountId || destination.bucket !== gate.bucket)
@@ -78,7 +82,12 @@ export async function publish(input,trusted,store,clock=Date.now) {
   try { if (await store.createOnly(claimKey,marker) !== 'created') return hold('claim_not_acquired'); }
   catch { return hold('claim_uncertain_no_retry'); }
   // A spent permit stays spent even if expiry or a failure prevents publishing.
-  if (clock() >= gate.expiresAt) return hold('expired_after_claim');
+  let afterClaim;
+  try { afterClaim = clock(); }
+  catch { return hold('clock_invalid_after_claim'); }
+  if (!Number.isSafeInteger(afterClaim) || afterClaim < admittedAt)
+    return hold('clock_invalid_after_claim');
+  if (afterClaim >= gate.expiresAt) return hold('expired_after_claim');
   try { if (await store.createOnly(objectKey,archive) !== 'created') return hold('archive_not_created'); }
   catch { return hold('archive_uncertain_no_retry'); }
   try {
