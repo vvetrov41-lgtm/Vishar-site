@@ -196,6 +196,34 @@ export function createGoogleAvailabilityProvider({
     throw providerError(response.status, await readProviderJson(response));
   }
 
+  // An event-level 404/410 can also mean that the calendar is inaccessible.
+  // List the same studio calendar with the same credential and a narrow CRM
+  // identity filter. Only a complete, empty result with private-event access
+  // proves absence; do not acknowledge a hidden or still-existing projection.
+  async function confirmStudioProjectionAbsent(job) {
+    const query = new URLSearchParams({
+      privateExtendedProperty: 'visharAvailabilityBlockId=' + job.availability_block_id,
+      showDeleted: 'false',
+      maxResults: '1',
+      fields: 'kind,accessRole,nextPageToken,items(id,status)',
+    });
+    const response = await fetchImpl(calendarPath + '?' + query, { method: 'GET', headers });
+    const body = await readProviderJson(response);
+    if (response.status === 404 || response.status === 410) {
+      throw new CalendarConnectorError('calendar_provider_rejected');
+    }
+    if (!response.ok) throw providerError(response.status, body);
+    if (body.kind !== 'calendar#events' || !Array.isArray(body.items)) {
+      throw new CalendarConnectorError('calendar_provider_unavailable');
+    }
+    if (body.accessRole !== 'writer' && body.accessRole !== 'owner') {
+      throw new CalendarConnectorError('calendar_provider_rejected');
+    }
+    if (body.nextPageToken || body.items.length !== 0) {
+      throw new CalendarConnectorError('calendar_provider_unavailable');
+    }
+  }
+
   return {
     async removeOwnedStudioProjection(job) {
       if (targetCalendarId !== 'info@labeltattooprivate.co.uk') {
@@ -207,10 +235,13 @@ export function createGoogleAvailabilityProvider({
       }
       const eventPath = `${calendarPath}/${encodeURIComponent(eventId)}`;
       const response = await fetchImpl(eventPath, { method: 'GET', headers });
-      if (response.status === 404 || response.status === 410) return;
+      if (response.status === 404 || response.status === 410) return confirmStudioProjectionAbsent(job);
       const body = await readProviderJson(response);
       if (!response.ok) throw providerError(response.status, body);
-      if (body.status === 'cancelled') return;
+      if (body.status === 'cancelled') {
+        if (body.id !== eventId) throw new CalendarConnectorError('calendar_event_identity_mismatch');
+        return confirmStudioProjectionAbsent(job);
+      }
       const identity = body.extendedProperties?.private;
       if (body.id !== eventId || identity?.visharAvailabilityBlockId !== job.availability_block_id
           || identity?.visharArtistId !== job.artist_id || typeof body.etag !== 'string' || !body.etag
@@ -226,7 +257,8 @@ export function createGoogleAvailabilityProvider({
         method: 'DELETE',
         headers: { Authorization: `Bearer ${accessToken}`, 'If-Match': body.etag },
       });
-      if (deletion.ok || deletion.status === 404 || deletion.status === 410) return;
+      if (deletion.ok) return;
+      if (deletion.status === 404 || deletion.status === 410) return confirmStudioProjectionAbsent(job);
       if (deletion.status === 412) throw new CalendarConnectorError('calendar_provider_unavailable');
       throw providerError(deletion.status, await readProviderJson(deletion));
     },
