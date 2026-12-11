@@ -35,7 +35,7 @@ export async function observeSource(plan,get) {
     const workflow=await read('/actions/workflows/'+plan.workflowId);
     const file=await read('/contents/'+plan.workflowPath+'?ref='+plan.sha);
     if(!sameId(workflow.id,plan.workflowId)||workflow.path!==plan.workflowPath||
-       file.sha!==plan.workflowBlob||file.path!==plan.workflowPath)return fail('workflow_source_mismatch');
+       file.type!=='file'||file.sha!==plan.workflowBlob||file.path!==plan.workflowPath)return fail('workflow_source_mismatch');
     const runPath='/actions/runs/'+plan.runId;
     const runMatches=r=>sameId(r.id,plan.runId)&&sameId(r.workflow_id,plan.workflowId)&&
        sameId(r.run_attempt,plan.attempt)&&r.path===plan.workflowPath&&r.event==='push'&&
@@ -52,6 +52,8 @@ export async function observeSource(plan,get) {
        return fail('ci_job_mismatch');
     const reviews=await read('/pulls/'+plan.pr+'/reviews?per_page=100');
     if(!Array.isArray(reviews)||reviews.length>=100)return fail('review_inventory_unknown');
+    if(reviews.some(r=>r?.commit_id===plan.reviewHead&&r.state==='CHANGES_REQUESTED'))
+      return fail('review_changes_requested');
     const candidates=plan.reviewIds.map(n=>reviews.find(r=>sameId(r.id,n)));
     if(candidates.some(r=>!r||r.commit_id!==plan.reviewHead||!['COMMENTED','APPROVED'].includes(r.state)||
        !Number.isSafeInteger(r.user?.id)))return fail('review_record_mismatch');
