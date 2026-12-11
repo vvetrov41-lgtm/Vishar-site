@@ -493,6 +493,47 @@ try:
     assert json.loads(writer_state())==updated_state
     assert schedule_generation()==writer_revision+1
     print('PASS 12 protected reschedule: conflict rolls back, fresh retry commits exactly once, identical replay no-op',flush=True)
+    # The real automation tick auto-completes ended tattoos before
+    # materializing jobs. A disabled aftercare rule satisfies the existing
+    # completion predicate without enabling an outbound message rule.
+    # All records and provider artifacts remain in the disposable DB.
+    tick_session=id(91,third); tick_rule=id(92,third)
+    sql(f"""begin;
+      insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+      values ('{tick_session}','{artist_id}','{id(3,third)}','{id(4,third)}','tattoo_session',
+        date_trunc('hour',now())-interval '6 hours',date_trunc('hour',now())-interval '2 hours','confirmed');
+      insert into public.automation_rules(id,artist_id,name,trigger_event_type,action_type,action_title,action_priority,
+        schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled)
+      values ('{tick_rule}','{artist_id}','Synthetic disabled aftercare','appointment.scheduled','send_client_message',
+        'Synthetic disabled aftercare','normal','session_end',0,'tattoo_session','post_session_aftercare','email','en',false);
+      commit""")
+    def tick_state():
+        return json.loads(sql(f"""select jsonb_build_object('status',s.status,'version',s.calendar_version,
+          'audit',(select count(*) from public.activity_log where session_id=s.id and event_type='appointment.status_changed' and metadata->>'completion_source'='scheduled_end'),
+          'calendar',(select count(*) from public.integration_outbox where session_id=s.id and kind in ('calendar_create','calendar_update')))::text
+          from public.sessions s where s.id='{tick_session}'"""))
+    before_tick=tick_state(); tick_generation=schedule_generation()
+    assert before_tick['status']=='confirmed' and before_tick['audit']==0
+    # Use the actual cancellation observation, not a mocked generation lock.
+    observed=holder.run("begin; set local statement_timeout='12s'; "+bound_actor(21)+
+        f"select public.lifecycle_cancel_bound_observation_candidate('{artist_id}','{id(6,third)}','{id(11,third)}')::text")
+    assert json.loads(observed.splitlines()[-1])['can_cancel'] is True,observed
+    tick_rpc='begin; '+service+'set local role service_role; select * from public.service_run_automation_tick(100); commit'
+    contender=launch(tick_rpc,'cancel-1589-tick-generation-conflict')
+    refused_writer(contender)
+    assert tick_state()==before_tick
+    holder.run('commit')
+    assert schedule_generation()==tick_generation
+    sql(tick_rpc)
+    after_tick=tick_state()
+    assert after_tick['status']=='completed'
+    assert after_tick['version']==before_tick['version']+1
+    assert after_tick['audit']==before_tick['audit']+1
+    assert after_tick['calendar']==before_tick['calendar']+1
+    assert schedule_generation()==tick_generation+1
+    sql(tick_rpc)
+    assert tick_state()==after_tick and schedule_generation()==tick_generation+1
+    print('PASS 13 automation tick: cancellation read fences completion; failed tick rolls back, next tick completes once',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
