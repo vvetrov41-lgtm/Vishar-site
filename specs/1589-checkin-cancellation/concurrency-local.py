@@ -386,7 +386,9 @@ try:
     # the coarse generation and create a new lock-order cycle. Failure
     # is explicit 40001, not a deadlock or a statement timeout. Retry is
     # a new transaction; the failed edit and counter must roll back.
-    def shift_session(session_id, minutes):
+    def shift_session(session_id, steps):
+        # Real booking validation only accepts five-minute increments.
+        minutes = steps * 5
         return ("update public.sessions set start_at=start_at+interval '"+str(minutes)+" minutes',"
                 "end_at=end_at+interval '"+str(minutes)+" minutes' where id='"+session_id+"'")
     def session_start(session_id):
