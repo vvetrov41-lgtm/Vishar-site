@@ -72,8 +72,6 @@ create table crm_private.lifecycle_schedule_generation_candidate (
 );
 alter table crm_private.lifecycle_schedule_generation_candidate enable row level security;
 revoke all on crm_private.lifecycle_schedule_generation_candidate from public,anon,authenticated,service_role;
-insert into crm_private.lifecycle_schedule_generation_candidate(artist_id,generation)
-select distinct artist_id,1 from public.sessions where artist_id is not null;
 
 create function crm_private.bump_lifecycle_schedule_generation_candidate()
 returns trigger language plpgsql security definer
@@ -98,10 +96,22 @@ begin
    end if;
    affected:=array[old.artist_id,new.artist_id];
  end if;
- -- A writer commits its generation and changed session together. Reader
- -- takes SHARE NOWAIT and never waits on a member row after taking it.
+ -- A writer commits its generation and changed session together. Never
+ -- wait for the generation while holding a session/artist row lock. The
+ -- private try-lock also serializes first inserts for an absent counter.
+ -- 40001 aborts the caller transaction; production retry compatibility
+ -- must be proved before these rollback-only triggers can be promoted.
  for a in select distinct x from unnest(affected) as ids(x) where x is not null order by x
  loop
+   if not pg_try_advisory_xact_lock(hashtextextended('lifecycle-schedule-generation-candidate:'||a::text,0)) then
+     raise exception 'lifecycle schedule generation busy' using errcode='40001';
+   end if;
+   begin
+     perform 1 from crm_private.lifecycle_schedule_generation_candidate g
+     where g.artist_id=a for update nowait;
+   exception when lock_not_available then
+     raise exception 'lifecycle schedule generation busy' using errcode='40001';
+   end;
    insert into crm_private.lifecycle_schedule_generation_candidate as g(artist_id,generation)
    values(a,1) on conflict(artist_id) do update set generation=g.generation+1;
  end loop;
@@ -116,6 +126,11 @@ on public.sessions for each row execute function crm_private.bump_lifecycle_sche
 create trigger lifecycle_timezone_generation_candidate
 after update of timezone on public.artists
 for each row execute function crm_private.bump_lifecycle_schedule_generation_candidate();
+
+-- Install writer triggers before the backfill; CREATE TRIGGER takes
+-- table locks retained to commit. Never overwrite a generation.
+insert into crm_private.lifecycle_schedule_generation_candidate(artist_id,generation)
+select id,1 from public.artists on conflict(artist_id) do nothing;
 
 -- Test-only block-aware preflight. Same artist schedule lock as the
 -- executor; never wait behind a different member's schedule/status edit.

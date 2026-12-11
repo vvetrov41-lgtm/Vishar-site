@@ -382,6 +382,71 @@ try:
     assert sql("select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='"+id(11,third)+"'")=='0'
     assert count_artifacts(11,third)=='0,0,0'
     print('PASS 8 schedule generation: lock contention refuses, committed exact ABA cannot revive old confirmation, zero artifacts',flush=True)
+    # Writers already holding different session rows must not block on
+    # the coarse generation and create a new lock-order cycle. Failure
+    # is explicit 40001, not a deadlock or a statement timeout. Retry is
+    # a new transaction; the failed edit and counter must roll back.
+    def shift_session(session_id, minutes):
+        return ("update public.sessions set start_at=start_at+interval '"+str(minutes)+" minutes',"
+                "end_at=end_at+interval '"+str(minutes)+" minutes' where id='"+session_id+"'")
+    def session_start(session_id):
+        return sql("select start_at::text from public.sessions where id='"+session_id+"'")
+    def generation_for(artist_id):
+        return int(sql("select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='"+artist_id+"'"))
+    def refused_writer(process):
+        out,err=process.communicate(timeout=18)
+        assert process.returncode!=0 and '40001' in err and 'lifecycle schedule generation busy' in err,(out,err)
+        assert '40P01' not in err and '57014' not in err,(out,err)
+    before_gen=schedule_generation()
+    before_later=session_start(later)
+    holder.run("begin; set local statement_timeout='12s'; "+shift_session(prior,1))
+    contender=launch("begin; "+shift_session(later,2)+"; commit",'cancel-1589-writer-conflict')
+    refused_writer(contender)
+    assert session_start(later)==before_later
+    holder.run(shift_session(later,1))
+    holder.run('commit')
+    assert schedule_generation()==before_gen+2
+    sql(shift_session(later,2))
+    assert schedule_generation()==before_gen+3
+    print('PASS 9 writer/writer: explicit 40001, failed write rolled back, holder and retry committed',flush=True)
+
+    # A timezone writer and a session writer can take different base
+    # locks. A reader holding the counter also must not block a writer.
+    artist=id(2,third)
+    tz_before=sql("select timezone from public.artists where id='"+artist+"'")
+    assert tz_before!='UTC'
+    before_gen=schedule_generation()
+    holder.run("begin; set local statement_timeout='12s'; update public.artists set timezone='UTC' where id='"+artist+"'")
+    contender=launch("begin; "+shift_session(prior,1)+"; commit",'cancel-1589-timezone-conflict')
+    refused_writer(contender)
+    holder.run(shift_session(prior,1))
+    holder.run('commit')
+    sql("update public.artists set timezone='Europe/London' where id='"+artist+"'")
+    assert schedule_generation()==before_gen+3
+    holder.run("begin; set local statement_timeout='12s'; select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='"+artist+"' for share")
+    contender=launch("begin; "+shift_session(later,1)+"; commit",'cancel-1589-reader-writer-conflict')
+    refused_writer(contender)
+    holder.run('commit')
+    assert schedule_generation()==before_gen+3
+    sql(shift_session(later,1))
+    assert schedule_generation()==before_gen+4
+    print('PASS 10 timezone and reader contention: writer refused without blocking, retry commits',flush=True)
+
+    # Opposite artist order across statements must roll back the whole
+    # losing transaction, including its first artist's generation.
+    other_artist=id(2,'c1589100'); other_session=id(6,'c1589100')
+    a_before=schedule_generation(); b_before=generation_for(other_artist)
+    other_start=session_start(other_session)
+    holder.run("begin; set local statement_timeout='12s'; "+shift_session(later,1))
+    contender=launch("begin; "+shift_session(other_session,1)+"; "+shift_session(later,1)+"; commit",'cancel-1589-multi-artist-conflict')
+    refused_writer(contender)
+    assert session_start(other_session)==other_start
+    assert generation_for(other_artist)==b_before
+    holder.run(shift_session(other_session,1))
+    holder.run('commit')
+    assert schedule_generation()==a_before+1
+    assert generation_for(other_artist)==b_before+1
+    print('PASS 11 opposite artist order: losing transaction rolled back both edits, no new deadlock',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)

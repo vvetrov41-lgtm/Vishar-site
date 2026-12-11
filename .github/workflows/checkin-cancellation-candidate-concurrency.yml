@@ -61,7 +61,7 @@ jobs:
           exit 1
       - name: Reset canonical database without development seed
         run: supabase db reset --local --no-seed
-      - name: Verify schema provenance and exercise four independent-connection scenarios
+      - name: Verify schema provenance and exercise independent-connection cancellation and writer scenarios
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
         shell: bash
