@@ -16,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tattooai-production
+  group: vishar-crm-production-schema-worker-write
   cancel-in-progress: false
 
 jobs:
