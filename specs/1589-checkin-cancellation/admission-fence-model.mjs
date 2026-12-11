@@ -14,6 +14,9 @@ export function initial(scope, revision) {
 }
 const owned = (state, actor, attempt) => state.bindings.find(b => b.actor === actor && b.attempt === attempt);
 const admission = (state, actor) => state.admissions.find(a => a.actor === actor);
+const admissionReceipt = (scope, actor, a) => ({ ...scope, actorId: actor,
+  revision: a.revision, generation: a.generation, admissionChallenge: a.challenge ?? a.history.at(-1).challenge });
+const attemptReceipt = (scope, actor, a, attempt) => ({ ...admissionReceipt(scope,actor,a), operationId:attempt });
 export function transition(state, request, trusted) {
   // 'trusted' is a synthetic stand-in for server authentication, eligibility
   // checks, and clock. A real caller must never supply these values.
@@ -38,7 +41,7 @@ export function transition(state, request, trusted) {
     const next = { actor, generation, revision: state.revision, validUntil: trusted.validUntil,
       history: [...(current?.history ?? []), { generation, revision: state.revision, challenge: request.challenge }], used: false };
     return { state: { ...state, admissions: [...state.admissions.filter(a => a.actor !== actor),next] },
-      outcome: 'admitted', generation, revision: state.revision, challenge: request.challenge, validUntil: next.validUntil };
+      outcome: 'admitted', ...admissionReceipt(state.scope,actor,next), challenge: request.challenge, validUntil: next.validUntil };
   }
   if (request.action === 'prepare') {
     if (!state.eligible || state.active || !current || current.used || now >= current.validUntil
@@ -46,17 +49,22 @@ export function transition(state, request, trusted) {
         || request.revision !== current.revision || !text(request.attempt) || owned(state,actor,request.attempt)) return refused(state);
     const binding = { actor, attempt: request.attempt, revision: state.revision, generation: current.generation, status: 'pending' };
     return { state: { ...state, active: binding, bindings: [...state.bindings,binding],
-      admissions: state.admissions.map(a => a.actor === actor ? { ...a, used: true } : a) }, outcome: 'prepared' };
+      admissions: state.admissions.map(a => a.actor === actor ? { ...a, used: true } : a) }, outcome: 'prepared', ...attemptReceipt(state.scope,actor,current,request.attempt) };
   }
   if (request.action === 'reconcile') {
     const binding = owned(state,actor,request.attempt);
     // This model does not settle a committed reservation or dispatch. Only
     // prove that a missing mapping from a retired admission cannot appear.
-    if (binding || !current || !Number.isSafeInteger(request.generation) || request.generation <= 0
+    if (binding || !current || current.used || now >= current.validUntil || current.revision !== state.revision
+        || request.currentGeneration !== current.generation || request.currentAdmissionChallenge !== current.history.at(-1)?.challenge
+        || !Number.isSafeInteger(request.generation) || request.generation <= 0
         || request.generation >= current.generation || request.revision !== state.revision
         || !current.history.some(a => a.generation === request.generation && a.revision === request.originalRevision && a.challenge === request.admissionChallenge)
         || !state.eligible || state.active || !text(request.attempt) || !text(request.challenge)) return refused(state);
-    return { state, outcome: 'retired_admission', challenge: request.challenge, attempt: request.attempt, generation: request.generation, originalRevision: request.originalRevision, admissionChallenge: request.admissionChallenge, revision: state.revision };
+    const old = current.history.find(a => a.generation === request.generation);
+    return { state, outcome: 'retired_admission', challenge: request.challenge, attempt: request.attempt, generation: request.generation, originalRevision: request.originalRevision, admissionChallenge: request.admissionChallenge, revision: state.revision,
+      refreshId:request.challenge, retiredAttempt:attemptReceipt(state.scope,actor,old,request.attempt),
+      currentAdmission:admissionReceipt(state.scope,actor,current) };
   }
   return refused(state);
 }

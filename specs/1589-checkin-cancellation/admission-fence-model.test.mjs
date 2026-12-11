@@ -5,7 +5,7 @@ const scope={artistId:'artist',sessionId:'session',jobId:'job'};
 const auth=(actor='a',now=10)=>({authorized:true,actor,now,validUntil:100});
 const recover=(state,challenge='r1',actor='a',revision=state.revision,expectedGeneration=state.admissions.find(a=>a.actor===actor)?.generation??0)=>transition(state,{scope,action:'recover',challenge,revision,expectedGeneration},auth(actor));
 const prepare=(state,generation=1,attempt='p1',actor='a',revision=state.revision,now=10,admissionChallenge=state.admissions.find(a=>a.actor===actor)?.history.find(a=>a.generation===generation)?.challenge)=>transition(state,{scope,action:'prepare',generation,attempt,revision,admissionChallenge},auth(actor,now));
-const reconcile=(state,generation=1,attempt='p1',actor='a')=>transition(state,{scope,action:'reconcile',generation,attempt,revision:state.revision,originalRevision:'v1',admissionChallenge:'r1',challenge:'reconcile-1'},auth(actor));
+const reconcile=(state,generation=1,attempt='p1',actor='a')=>transition(state,{scope,action:'reconcile',generation,attempt,revision:state.revision,originalRevision:'v1',admissionChallenge:'r1',challenge:'reconcile-1',currentGeneration:state.admissions.find(a=>a.actor===actor)?.generation,currentAdmissionChallenge:state.admissions.find(a=>a.actor===actor)?.history.at(-1)?.challenge},auth(actor));
 const fresh=()=>initial(scope,'v1');
 const unavailable=(result,state)=>{assert.equal(result.outcome,'unavailable');assert.equal(result.state,state);};
 test('recovery fences delayed unbound prepare, requires fresh admission',()=>{
@@ -29,6 +29,6 @@ test('lost admission receipt can be fenced by explicit new recovery',()=>{const 
 test('no action in model cancels or dispatches a message',()=>{const a=recover(fresh());unavailable(transition(a.state,{scope,action:'cancel',attempt:'p1'},auth()),a.state);});
 
 test('delayed unique recovery from old observation cannot retire a newer admission',()=>{const a=recover(fresh());const b=recover(a.state,'r2');unavailable(recover(b.state,'delayed','a','v1',1),b.state);});
-test('retirement requires the exact original admission generation, revision and challenge',()=>{const a=recover(fresh());const b=recover(a.state,'r2');const request={scope,action:'reconcile',attempt:'p1',generation:1,revision:'v1',originalRevision:'v1',admissionChallenge:'r1',challenge:'rr'};unavailable(transition(b.state,{...request,admissionChallenge:'different'},auth()),b.state);unavailable(transition(b.state,{...request,originalRevision:'v0'},auth()),b.state);assert.equal(transition(b.state,request,auth()).outcome,'retired_admission');});
+test('retirement requires the exact original admission generation, revision and challenge',()=>{const a=recover(fresh());const b=recover(a.state,'r2');const request={scope,action:'reconcile',attempt:'p1',generation:1,revision:'v1',originalRevision:'v1',admissionChallenge:'r1',challenge:'rr',currentGeneration:2,currentAdmissionChallenge:'r2'};unavailable(transition(b.state,{...request,admissionChallenge:'different'},auth()),b.state);unavailable(transition(b.state,{...request,originalRevision:'v0'},auth()),b.state);assert.equal(transition(b.state,request,auth()).outcome,'retired_admission');});
 
 test('prepare requires exact server-issued admission challenge',()=>{const a=recover(fresh());unavailable(prepare(a.state,1,'p1','a','v1',10,'wrong'),a.state);});
