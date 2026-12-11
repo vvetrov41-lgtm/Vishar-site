@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // Exercise the exact release readback code with a synthetic Cloudflare adapter.
 // The real CLI is deliberately not imported: it requires release credentials.
@@ -105,4 +109,37 @@ test('rejects unknown process outcome or incomplete capture', () => {
   const txt=ndjson(receiptRows());
   assert.throws(()=>parseInternalPagesUpload(txt,commit,1),/Invalid internal Pages upload receipt/);
   assert.throws(()=>parseInternalPagesUpload(txt.slice(0,-1),commit,0),/Invalid internal Pages upload receipt/);
+});
+
+test('receipt CLI emits only the canonical ID for the exact regular file', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'arm-pages-receipt-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const record = join(dir, 'receipt.ndjson');
+  writeFileSync(record, ndjson(receiptRows()), {mode:0o600});
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL('./read-internal-pages-upload-receipt.mjs', import.meta.url)), record, commit],
+    {encoding:'utf8', timeout:5000, env:{}});
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 0);
+  assert.equal(child.stdout, validId+'\n');
+  assert.equal(child.stderr, '');
+});
+for (const [name, setup] of [
+  ['missing file', () => {}],
+  ['a symbolic link', (path, dir) => {
+    const target = join(dir, 'synthetic.ndjson');
+    writeFileSync(target, ndjson(receiptRows()), {mode:0o600});
+    symlinkSync(target,path);
+  }],
+  ['an incomplete stream capture', path => writeFileSync(path, ndjson(receiptRows()).slice(0,-1), {mode:0o600})],
+]) test('receipt CLI refuses '+name+' without emitting workflow output', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'arm-pages-receipt-'));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const path = join(dir, 'receipt.ndjson');
+  setup(path,dir);
+  const child = spawnSync(process.execPath, [fileURLToPath(new URL('./read-internal-pages-upload-receipt.mjs', import.meta.url)), path, commit],
+    {encoding:'utf8',timeout:5000,env:{}});
+  assert.equal(child.error, undefined);
+  assert.equal(child.status, 1);
+  assert.equal(child.stdout, '');
+  assert.equal(child.stderr, 'Cannot read a verified same-run internal Pages upload receipt.\n');
 });
