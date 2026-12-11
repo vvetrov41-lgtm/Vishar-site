@@ -15,6 +15,9 @@ import {
 const MAX_DRAIN_LIMIT = 20;
 const DEFAULT_DRAIN_LIMIT = 10;
 const DEFAULT_LEASE_SECONDS = 120;
+// Admission budget, not a hard scheduler timeout. A job already in flight
+// must settle through its existing durable fence even after admission closes.
+const FENCED_DRAIN_ADMISSION_MS = 95_000;
 
 function randomWorkerId() {
   const bytes = new Uint8Array(12);
@@ -143,7 +146,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl, sleepImpl, pr
     const safeFetch = contactsBoundedFetch(fetchImpl);
     const accessToken = await refreshGoogleAccessToken(env, credential.refreshToken, safeFetch);
     const provider = createGoogleContactsProvider({ accessToken, fetchImpl: safeFetch, sleepImpl });
-    const outcome = await executeFencedContact({ job: claimed, workerId, binding, provider, fence });
+    const outcome = await executeFencedContact({ job: claimed, workerId, binding, provider, fence, hasLeaseBudget: attempt.hasLeaseBudget });
     // Fenced success is committed by complete_google_contact_send under the
     // exact live binding/lease. Do not follow it with an unfenced success RPC.
     return { outboxId: claimed.outbox_id, outcome };
@@ -210,20 +213,58 @@ export async function drainGoogleContactsOutbox(env, {
   limit = DEFAULT_DRAIN_LIMIT,
   leaseSeconds = DEFAULT_LEASE_SECONDS,
   workerId = randomWorkerId(),
+  nowImpl = () => performance.now(),
 } = {}) {
   const supabase = createSupabaseClient(env, fetchImpl);
-  const claimed = await supabase.rpc('claim_google_contact_outbox', {
-    p_worker_id: workerId,
-    p_limit: safeLimit(limit),
-    p_lease_seconds: leaseSeconds,
-  });
-  const jobs = Array.isArray(claimed) ? claimed : [];
+  const fenced = env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true';
+  const maxJobs = safeLimit(limit);
   const results = [];
   const providerCache = new Map();
+  let claimedCount = 0;
 
-  for (const rawJob of jobs) {
+  const claim = (count) => supabase.rpc('claim_google_contact_outbox', {
+    p_worker_id: workerId,
+    p_limit: count,
+    p_lease_seconds: leaseSeconds,
+  });
+  async function* claimJobs() {
+    if (!fenced) {
+      // Preserve the existing disabled-feature path.
+      const jobs = await claim(maxJobs);
+      for (const rawJob of Array.isArray(jobs) ? jobs : []) yield { rawJob };
+      return;
+    }
+    const startedAt = nowImpl();
+    const seen = new Set();
+    for (let n = 0; n < maxJobs; n++) {
+      const leaseStartedAt = nowImpl();
+      if (leaseStartedAt - startedAt >= FENCED_DRAIN_ADMISSION_MS) break;
+      const rows = await claim(1);
+      if (!Array.isArray(rows) || rows.length > 1) {
+        throw new CalendarConnectorError('google_contact_job_invalid');
+      }
+      if (!rows.length) break;
+      const rawJob = rows[0];
+      if (typeof rawJob?.outbox_id !== 'string' || !rawJob.outbox_id || seen.has(rawJob.outbox_id)) {
+        throw new CalendarConnectorError('google_contact_job_invalid');
+      }
+      seen.add(rawJob.outbox_id);
+      // Start before the RPC, so its transit time counts against the lease.
+      // This is only a conservative local admission guard. SQL remains the
+      // authority for actual expiry, lease ownership and generation.
+      const hasLeaseBudget = (minimumMs) => {
+        const elapsed = nowImpl() - leaseStartedAt;
+        return Number.isFinite(elapsed) && elapsed >= 0
+          && Number(leaseSeconds) * 1000 - elapsed >= minimumMs;
+      };
+      yield { rawJob, hasLeaseBudget };
+    }
+  }
+
+  for await (const {rawJob, hasLeaseBudget} of claimJobs()) {
+    claimedCount++;
     let job = rawJob;
-    const attempt={};
+    const attempt={hasLeaseBudget};
     try {
       job = validateClaimedJob(rawJob);
       results.push(await processJob(
@@ -267,7 +308,7 @@ export async function drainGoogleContactsOutbox(env, {
   }
 
   return {
-    claimed: jobs.length,
+    claimed: claimedCount,
     created: results.filter((item) => item.outcome === 'created').length,
     existing: results.filter((item) => item.outcome === 'existing').length,
     skippedInvalid: results.filter((item) => item.outcome === 'skipped_invalid').length,

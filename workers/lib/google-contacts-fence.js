@@ -88,8 +88,18 @@ export function createGoogleContactsFence(env, fetchImpl = fetch) {
   };
 }
 
-export async function executeFencedContact({ job, workerId, binding, provider, fence }) {
+// Each bounded fetch allows up to 15s. Leave a small margin for processing
+// and for the authoritative SQL guard. These are candidate admission budgets,
+// not a guarantee of timely acknowledgement or an extension of the lease.
+const RPC_BUDGET_MS = 15_000;
+const LEASE_MARGIN_MS = 5_000;
+
+export async function executeFencedContact({ job, workerId, binding, provider, fence, hasLeaseBudget }) {
   const existing = await provider.hasExactPhone(job.phone_normalized);
+  const required = (existing ? 2 : 3) * RPC_BUDGET_MS + LEASE_MARGIN_MS;
+  if (!hasLeaseBudget(required)) {
+    throw new CalendarConnectorError('google_contacts_lease_budget_insufficient');
+  }
   const permit = await fence.prepare(job, workerId, binding, existing);
   if (existing) {
     if (permit?.status !== 'existing') throw bindingChanged();
@@ -99,6 +109,9 @@ export async function executeFencedContact({ job, workerId, binding, provider, f
   }
   if (permit?.status !== 'reserved' || !UUID.test(permit?.intent_id || '')) throw unknown();
   const intent = permit.intent_id;
+  // A late permit response is not a definitive provider refusal. Do not POST
+  // without time for both the write and acknowledgement; retain the intent.
+  if (!hasLeaseBudget(2 * RPC_BUDGET_MS + LEASE_MARGIN_MS)) throw unknown();
   try {
     await provider.createContact(job, { allowMinimalFallback: false });
   } catch (error) {

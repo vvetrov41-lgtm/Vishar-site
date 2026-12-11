@@ -866,7 +866,9 @@ async function fencedDrainFixture(options = {}) {
     } },
   };
   const calls = [];
-  let claimed = 0, permit = false, created = 0, positive = false;
+  let claimed = 0, permit = false, created = 0, positive = options.positive === true;
+  let clock = 0;
+  const leaseDeadlines = new Map();
   let finishFailure = options.finishFailure === true;
   let reserveFailure = options.reserveFailure === true;
   let createStatus = options.createStatus || 200;
@@ -879,7 +881,12 @@ async function fencedDrainFixture(options = {}) {
     if (value.includes('/rest/v1/rpc/')) {
       const name = value.split('/').pop(), args = JSON.parse(init.body || '{}');
       calls.push({ name, args });
-      if (name === 'claim_google_contact_outbox') return Response.json([claimed++ === 0 ? job() : second]);
+      clock += options.delayMs || 0;
+      if (name === 'claim_google_contact_outbox') {
+        const index = claimed++;
+        leaseDeadlines.set(args.p_worker_id,clock + args.p_lease_seconds*1000);
+        return Response.json(options.claims ? options.claims(index, args) : [index === 0 ? job() : second]);
+      }
       if (name === 'resolve_outbox_route') return Response.json([route(args.p_outbox_id)]);
       if (name === 'record_google_contact_outbox_result') return Response.json({ status: args.p_succeeded ? 'succeeded' : 'failed' });
       assert.equal(init.redirect, 'manual');
@@ -892,6 +899,9 @@ async function fencedDrainFixture(options = {}) {
         observedAt:'2026-12-09T10:00:01.000Z',
       });
       assert.equal(args.p_generation, generation);
+      if (options.enforceLease && args.p_worker_id && clock >= leaseDeadlines.get(args.p_worker_id)) {
+        return Response.json({}, {status:409});
+      }
       if (name === 'fail_google_contact_send') {
         if(options.rotateBeforeComplete) return Response.json({}, {status:409});
         return Response.json({status:'failed'});
@@ -900,6 +910,7 @@ async function fencedDrainFixture(options = {}) {
         if (args.p_observed_existing && positive) { permit = true; return Response.json({ status:'existing' }); }
         if (permit) return Response.json({ status:'blocked' });
         permit = true;
+        clock += options.reserveDelayMs || 0;
         if (reserveFailure) { reserveFailure = false; throw new Error('lost reservation receipt'); }
         return Response.json({ status:'reserved', intent_id:intentId });
       }
@@ -916,11 +927,13 @@ async function fencedDrainFixture(options = {}) {
       }
       throw Error('unexpected RPC');
     }
+    clock += options.delayMs || 0;
     if (value === 'https://oauth2.googleapis.com/token') return Response.json({ access_token:'test-access' });
     if (value.includes('people:searchContacts')) return Response.json({ results:positive ? [{ person:{ phoneNumbers:[{value:job().phone_normalized}] } }] : [] });
     if (value.includes('people:createContact')) {
       assert.equal(init.redirect, 'manual');
       created++;
+      clock += options.createDelayMs || 0;
       enteredCreate();
       if (options.overlap) await release;
       const status = createStatus;
@@ -930,7 +943,7 @@ async function fencedDrainFixture(options = {}) {
     throw Error('unexpected provider call');
   };
   return { calls, entered, release: releaseCreate, get created(){return created;}, positive:()=>{positive=true;},
-    run: workerId => drainGoogleContactsOutbox(env, { fetchImpl, sleepImpl:async()=>{}, workerId }) };
+    run: (workerId, limit=1) => drainGoogleContactsOutbox(env, { fetchImpl, sleepImpl:async(ms)=>{clock += options.delayMs ? ms : 0;}, workerId, limit, nowImpl:()=>clock }) };
 }
 
 await test('fenced drain allows exactly one create across overlapping workers', async () => {
@@ -1009,6 +1022,75 @@ await test('missing or stale generation prevents any fenced provider create', as
   }
 });
 
+
+
+function distinctClaim(index) {
+  return job({outbox_id:'c2222222-2222-4222-8222-'+String(index+1).padStart(12,'0')});
+}
+
+await test('fenced drain claims one job at a time and stops at the admission deadline', async () => {
+  const f = await fencedDrainFixture({positive:true,delayMs:8000,
+    claims:index=>index<6?[distinctClaim(index)]:[]});
+  const result=await f.run('fence-worker-a',6);
+  const claims=f.calls.filter(x=>x.name==='claim_google_contact_outbox');
+  assert.ok(result.claimed>0 && result.claimed<6);
+  assert.equal(result.existing,result.claimed);
+  assert.equal(result.unrecorded,0);
+  assert.ok(claims.every(x=>x.args.p_limit===1));
+  const names=f.calls.map(x=>x.name);
+  for(let i=1;i<names.length;i++) if(names[i]==='claim_google_contact_outbox') {
+    assert.equal(names[i-1],'complete_google_contact_send');
+  }
+});
+
+await test('fenced drain retains the count cap with a frozen clock',async()=>{
+  const f=await fencedDrainFixture({positive:true,claims:index=>[distinctClaim(index)]});
+  const result=await f.run('fence-worker-a',3);
+  assert.equal(result.claimed,3);
+  assert.equal(result.existing,3);
+  assert.equal(f.calls.filter(x=>x.name==='claim_google_contact_outbox').length,3);
+});
+await test('fenced drain stops on empty, repeated or malformed single claims',async()=>{
+  const empty=await fencedDrainFixture({claims:()=>[]});
+  assert.equal((await empty.run('fence-worker-a',10)).claimed,0);
+  for(const claims of [()=>[job()],()=>[job(),distinctClaim(1)],()=>({bad:true})]){
+    const f=await fencedDrainFixture({positive:true,claims});
+    await assert.rejects(f.run('fence-worker-a',10),e=>e.code==='google_contact_job_invalid');
+    assert.ok(f.calls.filter(x=>x.name==='claim_google_contact_outbox').length<=2);
+    assert.equal(f.created,0);
+  }
+});
+await test('slow single job cannot reserve a send permit without enough lease budget',async()=>{
+  const f=await fencedDrainFixture({delayMs:12000});
+  const r=await f.run('fence-worker-a');
+  assert.equal(r.failed,1);
+  assert.equal(r.results[0].errorCode,'google_contacts_lease_budget_insufficient');
+  assert.equal(f.calls.filter(x=>x.name==='prepare_google_contact_send').length,0);
+  assert.equal(f.created,0);
+});
+await test('late permit response never triggers a POST and retains the durable intent',async()=>{
+  const f=await fencedDrainFixture({delayMs:4000,reserveDelayMs:70000});
+  const r=await f.run('fence-worker-a');
+  assert.equal(r.failed,1);
+  assert.equal(r.results[0].errorCode,'google_contacts_create_result_unknown');
+  assert.equal(f.calls.filter(x=>x.name==='prepare_google_contact_send').length,1);
+  assert.equal(f.calls.filter(x=>x.name==='finish_google_contact_send').length,0);
+  assert.equal(f.created,0);
+});
+
+
+await test('expiry after the POST retains the fence and allows positive reconciliation', async()=>{
+  const f=await fencedDrainFixture({delayMs:4000,createDelayMs:100000,enforceLease:true});
+  const first=await f.run('fence-worker-a');
+  assert.equal(first.unrecorded,1);
+  assert.equal(f.created,1);
+  assert.equal((await f.run('fence-worker-b')).failed,1);
+  assert.equal(f.created,1);
+  f.positive();
+  assert.equal((await f.run('fence-worker-c')).existing,1);
+  assert.equal(f.created,1);
+  assert.equal(f.calls.filter(x=>x.name==='finish_google_contact_send').length,0);
+});
 
 async function recoveryRetryFixture(options={}) {
   const generation='d3333333-3333-4333-8333-333333333333';
