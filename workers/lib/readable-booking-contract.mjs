@@ -61,3 +61,12 @@ export function readableBookingSendAllowed(env,route,message,nowMs=Date.now()){
       &&approved.providerTemplateId===optIn.providerTemplateId;
   }catch{return false;}
 }
+
+// The authoritative intent transaction must return the exact deadline from
+// the approval it actually checked. A bare legacy proceed=true is not v5
+// permission. Timestamp comparison is at the Worker's millisecond precision.
+export function readableBookingIntentMatches(message,deadline){
+  const verified=Date.parse(message?.readableApproval?.verifiedAt);
+  return typeof deadline==='string'&&Number.isFinite(verified)
+    &&Date.parse(deadline)===verified+MAX_AGE;
+}

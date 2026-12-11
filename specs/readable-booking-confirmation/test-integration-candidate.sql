@@ -32,7 +32,7 @@ CREATE FUNCTION pg_temp.lease(message uuid) RETURNS uuid LANGUAGE plpgsql AS $$
 DECLARE o uuid:=gen_random_uuid();
 BEGIN
  INSERT INTO public.integration_outbox VALUES(o,message,'a1111111-1111-4111-8111-111111111111',md5('client')::uuid,
-   'synthetic-route','whatsapp_message','leased','test-worker',now()+interval '5 minutes');
+   'whatsapp_message','leased','test-worker',now()+interval '5 minutes');
  RETURN o;
 END $$;
 CREATE FUNCTION pg_temp.allowed(o uuid) RETURNS boolean LANGUAGE sql AS $$
@@ -98,7 +98,7 @@ BEGIN
  END LOOP;
  -- Revocation/tamper at send time: hold the existing queued message, never
  -- regenerate v4 or insert another communication.
- FOREACH test_case IN ARRAY ARRAY['disabled','paused','stale','future','wrong-id','wrong-route','failed-readback','settings-off','template-setting-drift','wrong-language','changed-params','changed-body','stale-session','wrong-client','expired-lease','duplicate-route','wrong-worker','sent','wrong-artist','superseded'] LOOP
+ FOREACH test_case IN ARRAY ARRAY['disabled','paused','stale','future','wrong-id','wrong-route','closed-conversation','wrong-conversation-artist','wrong-conversation-client','failed-readback','settings-off','template-setting-drift','wrong-language','changed-params','changed-body','stale-session','wrong-client','expired-lease','duplicate-route','wrong-worker','sent','wrong-artist','superseded'] LOOP
    card:=pg_temp.setup_delivery(2); proposal_name:=pg_temp.opt_in(card);
    msg:=pg_temp.enqueue(card); o:=pg_temp.lease(msg);
    IF NOT pg_temp.allowed(o) THEN RAISE EXCEPTION 'setup failed %',test_case; END IF;
@@ -108,7 +108,10 @@ BEGIN
      WHEN 'stale' THEN UPDATE crm_private.whatsapp_template_proposals SET verified_at=now()-interval '24 hours' WHERE template_name=proposal_name;
      WHEN 'future' THEN UPDATE crm_private.whatsapp_template_proposals SET verified_at=now()+interval '1 minute' WHERE template_name=proposal_name;
      WHEN 'wrong-id' THEN UPDATE crm_private.whatsapp_template_proposals SET provider_template_id='10003' WHERE template_name=proposal_name;
-     WHEN 'wrong-route' THEN UPDATE public.integration_outbox SET integration_key='other-route';
+     WHEN 'wrong-route' THEN UPDATE public.communication_conversations SET integration_key='other-route';
+     WHEN 'closed-conversation' THEN UPDATE public.communication_conversations SET state='closed';
+     WHEN 'wrong-conversation-artist' THEN UPDATE public.communication_conversations SET artist_id=md5('other')::uuid;
+     WHEN 'wrong-conversation-client' THEN UPDATE public.communication_conversations SET client_id=md5('other')::uuid;
      WHEN 'failed-readback' THEN UPDATE crm_private.whatsapp_template_proposals SET last_failure_code='synthetic_readback_failed' WHERE template_name=proposal_name;
      WHEN 'settings-off' THEN UPDATE crm_private.booking_card_artist_settings SET whatsapp_enabled=false;
      WHEN 'template-setting-drift' THEN UPDATE crm_private.booking_card_artist_settings SET whatsapp_tattoo_template_name='booking_card_tattoo_cash_v3';

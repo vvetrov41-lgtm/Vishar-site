@@ -319,7 +319,10 @@ export async function processClaimedWhatsappJob(env, {
       p_worker_id: workerId,
     }));
     if (intent?.proceed !== true) {
-      return recordFailure(supabase, job.outbox_id, workerId, 'communication_send_result_unknown');
+      const readableIneligible=bookingTemplate && isReadableFamily(bookingTemplate.templateName)
+        && intent?.proceed===false && intent?.reason==='readable_booking_ineligible';
+      return recordFailure(supabase, job.outbox_id, workerId,
+        readableIneligible?'whatsapp_readable_preflight_refused':'communication_send_result_unknown');
     }
 
     delivery = lifecycleTemplate
@@ -348,6 +351,7 @@ export async function processClaimedWhatsappJob(env, {
           quickReplies: bookingTemplate.quickReplies,
           readableApproval: bookingTemplate.readableApproval,
           readableOptIn: bookingTemplate.readableOptIn,
+          readableIntentDeadline: intent.readable_approval_deadline,
         },
         fetchImpl
       )

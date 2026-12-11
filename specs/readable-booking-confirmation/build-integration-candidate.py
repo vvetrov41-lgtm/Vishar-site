@@ -35,8 +35,12 @@ s=extract(base+'20261129230000_activate_clean_whatsapp_client_copy.sql','public.
 s=once(s,"        and p.template_name in\n","        and ((p.template_name in\n")
 s=once(s,"        )\n      )\n    end as delivery_allowed","""        ))
         or (b.card_kind='tattoo_deposit_paid'
+          and c.artist_id=o.artist_id and c.channel='whatsapp'::public.communication_channel
+          and c.client_id is not distinct from b.client_id
+          and c.state='open'::public.communication_conversation_state
           and pg_temp.readable_booking_payload_valid(b.id,o.artist_id,p.template_name,
-            p.template_language,o.integration_key,p.body_parameters,m.body)))
+            p.template_language,c.integration_key,p.body_parameters,m.body)))
       )
     end as delivery_allowed""")
+s=once(s,"  left join crm_private.booking_card_whatsapp_payloads p\n","  left join public.communication_conversations c on c.id=m.conversation_id\n  left join crm_private.booking_card_whatsapp_payloads p\n")
 print(s)

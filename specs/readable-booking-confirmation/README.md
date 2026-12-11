@@ -226,3 +226,50 @@ not v5 enqueue or provider acceptance. The v5 creator/resolver, authoritative
 private approval store, transaction fence, manifest and RPC allow-list are
 still pending coordinated migration. Disposable stack stopped and its
 volumes removed; no production change.
+
+## Actual-schema v5 receipt, arity and intent proof
+
+The complete rollback-only v5 candidate was tested against a new local
+Supabase 2.110.0 stack, canonical migration head 20261206190040. Unlike the
+minimal fixture, the actual outbox has no integration_key column. The route
+belongs to the linked conversation. Corrected the candidate and its fixture
+to require that conversation's open state, artist, client, channel and route
+for v5; leave the v4 resolver branch unchanged.
+
+    python3 specs/readable-booking-confirmation/build-installed-v5-proof.py 3 > /tmp/readable-v5-3.sql
+    python3 specs/readable-booking-confirmation/build-installed-v5-proof.py 12 > /tmp/readable-v5-12.sql
+
+Execute generated SQL only in an isolated freshly migrated local DB. The
+candidate installs its functions and exact arity constraint inside the
+existing rollback-only synthetic receipt fixture. Both groups passed 22/22
+pgTAP assertions, using real grouped receipt, canonical cards, one triggered
+outbox job, real lease and resolver, exact copy, idempotent replay, opt-out,
+and deadline-bound intent. Group 12 carries 16 parameters and £11,760 total,
+£3,000 deposit, £8,760 outstanding (£730 per session). The first attempt
+failed on the nonexistent outbox route column; both passed after the
+conversation-route fix. The minimal integration suite now passes 50 cases.
+
+The exact arity CHECK candidate passed 304 isolated PostgreSQL cases:
+all lengths 0–17 for all 12 v5 names and four legacy names, wrong language,
+unknown v5 identities and non-array JSON. It preserves legacy 1–10 and
+does not allow an unknown v5 identity. No shared manifest edited.
+
+Dot's expiry-during-intent finding is addressed at the Worker boundary:
+the sender requires the authoritative intent response's exact
+readable_approval_deadline, checks approval freshness again before Graph,
+and reports whatsapp_readable_preflight_refused for a definite local
+denial. A legacy bare proceed=true cannot permit v5. The 41-case normal
+Worker drain suite includes clock crossing, absent/mismatched deadline,
+and lost acknowledgement. No Graph requests in those denied cases.
+The SQL proof rechecks current approval before writing intent, checks
+wall-clock expiry, returns the deadline, and refuses repeated intent.
+The temporary opt-in cannot establish cross-connection revocation/rotation
+locking. A permanent private, generation-bound authority, version/lease
+fencing, and concurrent tests remain necessary. A lost acknowledgement
+still uses conservative unknown-send handling rather than risking a duplicate;
+the new error code is distinct when the acknowledgement is recorded.
+No claim of actual provider approval, deployment or production acceptance.
+
+After both rollback-only executions the installed canonical function manifest
+matched the committed baseline byte-for-byte. The disposable stack was
+stopped and its volumes removed.

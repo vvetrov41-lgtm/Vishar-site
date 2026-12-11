@@ -16,7 +16,7 @@
 // review.
 
 import { statusClass } from './logging.js';
-import { readableCount, isReadableFamily, readableBookingSendAllowed } from './readable-booking-contract.mjs';
+import { readableCount, isReadableFamily, readableBookingSendAllowed, readableBookingIntentMatches } from './readable-booking-contract.mjs';
 import { ProviderRouteError, resolveProviderBinding } from './provider-routing.js';
 
 export const GRAPH_API_VERSION = 'v25.0';
@@ -222,9 +222,10 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
   const bodyParameters = Array.isArray(message?.bodyParameters) ? message.bodyParameters : null;
   const location = message?.location;
   const readableArity=readableCount(templateName);
-  if (isReadableFamily(templateName) && !readableBookingSendAllowed(env,route,{
-    ...message,templateName,language,bodyParameters,
-  })) return { delivered: false, errorCode: 'whatsapp_template_invalid' };
+  if (isReadableFamily(templateName) && (
+    !readableBookingIntentMatches(message,message?.readableIntentDeadline)
+    || !readableBookingSendAllowed(env,route,{...message,templateName,language,bodyParameters})
+  )) return { delivered: false, errorCode: 'whatsapp_readable_preflight_refused' };
   const reviewedBookingArity = readableArity!==null ? readableArity+4 : ({
     booking_card_tattoo_v2: 6,
     booking_card_tattoo_cash_v3: 6,

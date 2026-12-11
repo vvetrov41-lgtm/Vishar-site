@@ -51,7 +51,7 @@ CREATE TABLE crm_private.booking_card_whatsapp_payloads(
 );
 CREATE TABLE public.integration_outbox(
  id uuid PRIMARY KEY,communication_message_id uuid,artist_id uuid,client_id uuid,
- integration_key text,kind public.outbox_kind,status public.outbox_status,
+ kind public.outbox_kind,status public.outbox_status,
  leased_by text,lease_expires_at timestamptz
 );
 CREATE FUNCTION crm_private.is_service_backend() RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT coalesce(current_setting('test.backend',true)='yes',false) $$;

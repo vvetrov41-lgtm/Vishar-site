@@ -881,7 +881,8 @@ function readableFixture(templateName,bodyParameters){
   const approved={...identity,status:'APPROVED',lastFailureCode:null,verifiedAt:new Date().toISOString()};
   const optIn={...identity,enabled:true};
   const message={to:'447700900001',templateName,language:'en_GB',bodyParameters,
-    location:null,quickReplies:[],readableApproval:approved,readableOptIn:optIn};
+    location:null,quickReplies:[],readableApproval:approved,readableOptIn:optIn,
+    readableIntentDeadline:new Date(Date.parse(approved.verifiedAt)+86400000).toISOString()};
   const payload={is_booking_card:true,booking_card_id:'8b111111-1111-4111-8111-111111111111',
     communication_message_id:claimedJob().whatsapp_message_id,artist_id:route().artist_id,
     template_name:templateName,template_language:'en_GB',body_parameters:bodyParameters,
@@ -890,6 +891,11 @@ function readableFixture(templateName,bodyParameters){
     reschedule_payload:'booking_action:'+'b'.repeat(64),delivery_allowed:true,
     readable_approval:approved,readable_opt_in:optIn};
   return {enabledEnv,message,payload,credentials};
+}
+
+function readableIntent(payload){
+  const verified=Date.parse(payload?.readable_approval?.verifiedAt);
+  return {proceed:true,readable_approval_deadline:Number.isFinite(verified)?new Date(verified+86400000).toISOString():null};
 }
 
 await test('v5 exact arities, matching approval and body-only serialization',async()=>{
@@ -963,7 +969,7 @@ await test('v5 cannot send with flag alone or stale/mismatched resolver evidence
       [bindingNameFor('whatsapp',VLADIMIR_KEY)]:JSON.stringify({...credentials,...c})},payload})),
   ];
   for(const c of cases){
-    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[c.payload]},sendIntent:{proceed:!c.intentDenied}});
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[c.payload]},sendIntent:c.intentDenied?{proceed:false,reason:'send_result_unknown'}:readableIntent(c.payload)});
     const result=await drainWhatsappOutboxById(c.environment,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
     assert.equal(result.outcome,c.allowed?'succeeded':'failed',c.label);
     assert.equal(mock.graphCalls.length,c.allowed?1:0,c.label);
@@ -981,6 +987,60 @@ await test('v5 cannot send with flag alone or stale/mismatched resolver evidence
   assert.equal((await sendWhatsappUtilityTemplate(enabledEnv,route(),{...message,purpose:'session_reminder_24h'},direct.fetchImpl)).delivered,false);
   assert.equal(direct.graphCalls.length,0);
   console.log(cases.length+' v5 drain cases plus two lifecycle bypass denials passed.');
+});
+
+await test('approval expires during intent: no Graph call, distinct definite local refusal',async()=>{
+  const params=['Alex','16 Jan 2030, 10:00–17:00','£980','£250','£730'];
+  for(const acknowledgementStatus of [200,500]){
+    const {enabledEnv,payload}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+    const originalNow=Date.now;
+    const t=originalNow();
+    payload.readable_approval.verifiedAt=new Date(t-86400000+1).toISOString();
+    let clock=t;
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},acknowledgementStatus,sendIntent:readableIntent(payload)});
+    try{
+      Date.now=()=>clock;
+      const result=await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:async(url,init)=>{
+        const response=await mock.fetchImpl(url,init);
+        if(String(url).endsWith('/service_begin_communication_send'))clock=t+1;
+        return response;
+      }});
+      assert.equal(result.outcome,acknowledgementStatus===200?'failed':'unrecorded');
+      assert.equal(mock.graphCalls.length,0);
+      assert.equal(mock.rpcCalls.filter(x=>x.name==='service_begin_communication_send').length,1);
+      const record=mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result');
+      assert.equal(record.args.p_error_code,'whatsapp_readable_preflight_refused');
+      assert.equal(record.args.p_succeeded,false);
+    }finally{Date.now=originalNow;}
+  }
+  // Lost acknowledgement: a subsequent unknown-intent denial must not resend.
+  const {enabledEnv,payload}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+  const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},sendIntent:{proceed:false,reason:'send_result_unknown'}});
+  await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+  assert.equal(mock.graphCalls.length,0);
+  assert.equal(mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result').args.p_error_code,'communication_send_result_unknown');
+});
+
+await test('v5 requires exact deadline-bound intent; legacy result cannot authorize',async()=>{
+  const params=['Alex','16 Jan 2030, 10:00–17:00','£980','£250','£730'];
+  const {enabledEnv,payload,message}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+  for(const [label,intent,expected] of [
+    ['missing deadline',{proceed:true},'whatsapp_readable_preflight_refused'],
+    ['invalid deadline',{proceed:true,readable_approval_deadline:'invalid'},'whatsapp_readable_preflight_refused'],
+    ['mismatched deadline',{proceed:true,readable_approval_deadline:new Date(Date.parse(payload.readable_approval.verifiedAt)+86400001).toISOString()},'whatsapp_readable_preflight_refused'],
+    ['definite ineligible',{proceed:false,reason:'readable_booking_ineligible'},'whatsapp_readable_preflight_refused'],
+    ['unknown outcome',{proceed:false,reason:'send_result_unknown'},'communication_send_result_unknown'],
+  ]){
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},sendIntent:intent});
+    const result=await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+    assert.equal(result.outcome,'failed',label);
+    assert.equal(mock.graphCalls.length,0,label);
+    assert.equal(mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result').args.p_error_code,expected,label);
+  }
+  const mock=makeFetch();
+  const refused=await sendWhatsappTemplate(enabledEnv,route(),{...message,readableIntentDeadline:undefined},mock.fetchImpl);
+  assert.equal(refused.errorCode,'whatsapp_readable_preflight_refused');
+  assert.equal(mock.graphCalls.length,0);
 });
 
 if (failures > 0) {
