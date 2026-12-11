@@ -41,3 +41,13 @@ test('redirect, unexpected format and oversized provider records fail without le
    assert.equal(calls,1);
  }
 });
+
+test('exact PR metadata pins merge SHA representation without changing other reads',async()=>{
+ const seen=[];const read=createGitHubEvidenceReader({...opts,fetchImpl:async(url,config)=>{
+   seen.push([String(url),new Headers(config.headers).get('x-github-api-version')]);
+   return Response.json({merge_commit_sha:plan.sha});
+ }});
+ assert.equal((await read(root+'/pulls/6')).merge_commit_sha,plan.sha);
+ await read(root+'/pulls/6/reviews?per_page=100');await read(root+'/actions/runs/8');
+ assert.deepEqual(seen,[['https://api.github.com'+root+'/pulls/6','2022-11-28'],['https://api.github.com'+root+'/pulls/6/reviews?per_page=100','2026-03-10'],['https://api.github.com'+root+'/actions/runs/8','2026-03-10']]);
+});

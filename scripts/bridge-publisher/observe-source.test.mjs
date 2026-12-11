@@ -32,6 +32,8 @@ for(const [name,reason,mutate] of [
  ['public repo','repository_scope',r=>r[''].private=false],
  ['moved head','canonical_head_changed',r=>r['/git/ref/heads/main'].object.sha=h('f')],
  ['tree mismatch','review_tree_mismatch',r=>r['/git/commits/'+p.reviewHead].tree.sha=h('f')],
+ ['missing merge SHA','review_pr_mismatch',r=>delete r['/pulls/6'].merge_commit_sha],
+ ['wrong merge SHA','review_pr_mismatch',r=>r['/pulls/6'].merge_commit_sha=h('f')],
  ['wrong PR base','review_pr_mismatch',r=>r['/pulls/6'].base.sha=h('f')],
  ['wrong workflow','workflow_source_mismatch',r=>r['/contents/'+p.workflowPath+'?ref='+p.sha].sha=h('f')],
  ['non-file workflow','workflow_source_mismatch',r=>r['/contents/'+p.workflowPath+'?ref='+p.sha].type='dir'],

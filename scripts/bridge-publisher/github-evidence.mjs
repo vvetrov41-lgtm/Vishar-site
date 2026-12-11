@@ -33,7 +33,9 @@ export function createGitHubEvidenceReader({plan, repository, installationToken,
     try {
       const res = await fetchImpl(ORIGIN + path, {method:'GET',redirect:'error',signal,
         headers:{accept:'application/vnd.github+json',authorization:'Bearer '+installationToken,
-          'x-github-api-version':'2026-03-10','user-agent':'vishar-bridge-evidence-reader'}});
+          // The 2026 REST representation omits merge_commit_sha on merged PRs.
+          // Keep the supported 2022 representation only for the exact PR metadata GET.
+          'x-github-api-version':path===root+pr?'2022-11-28':'2026-03-10','user-agent':'vishar-bridge-evidence-reader'}});
       reader = res.body?.getReader();
       if (res.status !== 200 || !/^application\/(?:json|vnd\.github\+json)(?:\s*;|$)/i.test(res.headers.get('content-type') ?? '') ||
           !reader) throw Error();
