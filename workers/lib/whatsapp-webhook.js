@@ -346,26 +346,34 @@ async function ingestMessages(value, route, supabase) {
     // idempotent inbound record exists. A failed queue write returns 503 so
     // Meta may retry; no transcription work delays the webhook response.
     // Photos are copied later by the media drain; the caption is the client's
-    // own text. Best effort: a refused queue write never fails the delivery.
+    // own text. A valid inbound media source needs a positive queue receipt.
     if (messageType === 'image') {
       const mediaId = typeof message?.image?.id === 'string' ? message.image.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
-        await queueCommunicationMedia(supabase, {
-          artistId: route.artistId, channel: 'whatsapp', integrationKey: route.integrationKey,
-          providerMessageId, kind: 'image', mediaId, caption: imageCaption(message.image),
+        const mediaReceipt = await supabase.rpc('service_queue_communication_media', {
+          p_artist_id: route.artistId,
+          p_channel: 'whatsapp',
+          p_integration_key: route.integrationKey,
+          p_provider_message_id: providerMessageId,
+          p_kind: 'image',
+          p_media_id: mediaId,
+          p_media_url: null,
+          p_caption: imageCaption(message.image),
         });
+        if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
       }
     }
 
     if (messageType === 'audio') {
       const mediaId = typeof message?.audio?.id === 'string' ? message.audio.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
-        await supabase.rpc('service_queue_whatsapp_audio_transcription', {
+        const mediaReceipt = await supabase.rpc('service_queue_whatsapp_audio_transcription', {
           p_artist_id: route.artistId,
           p_integration_key: route.integrationKey,
           p_provider_message_id: providerMessageId,
           p_media_id: mediaId,
         });
+        if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
       }
     }
   }

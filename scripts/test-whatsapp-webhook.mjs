@@ -136,6 +136,7 @@ function fakeSupabase() {
     async rpc(name, args) {
       calls.push({ name, args });
       if (name === 'service_apply_whatsapp_booking_card_action') return { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' };
+      if (['service_queue_communication_media','service_queue_whatsapp_audio_transcription'].includes(name)) return { queued: true };
       return inboundReceipt();
     },
   };
@@ -986,6 +987,65 @@ await test('receipt mode batches independently verified shared-secret routes and
   assert.equal(records.size, 2);
   assert.deepEqual(calls, [V_ID, K_ID, V_ID, K_ID]);
   assert.equal(db.calls.length, 0);
+});
+
+await test('valid inbound image and voice queue acknowledgements must explicitly confirm persistence', async () => {
+  for (const kind of ['image','audio']) {
+    const message = { from: '447700900001', id: 'wamid.SYNTHETICMEDIAACK001', timestamp: TS,
+      type: kind, [kind]: { id: '123456789012' } };
+    for (const result of [null, undefined, {}, { queued: false }, { queued: 'true' }]) {
+      const db = fakeSupabase();
+      db.rpc = async (name,args) => {
+        db.calls.push({name,args});
+        return name === 'record_whatsapp_inbound_message' ? inboundReceipt() : result;
+      };
+      assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[message]})),env(),db)).status,503);
+      assert.equal(db.calls.length,2);
+    }
+    const db = fakeSupabase();
+    assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[message]})),env(),db)).status,200);
+    assert.equal(db.calls.length,2);
+  }
+});
+
+await test('transient inbound image queue failure does not acknowledge delivery', async () => {
+  const message = { from: '447700900001', id: 'wamid.SYNTHETICPHOTOACK001', timestamp: TS,
+    type: 'image', image: { id: '123456789012', caption: 'synthetic caption' } };
+  const db = fakeSupabase();
+  db.rpc = async (name,args) => {
+    db.calls.push({name,args});
+    if (name === 'service_queue_communication_media') throw new Error('synthetic queue unavailable');
+    return inboundReceipt();
+  };
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[message]})),env(),db)).status,503);
+  assert.equal(db.calls.length,2);
+});
+
+await test('image delivery retries after ambiguous queue acknowledgement without duplicating records', async () => {
+  const image={from:'447700900001',id:'wamid.SYNTHETICPHOTORETRY001',timestamp:TS,type:'image',image:{id:'123456789012',caption:'synthetic caption'}};
+  const next=inboundText({id:'wamid.SYNTHETICAFTERPHOTO01'});
+  const records=new Set(),jobs=new Set();
+  let loseAck=true;
+  const db={async rpc(name,args){
+    if(name==='record_whatsapp_inbound_message'){
+      const id=args.p_provider_message_id,changed=!records.has(id);
+      records.add(id);
+      return inboundReceipt(changed);
+    }
+    assert.equal(name,'service_queue_communication_media');
+    assert.ok(records.has(args.p_provider_message_id));
+    assert.equal(args.p_caption,'synthetic caption');
+    jobs.add(args.p_provider_message_id);
+    return loseAck ? null : {queued:true};
+  }};
+  const request=()=>postRequest(payloadFor({messages:[image,next]}));
+  assert.equal((await handleWhatsappWebhook(request(),env(),db)).status,503);
+  assert.equal(records.size,1);
+  assert.equal(jobs.size,1);
+  loseAck=false;
+  assert.equal((await handleWhatsappWebhook(request(),env(),db)).status,200);
+  assert.equal(records.size,2);
+  assert.equal(jobs.size,1);
 });
 
 if (failures > 0) {
