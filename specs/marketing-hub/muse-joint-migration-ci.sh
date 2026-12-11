@@ -96,6 +96,8 @@ zero_rows() {
 zero_rows
 supabase test db
 node specs/marketing-hub/muse-crm-installed-integration.mjs
+# Run the outer PR-owned lock regression against this exact installed joint SQL.
+node "$root/specs/marketing-hub/muse-crm-locking-integration.mjs"
 mkdir "$tmp/legacy"
 git archive "$previous" -- admin config | tar -x -C "$tmp/legacy"
 cp specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx "$tmp/legacy/admin/src/test/"
