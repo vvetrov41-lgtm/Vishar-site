@@ -91,8 +91,8 @@ try {
   // Full expanded local record and synthetic receipt ordering. The receipts
   // and transport below are test doubles, never server authorization.
   const expandedName='synthetic-admitted-journal';
-  const admit={...scope,revision:'rev-1',generation:1,admissionChallenge:'recovery-1'};
-  const next={...scope,revision:'rev-2',generation:2,admissionChallenge:'recovery-2'};
+  const admit={...scope,revision:'rev-1',generation:1,validUntil:100,admissionChallenge:'recovery-1'};
+  const next={...scope,revision:'rev-2',generation:2,validUntil:100,admissionChallenge:'recovery-2'};
   const attempt={...admit,operationId:'operation-1'};
   const later={...next,operationId:'operation-2'};
   async function expanded(p,request,observation,name=expandedName){
@@ -103,27 +103,27 @@ try {
     },{scope,request,observation,name});
   }
   const install={action:'install',receipt:{...admit,outcome:'admitted'},expected:null,challenge:admit.admissionChallenge};
-  assert.equal((await expanded(restored,{action:'reserve',attempt},{...admit,eligible:true})).outcome,'unavailable');
-  assert.equal((await expanded(restored,install,{...admit,eligible:true})).outcome,'installed');
+  assert.equal((await expanded(restored,{action:'reserve',attempt},{...admit,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
+  assert.equal((await expanded(restored,install,{...admit,eligible:true,clockFresh:true,serverNow:10})).outcome,'installed');
   const peer=await page();
   const competing={...attempt,operationId:'competing-operation'};
-  const race=await Promise.all([expanded(restored,{action:'reserve',attempt},{...admit,eligible:true}),expanded(peer,{action:'reserve',attempt:competing},{...admit,eligible:true})]);
+  const race=await Promise.all([expanded(restored,{action:'reserve',attempt},{...admit,eligible:true,clockFresh:true,serverNow:10}),expanded(peer,{action:'reserve',attempt:competing},{...admit,eligible:true,clockFresh:true,serverNow:10})]);
   assert.deepEqual(race.map(x=>x.outcome).sort(),['stored','unavailable']);
   const selected=race.find(x=>x.outcome==='stored').record.attempt;
-  assert.deepEqual((await expanded(peer)).record,{schema:1,state:'pending',admission:admit,attempt:selected});
+  assert.deepEqual((await expanded(peer)).record,{schema:2,state:'pending',admission:admit,attempt:selected});
   console.log(`PASS ${mode} expanded admission reservation CAS across tabs`);
   if(ephemeral){await peer.close();await restored.close();}else{await context.close();context=undefined;await launch();}
   const resumed=await page();
   assert.deepEqual((await expanded(resumed)).record.attempt,selected);
   const retire={action:'replaceRetired',expected:selected,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:selected,currentAdmission:next,refreshId:'refresh-1'}};
-  assert.equal((await expanded(resumed,{...retire,receipt:{...retire.receipt,refreshId:'wrong'}},{...next,eligible:true})).outcome,'unavailable');
-  assert.equal((await expanded(resumed,retire,{...next,eligible:true})).outcome,'retired');
-  assert.deepEqual((await expanded(resumed)).record,{schema:1,state:'admitted',admission:next});
+  assert.equal((await expanded(resumed,{...retire,receipt:{...retire.receipt,refreshId:'wrong'}},{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'retired');
+  assert.deepEqual((await expanded(resumed)).record,{schema:2,state:'admitted',admission:next});
   console.log(`PASS ${mode} expanded journal recovery and exact retirement CAS`);
   const calls=await resumed.evaluate(async ({scope,next,later,name})=>{
     const {createAdmittedJournalStore}=await import('/admitted-journal-store.mjs');
     const {runConfirmedAttempt}=await import('/confirmed-attempt-model.mjs');
-    const store=createAdmittedJournalStore(indexedDB,name);const calls=[];const view={...later,eligible:true,epoch:1};
+    const store=createAdmittedJournalStore(indexedDB,name);const calls=[];const view={...later,eligible:true,clockFresh:true,serverNow:10,epoch:1};
     const result=await runConfirmedAttempt(view,{current:()=>view,
       reserve:async attempt=>{calls.push('reserve');const r=await store.transition(scope,{action:'reserve',attempt},view);return r.outcome==='stored'?{state:'stored',attempt:r.record.attempt}:{state:'unavailable'};},
       prepare:async attempt=>{calls.push('prepare');const durable=await store.read(scope);if(durable.record?.attempt.operationId!==attempt.operationId)throw Error('not persisted');throw Error('synthetic lost prepare response');},
@@ -131,15 +131,43 @@ try {
     return {calls,result,record:(await store.read(scope)).record};
   },{scope,next,later,name:expandedName});
   assert.deepEqual(calls.calls,['reserve','prepare']);assert.equal(calls.result.outcome,'still_uncertain');assert.deepEqual(calls.record.attempt,later);
-  assert.equal((await expanded(resumed,retire,{...next,eligible:true})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
   assert.deepEqual((await expanded(resumed)).record.attempt,later);
   console.log(`PASS ${mode} real durable journal precedes mock transport, lost reply preserves new attempt`);
+  // Expiration during an actual IndexedDB commit must not send prepare.
+  const expired=await resumed.evaluate(async ({scope,admit,attempt})=>{
+    const {createAdmittedJournalStore}=await import('/admitted-journal-store.mjs');
+    const {runConfirmedAttempt}=await import('/confirmed-attempt-model.mjs');
+    const store=createAdmittedJournalStore(indexedDB,'synthetic-expiring-journal');
+    let view={...attempt,eligible:true,epoch:1,clockFresh:true,serverNow:10};
+    const installed=await store.transition(scope,{action:'install',receipt:{...admit,outcome:'admitted'},expected:null,challenge:admit.admissionChallenge},view);
+    const preExpired=await store.transition(scope,{action:'reserve',attempt},{...view,serverNow:100});
+    const calls=[];
+    const result=await runConfirmedAttempt(view,{current:()=>view,
+      reserve:async a=>{calls.push('reserve');const r=await store.transition(scope,{action:'reserve',attempt:a},view);view={...view,serverNow:100};return {state:r.outcome,attempt:r.record?.attempt};},
+      prepare:async()=>{calls.push('prepare');throw Error('unexpected prepare');},
+      cancel:async()=>{calls.push('cancel');throw Error('unexpected cancel');}});
+    return {installed:installed.outcome,preExpired:preExpired.outcome,calls,result,record:(await store.read(scope)).record};
+  },{scope,admit,attempt});
+  assert.equal(expired.installed,'installed');assert.equal(expired.preExpired,'unavailable');
+  assert.deepEqual(expired.calls,['reserve']);assert.equal(expired.result.outcome,'still_uncertain');
+  assert.deepEqual(expired.record.attempt,attempt);
+  console.log(`PASS ${mode} admission expiry before or during storage never transmits prepare`);
+  const lostName='synthetic-lost-bound-journal';
+  const restoreReceipt={outcome:'pending',challenge:'restore-1',currentRevision:'rev-9',originalAttempt:attempt};
+  const restoreView={...scope,recovery:'pending',currentRevision:'rev-9',originalAttempt:attempt,serverNow:999};
+  const restoreCommand={action:'restoreBound',receipt:restoreReceipt,expected:null,challenge:'restore-1'};
+  assert.equal((await expanded(resumed,undefined,undefined,lostName)).outcome,'missing');
+  assert.equal((await expanded(resumed,restoreCommand,restoreView,lostName)).outcome,'restored');
+  assert.deepEqual((await expanded(resumed,undefined,undefined,lostName)).record,{schema:2,state:'pending',admission:admit,attempt});
+  assert.equal((await expanded(resumed,restoreCommand,restoreView,lostName)).outcome,'unavailable');
+  console.log(`PASS ${mode} missing journal restores expired own binding with original revision and no fresh admission`);
   // Fault-inject an incompatible record in this disposable database only.
   await resumed.evaluate(async ({scope,name})=>{
     await new Promise((resolve,reject)=>{const req=indexedDB.open(name,1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('admitted-attempts','readwrite');tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};tx.objectStore('admitted-attempts').put({schema:99,state:'admitted'},JSON.stringify(['actorId','artistId','sessionId','jobId'].map(k=>scope[k])));};});
   },{scope,name:expandedName});
   assert.deepEqual(await expanded(resumed),{outcome:'unavailable'});
-  assert.equal((await expanded(resumed,install,{...admit,eligible:true})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,install,{...admit,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
   console.log(`PASS ${mode} incompatible expanded record refuses read and replacement`);
 
 

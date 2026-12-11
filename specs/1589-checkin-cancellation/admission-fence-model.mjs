@@ -15,7 +15,7 @@ export function initial(scope, revision) {
 const owned = (state, actor, attempt) => state.bindings.find(b => b.actor === actor && b.attempt === attempt);
 const admission = (state, actor) => state.admissions.find(a => a.actor === actor);
 const admissionReceipt = (scope, actor, a) => ({ ...scope, actorId: actor,
-  revision: a.revision, generation: a.generation, admissionChallenge: a.challenge ?? a.history.at(-1).challenge });
+  revision: a.revision, generation: a.generation, validUntil:a.validUntil, admissionChallenge: a.challenge ?? a.history.at(-1).challenge });
 const attemptReceipt = (scope, actor, a, attempt) => ({ ...admissionReceipt(scope,actor,a), operationId:attempt });
 export function transition(state, request, trusted) {
   // 'trusted' is a synthetic stand-in for server authentication, eligibility
@@ -25,13 +25,17 @@ export function transition(state, request, trusted) {
   const actor = trusted.actor, now = trusted.now;
   const current = admission(state,actor);
   if (request.action === 'recover') {
-    if (!state.eligible || request.revision !== state.revision || !text(request.challenge)
-        || request.expectedGeneration !== (current?.generation ?? 0)
-        || !time(trusted.validUntil) || trusted.validUntil <= now) return refused(state);
+    if (request.revision !== state.revision || !text(request.challenge)
+        || request.expectedGeneration !== (current?.generation ?? 0)) return refused(state);
     if (state.active) {
       if (state.active.actor !== actor) return refused(state);
-      return { state, outcome: 'pending', attempt: state.active.attempt, revision: state.active.revision };
+      // Own binding restoration is not admission or authorization to send.
+      // Retain its original revision/expiry even after the current view changes.
+      return { state, outcome: 'pending', challenge:request.challenge,
+        attempt: state.active.attempt, revision: state.active.revision, currentRevision:state.revision,
+        originalAttempt:attemptReceipt(state.scope,actor,state.active,state.active.attempt) };
     }
+    if (!state.eligible || !time(trusted.validUntil) || trusted.validUntil <= now) return refused(state);
     // A delayed/repeated recovery request must not silently advance the fence.
     // Challenge history is retained in this model; production needs durable
     // non-reuse/retention and a reviewed bound on storage.
@@ -39,7 +43,7 @@ export function transition(state, request, trusted) {
     const generation = (current?.generation ?? 0) + 1;
     if (!Number.isSafeInteger(generation)) return refused(state);
     const next = { actor, generation, revision: state.revision, validUntil: trusted.validUntil,
-      history: [...(current?.history ?? []), { generation, revision: state.revision, challenge: request.challenge }], used: false };
+      history: [...(current?.history ?? []), { generation, revision: state.revision, challenge: request.challenge, validUntil:trusted.validUntil }], used: false };
     return { state: { ...state, admissions: [...state.admissions.filter(a => a.actor !== actor),next] },
       outcome: 'admitted', ...admissionReceipt(state.scope,actor,next), challenge: request.challenge, validUntil: next.validUntil };
   }
@@ -47,7 +51,7 @@ export function transition(state, request, trusted) {
     if (!state.eligible || state.active || !current || current.used || now >= current.validUntil
         || request.generation !== current.generation || request.admissionChallenge !== current.history.at(-1)?.challenge || request.revision !== state.revision
         || request.revision !== current.revision || !text(request.attempt) || owned(state,actor,request.attempt)) return refused(state);
-    const binding = { actor, attempt: request.attempt, revision: state.revision, generation: current.generation, status: 'pending' };
+    const binding = { actor, attempt: request.attempt, revision: state.revision, generation: current.generation, challenge:current.history.at(-1).challenge, validUntil:current.validUntil, status: 'pending' };
     return { state: { ...state, active: binding, bindings: [...state.bindings,binding],
       admissions: state.admissions.map(a => a.actor === actor ? { ...a, used: true } : a) }, outcome: 'prepared', ...attemptReceipt(state.scope,actor,current,request.attempt) };
   }
@@ -55,6 +59,7 @@ export function transition(state, request, trusted) {
     const binding = owned(state,actor,request.attempt);
     // This model does not settle a committed reservation or dispatch. Only
     // prove that a missing mapping from a retired admission cannot appear.
+    // Refresh ID is read-only correlation; repetition is not a mutation.
     if (binding || !current || current.used || now >= current.validUntil || current.revision !== state.revision
         || request.currentGeneration !== current.generation || request.currentAdmissionChallenge !== current.history.at(-1)?.challenge
         || !Number.isSafeInteger(request.generation) || request.generation <= 0

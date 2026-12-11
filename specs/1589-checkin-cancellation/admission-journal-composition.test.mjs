@@ -8,7 +8,7 @@ const scope={artistId:'artist',sessionId:'session',jobId:'job'};
 const localScope={...scope,actorId:'a'};
 const auth=(now=10,actor='a')=>({authorized:true,actor,now,validUntil:100});
 const recover=(s,challenge,expectedGeneration)=>transition(s,{scope,action:'recover',revision:s.revision,challenge,expectedGeneration},auth());
-const observation=a=>({...a,eligible:true});
+const observation=a=>({...a,eligible:true,clockFresh:true,serverNow:10});
 const install=(r,expected=null,record)=>journalTransition(localScope,record,{action:'install',receipt:r,challenge:r.challenge,expected},observation(r));
 const retireRequest={scope,action:'reconcile',attempt:'p1',generation:1,originalRevision:'v1',admissionChallenge:'r1',revision:'v1',currentGeneration:2,currentAdmissionChallenge:'r2',challenge:'rr'};
 function pending(){
@@ -42,7 +42,7 @@ test('current admission must be live and not invalidated by observation ABA',()=
 test('prepare receipt connects to actual orchestration without fabricating identity',async()=>{
  const a=recover(initial(scope,'v1'),'r1',0), j=install(a);
  let state=a.state,record=j.record,called=0;
- const attempt={...record.admission,operationId:'p1'}, view={...attempt,epoch:1,eligible:true};
+ const attempt={...record.admission,operationId:'p1'}, view={...attempt,epoch:1,eligible:true,clockFresh:true,serverNow:10};
  const result=await runConfirmedAttempt(view,{
   current:()=>view,
   reserve:async x=>{const r=journalTransition(localScope,record,{action:'reserve',attempt:x},observation(a));record=r.record;return {state:r.outcome,attempt:record.attempt};},
@@ -55,4 +55,25 @@ test('prepare receipt connects to actual orchestration without fabricating ident
 test('foreign actor receives no receipt fields for a guessed retirement',()=>{
  const {a}=pending(),b=recover(a.state,'r2',1);
  assert.deepEqual(transition(b.state,retireRequest,auth(10,'b')),{state:b.state,outcome:'unavailable'});
+});
+
+test('lost local journal restores exact own committed binding after observation changed and admission expired',()=>{
+ const {a,attempt}=pending();
+ const p=transition(a.state,{scope,action:'prepare',generation:1,admissionChallenge:'r1',revision:'v1',attempt:'p1'},auth());
+ const changed=changeObservation(p.state,'v2',false);
+ const r=transition(changed,{scope,action:'recover',revision:'v2',challenge:'restore',expectedGeneration:1},auth(101));
+ assert.equal(r.outcome,'pending');assert.equal(r.currentRevision,'v2');assert.deepEqual(r.originalAttempt,attempt);
+ const observation={...localScope,recovery:'pending',currentRevision:r.currentRevision,originalAttempt:r.originalAttempt};
+ const j=journalTransition(localScope,undefined,{action:'restoreBound',expected:null,challenge:'restore',receipt:r},observation);
+ assert.equal(j.outcome,'restored');assert.equal(j.record.state,'pending');assert.deepEqual(j.record.attempt,attempt);
+ assert.equal(transition(changed,{scope,action:'prepare',generation:1,admissionChallenge:'r1',revision:'v1',attempt:'p2'},auth(101)).outcome,'unavailable');
+});
+test('read-only retirement correlation is repeatable but local CAS admits it once',()=>{
+ const {a,p,attempt}=pending(),b=recover(a.state,'r2',1);
+ const one=transition(b.state,retireRequest,auth()),two=transition(b.state,retireRequest,auth());
+ assert.deepEqual(one,two);assert.equal(one.state,b.state);
+ const req={action:'replaceRetired',expected:attempt,receipt:one,refreshId:'rr'};
+ const r=journalTransition(localScope,p.record,req,observation(b));
+ assert.equal(r.outcome,'retired');
+ assert.equal(journalTransition(localScope,r.record,{...req,receipt:two},observation(b)).outcome,'unavailable');
 });
