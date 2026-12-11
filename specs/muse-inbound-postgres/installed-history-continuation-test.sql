@@ -26,6 +26,7 @@ begin
  if actual is distinct from p_outcome then raise exception 'expected %, got %',p_outcome,actual; end if;
 end;
 $$;
+grant execute on function pg_temp.tick(text,text,text,jsonb,text) to service_role;
 
 set request.jwt.claims = '{"role":"service_role"}';
 set role service_role;
