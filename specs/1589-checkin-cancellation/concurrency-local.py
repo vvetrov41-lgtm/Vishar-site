@@ -576,10 +576,17 @@ try:
     holder.run('commit')
     restored=arun('recover',2,id(83,fourth),rev)
     assert restored['outcome']=='pending' and restored['originalAttempt']['operationId']==op2
+    assert arun('observe')['originalAttempt']==restored['originalAttempt']
+    assert 'originalAttempt' not in arun('observe',actor_num=23)
+    assert 'settlement' not in arun('observe',2,ch2,rev,op2)
     assert arun('recover',0,id(84,fourth),rev,actor_num=23)=={'outcome':'unavailable'}
     assert arun('cancel',2,ch2,rev,op2,actor_num=23)=={'outcome':'unavailable'}
     assert arun('cancel',2,ch2,rev,op2)['outcome']=='cancelled'
     assert arun('cancel',2,ch2,rev,op2)['outcome']=='cancelled'
+    terminal=arun('observe',2,ch2,rev,op2)
+    assert terminal['settlement']['outcome']=='cancelled' and terminal['settlement']['operationId']==op2
+    assert 'settlement' not in arun('observe',2,ch2,rev,op2,actor_num=23)
+    assert 'settlement' not in arun('observe')
     assert count_artifacts(11,fourth)=='0,0,0'
     assert sql(f"select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='{id(11,fourth)}'")=='1'
     print('PASS 15 prepare first: concurrent recovery refuses, own binding restores, foreign denies, exact cancel replay has one audit',flush=True)

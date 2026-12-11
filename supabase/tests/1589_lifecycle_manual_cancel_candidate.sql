@@ -653,6 +653,9 @@ declare
  current_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
  original_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
  pending_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ settled_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ settled_outcome text;
+ readback jsonb;
  active_operation boolean;
  current_rev text;
  now_ms bigint;
@@ -690,11 +693,45 @@ begin
  where o.artist_id=p_artist and o.session_id=p_session and o.job_id<>p_job and o.outcome is null)
  then can_prepare:=false; end if;
  if p_action='observe' then
-   return jsonb_build_object('outcome','observed','currentRevision',current_rev,
+   readback:=jsonb_build_object('outcome','observed','actorId',actor,'artistId',p_artist,
+   'sessionId',p_session,'jobId',p_job,'currentRevision',current_rev,
    'currentGeneration',coalesce(current_a.generation,0),'serverNow',now_ms,
    'canRecover',can_prepare or pending_a.client_attempt_id is not null,
    'recovery',case when pending_a.client_attempt_id is not null then 'pending'
                     when active_operation then 'unavailable' else 'clear' end);
+   if pending_a.client_attempt_id is not null then
+     readback:=readback||jsonb_build_object('originalAttempt',
+       crm_private.lifecycle_admission_receipt_candidate(pending_a)||
+       jsonb_build_object('operationId',pending_a.client_attempt_id));
+   end if;
+   -- Independent readback of a specific bound operation, never a settlement
+   -- inferred from ordinary clear. Reuse the same locks and original identity.
+   if p_attempt is not null and p_generation is not null and p_challenge is not null and p_revision is not null then
+     select a.* into settled_a from crm_private.lifecycle_cancel_admission_candidate a
+       join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.actor_id=a.actor_id and b.client_attempt_id=a.client_attempt_id
+       join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=b.operation_id
+       where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+       and a.generation=p_generation and a.challenge=p_challenge and a.revision=p_revision and a.client_attempt_id=p_attempt
+       and o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.job_id=p_job
+       and o.revision=p_revision and o.outcome is not null;
+     if found then
+       select o.outcome into settled_outcome from crm_private.lifecycle_cancel_attempt_binding_candidate b
+       join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=b.operation_id
+       where b.actor_id=actor and b.client_attempt_id=p_attempt;
+       if settled_outcome in ('cancelled','already_cancelled') then
+         settled_outcome:='cancelled';
+       elsif can_prepare and not active_operation then
+         settled_outcome:='safe_to_confirm_again';
+       else settled_outcome:=null;
+       end if;
+       if settled_outcome is not null then
+         readback:=readback||jsonb_build_object('settlement',
+           crm_private.lifecycle_admission_receipt_candidate(settled_a)||
+           jsonb_build_object('operationId',p_attempt,'outcome',settled_outcome,'currentRevision',current_rev));
+       end if;
+     end if;
+   end if;
+   return readback;
  end if;
  if p_action='recover' then
    if p_revision is distinct from current_rev or p_challenge is null
@@ -1200,8 +1237,19 @@ select set_config('test.admit_restore',pg_temp.admitted('recover',3,'c1589000-00
 select is(current_setting('test.admit_restore')::jsonb->>'outcome','pending','existing own binding restores without a new admission');
 select is(current_setting('test.admit_restore')::jsonb#>>'{originalAttempt,revision}',current_setting('test.admit_rev'),'restoration preserves original revision');
 select is(current_setting('test.admit_restore')::jsonb->>'currentRevision',current_setting('test.admit_current'),'restoration distinguishes current revision');
+select is(pg_temp.admitted('observe')->'originalAttempt',current_setting('test.admit_restore')::jsonb->'originalAttempt','independent observation corroborates original attempt');
+select is(pg_temp.admitted('observe')->>'actorId','c1589000-0000-4000-8000-000000000021','observation scope includes exact authenticated actor');
+select ok(not (pg_temp.admitted('observe',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093') ? 'settlement'),'pending attempt has no terminal settlement');
 select is(pg_temp.admitted('cancel',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')->>'outcome','stale_revision','stale bound attempt cannot cancel');
 select is(pg_temp.admitted('reconcile',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093',null,null,current_setting('test.admit_current'),'c1589000-0000-4000-8000-000000000097')->>'outcome','safe_to_confirm_again','bound reconciliation settles without new admission');
+select is(pg_temp.admitted('observe',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')#>>'{settlement,outcome}','safe_to_confirm_again','separate exact readback confirms settled bound attempt');
+select ok(not (pg_temp.admitted('observe',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000094') ? 'settlement'),'guessed attempt has no settlement');
+select ok(not (pg_temp.admitted('observe') ? 'settlement'),'ordinary clear observation is not settlement evidence');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select ok(not (pg_temp.admitted('observe',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093') ? 'settlement'),'other actor sees no settled identity');
+
 reset role;
 select is((select count(*)::int from crm_private.lifecycle_cancel_admission_candidate),3,'observe, restoration and reconciliation do not advance generation');
 select is((select count(*)::int from crm_private.lifecycle_cancel_admission_candidate where client_attempt_id is not null),1,'exactly one admission consumed');

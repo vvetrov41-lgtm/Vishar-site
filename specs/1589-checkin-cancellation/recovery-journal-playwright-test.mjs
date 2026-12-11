@@ -162,6 +162,17 @@ try {
   assert.deepEqual((await expanded(resumed,undefined,undefined,lostName)).record,{schema:2,state:'pending',admission:admit,attempt});
   assert.equal((await expanded(resumed,restoreCommand,restoreView,lostName)).outcome,'unavailable');
   console.log(`PASS ${mode} missing journal restores expired own binding with original revision and no fresh admission`);
+  const boundReceipt={...attempt,outcome:'safe_to_confirm_again',currentRevision:'rev-9',refreshId:'bound-refresh'};
+  const boundView={...scope,currentRevision:'rev-9',epoch:3,settlement:{...attempt,outcome:'safe_to_confirm_again',currentRevision:'rev-9'}};
+  const settleCommand={action:'settleBound',expected:attempt,receipt:boundReceipt,refreshId:'bound-refresh',epoch:3};
+  assert.equal((await expanded(resumed,settleCommand,{...boundView,settlement:undefined},lostName)).outcome,'unavailable');
+  assert.equal((await expanded(resumed,settleCommand,boundView,lostName)).outcome,'settled');
+  assert.equal((await expanded(resumed,settleCommand,boundView,lostName)).outcome,'unavailable');
+  assert.equal((await expanded(resumed,undefined,undefined,lostName)).record.state,'settled');
+  assert.equal((await expanded(resumed,{action:'reserve',attempt},{...admit,eligible:true,clockFresh:true,serverNow:10},lostName)).outcome,'unavailable');
+  const freshInstall={action:'install',expected:admit,expectedAttempt:attempt,receipt:{...next,outcome:'admitted'},challenge:next.admissionChallenge};
+  assert.equal((await expanded(resumed,freshInstall,{...next,eligible:true,clockFresh:true,serverNow:10},lostName)).outcome,'installed');
+  console.log(`PASS ${mode} exact bound settlement persists; only fresh explicit admission re-arms`);
   // Fault-inject an incompatible record in this disposable database only.
   await resumed.evaluate(async ({scope,name})=>{
     await new Promise((resolve,reject)=>{const req=indexedDB.open(name,1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('admitted-attempts','readwrite');tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};tx.objectStore('admitted-attempts').put({schema:99,state:'admitted'},JSON.stringify(['actorId','artistId','sessionId','jobId'].map(k=>scope[k])));};});

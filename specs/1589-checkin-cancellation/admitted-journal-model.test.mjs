@@ -59,3 +59,28 @@ test('restore own bound attempt after expiry and changed revision without rearmi
  denied(step(scope,undefined,req,{...view,currentRevision:'v8'}),undefined);
  denied(step(scope,undefined,req,{...view,originalAttempt:{...attempt,actorId:'other'}}),undefined);
 });
+
+const settlement=(record,outcome='safe_to_confirm_again',patch={},viewPatch={})=>{
+ const receipt={...attempt,outcome,currentRevision:'v2',refreshId:'refresh-bound'};
+ const observation={...scope,currentRevision:'v2',epoch:4,settlement:{...attempt,outcome,currentRevision:'v2'},...viewPatch};
+ return step(scope,record,{action:'settleBound',expected:attempt,receipt,epoch:4,refreshId:'refresh-bound',...patch},observation);
+};
+test('bound settlement requires separate exact terminal observation and retains durable proof',()=>{
+ const p=pending(),r=settlement(p);
+ assert.equal(r.outcome,'settled');assert.equal(r.record.state,'settled');
+ assert.deepEqual(inspectJournal(scope,r.record).record,r.record);
+ denied(settlement(r.record),r.record);
+ for(const patch of [{settlement:undefined},{epoch:5},{currentRevision:'v3'},{settlement:{...attempt,outcome:'cancelled',currentRevision:'v2'}}])denied(settlement(p,'safe_to_confirm_again',{},patch),p);
+ denied(settlement(p,'safe_to_confirm_again',{refreshId:'wrong'}),p);
+});
+test('settled safe operation requires explicit fresh admission and exact attempt CAS',()=>{
+ const r=settlement(pending()).record;
+ denied(reserve(r),r);denied(install(r,b,a),r);
+ const next=step(scope,r,{action:'install',receipt:{...b,outcome:'admitted'},challenge:'r2',expected:a,expectedAttempt:attempt},{...b,eligible:true,clockFresh:true,serverNow:10});
+ assert.equal(next.outcome,'installed');assert.equal(next.record.state,'admitted');
+});
+test('cancelled settled record never re-arms even on apparent fresh admission',()=>{
+ const r=settlement(pending(),'cancelled').record;
+ denied(step(scope,r,{action:'install',receipt:{...b,outcome:'admitted'},challenge:'r2',expected:a,expectedAttempt:attempt},{...b,eligible:true,clockFresh:true,serverNow:10}),r);
+ denied(reserve(r),r);
+});

@@ -18,12 +18,15 @@ const refuse = record => ({record,outcome:'unavailable'});
 export function inspectJournal(scope,record) {
   if(!eq(scope,scope,scopeFields))return {outcome:'unavailable'};
   if(record===undefined)return {outcome:'missing'};
-  if(record?.schema!==2||!['admitted','pending'].includes(record.state)||
+  if(record?.schema!==2||!['admitted','pending','settled'].includes(record.state)||
     !eq(record.admission,scope,scopeFields)||!sameAdmission(record.admission,record.admission)||
-    (record.state==='pending'&&(!sameAdmission(record.attempt,record.admission)||!sameAttempt(record.attempt,record.attempt)))||
-    (record.state==='admitted'&&record.attempt!=null))return {outcome:'unavailable'};
+    (['pending','settled'].includes(record.state)&&(!sameAdmission(record.attempt,record.admission)||!sameAttempt(record.attempt,record.attempt)))||
+    (record.state==='admitted'&&record.attempt!=null)||
+    (record.state==='settled'&&(!['safe_to_confirm_again','cancelled'].includes(record.settlement?.outcome)||!valid(record.settlement?.currentRevision)))||
+    (record.state!=='settled'&&record.settlement!=null))return {outcome:'unavailable'};
   const projected={schema:2,state:record.state,admission:pick(record.admission,admissionFields)};
-  if(record.state==='pending')projected.attempt=pick(record.attempt,attemptFields);
+  if(record.state!=='admitted')projected.attempt=pick(record.attempt,attemptFields);
+  if(record.state==='settled')projected.settlement={outcome:record.settlement.outcome,currentRevision:record.settlement.currentRevision};
   return {outcome:'read',record:projected};
 }
 export function journalTransition(scope,record,request,observation) {
@@ -41,13 +44,28 @@ export function journalTransition(scope,record,request,observation) {
       !sameAttempt(original,observation.originalAttempt)||record!==undefined||request.expected!==null)return refuse(record);
     return {record:{schema:2,state:'pending',admission:pick(original,admissionFields),attempt:pick(original,attemptFields)},outcome:'restored'};
   }
+  if(request?.action==='settleBound') {
+    const receipt=request.receipt, proof=observation?.settlement;
+    if(record?.state!=='pending'||!sameAttempt(request.expected,record.attempt)||
+      !eq(scope,observation,scopeFields)||!sameAttempt(receipt,record.attempt)||
+      !sameAttempt(proof,record.attempt)||!['cancelled','safe_to_confirm_again'].includes(receipt.outcome)||
+      proof.outcome!==receipt.outcome||!valid(request.refreshId)||request.refreshId!==receipt.refreshId||
+      !valid(receipt.currentRevision)||proof.currentRevision!==receipt.currentRevision||
+      observation.currentRevision!==receipt.currentRevision||
+      !generation(request.epoch)||request.epoch!==observation.epoch)return refuse(record);
+    // Persist terminal proof rather than deleting. Host must independently
+    // validate both responses and recheck current epoch after storage.
+    return {record:{schema:2,state:'settled',admission:pick(record.admission,admissionFields),
+      attempt:pick(record.attempt,attemptFields),settlement:{outcome:receipt.outcome,currentRevision:receipt.currentRevision}},outcome:'settled'};
+  }
   if(!eq(scope,observation,scopeFields)||!sameAdmission(observation,observation)||observation.eligible!==true||!live(observation))return refuse(record);
   if(request?.action==='install') {
     // An explicit, matched recovery receipt may install an admission only on
     // missing storage or advance an unused admission by compare-and-set.
     const receipt=request.receipt;
     if(receipt?.outcome!=='admitted'||!sameAdmission(receipt,observation)||request.challenge!==receipt.admissionChallenge)return refuse(record);
-    if(record?.state==='pending')return refuse(record);
+    if(record?.state==='pending'||record?.settlement?.outcome==='cancelled')return refuse(record);
+    if(record?.state==='settled'&&!sameAttempt(request.expectedAttempt,record.attempt))return refuse(record);
     if(record && (!sameAdmission(request.expected,record.admission)||receipt.generation<=record.admission.generation))return refuse(record);
     if(!record&&request.expected!==null)return refuse(record);
     return {record:{schema:2,state:'admitted',admission:pick(receipt,admissionFields)},outcome:'installed'};
