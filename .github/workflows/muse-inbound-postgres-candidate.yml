@@ -144,6 +144,16 @@ jobs:
         run: python3 specs/muse-inbound-postgres/verify-review-page-migration.py
       - name: Test installed durable decisions on paginated operator view
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/review-decision-page-test.sql
+      - name: Test rollback-only Gmail activation candidates
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          unset DATABASE_URL SUPABASE_URL SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD PGHOST PGSERVICE PGOPTIONS PGSSLMODE
+          export PGPASSWORD=postgres
+          for fixture in capture-health recovery-generations recovery-identity oauth-lifecycle; do
+            psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f "specs/muse-inbound-postgres/activation-candidate/$fixture.test.sql"
+          done
       - name: Test recovery catch-up against installed enrollment
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/recovery-catchup-test.sql
       - name: Test real adapter HTTP result and durable PostgreSQL receipt

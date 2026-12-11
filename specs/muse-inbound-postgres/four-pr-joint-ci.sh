@@ -14,9 +14,21 @@ if [[ "$mode" == ci ]]; then
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == pull_request ]]
   [[ ${GITHUB_REF:-} == refs/pull/1573/merge && ${GITHUB_BASE_REF:-} == agent/platform-telegram-self-service ]]
   [[ ${EXPECTED_BASE:-} == "$base" && $(git rev-parse HEAD) == "${EXPECTED_HEAD:-}" ]]
-  # The payload is pinned to the already locally tested Inbox version. Only
-  # this CI harness and its current installed Worker fixture may differ.
-  diff -u <(printf '%s\n' .github/workflows/muse-inbound-postgres-candidate.yml specs/muse-inbound-postgres/four-pr-joint-ci.sh specs/muse-inbound-postgres/installed-gmail-worker.test.mjs) <(git diff --name-only "$inbox" HEAD)
+  # The payload is pinned to the already locally tested Inbox version.
+  # Only the explicitly listed test harness, fixtures and candidate notes differ.
+  diff -u <(printf '%s\n' .github/workflows/muse-inbound-postgres-candidate.yml \
+    specs/muse-inbound-postgres/activation-candidate/README.md \
+    specs/muse-inbound-postgres/activation-candidate/capture-health.sql \
+    specs/muse-inbound-postgres/activation-candidate/capture-health.test.sql \
+    specs/muse-inbound-postgres/activation-candidate/oauth-lifecycle.sql \
+    specs/muse-inbound-postgres/activation-candidate/oauth-lifecycle.test.sql \
+    specs/muse-inbound-postgres/activation-candidate/recovery-catchup-fence.sql \
+    specs/muse-inbound-postgres/activation-candidate/recovery-generations.sql \
+    specs/muse-inbound-postgres/activation-candidate/recovery-generations.test.sql \
+    specs/muse-inbound-postgres/activation-candidate/recovery-identity.sql \
+    specs/muse-inbound-postgres/activation-candidate/recovery-identity.test.sql \
+    specs/muse-inbound-postgres/four-pr-joint-ci.sh \
+    specs/muse-inbound-postgres/installed-gmail-worker.test.mjs) <(git diff --name-only "$inbox" HEAD)
   [[ $(supabase --version) == 2.110.0 ]]
 fi
 for ref in "$base" "$inbox" "$intake" "$contacts" "$marketing"; do
@@ -124,6 +136,10 @@ done
 # Fixture loads the current checkout Worker. The diff guard above proves its
 # product source is byte-identical to the immutable Inbox payload.
 MUSE_INBOUND_LOCAL_CI=true node --test "$root/specs/muse-inbound-postgres/installed-gmail-worker.test.mjs"
+# Candidate-only SQL uses the composed schema; each fixture rolls back.
+for fixture in capture-health recovery-generations recovery-identity oauth-lifecycle; do
+  "${psql_local[@]}" -f "$root/specs/muse-inbound-postgres/activation-candidate/$fixture.test.sql"
+done
 node specs/marketing-hub/muse-crm-installed-integration.mjs
 [[ $("${psql_local[@]}" -c "select concat_ws(':',(select count(*) from crm_private.google_contacts_oauth_generations),(select count(*) from crm_private.google_contacts_recovery_receipts),(select count(*) from crm_private.google_contacts_send_intents),(select count(*) from crm_private.muse_m08_authority),(select count(*) from crm_private.muse_m08_receipt),(select count(*) from crm_private.muse_m08_fact))") == 0:0:0:0:0:0 ]]
 printf 'VISHAR_FOUR_PR_DB_PASS: %s\n' "$expected_tree"
