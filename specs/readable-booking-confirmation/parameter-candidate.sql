@@ -18,6 +18,8 @@ DECLARE
   dues numeric[] := ARRAY[]::numeric[];
   line text; balance text; rendered text; identity text;
   i integer;
+  start_offset integer; end_offset integer;
+  start_suffix text; end_suffix text;
 BEGIN
   IF p_first_name IS NULL OR btrim(p_first_name) = ''
      OR p_first_name ~ E'[\\r\\n\\t]| {5}' THEN RETURN NULL; END IF;
@@ -52,11 +54,23 @@ BEGIN
     total:=total+r.session_price; paid:=paid+r.deposit_paid; due:=due+r.remaining_balance;
     IF first_due IS NULL THEN first_due:=r.remaining_balance;
     ELSE equal_due:=equal_due AND first_due=r.remaining_balance; END IF;
+    -- A real interval can appear reversed or zero-length when the clock
+    -- changes. Label both endpoints if their local UTC offsets differ.
+    start_offset:=extract(epoch from ((r.start_at AT TIME ZONE r.timezone)-(r.start_at AT TIME ZONE 'UTC')))::integer;
+    end_offset:=extract(epoch from ((r.end_at AT TIME ZONE r.timezone)-(r.end_at AT TIME ZONE 'UTC')))::integer;
+    start_suffix:=''; end_suffix:='';
+    IF start_offset<>end_offset THEN
+      IF start_offset%60<>0 OR end_offset%60<>0 THEN RETURN NULL; END IF;
+      start_suffix:=' (UTC'||CASE WHEN start_offset<0 THEN '-' ELSE '+' END
+        ||lpad((abs(start_offset)/3600)::text,2,'0')||':'||lpad(((abs(start_offset)%3600)/60)::text,2,'0')||')';
+      end_suffix:=' (UTC'||CASE WHEN end_offset<0 THEN '-' ELSE '+' END
+        ||lpad((abs(end_offset)/3600)::text,2,'0')||':'||lpad(((abs(end_offset)%3600)/60)::text,2,'0')||')';
+    END IF;
     line:=to_char(r.start_at AT TIME ZONE r.timezone,
       CASE WHEN n<=2 THEN 'FMDay, FMDD FMMonth YYYY, HH24:MI' ELSE 'FMDD Mon YYYY, HH24:MI' END)
-      || '–' || CASE WHEN (r.end_at AT TIME ZONE r.timezone)::date<>(r.start_at AT TIME ZONE r.timezone)::date
+      ||start_suffix|| '–' || CASE WHEN (r.end_at AT TIME ZONE r.timezone)::date<>(r.start_at AT TIME ZONE r.timezone)::date
          THEN to_char(r.end_at AT TIME ZONE r.timezone,'FMDD Mon YYYY, HH24:MI')
-         ELSE to_char(r.end_at AT TIME ZONE r.timezone,'HH24:MI') END;
+         ELSE to_char(r.end_at AT TIME ZONE r.timezone,'HH24:MI') END||end_suffix;
     dates:=array_append(dates,line);
     dues:=array_append(dues,r.remaining_balance);
   END LOOP;

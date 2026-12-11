@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ALLOWED_RPCS } from '../workers/lib/supabase.js';
-import { __testing } from '../workers/lib/whatsapp-reviewed-proposals.js';
+import { __testing, maintainWhatsappTemplateProposals } from '../workers/lib/whatsapp-reviewed-proposals.js';
+import { bindingNameFor } from '../workers/lib/provider-routing.js';
 
 assert.ok(ALLOWED_RPCS.has('service_claim_whatsapp_template_proposals'));
 assert.ok(ALLOWED_RPCS.has('service_record_whatsapp_template_proposal'));
@@ -350,3 +351,55 @@ for(let count=3;count<=12;count++){
 }
 assert.throws(()=>__testing.definition({...cashTarget,kind:'booking_tattoo_cash_group_13_v5',template_name:'booking_card_tattoo_cash_group_13_v5'}));
 console.log('All 12 dormant booking arities, static rows, byte bounds and artist boundaries passed.');
+
+// v5 readback must never turn a partial WABA inventory into a create permit.
+{
+  const target={...cashTarget,integration_key:'synthetic-route',kind:'booking_tattoo_cash_pair_v5',
+    template_name:'booking_card_tattoo_cash_pair_v5'};
+  const expected={...__testing.definition(target),id:'10003',status:'APPROVED'};
+  const env={SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-service-role-token',
+    [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify({wabaId:'10001',accessToken:'synthetic-access-token-for-tests'})};
+  const partial=(cursor='cursor-1')=>({data:[],paging:{next:'https://untrusted.example/never-follow',cursors:{after:cursor}}});
+  const duplicate=structuredClone(expected);
+  duplicate.components.push(duplicate.components[0]);
+  const cases=[
+    {label:'existing on later page',pages:[partial(),{data:[expected]}],posts:0,approved:1},
+    {label:'ambiguous later page',pages:[{...partial(),data:[expected]},{data:[expected]}],posts:0,failed:1},
+    {label:'missing cursor',pages:[{data:[],paging:{next:'https://untrusted.example/'}}],posts:0,failed:1},
+    {label:'repeat cursor',pages:[partial(),partial()],posts:0,failed:1},
+    {label:'bounded pages',pages:Array.from({length:10},(_,i)=>partial('cursor-'+i)),posts:0,failed:1},
+    {label:'complete absent then found',pages:[partial(),{data:[]},{data:[expected]}],posts:1,approved:1},
+    {label:'post readback wrong ID',pages:[{data:[]},{data:[{...expected,id:'10004'}]}],posts:1,failed:1},
+    {label:'post readback incomplete',pages:[{data:[]},{data:[expected],paging:{next:'https://untrusted.example/'}}],posts:1,failed:1},
+    {label:'duplicate components',pages:[{data:[duplicate]}],posts:0,failed:1},
+    {label:'oversized page',pages:[{data:Array(101).fill(expected)}],posts:0,failed:1},
+  ];
+  for(const c of cases){
+    let get=0,post=0; const receipts=[];
+    const fetchImpl=async(raw,init)=>{
+      const u=new URL(raw);
+      if(u.origin==='https://synthetic.supabase.co'){
+        if(u.pathname.endsWith('/service_claim_whatsapp_template_proposals'))return Response.json([target]);
+        if(u.pathname.endsWith('/service_record_whatsapp_template_proposal')){
+          receipts.push(JSON.parse(init.body));return Response.json({});
+        }
+      }
+      assert.equal(u.origin,'https://graph.facebook.com',c.label);
+      assert.match(u.pathname,/\/10001\/message_templates$/);
+      if(init.method==='POST'){post++;return Response.json({id:'10003'});}
+      assert.equal(init.method,'GET');
+      assert.ok(get<c.pages.length,c.label+' unexpected GET');
+      const page=c.pages[get++];
+      if(get>1&&c.pages[get-2].paging?.cursors?.after)
+        assert.equal(u.searchParams.get('after'),c.pages[get-2].paging.cursors.after);
+      return Response.json(page);
+    };
+    const result=await maintainWhatsappTemplateProposals(env,{fetchImpl});
+    assert.equal(post,c.posts,c.label);
+    assert.equal(result.approved,c.approved??0,c.label);
+    assert.equal(result.failed,c.failed??0,c.label);
+    assert.equal(receipts.length,1,c.label);
+    assert.equal(receipts[0].p_status,c.approved?'APPROVED':'UNKNOWN',c.label);
+  }
+  console.log('10 v5 bounded inventory and exact readback scenarios passed.');
+}

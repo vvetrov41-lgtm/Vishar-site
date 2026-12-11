@@ -446,6 +446,33 @@ async function list(binding,fetchImpl) {
   return result.data;
 }
 
+// For v5 only, absence is a create permit only after a complete bounded
+// inventory. Never follow a provider-supplied URL, which may contain tokens.
+async function listReadable(binding,fetchImpl) {
+  const fields='id,name,status,language,category,components';
+  const base=binding.wabaId+'/message_templates?fields='+encodeURIComponent(fields)+'&limit=100';
+  const rows=[];
+  const seen=new Set();
+  let after=null;
+  for(let page=0;page<10;page++){
+    const result=await graph(binding,base+(after?'&after='+encodeURIComponent(after):''),'GET',null,fetchImpl);
+    if(!Array.isArray(result?.data)||result.data.length>100)
+      break;
+    rows.push(...result.data);
+    if(result.paging?.next==null||result.paging.next===''){
+      return rows;
+    }
+    const cursor=result.paging?.cursors?.after;
+    if(typeof result.paging.next!=='string'||typeof cursor!=='string'
+        ||!cursor||cursor.length>2048||seen.has(cursor))break;
+    seen.add(cursor);
+    after=cursor;
+  }
+  const error=new Error('Meta proposal inventory incomplete');
+  error.code='whatsapp_template_inventory_incomplete';
+  throw error;
+}
+
 function safeCode(error) {
   return typeof error?.code==='string' && /^[a-z][a-z0-9_]{2,63}$/.test(error.code)
     ?error.code:'whatsapp_template_maintenance_failed';
@@ -462,7 +489,10 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
     try {
       const expected=definition(target);
       const binding=accountBinding(env,target);
-      let rows=await list(binding,fetchImpl);
+      const readable=Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind);
+      const inventory=readable?listReadable:list;
+      let createdId=null;
+      let rows=await inventory(binding,fetchImpl);
       let matchesName=rows.filter(x=>x?.name===expected.name&&x?.language==='en_GB');
       if (!matchesName.length) {
         const created=await graph(binding,binding.wabaId+'/message_templates',
@@ -471,10 +501,15 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
           throw new Error('Meta proposal ID unavailable after create');
         }
         result.created++;
-        rows=await list(binding,fetchImpl);
+        createdId=created.id;
+        rows=await inventory(binding,fetchImpl);
         matchesName=rows.filter(x=>x?.name===expected.name&&x?.language==='en_GB');
       }
-      if (matchesName.length!==1||!matches(matchesName[0],expected)) {
+      if (matchesName.length!==1||!matches(matchesName[0],expected)
+          ||(readable&&(createdId!==null&&matchesName[0].id!==createdId
+            ||matchesName[0].components.length!==2
+            ||matchesName[0].components.filter(c=>c?.type==='BODY').length!==1
+            ||matchesName[0].components.filter(c=>c?.type==='BUTTONS').length!==1))) {
         const error=new Error('Meta proposal differs from approved design');
         error.code='whatsapp_template_contract_mismatch';throw error;
       }

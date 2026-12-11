@@ -70,6 +70,15 @@ BEGIN
   UPDATE crm_private.booking_cards SET end_at='2030-01-06 01:00+00';
   p:=pg_temp.readable_booking_parameters(a,'Alex');
   IF p->'body_parameters'->>1 NOT LIKE '%–6 Jan 2030, 01:00' THEN RAISE EXCEPTION 'overnight date'; END IF; checks:=checks+1;
+  UPDATE crm_private.booking_cards SET start_at='2030-10-27 00:45+00',end_at='2030-10-27 01:15+00';
+  p:=pg_temp.readable_booking_parameters(a,'Alex');
+  IF p->'body_parameters'->>1 IS DISTINCT FROM 'Sunday, 27 October 2030, 01:45 (UTC+01:00)–01:15 (UTC+00:00)' THEN RAISE EXCEPTION 'repeated autumn hour: %',p; END IF; checks:=checks+1;
+  UPDATE crm_private.booking_cards SET start_at='2030-10-27 00:30+00',end_at='2030-10-27 01:30+00';
+  p:=pg_temp.readable_booking_parameters(a,'Alex');
+  IF p->'body_parameters'->>1 IS DISTINCT FROM 'Sunday, 27 October 2030, 01:30 (UTC+01:00)–01:30 (UTC+00:00)' THEN RAISE EXCEPTION 'equal autumn wall times: %',p; END IF; checks:=checks+1;
+  UPDATE crm_private.booking_cards SET start_at='2030-03-31 00:30+00',end_at='2030-03-31 01:30+00';
+  p:=pg_temp.readable_booking_parameters(a,'Alex');
+  IF p->'body_parameters'->>1 IS DISTINCT FROM 'Sunday, 31 March 2030, 00:30 (UTC+00:00)–02:30 (UTC+01:00)' THEN RAISE EXCEPTION 'spring offset: %',p; END IF; checks:=checks+1;
   IF pg_temp.readable_booking_parameters(a,E'Alex\nSmith') IS NOT NULL THEN RAISE EXCEPTION 'invalid newline'; END IF; checks:=checks+1;
   IF pg_temp.readable_booking_parameters(a,'Alex     Smith') IS NOT NULL THEN RAISE EXCEPTION 'invalid spaces'; END IF; checks:=checks+1;
   IF pg_temp.readable_booking_parameters(a,repeat('A',1024)) IS NOT NULL THEN RAISE EXCEPTION 'overlong rendering'; END IF; checks:=checks+1;

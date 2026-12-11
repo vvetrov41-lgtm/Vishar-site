@@ -167,3 +167,21 @@ deployment; merely replacing a token while retaining its generation is
 not a proven rotation guard. Prove installed-schema ACL, outbox trigger,
 and concurrent revocation/rotation behavior. Do not expose WABA metadata
 in CRM-readable configuration. No production credentials or flags changed.
+
+## Focused independent findings and fixes
+
+Dot's scoped reviews on PR #1608 identified incomplete provider inventory
+and ambiguous repeated local hours. The v5 proposal maintenance now reads
+a bounded complete inventory (up to ten pages, reconstructing the same
+Graph endpoint from an opaque cursor, never following the next URL); missing,
+repeated or over-limit pagination is an error, never a create permit.
+Readback after a successful create must match the returned provider ID and
+exactly one BODY and BUTTONS component. The existing legacy inventory path
+is unchanged. All requests in the new ten-case test are mocked.
+
+Date formatting now includes both numeric UTC offsets if the endpoint
+offsets differ. Autumn repeated-hour, equal-clock-reading and spring-forward
+regressions pass; the ordinary single-line dates remain unchanged. The
+candidate still rejects an oversized rendered body rather than truncating.
+The known absence of v5 approval before enqueue retains an eligible v4 path;
+an already queued v5 is never regenerated as v4.
