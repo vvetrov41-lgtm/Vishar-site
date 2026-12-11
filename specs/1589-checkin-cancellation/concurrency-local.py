@@ -603,9 +603,12 @@ try:
     def deletion_observe():
         claims=json.dumps({'role':'authenticated','sub':id(21,fifth)})
         return f"select set_config('request.jwt.claims','{claims}',true); set local role authenticated; select public.lifecycle_cancel_admitted_candidate('{da}','{ds}','{dj}','observe')::text"
-    snapshot=json.loads(holder.run("begin; set local statement_timeout='12s'; "+deletion_observe()).splitlines()[-1])
+    snapshot=json.loads(sql('begin; '+deletion_observe()+'; commit').splitlines()[-1])
     assert snapshot['canRecover'] is True,snapshot
     before_delete=generation_for(da)
+    # Lock just the generation: a full block read also locks the adjacent
+    # tuple, where the DELETE would wait before the AFTER trigger runs.
+    holder.run(f"begin; set local statement_timeout='12s'; select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='{da}' for share")
     contender=launch(f"begin; delete from public.sessions where id='{adjacent}'; commit",'cancel-1589-member-delete')
     refused_writer(contender)
     assert sql(f"select count(*) from public.sessions where id='{adjacent}'")=='1'

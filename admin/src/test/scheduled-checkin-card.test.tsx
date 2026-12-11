@@ -319,3 +319,36 @@ describe('ScheduledCheckinCard (isolated candidate)', () => {
   });
 
 });
+
+
+describe('late cancellation receipts', () => {
+  for (const mode of ['revision', 'ABA', 'recovery unavailable', 'eligibility withdrawn'] as const) {
+    it(`does not apply a late success after ${mode}`, async () => {
+      let deliver!: (result: CheckinCancelOutcome) => void;
+      const onCancel = vi.fn(() => new Promise<CheckinCancelOutcome>(resolve => { deliver = resolve; }));
+      const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+      const revised: ScheduledCheckin = mode === 'recovery unavailable' ? { ...message, recovery: { state: 'unavailable' } }
+        : mode === 'eligibility withdrawn' ? { ...message, canCancel: false } : { ...message, revision: 'revision-b' };
+      rerender(<ScheduledCheckinCard message={revised} language="en" onCancel={onCancel} />);
+      if (mode === 'ABA') rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} />);
+      await act(async () => deliver('cancelled'));
+      expect(screen.getByRole('status')).toHaveTextContent('Cancellation not confirmed');
+      expect(screen.queryByRole('button', { name: 'Cancel message' })).not.toBeInTheDocument();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+  }
+  it('accepts a matched response but requires authoritative readback after context changes', async () => {
+    const onCancel = vi.fn(async (): Promise<CheckinCancelOutcome> => 'cancelled');
+    const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+    await screen.findByText('Cancelled', { exact: true });
+    rerender(<ScheduledCheckinCard message={{ ...message, revision: 'revision-b' }} language="en" onCancel={onCancel} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Cancellation not confirmed');
+    rerender(<ScheduledCheckinCard message={{ ...message, revision: 'revision-c', state: 'cancelled', canCancel: false }} language="en" onCancel={onCancel} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Cancelled');
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});

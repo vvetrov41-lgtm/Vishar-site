@@ -71,6 +71,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
   const [hasConflict, setHasConflict] = useState(false);
   const blockedByConflict = hasConflict || conflictingAttempt;
   const receiptGeneration = useRef(0);
+  const cancelGeneration = useRef(0);
   // Compare committed transitions, not just equality with the latest value.
   // An A -> B -> A poll sequence cannot resurrect an old receipt or dialog.
   useLayoutEffect(() => {
@@ -78,7 +79,15 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     setReconciled(null);
     if (conflictingAttempt) setHasConflict(true);
   }, [receiptObservation, conflictingAttempt, recoveryAvailable]);
-  useLayoutEffect(() => { setConfirmation(null); }, [observation]);
+  useLayoutEffect(() => {
+    setConfirmation(null);
+    // A result is evidence only for the exact observation that initiated it.
+    // Changes to eligibility, recovery or revision (including A-B-A) cannot
+    // re-use an earlier success. The pending attempt is retained.
+    cancelGeneration.current += 1;
+    setResult(previous => previous === 'cancelled' || previous === 'already_cancelled' ? 'error' : previous);
+    return () => { cancelGeneration.current += 1; };
+  }, [observation]);
   const validReceipt = recoveryAvailable && !blockedByConflict && activeAttempt && reconciled?.observation === receiptObservation
     && reconciled.operationId === activeAttempt.operationId && reconciled.revision === activeAttempt.revision ? reconciled.outcome : null;
   const cancelled = result === 'cancelled' || result === 'already_cancelled' || message.state === 'cancelled' || validReceipt === 'cancelled';
@@ -106,10 +115,12 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     setBusy(true);
     setSubmitting(true);
     try {
+      const generation = cancelGeneration.current;
       const current = { jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, revision: message.revision, operationId: crypto.randomUUID() };
       setReconciled(null);
       setAttempt(current);
       const outcome = await onCancel(current);
+      if (generation !== cancelGeneration.current) return;
       setResult(['cancelled', 'already_cancelled', 'too_late_or_uncertain', 'not_available'].includes(outcome) ? outcome : 'error');
     } catch {
       setResult('error');
