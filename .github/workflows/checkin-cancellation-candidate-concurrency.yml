@@ -67,6 +67,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          node --test specs/1589-checkin-cancellation/recovery-journal-model.test.mjs
           python3 -m py_compile specs/1589-checkin-cancellation/concurrency-local.py
           python3 specs/1589-checkin-cancellation/concurrency-local.py --checkout . --expected-head "$EXPECTED_SHA" --disposable-local-stack
       - name: Stop dedicated disposable stack

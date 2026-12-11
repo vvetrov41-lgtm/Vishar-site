@@ -1,0 +1,26 @@
+# Durable cancellation attempt journal (candidate design)
+
+Scope: existing #1590, unmounted adapter. No storage, schema, capability or production changes in this document. SQL reference: bound observation and bound attempt candidates in `supabase/tests/1589_lifecycle_manual_cancel_candidate.sql`; UI reference: `admin/src/components/ScheduledCheckinCard.tsx`. The observation's `clear` means only no blocking committed reservation was seen. It cannot prove a delayed request never arrives.
+
+## Required persistence and isolation
+
+- Use a dedicated IndexedDB store, not the best-effort inbox scroll cache, sessionStorage or an in-memory flag. An occurrence key contains the authenticated profile ID plus exact artist, session and job IDs. Persist only opaque client attempt ID, original revision, state and schema version. No contact data, message bodies, provider credentials or server reservation IDs.
+- Before the first prepare RPC, atomically reserve the occurrence key in a read/write transaction. Wait for transaction completion before transmitting. Concurrent tabs must compete on the same key; a loser performs no prepare/cancel. Do not rely on a React ref for cross-tab exclusion. Storage errors, aborted transactions, unsupported required durability, malformed records, unknown versions and identity changes fail closed.
+- A stored unresolved attempt survives refresh, remount and sign-out. Do not display it to another actor; on return of the same authenticated actor recover the exact original attempt. Do not erase unresolved entries on logout or ordinary polling. A browser record is advisory, never authority for server access.
+- Explicitly distinguish a known readable empty journal from a missing/uninitialized/evicted one. An empty new database cannot by itself establish that a prior attempt did not exist. Define a server-backed initialization/retirement protocol before mounting; if absence cannot be proven safe, show unavailable. Do not fabricate a clear state from storage creation or an ordinary server read.
+
+## Request and recovery sequence
+
+1. Confirm against a fresh exact occurrence revision. Persist the caller attempt and validate current actor again before sending prepare. Never retry prepare automatically after any ambiguous response.
+2. Only an exact prepared response authorizes the originally confirmed cancel request. Scope/actor/revision/attempt mismatch, timeout, navigation or lost auth stops the sequence and preserves the journal. An ordinary refresh never sends a mutation.
+3. On restart, read the journal and server observation independently. Matching pending observations restore the attempt; a clear server observation plus local pending still restores the local pending attempt. Conflicting attempts or unavailable sources refuse new cancellation. A server pending record may recover the exact actor's attempt when local storage is missing; do not transmit new mutations until durable storage and reconciliation are restored.
+4. Reconcile using the stored attempt, original revision, fresh current revision and challenge. Only an exact server receipt can settle the named attempt. A receipt authorizing another confirmation is not permission to resend automatically; retain the old record until a new explicit confirmation atomically replaces it. An intervening revision, identity or availability change invalidates the retry authorization.
+5. Missing binding remains uncertain; a timeout, elapsed lease or empty observation is not proof that an earlier prepare cannot start later. To support bounded recovery without permanent denial, design a server-side admission expiry/fence under the same occurrence lock, binding the actor and attempt; do not implement or assume that protocol in this increment. Never discard pending entries solely by age. Terminal receipts require exact identity and durable compare-and-set before retirement; an older tab cannot erase a newer attempt.
+
+## Verification matrix
+
+- Model: local/server clear, local pending plus server clear, both matching pending, conflicting attempts, missing storage, unavailable/malformed evidence, scope mismatch. All non-clear projections deny new confirmation. Run the pure contract test below; it is not proof of real IndexedDB or server behavior.
+- Browser integration: two tabs compete for one reservation; crash before/after transaction completion and before/after prepare/cancel responses; reload with missing/evicted/blocked storage; abort and quota failures; sign-out/account change while pending; stale receipt after a new record or availability gap. Use real browser IndexedDB and Safari/WebKit, no real clients.
+- Server integration: late first prepare, missing mapping, expired reservation takeover, cross-actor denial, stale original/current revision, exact challenge, delayed old cancel and fresh explicit confirmation. Prove the eventual admission/retirement mechanism cannot make an old request valid again.
+
+Release gate: production adapter remains unmounted until storage lifecycle, server admission/retirement, actual authorization, exact-head tests and independent review pass. This is a conservative design candidate, not an approved product behavior for storage eviction or permanent unavailability.
