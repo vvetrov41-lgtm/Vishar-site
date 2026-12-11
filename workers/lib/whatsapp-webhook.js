@@ -306,10 +306,11 @@ async function ingestMessages(value, route, supabase) {
     let body = null;
     if (messageType === 'text') {
       body = typeof message?.text?.body === 'string' ? message.text.body : '';
-      if (!body.trim() || body.length > 4096) continue;
+      // PostgreSQL char_length counts Unicode code points, not UTF-16 units.
+      if (!body.trim() || Array.from(body).length > 4096) continue;
     }
 
-    await supabase.rpc('record_whatsapp_inbound_message', {
+    const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
       p_artist_id: route.artistId,
       p_integration_key: route.integrationKey,
       p_contact_wa_id: contactWaId,
@@ -318,6 +319,18 @@ async function ingestMessages(value, route, supabase) {
       p_message_type: messageType,
       p_body: body,
     });
+    // A successful HTTP response alone is not the installed RPC's persistence
+    // contract. A duplicate (changed=false) also carries both committed IDs.
+    // Retry ambiguous outcomes; database idempotency protects an earlier commit.
+    if (
+      typeof receipt?.message_id !== 'string' || !UUID.test(receipt.message_id)
+      || typeof receipt?.conversation_id !== 'string' || !UUID.test(receipt.conversation_id)
+      || typeof receipt?.changed !== 'boolean'
+    ) {
+      const error = new Error('whatsapp_inbound_receipt_invalid');
+      error.code = 'whatsapp_inbound_receipt_invalid';
+      throw error;
+    }
 
     // The signed webhook carries a short-lived Meta media identifier, never
     // the audio bytes. Store it only in the private retry queue, after the

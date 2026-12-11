@@ -124,13 +124,18 @@ function postRequest(payload, secret = V_SECRET, headers = {}) {
   });
 }
 
+function inboundReceipt(changed = true) {
+  return { message_id: 'a4444444-4444-4444-8444-444444444444',
+    conversation_id: 'a5555555-5555-4555-8555-555555555555', changed };
+}
+
 function fakeSupabase() {
   const calls = [];
   return {
     calls,
     async rpc(name, args) {
       calls.push({ name, args });
-      return { changed: true };
+      return inboundReceipt();
     },
   };
 }
@@ -300,7 +305,7 @@ await test('a tap on a no-longer-actionable booking card is still recorded as th
       if (name === 'service_apply_whatsapp_booking_card_action') {
         return { applied: false, reason: 'action_unavailable' };
       }
-      return { changed: true };
+      return inboundReceipt();
     },
   };
   const payload = `booking_action:${'d'.repeat(64)}`;
@@ -812,13 +817,45 @@ await test('failed media queue persistence makes the webhook retryable', async (
   db.rpc = async (name,args) => {
     db.calls.push({name,args});
     if (name === 'service_queue_whatsapp_audio_transcription') throw new Error('queue down');
-    return { changed:true };
+    return inboundReceipt();
   };
   const response = await handleWhatsappWebhook(
     postRequest(payloadFor({ messages: [audio] }), V_SECRET), env(), db,
   );
   assert.equal(response.status, 503);
   assert.equal(db.calls.length,2);
+});
+
+await test('an inbound text at 4096 Unicode code points reaches the database unchanged', async () => {
+  const db = fakeSupabase();
+  const body = '😀'.repeat(4096);
+  const response = await handleWhatsappWebhook(
+    postRequest(payloadFor({ messages: [inboundText({ body })] }), V_SECRET), env(), db,
+  );
+  assert.equal(response.status, 200);
+  assert.equal(db.calls.length, 1);
+  assert.equal(db.calls[0].args.p_body, body);
+});
+
+await test('ordinary inbound acknowledgement requires a committed message and conversation receipt', async () => {
+  for (const receipt of [null, {}, { changed: true },
+    { ...inboundReceipt(), message_id: 'not-a-uuid' },
+    { ...inboundReceipt(), conversation_id: null },
+    { ...inboundReceipt(), changed: 'true' }]) {
+    const db = { async rpc() { return receipt; } };
+    const response = await handleWhatsappWebhook(
+      postRequest(payloadFor({ messages: [inboundText()] }), V_SECRET), env(), db,
+    );
+    assert.equal(response.status, 503);
+  }
+});
+
+await test('an idempotent duplicate receipt is a successful inbound acknowledgement', async () => {
+  const db = { async rpc() { return inboundReceipt(false); } };
+  const response = await handleWhatsappWebhook(
+    postRequest(payloadFor({ messages: [inboundText()] }), V_SECRET), env(), db,
+  );
+  assert.equal(response.status, 200);
 });
 
 if (failures > 0) {
