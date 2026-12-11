@@ -11,3 +11,4 @@ docker exec -i "$C" psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 <
 docker exec -i "$C" psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 < specs/whatsapp-inbound-reliability/receipt-candidate-test.sql
 bash specs/whatsapp-inbound-reliability/receipt-candidate-concurrency.sh "$C"
 
+docker exec -i "$C" psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 < specs/whatsapp-inbound-reliability/receipt-candidate-fenced-test.sql

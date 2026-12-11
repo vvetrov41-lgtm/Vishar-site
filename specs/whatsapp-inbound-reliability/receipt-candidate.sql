@@ -94,3 +94,50 @@ begin
 end $$;
 revoke all on all functions in schema wa_candidate from public, wa_candidate_artist;
 grant execute on all functions in schema wa_candidate to wa_candidate_backend;
+
+-- The synthetic adapter models the existing canonical unique message ID.
+-- It is deliberately not the CRM table or a production adapter.
+create table wa_candidate.synthetic_messages (
+  route_id uuid not null references wa_candidate.routes,
+  provider_id text not null, body text not null,
+  primary key(route_id,provider_id)
+);
+alter table wa_candidate.synthetic_messages enable row level security;
+revoke all on wa_candidate.synthetic_messages from public,wa_candidate_artist,wa_candidate_backend;
+-- Do not expose the completion primitive: the wrapper alone can commit.
+revoke execute on function wa_candidate.finish(uuid,bigint,bigint,text) from wa_candidate_backend;
+create function wa_candidate.process(r uuid, i bigint, f bigint) returns text
+language plpgsql security definer set search_path=pg_catalog,wa_candidate as $$
+declare e jsonb; event_id text; body_text text; saved_body text; outcome text;
+begin
+  -- Route first, receipt second. Disabling the route waits on this lock;
+  -- a worker acquiring it after revocation cannot execute a side effect.
+  perform 1 from wa_candidate.routes where route_id=r and enabled for share;
+  if not found then raise exception 'route unavailable' using errcode='42501'; end if;
+  select payload into e from wa_candidate.receipts
+    where route_id=r and id=i and generation=f and state='leased'
+      and lease_until>clock_timestamp() and retain_until>clock_timestamp()
+    for update;
+  if not found then raise exception 'stale claim' using errcode='40001'; end if;
+  event_id:=e->>'id'; body_text:=e->>'body';
+  if jsonb_typeof(e->'id') is distinct from 'string' or
+     jsonb_typeof(e->'body') is distinct from 'string' or
+     event_id !~ '^[A-Za-z0-9_.-]{8,255}$' or
+     char_length(body_text) not between 1 and 4096 then
+    outcome:='quarantine';
+  else
+    insert into wa_candidate.synthetic_messages values(r,event_id,body_text)
+      on conflict(route_id,provider_id) do nothing;
+    select body into saved_body from wa_candidate.synthetic_messages
+      where route_id=r and provider_id=event_id;
+    outcome:=case when saved_body is distinct from body_text then 'quarantine' else 'committed' end;
+  end if;
+  -- Test injection, never use request fields to control production faults.
+  if e->'test_fail'='true'::jsonb then raise exception 'synthetic failure' using errcode='40001'; end if;
+  if not wa_candidate.finish(r,i,f,outcome) then
+    raise exception 'claim expired before commit' using errcode='40001';
+  end if;
+  return outcome;
+end $$;
+revoke all on function wa_candidate.process(uuid,bigint,bigint) from public,wa_candidate_artist;
+grant execute on function wa_candidate.process(uuid,bigint,bigint) to wa_candidate_backend;
