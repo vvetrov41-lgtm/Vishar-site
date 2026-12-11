@@ -14,8 +14,14 @@ assert(['webkit', 'chromium'].includes(mode));
 const { [mode]: browserType } = require('playwright-core');
 const profile = await mkdtemp(join(tmpdir(), 'vishar-journal-test-'));
 const source = await readFile(new URL('./recovery-journal-store.mjs', import.meta.url));
+const admittedStore = await readFile(new URL('./admitted-journal-store.mjs', import.meta.url));
+const admittedModel = await readFile(new URL('./admitted-journal-model.mjs', import.meta.url));
+const confirmationModel = await readFile(new URL('./confirmed-attempt-model.mjs', import.meta.url));
 const server = createServer((req, res) => {
   if (req.url === '/journal.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(source); }
+  else if (req.url === '/admitted-journal-store.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(admittedStore); }
+  else if (req.url === '/admitted-journal-model.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(admittedModel); }
+  else if (req.url === '/confirmed-attempt-model.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(confirmationModel); }
   else if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Synthetic journal test</title>'); }
   else { res.writeHead(404); res.end(); }
 });
@@ -82,6 +88,61 @@ try {
   // A new isolated database is not proof that a previous attempt never existed.
   assert.deepEqual(await invoke(restored, 'read', [scope], 'synthetic-journal-new'), { state: 'missing' });
   console.log(`PASS ${mode} new storage is missing, never authoritative clear`);
+  // Full expanded local record and synthetic receipt ordering. The receipts
+  // and transport below are test doubles, never server authorization.
+  const expandedName='synthetic-admitted-journal';
+  const admit={...scope,revision:'rev-1',generation:1,admissionChallenge:'recovery-1'};
+  const next={...scope,revision:'rev-2',generation:2,admissionChallenge:'recovery-2'};
+  const attempt={...admit,operationId:'operation-1'};
+  const later={...next,operationId:'operation-2'};
+  async function expanded(p,request,observation,name=expandedName){
+    return p.evaluate(async ({scope,request,observation,name})=>{
+      const {createAdmittedJournalStore}=await import('/admitted-journal-store.mjs');
+      const store=createAdmittedJournalStore(indexedDB,name);
+      return request?store.transition(scope,request,observation):store.read(scope);
+    },{scope,request,observation,name});
+  }
+  const install={action:'install',receipt:{...admit,outcome:'admitted'},expected:null,challenge:admit.admissionChallenge};
+  assert.equal((await expanded(restored,{action:'reserve',attempt},{...admit,eligible:true})).outcome,'unavailable');
+  assert.equal((await expanded(restored,install,{...admit,eligible:true})).outcome,'installed');
+  const peer=await page();
+  const competing={...attempt,operationId:'competing-operation'};
+  const race=await Promise.all([expanded(restored,{action:'reserve',attempt},{...admit,eligible:true}),expanded(peer,{action:'reserve',attempt:competing},{...admit,eligible:true})]);
+  assert.deepEqual(race.map(x=>x.outcome).sort(),['stored','unavailable']);
+  const selected=race.find(x=>x.outcome==='stored').record.attempt;
+  assert.deepEqual((await expanded(peer)).record,{schema:1,state:'pending',admission:admit,attempt:selected});
+  console.log(`PASS ${mode} expanded admission reservation CAS across tabs`);
+  if(ephemeral){await peer.close();await restored.close();}else{await context.close();context=undefined;await launch();}
+  const resumed=await page();
+  assert.deepEqual((await expanded(resumed)).record.attempt,selected);
+  const retire={action:'replaceRetired',expected:selected,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:selected,currentAdmission:next,refreshId:'refresh-1'}};
+  assert.equal((await expanded(resumed,{...retire,receipt:{...retire.receipt,refreshId:'wrong'}},{...next,eligible:true})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true})).outcome,'retired');
+  assert.deepEqual((await expanded(resumed)).record,{schema:1,state:'admitted',admission:next});
+  console.log(`PASS ${mode} expanded journal recovery and exact retirement CAS`);
+  const calls=await resumed.evaluate(async ({scope,next,later,name})=>{
+    const {createAdmittedJournalStore}=await import('/admitted-journal-store.mjs');
+    const {runConfirmedAttempt}=await import('/confirmed-attempt-model.mjs');
+    const store=createAdmittedJournalStore(indexedDB,name);const calls=[];const view={...later,eligible:true,epoch:1};
+    const result=await runConfirmedAttempt(view,{current:()=>view,
+      reserve:async attempt=>{calls.push('reserve');const r=await store.transition(scope,{action:'reserve',attempt},view);return r.outcome==='stored'?{state:'stored',attempt:r.record.attempt}:{state:'unavailable'};},
+      prepare:async attempt=>{calls.push('prepare');const durable=await store.read(scope);if(durable.record?.attempt.operationId!==attempt.operationId)throw Error('not persisted');throw Error('synthetic lost prepare response');},
+      cancel:async()=>{calls.push('cancel');throw Error('unexpected cancel');}});
+    return {calls,result,record:(await store.read(scope)).record};
+  },{scope,next,later,name:expandedName});
+  assert.deepEqual(calls.calls,['reserve','prepare']);assert.equal(calls.result.outcome,'still_uncertain');assert.deepEqual(calls.record.attempt,later);
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true})).outcome,'unavailable');
+  assert.deepEqual((await expanded(resumed)).record.attempt,later);
+  console.log(`PASS ${mode} real durable journal precedes mock transport, lost reply preserves new attempt`);
+  // Fault-inject an incompatible record in this disposable database only.
+  await resumed.evaluate(async ({scope,name})=>{
+    await new Promise((resolve,reject)=>{const req=indexedDB.open(name,1);req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const tx=db.transaction('admitted-attempts','readwrite');tx.oncomplete=()=>{db.close();resolve();};tx.onabort=()=>{db.close();reject(tx.error);};tx.objectStore('admitted-attempts').put({schema:99,state:'admitted'},JSON.stringify(['actorId','artistId','sessionId','jobId'].map(k=>scope[k])));};});
+  },{scope,name:expandedName});
+  assert.deepEqual(await expanded(resumed),{outcome:'unavailable'});
+  assert.equal((await expanded(resumed,install,{...admit,eligible:true})).outcome,'unavailable');
+  console.log(`PASS ${mode} incompatible expanded record refuses read and replacement`);
+
+
 } finally {
   await context?.close(); await browser?.close(); server.close(); await rm(profile, { recursive: true, force: true });
 }
