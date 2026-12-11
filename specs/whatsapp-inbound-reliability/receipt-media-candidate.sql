@@ -25,12 +25,12 @@ begin
   end if;
   if kind='audio' then
     select j.state,j.media_id,j.artist_id,j.integration_key into job_state,job_media,job_artist,job_key
-      from crm_private.whatsapp_audio_transcription_jobs j where j.communication_message_id=mid for update;
+      from crm_private.whatsapp_audio_transcription_jobs j where j.communication_message_id=mid for update nowait;
     job_kind:='audio'; job_channel:='whatsapp';
   else
     select j.state,j.media_id,j.artist_id,j.integration_key,j.kind,j.channel
       into job_state,job_media,job_artist,job_key,job_kind,job_channel
-      from crm_private.communication_media_jobs j where j.communication_message_id=mid for update;
+      from crm_private.communication_media_jobs j where j.communication_message_id=mid for update nowait;
   end if;
   if job_state is not null then
     if job_artist is distinct from a or job_key is distinct from k or job_kind is distinct from kind
