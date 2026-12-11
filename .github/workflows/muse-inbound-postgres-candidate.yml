@@ -160,3 +160,35 @@ jobs:
       - name: Stop local stack
         if: always()
         run: supabase stop --no-backup
+
+  four-pr-joint:
+    if: github.event.pull_request.number == 1573 && github.base_ref == 'agent/platform-telegram-self-service'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Pre-cache the existing verified pgTAP runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          source='docker.io/supabase/pg_prove@sha256:715739e7fdd07a8631c36ea2f1c88fc0144f99a8f5eaa6c3a9799be377f94f2c'
+          docker pull --platform linux/amd64 "$source"
+          for registry in docker.io ghcr.io public.ecr.aws; do
+            docker tag "$source" "$registry/supabase/pg_prove:3.36"
+          done
+      - name: Test immutable four-PR installed database
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash specs/muse-inbound-postgres/four-pr-joint-ci.sh
