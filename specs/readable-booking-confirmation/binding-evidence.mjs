@@ -3,12 +3,11 @@
 import { resolveProviderBinding } from '../../workers/lib/provider-routing.js';
 import { GRAPH_API_VERSION } from '../../workers/lib/whatsapp.js';
 import { __testing as proposal } from '../../workers/lib/whatsapp-reviewed-proposals.js';
-import { readableCount } from './transport-contract.mjs';
+import { readableCount, readableBookingSendAllowed } from '../../workers/lib/readable-booking-contract.mjs';
 
 const ARTIST='a1111111-1111-4111-8111-111111111111';
 const ID=/^[0-9]{5,32}$/;
 const GENERATION=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MAX_AGE=24*60*60*1000;
 function selected(env,route){
   if(route?.artist_id!==ARTIST||route?.kind!=='whatsapp_message'
     ||route?.integration_type!=='whatsapp'||route?.provider!=='meta_cloud_api')throw new Error('readable_booking_route_invalid');
@@ -67,19 +66,11 @@ export async function readBindingEvidence(env,route,target,fetchImpl,nowMs=Date.
 // Called against the authoritative DB opt-in and evidence before send intent.
 // This check is an additional guard; it does not itself authorize a send.
 export function bindingEvidenceMatches(env,route,message,approved,optIn,nowMs=Date.now()){
-  try{
-    const b=selected(env,route);
-    if(readableCount(message?.templateName)===null||message?.language!=='en_GB'
-      ||optIn?.enabled!==true||approved?.status!=='APPROVED'||approved?.lastFailureCode!==null)
-      return false;
-    const date=Date.parse(approved.verifiedAt);
-    if(!Number.isFinite(nowMs)||!Number.isFinite(date)||date>nowMs||date<=nowMs-MAX_AGE)return false;
-    const identity={artistId:route.artist_id,integrationKey:route.integration_key,
-      templateName:message.templateName,language:message.language,wabaId:b.wabaId,
-      phoneNumberId:b.phoneNumberId,credentialGeneration:b.credentialGeneration};
-    for(const [key,value] of Object.entries(identity))
-      if(approved[key]!==value||optIn[key]!==value)return false;
-    return typeof approved.providerTemplateId==='string'&&ID.test(approved.providerTemplateId)
-      &&approved.providerTemplateId===optIn.providerTemplateId;
-  }catch{return false;}
+  const n=readableCount(message?.templateName);
+  // The old focused evidence-only tests supply no body. Use synthetic
+  // nonempty parameters, exercising the exact shared runtime identity gate.
+  return readableBookingSendAllowed({...env,WHATSAPP_READABLE_BOOKING_V5_ENABLED:'true'},route,{
+    ...message,bodyParameters:n===null?[]:Array(n+4).fill('test'),
+    readableApproval:approved,readableOptIn:optIn,
+  },nowMs);
 }

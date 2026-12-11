@@ -14,10 +14,10 @@ consecutive spaces; the candidate applies a conservative rendered UTF-8
 - https://docs.cm.com/messaging/whatsapp/whatsapp-templates
 - https://www.twilio.com/docs/content/using-variables-with-content-api
 
-The existing sender limits booking body parameters to 10 and uses an exact
-reviewed arity map. Candidates with 7–12 sessions are not currently sendable;
-review provider support and add only identity-specific arity admission, never
-raise the generic limit. Actual Meta approval is not inferred from previews.
+The Worker now supports the exact twelve v5 arities behind a default-OFF
+deployment flag and mandatory account-bound resolver evidence. The generic
+limit of 10 is unchanged. The existing database cannot activate v5.
+Actual Meta approval is not inferred from previews.
 
 ## Reproduce offline
 
@@ -32,8 +32,8 @@ minimal synthetic catalogue (not the complete installed CRM schema).
     node scripts/test-whatsapp-reviewed-proposals.mjs
 
 The SQL helper is session-temporary and invoker-scoped. No migration, RPC,
-provider proposal registration, sender routing, credentials or live delivery
-is changed. The fixture does not replace full installed-schema pgTAP.
+provider proposal registration, credentials or live delivery is changed.
+The fixture does not replace full installed-schema pgTAP.
 
 ## Remaining gates
 
@@ -46,29 +46,37 @@ active template until approved readback and controlled activation. If a
 candidate is invalid or not approved, preserve the existing eligible path
 without truncation, duplication, or historical resend.
 
-## Isolated sender candidate
+## Permanent Worker transport (default OFF)
 
-The overlapping open #1207 touches the live Worker sender and drain. Its
-2026-12-07 review recommends archive without merge because the canonical
-implementation superseded it. Coordination comment is on that PR; no
-decision to close or modify another owner's work is assumed.
-
-The sender candidate is intentionally held here, not in either live file.
-The harness archives the exact checked-out Worker and existing drain tests
-into a disposable directory, applies exact-marker changes, and uses only
-the existing synthetic fetch mock. No provider HTTP request or credentials.
-It deletes the temporary checkout on exit.
+On 2026-12-11 the owner explicitly authorized archival of #1207 without
+merge. GitHub readback confirms closed/unmerged; its original branch is
+preserved and the fresh scope inventory found no other sender overlap.
+The reviewed transport candidate is now integrated into the actual Worker
+sender and drain, with the normal Worker test suite exercising it.
+The previous isolated patch generator has been retired.
 
     bash specs/readable-booking-confirmation/run-candidate.sh > /tmp/readable-booking-previews.jsonl
     bash specs/readable-booking-confirmation/run-transport-candidate.sh /tmp/readable-booking-previews.jsonl
 
-Admission is restricted to the exact 12 v5 identities, each with its own
-arity (5–16), en_GB, Vladimir, valid single-line parameters and the
-conservative rendered-byte budget. Unknown variants fail closed. Other
-booking/lifecycle identities retain their existing limit and serialization.
-The drain validates new payloads before durable send intent and respects the
-existing database-provided delivery decision. The mocked allowed flag is
-not proof of a provider approval or an installed-schema gate.
+The exact 12 identities require en_GB, Vladimir, valid one-line parameters,
+5–16 identity-specific parameters, and a rendered UTF-8 byte bound.
+The environment flag WHATSAPP_READABLE_BOOKING_V5_ENABLED must equal the
+string true (absent by default), and both private resolver approval and
+opt-in must match the route, WABA, sender phone ID, credential generation,
+exact template identity/language, provider ID, and fresh successful status.
+The drain rejects before durable send intent, and the sender checks again.
+A lifecycle route cannot dispatch a v5 booking card. Existing legacy
+booking and lifecycle serialization remains unchanged. All Graph/RPC calls
+in the normal Worker tests are mocked: 24 valid and 264 malformed payloads,
+18 drain scenarios, two lifecycle bypass denials, 37 prior test cases.
+
+No current DB resolver returns the required evidence, and no flag is set
+in deployment configuration. The permanent SQL migration, trusted evidence
+store, and transactionally fenced intent/revocation/credential rotation
+are still required. Never enable the flag merely because the Worker tests
+pass. Failure before intent follows the existing obsolete-card result;
+ensure the future enqueue gate cannot select v5 while its Worker rollout
+or evidence path is unavailable.
 
 Provider references checked 2026-12-11:
 - https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components
@@ -117,14 +125,14 @@ holds an existing v5 payload, rather than silently rerouting it as v4.
 
 Coverage: 47 scenarios, including all 12 arities, idempotent creator replay,
 queued v4 compatibility after opt-in, approval/identity/route/lease failures
-and immutable stored payload checks. The existing 39 parameter scenarios run
+and immutable stored payload checks. The 42 parameter scenarios run
 in the same harness. The test constructs synthetic outbox leases manually;
 it does not exercise the complete installed-schema queue/trigger pipeline.
 Fixture tables and dependency functions are deliberately minimal stand-ins,
 not production RLS or grants evidence.
 
-Before integration, resolve sender overlap #1207 and migration/manifest
-ownership. The real activation design must bind approved provider identity
+Before SQL integration, resolve migration/manifest
+ownership. The sender overlap #1207 has been resolved. The real activation design must bind approved provider identity
 to the actual WABA and integration credential generation (route key alone
 does not establish that a credential rotation preserves the WABA). Confirm
 provider readback freshness and claim scheduling for each version. Use
@@ -132,13 +140,13 @@ private durable opt-in state with explicit activation, reviewed grants and
 a rollback path; no temporary objects in the real migration. No registration,
 provider calls, active runtime edits, or production mutations in this slice.
 
-## Provider account and credential generation evidence (isolated)
+## Provider account and credential generation evidence
 
     node specs/readable-booking-confirmation/test-binding-evidence.mjs
 
 The existing provider binding resolver chooses an encrypted Worker binding
 by route key. That key alone does not prove that a rotated binding still
-targets the approved WABA and sender. The isolated binding-evidence candidate
+targets the approved WABA and sender. The isolated binding-evidence reader
 reads the binding's WABA ID, phone-number ID and explicit non-secret UUIDv4
 credentialGeneration, validates phone membership through the WABA phone
 numbers edge, and confirms the unique exact approved template through the
@@ -149,7 +157,7 @@ The provider's own documented edges:
 - https://www.postman.com/meta/whatsapp-business-platform/request/e9ady51/get-phone-numbers
 - https://developers.facebook.com/docs/graph-api/reference/whats-app-business-hsm/
 
-The pre-send comparison requires both persisted opt-in and fresh approval
+The integrated pre-send comparison requires both persisted opt-in and fresh approval
 to agree with the actual selected binding, artist, route, template name,
 language, WABA, sender, credential generation and provider template ID.
 Invalid, stale, future-dated, failed or revoked evidence fails closed.
