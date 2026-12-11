@@ -504,8 +504,8 @@ function receiptFailure(code) {
 
 function validReceiptId(value) {
   if (Number.isSafeInteger(value)) return value > 0;
-  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
-    && BigInt(value) <= 9223372036854775807n;
+  return typeof value === 'string' && (UUID.test(value)
+    || (/^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n));
 }
 
 async function captureSignedPayload(payload, routes, matchedBindings, sink) {
