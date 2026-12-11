@@ -319,3 +319,34 @@ for (const [kind,count] of [
   assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
 }
 console.log('Dormant readable v5 single and paired WhatsApp proposal definitions passed.');
+
+// Larger groups use fixed numbered lines, not newline-containing values.
+for(let count=3;count<=12;count++){
+  const kind='booking_tattoo_cash_group_'+count+'_v5';
+  const target={...cashTarget,kind,template_name:kind.replace('booking_tattoo','booking_card_tattoo')};
+  const def=__testing.definition(target);
+  const body=def.components[0];
+  const example=body.example.body_text[0];
+  assert.equal(example.length,count+4);
+  assert.deepEqual(body.text.match(/\{\{\d+\}\}/g),example.map((_,i)=>'{{'+(i+1)+'}}'));
+  assert.deepEqual(def.components.slice(1),cashCard.components.slice(1));
+  assert.equal(body.text.match(/^• Session \d+: /gm).length,count);
+  assert.ok(example.every(x=>x.trim()&&!/[\r\n\t]| {5}/.test(x)));
+  const render=params=>body.text.replace(/\{\{(\d+)\}\}/g,(_,i)=>params[Number(i)-1]);
+  for(const unequal of [false,true]){
+    const params=example.slice();
+    if(unequal){
+      for(let i=1;i<=count;i++)params[i]+=' (£'+(700+i)+' due)';
+      params[count+2]='£'+(200*count-count*(count+1)/2).toLocaleString('en-GB');
+      params[count+3]='£'+(700*count+count*(count+1)/2).toLocaleString('en-GB');
+    }
+    const rendered=render(params);
+    assert.ok(new TextEncoder().encode(rendered).length<=1024);
+    assert.equal(rendered.match(/^• Session \d+: /gm).length,count);
+    assert.ok(!rendered.includes('{{'));
+  }
+  assert.ok(__testing.matches({...def,id:'1234567890123',status:'PENDING'},def));
+  assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+}
+assert.throws(()=>__testing.definition({...cashTarget,kind:'booking_tattoo_cash_group_13_v5',template_name:'booking_card_tattoo_cash_group_13_v5'}));
+console.log('All 12 dormant booking arities, static rows, byte bounds and artist boundaries passed.');

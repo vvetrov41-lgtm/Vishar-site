@@ -6,7 +6,15 @@ import { GRAPH_API_VERSION } from './whatsapp.js';
 
 const ID = /^[0-9]{5,32}$/;
 const NAME = /^[a-z0-9_]{1,512}$/;
+// Group snapshots support at most twelve members. Every candidate has its
+// own immutable arity; larger arities still require explicit transport review.
+const READABLE_BOOKING_COUNTS = Object.freeze(Object.fromEntries([
+  ['booking_tattoo_cash_single_v5',1], ['booking_tattoo_cash_pair_v5',2],
+  ...Array.from({length:10},(_,i)=>['booking_tattoo_cash_group_'+(i+3)+'_v5',i+3]),
+]));
 const KINDS = Object.freeze({
+  ...Object.fromEntries(Object.keys(READABLE_BOOKING_COUNTS).map(kind=>
+    [kind,kind.replace('booking_tattoo','booking_card_tattoo')])),
   booking_tattoo: 'booking_card_tattoo_v2',
   booking_tattoo_cash: 'booking_card_tattoo_cash_v3',
   booking_consultation: 'booking_card_consultation_v2',
@@ -23,8 +31,6 @@ const KINDS = Object.freeze({
   reminder_consultation_directions: 'vishar_lifecycle_consultation_v6',
   reminder_consultation_video: 'vishar_lifecycle_consultation_video_v1',
   booking_tattoo_cash_clean: 'booking_card_tattoo_cash_v4',
-  booking_tattoo_cash_single_v5: 'booking_card_tattoo_cash_single_v5',
-  booking_tattoo_cash_pair_v5: 'booking_card_tattoo_cash_pair_v5',
   booking_consultation_clean: 'booking_card_consultation_v4',
   reminder_consultation_clean: 'vishar_lifecycle_consultation_v7',
   reminder_consultation_video_clean: 'vishar_lifecycle_consultation_video_v2',
@@ -61,7 +67,7 @@ function definition(target) {
   if (target.kind === 'reminder_24h_clean' && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Reviewed clean 24h reminder is only configured for Vladimir');
   }
-  if (['booking_tattoo_cash','booking_tattoo_cash_clean','booking_tattoo_cash_single_v5','booking_tattoo_cash_pair_v5','reminder_consultation_video_clean'].includes(target.kind) && target.artist_id !== VLADIMIR_ID) {
+  if ((['booking_tattoo_cash','booking_tattoo_cash_clean','reminder_consultation_video_clean'].includes(target.kind) || Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind)) && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Cash-preference tattoo card is only configured for Vladimir');
   }
   if (NEW_CONSULTATION_KINDS.has(target.kind)
@@ -89,31 +95,35 @@ function definition(target) {
       {type:'URL',text:'Get directions',url},
       {type:'URL',text:'How to prepare',url:faq},
     ];
-  } else if (['booking_tattoo_cash_single_v5','booking_tattoo_cash_pair_v5'].includes(target.kind)) {
+  } else if (Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind)) {
     // Candidate identities only: a later migration must register exact approved
     // provider definitions before dispatch may select these templates.
     // Static line breaks keep each date independent of provider text parameters.
-    const pair=target.kind === 'booking_tattoo_cash_pair_v5';
+    const count=READABLE_BOOKING_COUNTS[target.kind];
+    const slot=n=>'{{'+n+'}}';
     text=[
       'Hi {{1}},',
       '',
-      pair ? 'Your tattoo sessions are confirmed for:' : 'Your tattoo session is confirmed for:',
+      count>1 ? 'Your tattoo sessions are confirmed for:' : 'Your tattoo session is confirmed for:',
       '',
-      '• {{2}}',
-      ...(pair ? ['• {{3}}'] : []),
+      ...Array.from({length:count},(_,i)=>'• '+(count>2?'Session '+(i+1)+': ':'')+slot(i+2)),
       '',
       'Payment details:',
-      pair ? 'Total cost: {{4}}' : 'Total cost: {{3}}',
-      pair ? 'Deposit received: {{5}}' : 'Deposit received: {{4}}',
-      pair ? 'Remaining balance: {{6}}' : 'Remaining balance: {{5}}',
+      'Total cost: '+slot(count+2),
+      'Deposit received: '+slot(count+3),
+      'Remaining balance: '+slot(count+4),
       '',
       'Cash payment is preferred, if convenient for you.',
       '',
       'See you then! If you have any questions, just message me here.',
     ].join('\n');
-    example=pair
-      ? ['Alex','Saturday, 23 January 2027, 10:00–17:00','Sunday, 24 January 2027, 10:00–17:00','£1,800','£400','£1,400 (£700 per session)']
-      : ['Alex','Saturday, 23 January 2027, 10:00–17:00','£900','£200','£700'];
+    const gbp=n=>'£'+n.toLocaleString('en-GB');
+    example=['Alex',...Array.from({length:count},(_,i)=>
+      count<3
+        ? ['Saturday, 23 January 2027, 10:00–17:00','Sunday, 24 January 2027, 10:00–17:00'][i]
+        : (i+1)+' Feb 2027, 10:00–17:00'),
+      gbp(count*900),gbp(count*200),
+      gbp(count*700)+(count>1?' (£700 per session)':'')];
     buttons=[
       {type:'URL',text:'Get directions',url},
       {type:'URL',text:'How to prepare',url:faq},
