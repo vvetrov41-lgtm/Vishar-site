@@ -537,6 +537,52 @@ try:
     sql(tick_rpc)
     assert tick_state()==after_tick and schedule_generation()==tick_generation+1
     print('PASS 13 automation tick: cancellation read fences completion; failed tick rolls back, next tick completes once',flush=True)
+    # Admission recovery/prepare uses the same real occurrence lock. Fresh
+    # synthetic artist and session avoid interfering with prior race cases.
+    fourth='c1589400'
+    fourth_fixtures=fixtures.replace('c1589000',fourth).replace('cancel-baseline','cancel-admission').replace('cancel-manager','cancel-admission-manager').replace('cancel-reader','cancel-admission-reader')
+    sql("begin; "+fourth_fixtures+"commit")
+    def admitted(action,gen=None,challenge=None,revision=None,attempt=None,current_gen=None,current_challenge=None,current_rev=None,refresh=None,actor_num=21):
+        def lit(v):
+            if v is None:return 'null'
+            if isinstance(v,int):return str(v)
+            # Only internally generated fixture UUIDs and observed revision.
+            return "'"+str(v).replace("'","''")+"'"
+        claims=json.dumps({'role':'authenticated','sub':id(actor_num,fourth)})
+        args=[id(2,fourth),id(6,fourth),id(11,fourth),action,gen,challenge,revision,attempt,current_gen,current_challenge,current_rev,refresh]
+        return f"select set_config('request.jwt.claims','{claims}',true); set local role authenticated; select public.lifecycle_cancel_admitted_candidate({','.join(map(lit,args))})::text"
+    def arun(*args,**kw):
+        return json.loads(sql('begin; '+admitted(*args,**kw)+'; commit').splitlines()[-1])
+    def ahold(*args,**kw):
+        return json.loads(holder.run("begin; set local statement_timeout='12s'; "+admitted(*args,**kw)).splitlines()[-1])
+    rev=arun('observe')['currentRevision']
+    ch1=id(81,fourth);ch2=id(82,fourth);op1=id(91,fourth);op2=id(92,fourth)
+    assert arun('recover',0,ch1,rev)['generation']==1
+    r=ahold('recover',1,ch2,rev)
+    assert r['generation']==2
+    # Competing connection tries the retired request before recovery commits.
+    # NOWAIT refuses instead of waiting or creating a competing reservation.
+    assert arun('prepare',1,ch1,rev,op1)['outcome']=='unavailable'
+    holder.run('commit')
+    assert arun('prepare',1,ch1,rev,op1)['outcome']=='unavailable'
+    retired=arun('reconcile',1,ch1,rev,op1,2,ch2,rev,id(95,fourth))
+    assert retired['outcome']=='retired_admission' and retired['currentAdmission']['generation']==2
+    assert retired['retiredAttempt']['operationId']==op1
+    assert count_artifacts(11,fourth)=='0,0,0'
+    print('PASS 14 recovery first: real concurrent and delayed old prepare refuse, exact retired receipt',flush=True)
+    p=ahold('prepare',2,ch2,rev,op2)
+    assert p['outcome']=='prepared'
+    assert arun('recover',2,id(83,fourth),rev)['outcome']=='unavailable'
+    holder.run('commit')
+    restored=arun('recover',2,id(83,fourth),rev)
+    assert restored['outcome']=='pending' and restored['originalAttempt']['operationId']==op2
+    assert arun('recover',0,id(84,fourth),rev,actor_num=23)=={'outcome':'unavailable'}
+    assert arun('cancel',2,ch2,rev,op2,actor_num=23)=={'outcome':'unavailable'}
+    assert arun('cancel',2,ch2,rev,op2)['outcome']=='cancelled'
+    assert arun('cancel',2,ch2,rev,op2)['outcome']=='cancelled'
+    assert count_artifacts(11,fourth)=='0,0,0'
+    assert sql(f"select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='{id(11,fourth)}'")=='1'
+    print('PASS 15 prepare first: concurrent recovery refuses, own binding restores, foreign denies, exact cancel replay has one audit',flush=True)
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)

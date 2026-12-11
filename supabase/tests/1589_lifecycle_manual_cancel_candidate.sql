@@ -605,6 +605,176 @@ revoke all on function public.lifecycle_cancel_bound_observation_candidate(uuid,
  from public,anon,authenticated,service_role;
 grant execute on function public.lifecycle_cancel_bound_observation_candidate(uuid,uuid,uuid) to authenticated;
 
+-- Rollback-only admission gate. The existing public candidate primitives
+-- remain accessible solely for earlier test scenarios. This is NOT a migration.
+-- Any installed version must expose only the fenced contract; old unfenced
+-- prepare/cancel functions must remain private implementation details.
+create table crm_private.lifecycle_cancel_admission_candidate (
+ actor_id uuid not null,
+ artist_id uuid not null,
+ session_id uuid not null,
+ generation bigint not null check (generation between 1 and 9007199254740991),
+ job_id uuid not null,
+ revision text not null,
+ challenge uuid not null,
+ valid_until bigint not null,
+ client_attempt_id uuid,
+ primary key(actor_id,artist_id,session_id,generation),
+ unique(actor_id,artist_id,session_id,challenge),
+ unique(actor_id,client_attempt_id),
+ foreign key(actor_id,client_attempt_id) references crm_private.lifecycle_cancel_attempt_binding_candidate(actor_id,client_attempt_id)
+);
+alter table crm_private.lifecycle_cancel_admission_candidate enable row level security;
+revoke all on crm_private.lifecycle_cancel_admission_candidate from public,anon,authenticated,service_role;
+
+create function crm_private.lifecycle_admission_receipt_candidate(a crm_private.lifecycle_cancel_admission_candidate)
+returns jsonb language sql stable
+set search_path=pg_catalog,crm_private
+as $admission_receipt$
+ select jsonb_build_object('actorId',a.actor_id,'artistId',a.artist_id,'sessionId',a.session_id,
+ 'jobId',a.job_id,'generation',a.generation,'revision',a.revision,'admissionChallenge',a.challenge,'validUntil',a.valid_until)
+$admission_receipt$;
+revoke all on function crm_private.lifecycle_admission_receipt_candidate(crm_private.lifecycle_cancel_admission_candidate)
+ from public,anon,authenticated,service_role;
+
+create function public.lifecycle_cancel_admitted_candidate(
+ p_artist uuid,p_session uuid,p_job uuid,p_action text,
+ p_generation bigint default null,p_challenge uuid default null,p_revision text default null,
+ p_attempt uuid default null,p_current_generation bigint default null,p_current_challenge uuid default null,
+ p_current_revision text default null,p_refresh uuid default null
+) returns jsonb
+language plpgsql security definer
+set search_path=pg_catalog,public,crm_private
+as $admitted$
+declare
+ actor uuid:=auth.uid();
+ observed jsonb;
+ result jsonb;
+ current_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ original_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ pending_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ active_operation boolean;
+ current_rev text;
+ now_ms bigint;
+ can_prepare boolean;
+ unavailable constant jsonb:=jsonb_build_object('outcome','unavailable');
+begin
+ if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
+ perform crm_private.require_artist_access(p_artist,'manage_automations');
+ perform crm_private.require_active_artist(p_artist);
+ if p_action is null or p_action not in ('observe','recover','prepare','cancel','reconcile') then
+   return unavailable;
+ end if;
+ -- The authoritative observation acquires the job, logical occurrence,
+ -- session, rule and schedule locks; all admission actions use this order.
+ observed:=public.lifecycle_cancel_operation_candidate(p_artist,p_session,p_job,'observe');
+ current_rev:=observed->>'revision';
+ if observed->>'outcome' not in ('observed','unsettled') or current_rev is null then return unavailable; end if;
+ now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
+ can_prepare:=coalesce((observed->>'can_cancel')::boolean,false);
+ select * into current_a from crm_private.lifecycle_cancel_admission_candidate a
+ where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session
+ order by a.generation desc limit 1;
+ -- Logical scope includes replacement jobs. Never let a different job
+ -- revive an old admission or disclose another actor's reservation.
+ select exists(select 1 from crm_private.lifecycle_cancel_operation_candidate o
+ where o.artist_id=p_artist and o.session_id=p_session and o.outcome is null) into active_operation;
+ select a.* into pending_a from crm_private.lifecycle_cancel_admission_candidate a
+ join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.actor_id=a.actor_id and b.client_attempt_id=a.client_attempt_id
+ join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=b.operation_id
+ where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+ and o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.job_id=p_job and o.outcome is null;
+ -- A reservation for a different job in the logical occurrence is
+ -- unresolved; do not admit a replacement on another job identity.
+ if exists(select 1 from crm_private.lifecycle_cancel_operation_candidate o
+ where o.artist_id=p_artist and o.session_id=p_session and o.job_id<>p_job and o.outcome is null)
+ then can_prepare:=false; end if;
+ if p_action='observe' then
+   return jsonb_build_object('outcome','observed','currentRevision',current_rev,
+   'currentGeneration',coalesce(current_a.generation,0),'serverNow',now_ms,
+   'canRecover',can_prepare or pending_a.client_attempt_id is not null,
+   'recovery',case when pending_a.client_attempt_id is not null then 'pending'
+                    when active_operation then 'unavailable' else 'clear' end);
+ end if;
+ if p_action='recover' then
+   if p_revision is distinct from current_rev or p_challenge is null
+     or p_generation is distinct from coalesce(current_a.generation,0) then return unavailable; end if;
+   if pending_a.client_attempt_id is not null then
+     return jsonb_build_object('outcome','pending','challenge',p_challenge,'currentRevision',current_rev,
+       'originalAttempt',crm_private.lifecycle_admission_receipt_candidate(pending_a)||
+         jsonb_build_object('operationId',pending_a.client_attempt_id));
+   end if;
+   -- Expired foreign reservations may be taken over only by a fresh prepare
+   -- when the established reservation primitive explicitly permits it.
+   if not can_prepare or exists(select 1 from crm_private.lifecycle_cancel_operation_candidate o
+     where o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.outcome is null)
+     or coalesce(current_a.generation,0)>=9007199254740991
+      or exists(select 1 from crm_private.lifecycle_cancel_admission_candidate a
+        where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.challenge=p_challenge)
+      then return unavailable; end if;
+   insert into crm_private.lifecycle_cancel_admission_candidate
+     (actor_id,artist_id,session_id,generation,job_id,revision,challenge,valid_until)
+   values(actor,p_artist,p_session,coalesce(current_a.generation,0)+1,p_job,current_rev,p_challenge,
+     now_ms+60000) returning * into current_a; -- candidate 60s, policy not selected for release
+   return crm_private.lifecycle_admission_receipt_candidate(current_a)||
+     jsonb_build_object('outcome','admitted','challenge',p_challenge,'serverNow',now_ms);
+ end if;
+ if p_attempt is null or p_generation is null or p_challenge is null then return unavailable; end if;
+ select * into original_a from crm_private.lifecycle_cancel_admission_candidate a
+ where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session
+   and a.generation=p_generation and a.job_id=p_job and a.challenge=p_challenge and a.revision=p_revision;
+ if not found then return unavailable; end if;
+ if p_action='prepare' then
+   if not can_prepare or current_a.generation is distinct from original_a.generation
+      or original_a.client_attempt_id is not null or original_a.valid_until<=now_ms
+      or p_revision is distinct from current_rev then return unavailable; end if;
+   -- One transaction creates the existing binding and consumes its admission.
+   -- A failure in either action rolls back both, including expired takeover.
+   result:=public.lifecycle_cancel_bound_attempt_candidate(p_artist,p_session,p_job,'prepare',p_attempt,p_revision);
+   if result->>'outcome' is distinct from 'prepared' then return unavailable; end if;
+   update crm_private.lifecycle_cancel_admission_candidate a set client_attempt_id=p_attempt
+   where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.generation=p_generation;
+   return crm_private.lifecycle_admission_receipt_candidate(original_a)||
+     jsonb_build_object('outcome','prepared','operationId',p_attempt);
+ end if;
+ if p_action='cancel' then
+   if original_a.client_attempt_id is distinct from p_attempt then return unavailable; end if;
+   result:=public.lifecycle_cancel_bound_attempt_candidate(p_artist,p_session,p_job,'cancel',p_attempt,p_revision);
+   if result->>'client_attempt_id' is distinct from p_attempt::text or result->>'revision' is distinct from p_revision then
+     return unavailable;
+   end if;
+   return crm_private.lifecycle_admission_receipt_candidate(original_a)||
+     jsonb_build_object('outcome',result->>'outcome','operationId',p_attempt);
+ end if;
+ if p_refresh is null or p_current_revision is distinct from current_rev then return unavailable; end if;
+ if original_a.client_attempt_id is not null then
+   if original_a.client_attempt_id is distinct from p_attempt then return unavailable; end if;
+   result:=public.lifecycle_cancel_bound_attempt_candidate(p_artist,p_session,p_job,'reconcile',p_attempt,p_revision,p_current_revision,p_refresh);
+   if result->>'client_attempt_id' is distinct from p_attempt::text or result->>'refresh_id' is distinct from p_refresh::text then
+     return unavailable;
+   end if;
+   -- Bound settlement is distinct from unbound retirement. No new admission.
+   return crm_private.lifecycle_admission_receipt_candidate(original_a)||
+     jsonb_build_object('outcome',result->>'outcome','operationId',p_attempt,'currentRevision',current_rev,'refreshId',p_refresh);
+ end if;
+ if not can_prepare or active_operation or current_a.generation<=original_a.generation
+   or current_a.generation is distinct from p_current_generation
+   or current_a.challenge is distinct from p_current_challenge
+   or current_a.job_id is distinct from p_job or current_a.revision is distinct from current_rev
+   or current_a.client_attempt_id is not null or current_a.valid_until<=now_ms
+   or exists(select 1 from crm_private.lifecycle_cancel_attempt_binding_candidate b where b.actor_id=actor and b.client_attempt_id=p_attempt)
+ then return unavailable; end if;
+ -- Read-only correlation; the local exact CAS, not this receipt, consumes
+ -- the named pending record. An older generation cannot prepare again.
+ return jsonb_build_object('outcome','retired_admission','refreshId',p_refresh,
+   'retiredAttempt',crm_private.lifecycle_admission_receipt_candidate(original_a)||jsonb_build_object('operationId',p_attempt),
+   'currentAdmission',crm_private.lifecycle_admission_receipt_candidate(current_a));
+end;
+$admitted$;
+revoke all on function public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid) to authenticated;
+
 insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
 values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
 insert into public.artists (id, workspace_id, slug, display_name, timezone, default_currency, is_active)
@@ -974,6 +1144,69 @@ select ok(not has_sequence_privilege('authenticated','crm_private.lifecycle_job_
 -- Clean up only these synthetic schedule members before the independent
 -- competing-rule tests. Retain earlier test operations and the target job.
 update public.sessions set status='cancelled',cancelled_at=now() where id in ('c1589000-0000-4000-8000-000000000071','c1589000-0000-4000-8000-000000000072');
+
+-- Actual authenticated admission RPC candidate, same synthetic job and lock.
+-- Test helper is invoker-only and exists only within this rolled-back test.
+create function pg_temp.admitted(p_action text,p_gen bigint default null,p_challenge uuid default null,p_rev text default null,p_attempt uuid default null,
+ p_current_gen bigint default null,p_current_challenge uuid default null,p_current_rev text default null,p_refresh uuid default null)
+returns jsonb language sql as $test$
+ select public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',
+ 'c1589000-0000-4000-8000-000000000011',p_action,p_gen,p_challenge,p_rev,p_attempt,p_current_gen,p_current_challenge,p_current_rev,p_refresh)
+$test$;
+grant execute on function pg_temp.admitted(text,bigint,uuid,text,uuid,bigint,uuid,text,uuid) to authenticated;
+select ok(not has_function_privilege('anon','public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
+ and not has_function_privilege('service_role','public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
+ and not has_table_privilege('authenticated','crm_private.lifecycle_cancel_admission_candidate','select'),'admission storage private, RPC authenticated only');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000022');
+set local role authenticated;
+select throws_ok($$select pg_temp.admitted('observe')$$,'42501',null,'read-only actor cannot observe admission');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select set_config('test.admit_rev',pg_temp.admitted('observe')->>'currentRevision',true);
+select is(pg_temp.admitted('observe')->>'currentGeneration','0','initial generation is zero and observation creates no admission');
+select set_config('test.admit_one',pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))::text,true);
+select is(current_setting('test.admit_one')::jsonb->>'outcome','admitted','first explicit recovery issues admission');
+select is(current_setting('test.admit_one')::jsonb->>'actorId','c1589000-0000-4000-8000-000000000021','receipt actor derived from authenticated identity');
+select is(pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'))->>'outcome','unavailable','delayed recovery cannot supersede newer admission');
+select set_config('test.admit_two',pg_temp.admitted('recover',1,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'))::text,true);
+select is(current_setting('test.admit_two')::jsonb->>'generation','2','second recovery advances exact actor occurrence generation');
+select is(pg_temp.admitted('recover',2,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))->>'outcome','unavailable','replayed recovery challenge refused');
+select is(pg_temp.admitted('prepare',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091')->>'outcome','unavailable','retired admission cannot prepare');
+select is(pg_temp.admitted('reconcile',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000096')->>'outcome','unavailable','retirement requires exact current admission');
+select set_config('test.admit_retired',pg_temp.admitted('reconcile',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091',2,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000096')::text,true);
+select is(current_setting('test.admit_retired')::jsonb->>'outcome','retired_admission','exact unbound retirement receipt');
+select is(current_setting('test.admit_retired')::jsonb#>>'{retiredAttempt,validUntil}',current_setting('test.admit_one')::jsonb->>'validUntil','retirement preserves historical expiry');
+select is(current_setting('test.admit_retired')::jsonb#>>'{currentAdmission,generation}','2','retirement receipt contains current admission');
+select is(pg_temp.admitted('reconcile',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091',2,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000096'),current_setting('test.admit_retired')::jsonb,'unbound correlation is read-only and repeatable');
+reset role;
+update crm_private.lifecycle_cancel_admission_candidate set valid_until=0 where actor_id='c1589000-0000-4000-8000-000000000021' and generation=2;
+set local role authenticated;
+select is(pg_temp.admitted('prepare',2,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000092')->>'outcome','unavailable','server clock refuses expired admission');
+select set_config('test.admit_three',pg_temp.admitted('recover',2,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'))::text,true);
+select is(pg_temp.admitted('prepare',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')->>'outcome','prepared','current admission binds an exact attempt');
+select is(pg_temp.admitted('prepare',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000094')->>'outcome','unavailable','consumed admission cannot prepare twice');
+reset role;
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000023');
+set local role authenticated;
+select is(pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000084',current_setting('test.admit_rev')),jsonb_build_object('outcome','unavailable'),'foreign active reservation leaks no identity');
+select is(pg_temp.admitted('cancel',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')->>'outcome','unavailable','other manager cannot use original admission');
+reset role;
+update public.automation_jobs set scheduled_at=scheduled_at+interval '5 minutes' where id='c1589000-0000-4000-8000-000000000011';
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+set local role authenticated;
+select set_config('test.admit_current',pg_temp.admitted('observe')->>'currentRevision',true);
+select set_config('test.admit_restore',pg_temp.admitted('recover',3,'c1589000-0000-4000-8000-000000000085',current_setting('test.admit_current'))::text,true);
+select is(current_setting('test.admit_restore')::jsonb->>'outcome','pending','existing own binding restores without a new admission');
+select is(current_setting('test.admit_restore')::jsonb#>>'{originalAttempt,revision}',current_setting('test.admit_rev'),'restoration preserves original revision');
+select is(current_setting('test.admit_restore')::jsonb->>'currentRevision',current_setting('test.admit_current'),'restoration distinguishes current revision');
+select is(pg_temp.admitted('cancel',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')->>'outcome','stale_revision','stale bound attempt cannot cancel');
+select is(pg_temp.admitted('reconcile',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093',null,null,current_setting('test.admit_current'),'c1589000-0000-4000-8000-000000000097')->>'outcome','safe_to_confirm_again','bound reconciliation settles without new admission');
+reset role;
+select is((select count(*)::int from crm_private.lifecycle_cancel_admission_candidate),3,'observe, restoration and reconciliation do not advance generation');
+select is((select count(*)::int from crm_private.lifecycle_cancel_admission_candidate where client_attempt_id is not null),1,'exactly one admission consumed');
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','admission refusals and recovery leave job pending');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'admission recovery produces no cancellation audit');
 
 -- An attempted job cannot be claimed cancelled by this initial API.
 update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8000-000000000011';
