@@ -105,7 +105,7 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsP
     // AWS CLI v2 exit 254 denotes an explicit service rejection; only exact PutObject
     // collision codes are conclusive. Never classify a transport failure by loose text.
     if (!result.error && !result.signal && result.status===254 && args[0]==='put-object' &&
-        /^\s*An error occurred \((PreconditionFailed|ObjectLockedByBucketPolicy)\) when calling the PutObject operation:/m.test(result.stderr??'')) return 'exists';
+        /^\s*An error occurred \((PreconditionFailed|ObjectLockedByBucketPolicy)\) when calling the PutObject operation(?: \(reached max retries: 0\))?:/m.test(result.stderr??'')) return 'exists';
     if (result.error || result.signal || result.status !== 0) throw Error('storage outcome not confirmed');
     return 'ok';
   }

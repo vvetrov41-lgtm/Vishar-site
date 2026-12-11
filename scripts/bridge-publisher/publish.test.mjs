@@ -97,8 +97,18 @@ test('real subprocess adapter classifies only explicit service rejection and nev
     make('test "$AWS_MAX_ATTEMPTS" = 1 && test "$AWS_SESSION_TOKEN" = synthetic-session && test "$AWS_EC2_METADATA_DISABLED" = true || exit 9\ncase "$*" in *"--if-none-match *"*) exit 0;; *) exit 8;; esac');
     assert.equal(await s.createOnly(k,archive),'created');
     for(const code of ['PreconditionFailed','ObjectLockedByBucketPolicy']){
-      make('echo "An error occurred ('+code+') when calling the PutObject operation: synthetic" >&2\nexit 254');
-      assert.equal(await s.createOnly(k,archive),'exists');
+      for(const suffix of ['', ' (reached max retries: 0)']){
+        make('echo "An error occurred ('+code+') when calling the PutObject operation'+suffix+': synthetic" >&2\nexit 254');
+        assert.equal(await s.createOnly(k,archive),'exists');
+      }
+    }
+    for(const diagnostic of [
+      'An error occurred (PreconditionFailed) when calling the PutObject operation (reached max retries: 1): synthetic',
+      'An error occurred (PreconditionFailed) when calling the GetObject operation (reached max retries: 0): synthetic',
+      'An error occurred (AccessDenied) when calling the PutObject operation (reached max retries: 0): synthetic',
+    ]){
+      make('echo "'+diagnostic+'" >&2\nexit 254');
+      await assert.rejects(s.createOnly(k,archive),e=>e.message==='storage outcome not confirmed');
     }
     make('echo "An error occurred (PreconditionFailed) when calling the PutObject operation: synthetic" >&2\nexit 255');
     await assert.rejects(s.createOnly(k,archive),e=>e.message==='storage outcome not confirmed');
