@@ -132,6 +132,44 @@ for each row execute function crm_private.bump_lifecycle_schedule_generation_can
 insert into crm_private.lifecycle_schedule_generation_candidate(artist_id,generation)
 select id,1 from public.artists on conflict(artist_id) do nothing;
 
+-- Rollback-only row-local revision witness for job/rule ABA. Existing
+-- updated_at uses transaction time and rule version excludes is_enabled.
+-- A private noncycling sequence avoids a second row lock and does not
+-- recycle a witness on reinsert of a row with the same UUID. Gaps are OK.
+-- The witness is included in the existing locked full-row revision hash.
+-- No installed table shape, sequence privilege or trigger is changed.
+create sequence crm_private.lifecycle_job_rule_witness_candidate as bigint no cycle;
+revoke all on sequence crm_private.lifecycle_job_rule_witness_candidate
+ from public,anon,authenticated,service_role;
+alter table public.automation_jobs add column lifecycle_witness_candidate bigint not null default 0;
+alter table public.automation_rules add column lifecycle_witness_candidate bigint not null default 0;
+create function crm_private.bump_lifecycle_job_rule_witness_candidate()
+returns trigger language plpgsql security definer
+set search_path=pg_catalog,crm_private as $witness$
+begin
+ if new.message_purpose='post_session_checkin' then
+   new.lifecycle_witness_candidate:=nextval('crm_private.lifecycle_job_rule_witness_candidate'::regclass);
+ elsif tg_op='UPDATE' then
+   if old.message_purpose='post_session_checkin' then
+     new.lifecycle_witness_candidate:=nextval('crm_private.lifecycle_job_rule_witness_candidate'::regclass);
+   else
+     new.lifecycle_witness_candidate:=old.lifecycle_witness_candidate;
+   end if;
+ else
+   new.lifecycle_witness_candidate:=0;
+ end if;
+ return new;
+end;
+$witness$;
+revoke all on function crm_private.bump_lifecycle_job_rule_witness_candidate()
+ from public,anon,authenticated,service_role;
+create trigger zz_lifecycle_job_witness_candidate
+before insert or update on public.automation_jobs
+for each row execute function crm_private.bump_lifecycle_job_rule_witness_candidate();
+create trigger zz_lifecycle_rule_witness_candidate
+before insert or update on public.automation_rules
+for each row execute function crm_private.bump_lifecycle_job_rule_witness_candidate();
+
 -- Test-only block-aware preflight. Same artist schedule lock as the
 -- executor; never wait behind a different member's schedule/status edit.
 -- A future confirmed final day may be explicitly cancelled in advance.
@@ -896,6 +934,42 @@ update public.artists set timezone='UTC' where id='c1589000-0000-4000-8000-00000
 update public.artists set timezone='Europe/London' where id='c1589000-0000-4000-8000-000000000002';
 select is((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='c1589000-0000-4000-8000-000000000002'),current_setting('test.timezone_generation')::bigint+2,'timezone round trip also advances generation');
 select ok(not has_table_privilege('authenticated','crm_private.lifecycle_schedule_generation_candidate','select') and not has_table_privilege('authenticated','crm_private.lifecycle_schedule_generation_candidate','update'),'generation storage remains private');
+
+-- Row-local ABA regression: all pre-existing fields including updated_at
+-- must be exactly equal in this one transaction. The old snapshot hash
+-- alone would revive the confirmation. No real client records.
+select set_config('test.rule_row_before',(select (to_jsonb(r)-'lifecycle_witness_candidate')::text from public.automation_rules r where id='c1589000-0000-4000-8000-000000000007'),true);
+select set_config('test.rule_witness_before',(select lifecycle_witness_candidate::text from public.automation_rules where id='c1589000-0000-4000-8000-000000000007'),true);
+set local role authenticated;
+select set_config('test.rule_aba_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000076',current_setting('test.rule_aba_revision'))->>'outcome','prepared','prepare before rule enable ABA');
+reset role;
+update public.automation_rules set is_enabled=false where id='c1589000-0000-4000-8000-000000000007';
+update public.automation_rules set is_enabled=true where id='c1589000-0000-4000-8000-000000000007';
+select is((select (to_jsonb(r)-'lifecycle_witness_candidate')::text from public.automation_rules r where id='c1589000-0000-4000-8000-000000000007'),current_setting('test.rule_row_before'),'rule snapshot without witness returns byte-identically');
+select ok((select lifecycle_witness_candidate>current_setting('test.rule_witness_before')::bigint from public.automation_rules where id='c1589000-0000-4000-8000-000000000007'),'rule ABA advances witness');
+set local role authenticated;
+select isnt(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',current_setting('test.rule_aba_revision'),'rule ABA changes revision');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000076',current_setting('test.rule_aba_revision'))->>'outcome','stale_revision','rule ABA cannot revive old confirmation');
+reset role;
+select set_config('test.job_row_before',(select (to_jsonb(j)-'lifecycle_witness_candidate')::text from public.automation_jobs j where id='c1589000-0000-4000-8000-000000000011'),true);
+select set_config('test.job_witness_before',(select lifecycle_witness_candidate::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),true);
+set local role authenticated;
+select set_config('test.job_aba_revision',public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',true);
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','prepare','c1589000-0000-4000-8000-000000000077',current_setting('test.job_aba_revision'))->>'outcome','prepared','prepare before job timing ABA');
+reset role;
+update public.automation_jobs set scheduled_at=scheduled_at+interval '5 minutes' where id='c1589000-0000-4000-8000-000000000011';
+update public.automation_jobs set scheduled_at=scheduled_at-interval '5 minutes' where id='c1589000-0000-4000-8000-000000000011';
+select is((select (to_jsonb(j)-'lifecycle_witness_candidate')::text from public.automation_jobs j where id='c1589000-0000-4000-8000-000000000011'),current_setting('test.job_row_before'),'job snapshot without witness returns byte-identically');
+select ok((select lifecycle_witness_candidate>current_setting('test.job_witness_before')::bigint from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'job ABA advances witness');
+set local role authenticated;
+select isnt(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'revision',current_setting('test.job_aba_revision'),'job ABA changes revision');
+select is(public.lifecycle_cancel_bound_attempt_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','cancel','c1589000-0000-4000-8000-000000000077',current_setting('test.job_aba_revision'))->>'outcome','stale_revision','job ABA cannot revive old confirmation');
+select is(public.lifecycle_cancel_operation_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006','c1589000-0000-4000-8000-000000000011','observe')->>'can_cancel','true','fresh confirmation remains available after rule/job ABA');
+reset role;
+select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','ABA refusals preserve job');
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000011'),0,'ABA refusals create no cancellation audit');
+select ok(not has_sequence_privilege('authenticated','crm_private.lifecycle_job_rule_witness_candidate','usage'),'witness sequence is private');
 
 -- Clean up only these synthetic schedule members before the independent
 -- competing-rule tests. Retain earlier test operations and the target job.
