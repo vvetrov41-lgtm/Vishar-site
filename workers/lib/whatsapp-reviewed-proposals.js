@@ -5,6 +5,8 @@ import { createSupabaseClient } from './supabase.js';
 import { GRAPH_API_VERSION } from './whatsapp.js';
 
 const ID = /^[0-9]{5,32}$/;
+const UUID4=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const EPOCH=/^[1-9][0-9]{0,18}$/;
 const NAME = /^[a-z0-9_]{1,512}$/;
 // Group snapshots support at most twelve members. Every candidate has its
 // own immutable arity; larger arities still require explicit transport review.
@@ -448,9 +450,10 @@ async function list(binding,fetchImpl) {
 
 // For v5 only, absence is a create permit only after a complete bounded
 // inventory. Never follow a provider-supplied URL, which may contain tokens.
-async function listReadable(binding,fetchImpl) {
-  const fields='id,name,status,language,category,components';
-  const base=binding.wabaId+'/message_templates?fields='+encodeURIComponent(fields)+'&limit=100';
+async function listReadable(binding,fetchImpl,edge='message_templates') {
+  if(!['message_templates','phone_numbers'].includes(edge))throw new Error('Invalid Meta inventory edge');
+  const fields=edge==='phone_numbers'?'id':'id,name,status,language,category,components';
+  const base=binding.wabaId+'/'+edge+'?fields='+encodeURIComponent(fields)+'&limit=100';
   const rows=[];
   const seen=new Set();
   let after=null;
@@ -459,6 +462,7 @@ async function listReadable(binding,fetchImpl) {
     if(!Array.isArray(result?.data)||result.data.length>100)
       break;
     rows.push(...result.data);
+    if(result.paging!==undefined&&result.paging!==null&&(typeof result.paging!=='object'||Array.isArray(result.paging)))break;
     if(result.paging?.next==null||result.paging.next===''){
       return rows;
     }
@@ -486,13 +490,17 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
   if (targets.length>limit) throw new Error('Unexpected proposal claim count');
   const result={targets:targets.length,checked:0,created:0,approved:0,failed:0};
   for (const target of targets) {
+    // v5 has a separate revision-fenced authority path. The old maintenance
+    // claim/record contract must never register or approve it.
+    if(Object.hasOwn(READABLE_BOOKING_COUNTS,target?.kind)
+      || /^booking_card_tattoo_cash_(single|pair|group)/.test(target?.template_name??'')){
+      result.failed++;
+      continue;
+    }
     try {
       const expected=definition(target);
       const binding=accountBinding(env,target);
-      const readable=Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind);
-      const inventory=readable?listReadable:list;
-      let createdId=null;
-      let rows=await inventory(binding,fetchImpl);
+      let rows=await list(binding,fetchImpl);
       let matchesName=rows.filter(x=>x?.name===expected.name&&x?.language==='en_GB');
       if (!matchesName.length) {
         const created=await graph(binding,binding.wabaId+'/message_templates',
@@ -501,15 +509,10 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
           throw new Error('Meta proposal ID unavailable after create');
         }
         result.created++;
-        createdId=created.id;
-        rows=await inventory(binding,fetchImpl);
+        rows=await list(binding,fetchImpl);
         matchesName=rows.filter(x=>x?.name===expected.name&&x?.language==='en_GB');
       }
-      if (matchesName.length!==1||!matches(matchesName[0],expected)
-          ||(readable&&(createdId!==null&&matchesName[0].id!==createdId
-            ||matchesName[0].components.length!==2
-            ||matchesName[0].components.filter(c=>c?.type==='BODY').length!==1
-            ||matchesName[0].components.filter(c=>c?.type==='BUTTONS').length!==1))) {
+      if (matchesName.length!==1||!matches(matchesName[0],expected)) {
         const error=new Error('Meta proposal differs from approved design');
         error.code='whatsapp_template_contract_mismatch';throw error;
       }
@@ -538,6 +541,73 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
         });
       } catch {}
     }
+  }
+  return result;
+}
+
+// Trusted claim/record integration candidate. The RPC names intentionally
+// remain outside the shared allow-list until the coordinated SQL release.
+// No scheduler invokes this export. It is separately default-OFF; a readback
+// cannot create a template or pin/enable delivery. Never retry an uncertain
+// database write. A new claim must come from the authority transaction.
+export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fetch,db=null}={}){
+  const result={targets:0,checked:0,approved:0,failed:0,stale:0};
+  if(env?.WHATSAPP_READABLE_BOOKING_READBACK_ENABLED!=='true')return result;
+  if(!Number.isInteger(limit)||limit<1||limit>20)throw new Error('Invalid readable batch');
+  db??=createSupabaseClient(env,fetchImpl);
+  const targets=await db.rpc('service_claim_readable_booking_evidence',{p_limit:limit});
+  if(!Array.isArray(targets)||targets.length>limit)throw new Error('Invalid readable authority claims');
+  result.targets=targets.length;
+  for(const target of targets){
+    // Reject malformed/unowned claims before any provider request or record.
+    if(target?.artist_id!==VLADIMIR_ID||!Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind)
+      ||target.template_name!==KINDS[target.kind]||target.template_language!=='en_GB'
+      ||!/^vladimir-(production|staging)$/.test(target.integration_key??'')
+      ||typeof target.waba_id!=='string'||!ID.test(target.waba_id)
+      ||typeof target.phone_number_id!=='string'||!ID.test(target.phone_number_id)
+      ||typeof target.credential_generation!=='string'||!UUID4.test(target.credential_generation)
+      ||typeof target.authority_epoch!=='string'||!EPOCH.test(target.authority_epoch)
+      ||typeof target.claim_id!=='string'||!UUID4.test(target.claim_id)
+      ||typeof target.claim_expires_at!=='string'||!(Date.parse(target.claim_expires_at)>Date.now())){
+      result.failed++;continue;
+    }
+    const args={p_artist_id:target.artist_id,p_template_name:target.template_name,
+      p_integration_key:target.integration_key,p_waba_id:target.waba_id,
+      p_phone_number_id:target.phone_number_id,p_credential_generation:target.credential_generation,
+      p_authority_epoch:target.authority_epoch,p_claim_id:target.claim_id,
+      p_status:'UNKNOWN',p_provider_template_id:null,p_failure_code:null};
+    try{
+      const expected=definition(target);
+      const {credentials}=resolveProviderBinding(env,{kind:'whatsapp_message',integration_type:'whatsapp',
+        provider:'meta_cloud_api',integration_key:target.integration_key});
+      const {wabaId,phoneNumberId,credentialGeneration,accessToken}=credentials;
+      if(wabaId!==target.waba_id||phoneNumberId!==target.phone_number_id
+        ||credentialGeneration!==target.credential_generation||typeof accessToken!=='string'
+        ||accessToken.length<20||/\s/.test(accessToken))throw new Error('Binding mismatch');
+      const binding={wabaId,accessToken};
+      const phones=await listReadable(binding,fetchImpl,'phone_numbers');
+      if(phones.filter(x=>x?.id===phoneNumberId).length!==1)throw new Error('Phone membership mismatch');
+      const rows=await listReadable(binding,fetchImpl);
+      const matching=rows.filter(x=>x?.name===expected.name&&x?.language===expected.language);
+      const row=matching[0];
+      if(matching.length!==1||!matches(row,expected)||row.components.length!==2
+        ||row.components.filter(c=>c?.type==='BODY').length!==1
+        ||row.components.filter(c=>c?.type==='BUTTONS').length!==1
+        ||typeof row.id!=='string'||!ID.test(row.id)
+        ||!['PENDING','APPROVED','PAUSED','REJECTED'].includes(row.status))
+        throw new Error('Readable template contract mismatch');
+      args.p_status=row.status;
+      args.p_provider_template_id=row.status==='APPROVED'?row.id:null;
+    }catch(error){args.p_failure_code=safeCode(error);}
+    // The DB checks the same claim, generation, epoch and expiry under lock.
+    // Exactly one record attempt, even if the response is lost.
+    try{
+      const recorded=await db.rpc('service_record_readable_booking_evidence',args);
+      if(recorded!==true){result.stale++;continue;}
+      if(args.p_failure_code){result.failed++;continue;}
+      result.checked++;
+      if(args.p_status==='APPROVED')result.approved++;
+    }catch{result.failed++;}
   }
   return result;
 }

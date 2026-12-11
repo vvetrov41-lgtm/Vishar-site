@@ -374,3 +374,31 @@ checked separately.
 Permanent production migration, resolver evidence API, trusted readback
 wiring, pin/enable lifecycle, ordered shared manifest/RPC integration,
 qualified independent review and Meta approval remain gated.
+
+## Fenced Worker readback path
+
+The Worker module now exposes a separate default-OFF
+maintainReadableBookingEvidence function. It uses the intended new
+service_claim_readable_booking_evidence and service_record_readable_booking_evidence
+RPC contract through the existing strict Supabase client, not a bypass.
+These RPC names are deliberately NOT yet allowed or installed; no scheduler
+calls this function. The pre-existing proposal maintenance refuses all
+readable v5 identities before any Graph or old record operation.
+Legacy proposal maintenance and existing templates retain their old behavior.
+
+The new readback uses the exact claimed artist, environment route, WABA,
+phone number, generation, epoch, one-time claim and expiry. It checks phone
+membership and template contract with bounded cursor pagination (10 pages
+of at most 100 each per edge, never follow provider URLs). It does not
+submit a template or enable delivery. Only metadata and a bounded safe
+failure code are returned once to the authority record RPC. The DB must
+perform the final claim/epoch/expiry check under its existing lock protocol;
+a lost acknowledgement is not retried, and a false result is stale.
+Separate authorized template creation and activation remain necessary.
+
+21 mocked readback scenarios plus legacy v5 exclusion passed, including
+later pages, duplicate/malformed/incomplete inventories, missing template,
+wrong phone/generation/artist, expired claim, stale or lost record, and
+disabled flag. Earlier legacy-path v5 create mocks were intentionally
+replaced: that path is now forbidden. No real Meta calls and no claim of
+provider approval.

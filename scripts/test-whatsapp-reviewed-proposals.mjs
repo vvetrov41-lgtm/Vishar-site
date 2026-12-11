@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ALLOWED_RPCS } from '../workers/lib/supabase.js';
-import { __testing, maintainWhatsappTemplateProposals } from '../workers/lib/whatsapp-reviewed-proposals.js';
+import { __testing, maintainWhatsappTemplateProposals, maintainReadableBookingEvidence } from '../workers/lib/whatsapp-reviewed-proposals.js';
 import { bindingNameFor } from '../workers/lib/provider-routing.js';
 
 assert.ok(ALLOWED_RPCS.has('service_claim_whatsapp_template_proposals'));
@@ -352,54 +352,85 @@ for(let count=3;count<=12;count++){
 assert.throws(()=>__testing.definition({...cashTarget,kind:'booking_tattoo_cash_group_13_v5',template_name:'booking_card_tattoo_cash_group_13_v5'}));
 console.log('All 12 dormant booking arities, static rows, byte bounds and artist boundaries passed.');
 
-// v5 readback must never turn a partial WABA inventory into a create permit.
+// Separate, read-only authority maintenance. No real provider or DB call.
 {
-  const target={...cashTarget,integration_key:'synthetic-route',kind:'booking_tattoo_cash_pair_v5',
-    template_name:'booking_card_tattoo_cash_pair_v5'};
-  const expected={...__testing.definition(target),id:'10003',status:'APPROVED'};
-  const env={SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'unit-test-service-role-placeholder',
-    [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify({wabaId:'10001',accessToken:'synthetic-access-token-for-tests'})};
-  const partial=(cursor='cursor-1')=>({data:[],paging:{next:'https://untrusted.example/never-follow',cursors:{after:cursor}}});
-  const duplicate=structuredClone(expected);
-  duplicate.components.push(duplicate.components[0]);
-  const cases=[
-    {label:'existing on later page',pages:[partial(),{data:[expected]}],posts:0,approved:1},
-    {label:'ambiguous later page',pages:[{...partial(),data:[expected]},{data:[expected]}],posts:0,failed:1},
-    {label:'missing cursor',pages:[{data:[],paging:{next:'https://untrusted.example/'}}],posts:0,failed:1},
-    {label:'repeat cursor',pages:[partial(),partial()],posts:0,failed:1},
-    {label:'bounded pages',pages:Array.from({length:10},(_,i)=>partial('cursor-'+i)),posts:0,failed:1},
-    {label:'complete absent then found',pages:[partial(),{data:[]},{data:[expected]}],posts:1,approved:1},
-    {label:'post readback wrong ID',pages:[{data:[]},{data:[{...expected,id:'10004'}]}],posts:1,failed:1},
-    {label:'post readback incomplete',pages:[{data:[]},{data:[expected],paging:{next:'https://untrusted.example/'}}],posts:1,failed:1},
-    {label:'duplicate components',pages:[{data:[duplicate]}],posts:0,failed:1},
-    {label:'oversized page',pages:[{data:Array(101).fill(expected)}],posts:0,failed:1},
-  ];
-  for(const c of cases){
-    let get=0,post=0; const receipts=[];
-    const fetchImpl=async(raw,init)=>{
-      const u=new URL(raw);
-      if(u.origin==='https://synthetic.supabase.co'){
-        if(u.pathname.endsWith('/service_claim_whatsapp_template_proposals'))return Response.json([target]);
-        if(u.pathname.endsWith('/service_record_whatsapp_template_proposal')){
-          receipts.push(JSON.parse(init.body));return Response.json({});
-        }
-      }
-      assert.equal(u.origin,'https://graph.facebook.com',c.label);
-      assert.match(u.pathname,/\/10001\/message_templates$/);
-      if(init.method==='POST'){post++;return Response.json({id:'10003'});}
-      assert.equal(init.method,'GET');
-      assert.ok(get<c.pages.length,c.label+' unexpected GET');
-      const page=c.pages[get++];
-      if(get>1&&c.pages[get-2].paging?.cursors?.after)
-        assert.equal(u.searchParams.get('after'),c.pages[get-2].paging.cursors.after);
-      return Response.json(page);
-    };
-    const result=await maintainWhatsappTemplateProposals(env,{fetchImpl});
-    assert.equal(post,c.posts,c.label);
-    assert.equal(result.approved,c.approved??0,c.label);
-    assert.equal(result.failed,c.failed??0,c.label);
-    assert.equal(receipts.length,1,c.label);
-    assert.equal(receipts[0].p_status,c.approved?'APPROVED':'UNKNOWN',c.label);
+ const target={...cashTarget,integration_key:'vladimir-staging',kind:'booking_tattoo_cash_pair_v5',
+  template_name:'booking_card_tattoo_cash_pair_v5',waba_id:'10001',phone_number_id:'10002',
+  credential_generation:'11111111-1111-4111-8111-111111111111',authority_epoch:'1',
+  claim_id:'22222222-2222-4222-8222-222222222222',claim_expires_at:new Date(Date.now()+300000).toISOString()};
+ const expected={...__testing.definition(target),id:'10003',status:'APPROVED'};
+ const creds={wabaId:'10001',phoneNumberId:'10002',credentialGeneration:target.credential_generation,accessToken:'unit-test-meta-placeholder'};
+ const env={WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:'true',SUPABASE_URL:'https://synthetic.supabase.co',
+  SUPABASE_SERVICE_ROLE_KEY:'unit-test-service-role-placeholder',
+  [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify(creds)};
+ const partial=(cursor='cursor-1')=>({data:[],paging:{next:'https://untrusted.example/never-follow',cursors:{after:cursor}}});
+ const dup=structuredClone(expected);dup.components.push(dup.components[0]);
+ const cases=[
+  {label:'later page',pages:[partial(),{data:[expected]}],approved:1},
+  {label:'duplicate across pages',pages:[{...partial(),data:[expected]},{data:[expected]}],failed:1},
+  {label:'missing cursor',pages:[{data:[],paging:{next:'https://untrusted.example/'}}],failed:1},
+  {label:'repeat cursor',pages:[partial(),partial()],failed:1},
+  {label:'bounded',pages:Array.from({length:10},(_,i)=>partial('cursor-'+i)),failed:1},
+  {label:'absent never creates',pages:[{data:[]}],failed:1},
+  {label:'duplicate components',pages:[{data:[dup]}],failed:1},
+  {label:'oversized page',pages:[{data:Array(101).fill(expected)}],failed:1},
+  {label:'malformed paging',pages:[{data:[expected],paging:'bad'}],failed:1},
+  {label:'phone later page',phones:[partial(),{data:[{id:'10002'}]}],approved:1},
+  {label:'wrong phone',phones:[{data:[{id:'20002'}]}],failed:1},
+  {label:'duplicate phone',phones:[{data:[{id:'10002'},{id:'10002'}]}],failed:1},
+  {label:'pending',pages:[{data:[{...expected,status:'PENDING'}]}],checked:1},
+  {label:'paused',pages:[{data:[{...expected,status:'PAUSED'}]}],checked:1},
+  {label:'stale record',record:false,stale:1},
+  {label:'lost acknowledgement',recordError:true,failed:1},
+  {label:'wrong generation',credentials:{...creds,credentialGeneration:'33333333-3333-4333-8333-333333333333'},failed:1,noGraph:true},
+  {label:'wrong artist',target:{...target,artist_id:artists[1][0]},failed:1,noGraph:true,noRecord:true},
+  {label:'expired claim',target:{...target,claim_expires_at:new Date(0).toISOString()},failed:1,noGraph:true,noRecord:true},
+  {label:'bad epoch',target:{...target,authority_epoch:1},failed:1,noGraph:true,noRecord:true},
+  {label:'flag absent',off:true,noGraph:true,noRecord:true},
+ ];
+ for(const c of cases){
+  let phone=0,template=0,claims=0;const receipts=[];
+  const db={rpc:async(name,args)=>{
+   if(name==='service_claim_readable_booking_evidence'){claims++;return [c.target??target];}
+   assert.equal(name,'service_record_readable_booking_evidence',c.label);
+   receipts.push(args);
+   if(c.recordError)throw Error('lost response');
+   return c.record??true;
+  }};
+  const fetchImpl=async(raw,init)=>{
+   const u=new URL(raw);assert.equal(u.origin,'https://graph.facebook.com',c.label);
+   assert.equal(init.method,'GET',c.label);assert.equal(init.redirect,'manual');
+   const isPhone=u.pathname.endsWith('/phone_numbers');
+   assert.match(u.pathname,/\/10001\/(phone_numbers|message_templates)$/);
+   const pages=isPhone?(c.phones??[{data:[{id:'10002'}]}]):(c.pages??[{data:[expected]}]);
+   const n=isPhone?phone++:template++;
+   assert.ok(n<pages.length,c.label);
+   if(n>0)assert.equal(u.searchParams.get('after'),pages[n-1].paging.cursors.after);
+   return Response.json(pages[n]);
+  };
+  const result=await maintainReadableBookingEvidence({...env,
+   ...(c.off?{WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:undefined}:{}),
+   [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify(c.credentials??creds)
+  },{db,fetchImpl});
+  assert.equal(claims,c.off?0:1,c.label);
+  assert.equal(result.approved,c.approved??0,c.label);
+  assert.equal(result.checked,c.checked??c.approved??0,c.label);
+  assert.equal(result.failed,c.failed??0,c.label);assert.equal(result.stale,c.stale??0,c.label);
+  if(c.noGraph)assert.equal(phone+template,0,c.label);
+  assert.equal(receipts.length,c.noRecord?0:1,c.label);
+  if(receipts.length){
+   assert.equal(receipts[0].p_claim_id,target.claim_id);
+   assert.equal(receipts[0].p_authority_epoch,'1');
+   assert.equal(receipts[0].p_credential_generation,target.credential_generation);
+   assert.ok(!JSON.stringify(receipts).includes(creds.accessToken));
+   if(c.failed&&!c.recordError)assert.equal(receipts[0].p_status,'UNKNOWN');
   }
-  console.log('10 v5 bounded inventory and exact readback scenarios passed.');
+ }
+ let oldCalls=0;
+ const old=await maintainWhatsappTemplateProposals(env,{fetchImpl:async(raw)=>{
+  oldCalls++;assert.match(raw,/service_claim_whatsapp_template_proposals$/);
+  return Response.json([target]);
+ }});
+ assert.equal(oldCalls,1);assert.equal(old.failed,1);
+ console.log('21 fenced readback cases and legacy v5 exclusion passed; zero real provider requests.');
 }
