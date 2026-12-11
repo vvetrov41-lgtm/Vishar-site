@@ -95,9 +95,7 @@ insert into public.clients (id, full_name, email, phone) values
   ('e5211111-1111-4111-8111-111111111111', 'Synthetic Linked WA', null, '+447700950001'),
   ('e5222222-2222-4222-8222-222222222222', 'Synthetic Linked IG', null, null);
 
-update public.clients
-set instagram = '@synthetic_linked_ig'
-where id = 'e5222222-2222-4222-8222-222222222222';
+-- Intentionally leave the linked Instagram client without a typed handle.
 
 insert into public.client_artist_links (client_id, artist_id, source) values
   ('e5211111-1111-4111-8111-111111111111', 'a1111111-1111-4111-8111-111111111111', 'communication_linked'),
@@ -140,7 +138,8 @@ update public.communication_conversations c
 set client_id = case when c.channel = 'whatsapp'
   then 'e5211111-1111-4111-8111-111111111111'::uuid
   else 'e5222222-2222-4222-8222-222222222222'::uuid end,
-  link_state = 'linked'::public.communication_link_state
+  link_state = 'linked'::public.communication_link_state,
+  external_username = case when c.channel = 'instagram' then null else c.external_username end
 where c.id in (select id from t_convs);
 
 grant select on t_convs to authenticated;
@@ -316,6 +315,29 @@ select is(
   'linked Instagram conversation reuses its linked client without email'
 );
 
+select ok(
+  exists (select 1 from public.communication_conversations c
+    where c.id = (select (r ->> 'conversation_id')::uuid from t_comm_ig)
+      and c.external_contact_id = '9990000000001' and c.external_username is null),
+  'authorized Instagram enquiry binds a scoped sender ID without a username'
+);
+
+create temporary table t_comm_ig_exact_replay as
+select public.create_enquiry_from_communication(
+  (select id from t_convs where channel = 'instagram'),
+  'e5322222-2222-4222-8222-222222222222',
+  '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+  '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
+  false
+) as r;
+select is(
+  (select jsonb_build_array(r -> 'conversation_id', r -> 'client_id', r -> 'enquiry_id', r -> 'replayed')
+   from t_comm_ig_exact_replay),
+  (select jsonb_build_array(r -> 'conversation_id', r -> 'client_id', r -> 'enquiry_id', true)
+   from t_comm_ig),
+  'exact replay returns the same Instagram conversation, client and enquiry IDs'
+);
+
 -- Later email addition on client does not break idempotent replay of the no-email intake
 select public.update_client_details(
   'e5222222-2222-4222-8222-222222222222'::uuid,
@@ -470,6 +492,21 @@ select throws_ok(
   'other artist manager cannot promote or replay another artist conversation'
 );
 
+select throws_ok(
+  format(
+    $$select public.create_enquiry_from_communication(
+      %L::uuid,
+      'e5322222-2222-4222-8222-222222222222',
+      '{"full_name":"Synthetic Linked IG","preferred_contact":"Email"}'::jsonb,
+      '{"project_type":"Portrait","idea":"IG linked without email or submitted contact"}'::jsonb,
+      false
+    )$$,
+    (select id from t_convs where channel = 'instagram')
+  ),
+  '42501', null,
+  'other artist cannot replay the exact receipt for the same scoped Instagram sender'
+);
+
 -- Verify preexisting consent is preserved untouched and zero new consent rows are created
 reset role;
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -538,6 +575,35 @@ select ok(
    where (id = 'e5271111-1111-4111-8111-111111111111' and email = 'opt-email-match@example.test' and phone is null)
       or (id = 'e5272222-2222-4222-8222-222222222222' and email is null and phone = '+447700950087')),
   'both synthetic client cards remain unchanged'
+);
+
+-- A typed handle is not proof of identity; a known phone owns this match.
+insert into public.clients (id, full_name, phone, instagram) values
+  ('e5281111-1111-4111-8111-111111111111', 'Synthetic Handle Card', null, '@handle_only_other_card'),
+  ('e5282222-2222-4222-8222-222222222222', 'Synthetic Known Phone Card', '+447700950088', '@known_phone_card');
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"e5111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+create temporary table t_phone_over_typed_handle as
+select public.create_manual_enquiry(
+  'e5311111-1111-4111-8111-111111111188',
+  'a1111111-1111-4111-8111-111111111111',
+  '{"full_name":"Synthetic Known Phone Card","phone":"+447700950088","instagram":"@handle_only_other_card","preferred_contact":"WhatsApp"}'::jsonb,
+  '{"project_type":"Portrait","idea":"Existing phone not another card by typed handle"}'::jsonb,
+  false
+) as r;
+select is(
+  (select jsonb_build_array(r -> 'client_id',r -> 'client_match_method') from t_phone_over_typed_handle),
+  jsonb_build_array('e5282222-2222-4222-8222-222222222222'::uuid,'phone'::text),
+  'typed handle cannot rebind a known phone to a different client'
+);
+reset role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select ok(
+  (select count(*) = 2 from public.clients
+   where (id = 'e5281111-1111-4111-8111-111111111111' and instagram = '@handle_only_other_card' and phone is null)
+      or (id = 'e5282222-2222-4222-8222-222222222222' and instagram = '@known_phone_card' and phone = '+447700950088')),
+  'neither card is merged nor has its stored handle replaced by the typed alias'
 );
 
 select * from finish();
