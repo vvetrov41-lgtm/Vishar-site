@@ -1,0 +1,1231 @@
+diff --git a/supabase/migrations/20261211204322_readable_booking_authority_integration.sql b/supabase/migrations/20261211204322_readable_booking_authority_integration.sql
+new file mode 100644
+--- /dev/null
++++ b/supabase/migrations/20261211204322_readable_booking_authority_integration.sql
+@@ -0,0 +1,933 @@
++-- Default-OFF readable booking authority integration. No seed/registration.
++CREATE OR REPLACE FUNCTION crm_private.readable_booking_parameters(
++  p_card_id uuid, p_first_name text
++) RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY INVOKER
++SET search_path = pg_catalog, crm_private
++AS $$
++DECLARE
++  a crm_private.booking_cards%ROWTYPE;
++  g crm_private.booking_card_groups%ROWTYPE;
++  ids uuid[];
++  n integer;
++  r crm_private.booking_cards%ROWTYPE;
++  total numeric := 0; paid numeric := 0; due numeric := 0;
++  first_due numeric; equal_due boolean := true;
++  params text[];
++  dates text[] := ARRAY[]::text[];
++  dues numeric[] := ARRAY[]::numeric[];
++  line text; balance text; rendered text; identity text;
++  i integer;
++  start_offset integer; end_offset integer;
++  start_suffix text; end_suffix text;
++BEGIN
++  IF p_first_name IS NULL OR btrim(p_first_name) = ''
++     OR p_first_name ~ E'[\\r\\n\\t]| {5}' THEN RETURN NULL; END IF;
++  SELECT * INTO a FROM crm_private.booking_cards WHERE id=p_card_id;
++  IF NOT FOUND OR a.artist_id IS DISTINCT FROM 'a1111111-1111-4111-8111-111111111111'::uuid
++     OR a.superseded_at IS NOT NULL OR a.card_kind IS DISTINCT FROM 'tattoo_deposit_paid'
++     OR a.currency IS NULL OR a.currency !~ '^[A-Z]{3}$' THEN RETURN NULL; END IF;
++
++  SELECT * INTO g FROM crm_private.booking_card_groups WHERE anchor_card_id=p_card_id;
++  IF FOUND THEN
++    IF NOT crm_private.booking_group_card_valid(p_card_id) THEN RETURN NULL; END IF;
++    SELECT array_agg(m.card_id) INTO ids
++    FROM jsonb_to_recordset(g.member_snapshot) AS m(card_id uuid);
++    IF cardinality(ids) NOT BETWEEN 2 AND 12 OR NOT (p_card_id=ANY(ids))
++       OR (SELECT count(DISTINCT x) FROM unnest(ids) x)<>cardinality(ids) THEN RETURN NULL; END IF;
++  ELSE
++    ids:=ARRAY[p_card_id];
++  END IF;
++  n:=cardinality(ids);
++  FOR r IN SELECT * FROM crm_private.booking_cards WHERE id=ANY(ids) ORDER BY start_at,id LOOP
++    IF r.artist_id IS DISTINCT FROM a.artist_id OR r.client_id IS DISTINCT FROM a.client_id
++       OR r.currency IS DISTINCT FROM a.currency OR r.card_kind IS DISTINCT FROM 'tattoo_deposit_paid'
++       OR r.superseded_at IS NOT NULL OR r.start_at IS NULL OR r.end_at IS NULL
++       OR r.start_at<=now() OR r.end_at<=r.start_at
++       OR r.timezone IS NULL OR NOT EXISTS(SELECT 1 FROM pg_timezone_names WHERE name=r.timezone)
++       OR r.session_price IS NULL OR r.deposit_paid IS NULL OR r.remaining_balance IS NULL
++       OR r.session_price<=0 OR r.deposit_paid<=0 OR r.remaining_balance<0
++       OR r.session_price<>r.deposit_paid+r.remaining_balance
++       OR r.session_price<>round(r.session_price,2) OR r.deposit_paid<>round(r.deposit_paid,2)
++       OR r.remaining_balance<>round(r.remaining_balance,2)
++    THEN RETURN NULL; END IF;
++    total:=total+r.session_price; paid:=paid+r.deposit_paid; due:=due+r.remaining_balance;
++    IF first_due IS NULL THEN first_due:=r.remaining_balance;
++    ELSE equal_due:=equal_due AND first_due=r.remaining_balance; END IF;
++    -- A real interval can appear reversed or zero-length when the clock
++    -- changes. Label both endpoints if their local UTC offsets differ.
++    start_offset:=extract(epoch from ((r.start_at AT TIME ZONE r.timezone)-(r.start_at AT TIME ZONE 'UTC')))::integer;
++    end_offset:=extract(epoch from ((r.end_at AT TIME ZONE r.timezone)-(r.end_at AT TIME ZONE 'UTC')))::integer;
++    start_suffix:=''; end_suffix:='';
++    IF start_offset<>end_offset THEN
++      IF start_offset%60<>0 OR end_offset%60<>0 THEN RETURN NULL; END IF;
++      start_suffix:=' (UTC'||CASE WHEN start_offset<0 THEN '-' ELSE '+' END
++        ||lpad((abs(start_offset)/3600)::text,2,'0')||':'||lpad(((abs(start_offset)%3600)/60)::text,2,'0')||')';
++      end_suffix:=' (UTC'||CASE WHEN end_offset<0 THEN '-' ELSE '+' END
++        ||lpad((abs(end_offset)/3600)::text,2,'0')||':'||lpad(((abs(end_offset)%3600)/60)::text,2,'0')||')';
++    END IF;
++    line:=to_char(r.start_at AT TIME ZONE r.timezone,
++      CASE WHEN n<=2 THEN 'FMDay, FMDD FMMonth YYYY, HH24:MI' ELSE 'FMDD Mon YYYY, HH24:MI' END)
++      ||start_suffix|| '–' || CASE WHEN (r.end_at AT TIME ZONE r.timezone)::date<>(r.start_at AT TIME ZONE r.timezone)::date
++         THEN to_char(r.end_at AT TIME ZONE r.timezone,'FMDD Mon YYYY, HH24:MI')
++         ELSE to_char(r.end_at AT TIME ZONE r.timezone,'HH24:MI') END||end_suffix;
++    dates:=array_append(dates,line);
++    dues:=array_append(dues,r.remaining_balance);
++  END LOOP;
++  IF cardinality(dates)<>n OR total>999999999.99 OR paid>999999999.99 OR due>999999999.99
++     THEN RETURN NULL; END IF;
++
++  params:=ARRAY[p_first_name];
++  rendered:='Hi '||p_first_name||E',\n\nYour tattoo session'||CASE WHEN n>1 THEN 's are' ELSE ' is' END||E' confirmed for:\n\n';
++  FOR i IN 1..n LOOP
++    line:=dates[i];
++    IF n>1 AND NOT equal_due THEN
++      line:=line||' ('||crm_private.booking_card_money(dues[i],a.currency)||' due)';
++    END IF;
++    params:=array_append(params,line);
++    rendered:=rendered||'• '||CASE WHEN n>2 THEN 'Session '||i||': ' ELSE '' END||line||E'\n';
++  END LOOP;
++  balance:=crm_private.booking_card_money(due,a.currency);
++  IF n>1 AND equal_due THEN
++    balance:=balance||' ('||crm_private.booking_card_money(first_due,a.currency)||' per session)';
++  END IF;
++  params:=params||ARRAY[crm_private.booking_card_money(total,a.currency),crm_private.booking_card_money(paid,a.currency),balance];
++  rendered:=rendered||E'\nPayment details:\nTotal cost: '||params[n+2]||E'\nDeposit received: '||params[n+3]
++    ||E'\nRemaining balance: '||balance||E'\n\nCash payment is preferred, if convenient for you.\n\nSee you then! If you have any questions, just message me here.';
++  IF octet_length(rendered)>1024 OR EXISTS(SELECT 1 FROM unnest(params) x
++    WHERE x IS NULL OR btrim(x)='' OR x ~ E'[\\r\\n\\t]| {5}') THEN RETURN NULL; END IF;
++  identity:='booking_card_tattoo_cash_'||CASE n WHEN 1 THEN 'single' WHEN 2 THEN 'pair' ELSE 'group_'||n END||'_v5';
++  RETURN jsonb_build_object('template_name',identity,'body_parameters',to_jsonb(params),'rendered_text',rendered);
++END
++$$;
++create function crm_private.readable_booking_authority_snapshot(
++ p_artist uuid,p_name text,p_language text,p_route text
++) returns jsonb language sql stable security invoker
++set search_path=pg_catalog,crm_private as $$
++ select jsonb_build_object(
++  'artistId',r.artist_id,'integrationKey',r.integration_key,
++  'templateName',t.template_name,'language',t.template_language,
++  'wabaId',r.waba_id,'phoneNumberId',r.phone_number_id,
++  'credentialGeneration',r.credential_generation,
++  'authorityEpoch',r.authority_epoch::text,
++  'evidenceRevision',t.evidence_revision,
++  'providerTemplateId',t.pinned_provider_template_id,
++  'verifiedAt',t.verified_at,'status',t.approval_status,
++  'lastFailureCode',t.last_failure_code,'enabled',true)
++ from crm_private.readable_booking_route_authority r
++ join crm_private.readable_booking_template_authority t on t.artist_id=r.artist_id
++ join crm_private.booking_card_artist_settings s on s.artist_id=r.artist_id
++ where r.artist_id=p_artist and r.enabled and t.enabled
++   and r.integration_key=p_route and t.template_name=p_name and t.template_language=p_language
++   and (r.integration_key,r.waba_id,r.phone_number_id,r.credential_generation,r.authority_epoch)
++     =(t.integration_key,t.waba_id,t.phone_number_id,t.credential_generation,t.authority_epoch)
++   and t.approval_status='APPROVED' and t.last_failure_code is null
++   and t.evidence_revision is not null
++   and t.pinned_provider_template_id=t.observed_provider_template_id
++   and t.verified_at>statement_timestamp()-interval '24 hours'
++   and t.verified_at<=statement_timestamp()
++   and s.whatsapp_enabled and s.whatsapp_tattoo_template_name='booking_card_tattoo_cash_v4'
++   and s.whatsapp_template_language=p_language
++   and (select count(*) from public.artist_integrations i where i.artist_id=r.artist_id
++     and i.integration_type='whatsapp' and i.provider='meta_cloud_api' and i.is_enabled)=1
++   and exists(select 1 from public.artist_integrations i where i.artist_id=r.artist_id
++     and i.integration_type='whatsapp' and i.provider='meta_cloud_api'
++     and i.integration_key=r.integration_key and i.is_enabled)
++$$;
++revoke all on function crm_private.readable_booking_authority_snapshot(uuid,text,text,text)
++ from public,anon,authenticated,service_role;
++
++-- The intent transaction owns the outbox lock before calling this helper.
++-- All candidate readback/revocation writers serialize on the same route row.
++-- The locked snapshot is returned, not a caller-supplied revision.
++create function crm_private.readable_booking_lock_authority(
++ p_artist uuid,p_name text,p_language text,p_route text
++) returns jsonb language plpgsql volatile security invoker
++set search_path=pg_catalog,crm_private as $$
++declare evidence jsonb;
++begin
++ perform 1 from crm_private.readable_booking_route_authority where artist_id=p_artist for share;
++ if not found then return null; end if;
++ perform 1 from crm_private.readable_booking_template_authority
++ where artist_id=p_artist and template_name=p_name for share;
++ if not found then return null; end if;
++ evidence:=crm_private.readable_booking_authority_snapshot(p_artist,p_name,p_language,p_route);
++ if evidence is null or (evidence->>'verifiedAt')::timestamptz+interval '24 hours'<=clock_timestamp()
++ then return null; end if;
++ return evidence;
++end $$;
++revoke all on function crm_private.readable_booking_lock_authority(uuid,text,text,text)
++ from public,anon,authenticated,service_role;
++
++CREATE FUNCTION crm_private.readable_booking_approved(p_artist_id uuid,p_name text,p_language text,p_integration_key text)
++RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,crm_private AS $$
++ SELECT crm_private.readable_booking_authority_snapshot(p_artist_id,p_name,p_language,p_integration_key) IS NOT NULL
++$$;
++-- The existing lease, booking validity, status and ownership checks remain
++-- in the canonical resolver. This additional test never rerenders a queued
++-- message for delivery; recomputation is comparison only.
++CREATE FUNCTION crm_private.readable_booking_payload_valid(
++ p_card_id uuid,p_artist_id uuid,p_name text,p_language text,p_route text,
++ p_params jsonb,p_body text
++) RETURNS boolean LANGUAGE plpgsql STABLE SECURITY INVOKER
++SET search_path=pg_catalog,crm_private
++AS $$
++DECLARE expected jsonb;
++BEGIN
++ IF NOT crm_private.readable_booking_approved(p_artist_id,p_name,p_language,p_route)
++    OR jsonb_typeof(p_params) IS DISTINCT FROM 'array' THEN RETURN false; END IF;
++ expected:=crm_private.readable_booking_parameters(p_card_id,p_params->>0);
++ RETURN coalesce(expected->>'template_name'=p_name
++   AND expected->'body_parameters'=p_params
++   AND expected->>'rendered_text'=p_body,false);
++END $$;
++CREATE OR REPLACE FUNCTION crm_private.create_booking_card_whatsapp(p_booking_card_id uuid, p_confirm_token text, p_reschedule_token text)
++ RETURNS uuid
++ LANGUAGE plpgsql
++ SECURITY DEFINER
++ SET search_path TO 'pg_catalog', 'public', 'crm_private'
++AS $function$
++declare
++  v_card crm_private.booking_cards%rowtype;
++  v_settings crm_private.booking_card_artist_settings%rowtype;
++  v_client public.clients%rowtype;
++  v_artist public.artists%rowtype;
++  v_phone text;
++  v_contact_wa_id text;
++  v_integration_key text;
++  v_integration_count integer;
++  v_conversation public.communication_conversations%rowtype;
++  v_conversation_id uuid;
++  v_message_id uuid;
++  v_template_name text;
++  v_first_name text;
++  v_date text;
++  v_time text;
++  v_body text;
++  v_parameters jsonb;
++  v_deposit text;
++  v_remaining text;
++  v_group record;
++  v_breakdown text;
++  v_grouped boolean := false;
++  v_readable jsonb;
++  v_use_readable boolean := false;
++begin
++  if p_booking_card_id is null
++     or coalesce(p_confirm_token, '') !~ '^[0-9a-f]{64}$'
++     or coalesce(p_reschedule_token, '') !~ '^[0-9a-f]{64}$'
++     or p_confirm_token = p_reschedule_token then
++    return null;
++  end if;
++
++  perform pg_advisory_xact_lock(
++    hashtextextended('booking-card-whatsapp:' || p_booking_card_id::text, 0)
++  );
++
++  select p.communication_message_id
++    into v_message_id
++  from crm_private.booking_card_whatsapp_payloads p
++  where p.booking_card_id = p_booking_card_id;
++
++  if found then
++    return v_message_id;
++  end if;
++
++  select b.* into v_card
++  from crm_private.booking_cards b
++  where b.id = p_booking_card_id
++    and b.superseded_at is null;
++
++  if not found then
++    return null;
++  end if;
++
++  select s.* into v_settings
++  from crm_private.booking_card_artist_settings s
++  where s.artist_id = v_card.artist_id
++    and s.whatsapp_enabled;
++
++  if not found then
++    return null;
++  end if;
++
++  select c.* into v_client
++  from public.clients c
++  where c.id = v_card.client_id
++    and c.archived_at is null;
++
++  select a.* into v_artist
++  from public.artists a
++  where a.id = v_card.artist_id
++    and a.is_active;
++
++  if v_client.id is null or v_artist.id is null then
++    return null;
++  end if;
++
++  if crm_private.client_send_block_reason(
++    v_card.client_id,
++    'whatsapp'::public.message_template_channel,
++    'service'::public.message_classification
++  ) is not null then
++    return null;
++  end if;
++
++  v_phone := crm_private.normalize_whatsapp_phone(v_client.phone);
++  if v_phone is null or v_phone !~ '^\+[0-9]{6,20}$' then
++    return null;
++  end if;
++  v_contact_wa_id := substring(v_phone from 2);
++
++  select count(*), min(i.integration_key)
++    into v_integration_count, v_integration_key
++  from public.artist_integrations i
++  where i.artist_id = v_card.artist_id
++    and i.integration_type = 'whatsapp'::public.artist_integration_type
++    and i.provider = 'meta_cloud_api'
++    and i.is_enabled;
++
++  if v_integration_count <> 1 or v_integration_key is null then
++    return null;
++  end if;
++
++  perform pg_advisory_xact_lock(
++    hashtextextended(v_card.artist_id::text || ':whatsapp:' || v_contact_wa_id, 0)
++  );
++
++  select c.* into v_conversation
++  from public.communication_conversations c
++  where c.artist_id = v_card.artist_id
++    and c.channel = 'whatsapp'::public.communication_channel
++    and c.external_contact_id = v_contact_wa_id
++  for update;
++
++  if found then
++    if v_conversation.state <> 'open'::public.communication_conversation_state
++       or (v_conversation.client_id is not null
++           and v_conversation.client_id <> v_card.client_id) then
++      return null;
++    end if;
++
++    update public.communication_conversations c
++    set client_id = coalesce(c.client_id, v_card.client_id),
++        enquiry_id = coalesce(c.enquiry_id, v_card.enquiry_id),
++        link_state = 'linked'::public.communication_link_state,
++        integration_key = v_integration_key,
++        updated_at = now()
++    where c.id = v_conversation.id
++    returning c.id into v_conversation_id;
++  else
++    insert into public.communication_conversations (
++      artist_id,
++      channel,
++      integration_key,
++      external_contact_id,
++      client_id,
++      enquiry_id,
++      link_state,
++      state
++    ) values (
++      v_card.artist_id,
++      'whatsapp'::public.communication_channel,
++      v_integration_key,
++      v_contact_wa_id,
++      v_card.client_id,
++      v_card.enquiry_id,
++      'linked'::public.communication_link_state,
++      'open'::public.communication_conversation_state
++    )
++    returning id into v_conversation_id;
++  end if;
++
++  v_first_name := split_part(btrim(v_client.full_name), ' ', 1);
++  if nullif(v_first_name, '') is null then
++    return null;
++  end if;
++
++  v_date := to_char(
++    v_card.start_at at time zone v_card.timezone,
++    'FMDay, FMDD FMMonth YYYY'
++  );
++  v_time := to_char(v_card.start_at at time zone v_card.timezone, 'HH24:MI');
++  select * into v_group from crm_private.booking_group_card_summary(v_card.id);
++  v_grouped := found and v_group.session_count > 1;
++  if v_grouped then v_date := v_group.dates_compact; v_time := v_group.times_compact; end if;
++
++  if v_card.card_kind = 'tattoo_deposit_paid' then
++    v_template_name := v_settings.whatsapp_tattoo_template_name;
++    v_readable := crm_private.readable_booking_parameters(v_card.id,v_first_name);
++    v_use_readable := crm_private.readable_booking_approved(v_card.artist_id,
++      v_readable->>'template_name',v_settings.whatsapp_template_language,v_integration_key);
++    if v_use_readable then
++      v_template_name := v_readable->>'template_name';
++      v_parameters := v_readable->'body_parameters';
++      v_body := v_readable->>'rendered_text';
++    else
++    v_deposit := crm_private.booking_card_money(case when v_grouped then v_group.total_deposit else v_card.deposit_paid end, v_card.currency);
++    v_remaining := crm_private.booking_card_money(case when v_grouped then v_group.total_remaining else v_card.remaining_balance end, v_card.currency);
++    if v_grouped then
++      v_breakdown := crm_private.booking_group_card_compact_money(v_card.id);
++      if v_breakdown is null then return null; end if;
++      -- Existing approved six-parameter templates only. Single-line text,
++      -- no new template identity or provider approval bypass.
++      v_remaining := v_remaining || ' total; per session: ' || v_breakdown;
++      if v_template_name not in ('booking_card_tattoo_v2','booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4')
++         or char_length(v_first_name || v_date || v_time || v_deposit || v_remaining)>600
++         or v_remaining ~ E'[\n\r\t]' then
++        return null;
++      end if;
++    end if;
++    -- Reviewed v2 is headerless and has two static URL buttons. Meta
++    -- expects exactly six text parameters, without an artist-name parameter.
++    v_parameters := case when v_template_name in ('booking_card_tattoo_v2','booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4')
++      then jsonb_build_array(v_first_name,v_date,v_time,v_deposit,
++                            case when v_grouped then 'Total remaining across all dates' else 'Remaining balance on the day' end,v_remaining)
++      else jsonb_build_array(v_first_name,v_artist.display_name,v_date,
++                             v_time,v_deposit,v_remaining) end;
++    v_body :=
++      case when v_grouped then 'Your ' || v_group.session_count || ' tattoo sessions are booked. ' else 'Your tattoo session is booked. ' end
++      || 'Deposit paid: ' || v_deposit
++      || case when v_grouped then '. Total remaining across all dates: ' else '. Remaining balance: ' end || v_remaining || '.'
++      || case when v_template_name in ('booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4')
++           then ' A little note: cash payment is preferred, if that''s convenient for you. Thank you!'
++           else '' end;
++    end if;
++  elsif v_card.card_kind = 'consultation_booked' then
++    v_template_name := case when v_card.appointment_type = 'video_consultation'::public.appointment_type
++      then v_settings.whatsapp_video_template_name
++      else v_settings.whatsapp_consultation_template_name end;
++    if v_card.appointment_type = 'video_consultation'::public.appointment_type
++       and v_settings.whatsapp_video_template_status is distinct from 'APPROVED' then
++      return null;
++    end if;
++    v_parameters := case when v_template_name in (
++      'booking_card_consultation_v2','booking_card_consultation_v3','booking_card_consultation_v4',
++      'booking_card_video_consultation_v2')
++      then jsonb_build_array(v_first_name,v_date,v_time)
++      else jsonb_build_array(v_first_name,v_artist.display_name,v_date,v_time)
++    end;
++    v_body := case when v_card.appointment_type = 'video_consultation'::public.appointment_type then 'Your video consultation is booked.' else 'Your consultation is booked.' end;
++  else
++    return null;
++  end if;
++
++  if not v_use_readable and (v_template_name is null or v_template_name not in
++    ('booking_card_tattoo_v2','booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4',
++     'booking_card_consultation_v2',
++     'booking_card_consultation_v3','booking_card_consultation_v4','booking_card_video_consultation_v2')) then
++    return null; -- fail closed for third-person legacy v1
++  end if;
++  -- Block only Vladimir's in-person v2, whose static Meta URL leads to
++  -- the tattoo-session studio. Correct Gmail booking still goes out.
++  if v_card.artist_id='a1111111-1111-4111-8111-111111111111'::uuid
++     and v_card.card_kind='consultation_booked'
++     and v_card.appointment_type='in_person_consultation'::public.appointment_type
++     and v_template_name='booking_card_consultation_v2' then
++    return null;
++  end if;
++  if v_template_name in ('booking_card_tattoo_cash_v4','booking_card_consultation_v4')
++     and v_card.artist_id is distinct from 'a1111111-1111-4111-8111-111111111111'::uuid then return null; end if;
++  -- A reviewed template must remain Meta-approved for this exact artist
++  -- and matching purpose, even if a separate settings poll drifts.
++  if v_template_name in (
++    'booking_card_tattoo_v2','booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4',
++    'booking_card_consultation_v2',
++    'booking_card_consultation_v3','booking_card_consultation_v4','booking_card_video_consultation_v2'
++  ) and not exists (
++    select 1 from crm_private.whatsapp_template_proposals p
++    where p.artist_id=v_card.artist_id and p.template_name=v_template_name
++      and p.kind=case
++        when v_template_name='booking_card_tattoo_v2' then 'booking_tattoo'
++        when v_template_name='booking_card_tattoo_cash_v3' then 'booking_tattoo_cash'
++        when v_template_name='booking_card_tattoo_cash_v4' then 'booking_tattoo_cash_clean'
++        when v_template_name='booking_card_consultation_v2' then 'booking_consultation'
++        when v_template_name='booking_card_consultation_v3' then 'booking_consultation_directions'
++        when v_template_name='booking_card_consultation_v4' then 'booking_consultation_clean'
++        else 'booking_video' end
++      and p.template_language=v_settings.whatsapp_template_language
++      and p.approval_status='APPROVED' and p.provider_template_id is not null
++      and p.verified_at>now()-interval '24 hours'
++  ) then return null; end if;
++
++  insert into public.communication_messages (
++    conversation_id,
++    artist_id,
++    channel,
++    direction,
++    origin,
++    status,
++    message_type,
++    body,
++    created_by
++  ) values (
++    v_conversation_id,
++    v_card.artist_id,
++    'whatsapp'::public.communication_channel,
++    'outbound'::public.communication_direction,
++    'automation'::public.communication_origin,
++    'queued'::public.communication_status,
++    'template',
++    v_body,
++    null
++  )
++  returning id into v_message_id;
++
++  insert into crm_private.booking_card_whatsapp_payloads (
++    booking_card_id,
++    communication_message_id,
++    template_name,
++    template_language,
++    body_parameters,
++    location_name,
++    location_address,
++    location_latitude,
++    location_longitude,
++    confirm_payload,
++    reschedule_payload
++  ) values (
++    v_card.id,
++    v_message_id,
++    v_template_name,
++    v_settings.whatsapp_template_language,
++    v_parameters,
++    v_settings.studio_name,
++    v_settings.studio_address,
++    v_settings.location_latitude,
++    v_settings.location_longitude,
++    'booking_action:' || p_confirm_token,
++    'booking_action:' || p_reschedule_token
++  );
++
++  update public.communication_conversations c
++  set last_message_at = now(),
++      last_outbound_at = now(),
++      updated_at = now()
++  where c.id = v_conversation_id;
++
++  return v_message_id;
++end;
++$function$;
++CREATE OR REPLACE FUNCTION public.service_resolve_whatsapp_booking_card_payload(p_outbox_id uuid, p_worker_id text)
++ RETURNS TABLE(is_booking_card boolean, booking_card_id uuid, communication_message_id uuid, artist_id uuid, template_name text, template_language text, body_parameters jsonb, location_name text, location_address text, location_latitude numeric, location_longitude numeric, confirm_payload text, reschedule_payload text, delivery_allowed boolean)
++ LANGUAGE plpgsql
++ STABLE SECURITY DEFINER
++ SET search_path TO 'pg_catalog', 'public', 'crm_private'
++AS $function$
++begin
++  if not crm_private.is_service_backend() then
++    raise exception 'WhatsApp booking card resolution is backend-only'
++      using errcode = '42501';
++  end if;
++  if p_outbox_id is null
++     or coalesce(p_worker_id, '') !~ '^[a-z][a-z0-9_-]{2,127}$' then
++    raise exception 'valid WhatsApp lease identity is required'
++      using errcode = '22023';
++  end if;
++
++  return query
++  select
++    m.message_type = 'template' as is_booking_card,
++    p.booking_card_id,
++    m.id,
++    o.artist_id,
++    p.template_name,
++    p.template_language,
++    p.body_parameters,
++    p.location_name,
++    p.location_address,
++    p.location_latitude,
++    p.location_longitude,
++    p.confirm_payload,
++    p.reschedule_payload,
++    case
++      when m.message_type <> 'template' then true
++      else (
++        p.booking_card_id is not null
++        and b.superseded_at is null
++        and crm_private.booking_group_card_valid(b.id)
++        and b.artist_id = o.artist_id
++        and b.client_id is not distinct from o.client_id
++        and s.status = 'confirmed'::public.session_status
++        and s.calendar_version = b.calendar_version
++        and s.start_at > now()
++        and not (b.artist_id='a1111111-1111-4111-8111-111111111111'::uuid
++          and b.card_kind='consultation_booked'
++          and b.appointment_type='in_person_consultation'::public.appointment_type
++          and p.template_name='booking_card_consultation_v2')
++        and m.status = 'queued'::public.communication_status
++        and ((p.template_name in
++          ('booking_card_tattoo_v2','booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4',
++           'booking_card_consultation_v2',
++           'booking_card_consultation_v3','booking_card_consultation_v4','booking_card_video_consultation_v2')
++        and (p.template_name not in ('booking_card_tattoo_cash_v4','booking_card_consultation_v4')
++          or b.artist_id='a1111111-1111-4111-8111-111111111111'::uuid)
++        and (p.template_name not in ('booking_card_tattoo_cash_v3','booking_card_tattoo_cash_v4','booking_card_consultation_v4')
++          or exists (select 1 from crm_private.whatsapp_template_proposals proposal
++             where proposal.artist_id=b.artist_id
++               and proposal.kind=case p.template_name
++                 when 'booking_card_tattoo_cash_v4' then 'booking_tattoo_cash_clean'
++                 when 'booking_card_consultation_v4' then 'booking_consultation_clean'
++                 else 'booking_tattoo_cash' end
++               and proposal.template_name=p.template_name
++               and proposal.template_language=p.template_language
++               and proposal.approval_status='APPROVED'
++               and proposal.provider_template_id ~ '^[0-9]{5,32}$'
++               and proposal.verified_at>now()-interval '24 hours'))
++        and settings.whatsapp_enabled
++        and settings.whatsapp_template_language = p.template_language
++        and (
++          (b.card_kind = 'tattoo_deposit_paid'
++            and settings.whatsapp_tattoo_template_name = p.template_name)
++          or
++          (b.card_kind = 'consultation_booked'
++            and b.appointment_type = 'in_person_consultation'::public.appointment_type
++            and settings.whatsapp_consultation_template_name = p.template_name)
++          or
++          (b.card_kind = 'consultation_booked'
++            and b.appointment_type = 'video_consultation'::public.appointment_type
++            and settings.whatsapp_video_template_name = p.template_name
++            and settings.whatsapp_video_template_status = 'APPROVED')
++        ))
++        or (b.card_kind='tattoo_deposit_paid'
++          and c.artist_id=o.artist_id and c.channel='whatsapp'::public.communication_channel
++          and c.client_id is not distinct from b.client_id
++          and c.state='open'::public.communication_conversation_state
++          and crm_private.readable_booking_payload_valid(b.id,o.artist_id,p.template_name,
++            p.template_language,c.integration_key,p.body_parameters,m.body)))
++      )
++    end as delivery_allowed
++  from public.integration_outbox o
++  join public.communication_messages m
++    on m.id = o.communication_message_id
++  left join public.communication_conversations c on c.id=m.conversation_id
++  left join crm_private.booking_card_whatsapp_payloads p
++    on p.communication_message_id = m.id
++  left join crm_private.booking_cards b
++    on b.id = p.booking_card_id
++  left join public.sessions s
++    on s.id = b.session_id
++  left join crm_private.booking_card_artist_settings settings
++    on settings.artist_id = b.artist_id
++  where o.id = p_outbox_id
++    and o.kind = 'whatsapp_message'::public.outbox_kind
++    and o.status = 'leased'::public.outbox_status
++    and o.leased_by = p_worker_id
++    and o.lease_expires_at > now()
++    and m.artist_id = o.artist_id
++    and m.channel = 'whatsapp'::public.communication_channel;
++end;
++$function$;
++
++ALTER TABLE crm_private.booking_card_whatsapp_payloads
++  DROP CONSTRAINT booking_card_whatsapp_payloads_body_parameters_check,
++  ADD CONSTRAINT booking_card_whatsapp_payloads_body_parameters_check CHECK (
++    CASE WHEN jsonb_typeof(body_parameters) IS DISTINCT FROM 'array' THEN false
++    WHEN template_name ~ '^booking_card_tattoo_cash_(single|pair|group)' THEN
++      template_language='en_GB' AND
++      CASE template_name
++        WHEN 'booking_card_tattoo_cash_single_v5' THEN jsonb_array_length(body_parameters)=5
++        WHEN 'booking_card_tattoo_cash_pair_v5' THEN jsonb_array_length(body_parameters)=6
++        WHEN 'booking_card_tattoo_cash_group_3_v5' THEN jsonb_array_length(body_parameters)=7
++        WHEN 'booking_card_tattoo_cash_group_4_v5' THEN jsonb_array_length(body_parameters)=8
++        WHEN 'booking_card_tattoo_cash_group_5_v5' THEN jsonb_array_length(body_parameters)=9
++        WHEN 'booking_card_tattoo_cash_group_6_v5' THEN jsonb_array_length(body_parameters)=10
++        WHEN 'booking_card_tattoo_cash_group_7_v5' THEN jsonb_array_length(body_parameters)=11
++        WHEN 'booking_card_tattoo_cash_group_8_v5' THEN jsonb_array_length(body_parameters)=12
++        WHEN 'booking_card_tattoo_cash_group_9_v5' THEN jsonb_array_length(body_parameters)=13
++        WHEN 'booking_card_tattoo_cash_group_10_v5' THEN jsonb_array_length(body_parameters)=14
++        WHEN 'booking_card_tattoo_cash_group_11_v5' THEN jsonb_array_length(body_parameters)=15
++        WHEN 'booking_card_tattoo_cash_group_12_v5' THEN jsonb_array_length(body_parameters)=16
++        ELSE false
++      END
++    ELSE jsonb_array_length(body_parameters) BETWEEN 1 AND 10
++    END
++  );
++
++DO $readable_patch$
++DECLARE v_def text;
++BEGIN
++  v_def:=pg_get_functiondef('public.service_begin_communication_send(uuid,text)'::regprocedure);
++  if position('crm_private.review_meta_delivery_allowed(v_job.communication_message_id)' in v_def)=0 then raise exception 'review guard missing from installed intent'; end if;
++  if (length(v_def)-length(replace(v_def,$anchor$ c public.communication_conversations%rowtype;$anchor$,'')))<>length($anchor$ c public.communication_conversations%rowtype;$anchor$) then raise exception 'readable intent anchor drift'; end if;
++  v_def:=replace(v_def,$anchor$ c public.communication_conversations%rowtype;$anchor$,$replacement$ c public.communication_conversations%rowtype;
++ v_readable_name text;
++ v_readable_ok boolean;
++ v_readable_deadline timestamptz;
++ v_readable_authority jsonb;$replacement$);
++  if (length(v_def)-length(replace(v_def,$anchor$ if v_job.dedupe_key like 'instagram:welcome:%' then$anchor$,'')))<>length($anchor$ if v_job.dedupe_key like 'instagram:welcome:%' then$anchor$) then raise exception 'readable intent anchor drift'; end if;
++  v_def:=replace(v_def,$anchor$ if v_job.dedupe_key like 'instagram:welcome:%' then$anchor$,$replacement$ -- Only new v5 booking messages enter this branch. The existing outbox lock
++ -- is already held; current private approval/opt-in rows must also be locked
++ -- when the authority is promoted from temporary to permanent storage.
++ if v_job.kind='whatsapp_message' then
++   select p.template_name into v_readable_name
++   from crm_private.booking_card_whatsapp_payloads p
++   where p.communication_message_id=v_job.communication_message_id;
++   if v_readable_name ~ '^booking_card_tattoo_cash_(single|pair|group)' then
++     if v_job.lease_expires_at<=clock_timestamp() then
++       return jsonb_build_object('proceed',false,'reason','readable_booking_ineligible');
++     end if;
++     -- Serialize revocation/readback with intent on the same rows.
++     select c0.* into c from public.communication_conversations c0
++       join public.communication_messages m0 on m0.conversation_id=c0.id
++       where m0.id=v_job.communication_message_id;
++     v_readable_authority:=crm_private.readable_booking_lock_authority(
++       v_job.artist_id,v_readable_name,'en_GB',c.integration_key);
++     v_readable_deadline:=(v_readable_authority->>'verifiedAt')::timestamptz+interval '24 hours';
++     select q.delivery_allowed into v_readable_ok
++     from public.service_resolve_whatsapp_booking_card_payload(p_outbox_id,p_worker_id) q;
++     if not coalesce(v_readable_ok,false)
++       or v_readable_deadline is null or v_readable_deadline<=clock_timestamp()
++     then
++       return jsonb_build_object('proceed',false,'reason','readable_booking_ineligible');
++     end if;
++   end if;
++ end if;
++ if v_job.dedupe_key like 'instagram:welcome:%' then$replacement$);
++  if (length(v_def)-length(replace(v_def,$anchor$ return jsonb_build_object('proceed',true);$anchor$,'')))<>length($anchor$ return jsonb_build_object('proceed',true);$anchor$) then raise exception 'readable intent anchor drift'; end if;
++  v_def:=replace(v_def,$anchor$ return jsonb_build_object('proceed',true);$anchor$,$replacement$ if v_readable_deadline is not null then
++   return jsonb_build_object('proceed',true,'readable_approval_deadline',v_readable_deadline,'readable_authority',v_readable_authority);
++ end if;
++ return jsonb_build_object('proceed',true);$replacement$);
++  execute v_def;
++END;
++$readable_patch$;
++
++-- Candidate for private authority writers, tested only on disposable local
++-- schema. No public RPC, no API-role grants, no activation. All writers lock
++-- route -> template in that order. Intent will lock outbox -> route -> template.
++create function crm_private.readable_booking_claim_private(
++ p_artist uuid,p_name text,p_key text,p_waba text,p_phone text,p_generation uuid,p_epoch bigint
++) returns uuid language plpgsql security invoker
++set search_path=pg_catalog,crm_private as $$
++declare
++ r crm_private.readable_booking_route_authority%rowtype;
++ t crm_private.readable_booking_template_authority%rowtype;
++ claim uuid:=gen_random_uuid();
++begin
++ if p_name is null or p_name !~ '^booking_card_tattoo_cash_(single|pair|group_([3-9]|1[0-2]))_v5$' then return null; end if;
++ select * into r from crm_private.readable_booking_route_authority where artist_id=p_artist for update;
++ if not found or (r.integration_key,r.waba_id,r.phone_number_id,r.credential_generation,r.authority_epoch)
++   is distinct from (p_key,p_waba,p_phone,p_generation,p_epoch) then return null; end if;
++ if not exists(select 1 from public.artist_integrations i
++   where i.artist_id=p_artist and i.integration_type='whatsapp'
++   and i.provider='meta_cloud_api' and i.integration_key=p_key and i.is_enabled) then return null; end if;
++ select * into t from crm_private.readable_booking_template_authority
++   where artist_id=p_artist and template_name=p_name for update;
++ if not found then
++   insert into crm_private.readable_booking_template_authority
++    (artist_id,template_name,integration_key,waba_id,phone_number_id,credential_generation,authority_epoch,
++     readback_claim_id,readback_claim_expires_at)
++   values(p_artist,p_name,p_key,p_waba,p_phone,p_generation,p_epoch,claim,clock_timestamp()+interval '5 minutes');
++ elsif (t.integration_key,t.waba_id,t.phone_number_id,t.credential_generation,t.authority_epoch)
++     is distinct from (p_key,p_waba,p_phone,p_generation,p_epoch) then
++   update crm_private.readable_booking_template_authority set
++    integration_key=p_key,waba_id=p_waba,phone_number_id=p_phone,
++    credential_generation=p_generation,authority_epoch=p_epoch,
++    enabled=false,pinned_provider_template_id=null,observed_provider_template_id=null,
++    approval_status='UNKNOWN',verified_at=null,evidence_revision=null,last_failure_code=null,
++    readback_claim_id=claim,readback_claim_expires_at=clock_timestamp()+interval '5 minutes'
++   where artist_id=p_artist and template_name=p_name;
++ elsif t.readback_claim_expires_at>clock_timestamp() then return null;
++ else
++   update crm_private.readable_booking_template_authority
++   set readback_claim_id=claim,readback_claim_expires_at=clock_timestamp()+interval '5 minutes'
++   where artist_id=p_artist and template_name=p_name;
++ end if;
++ return claim;
++end $$;
++
++create function crm_private.readable_booking_record_private(
++ p_artist uuid,p_name text,p_key text,p_waba text,p_phone text,p_generation uuid,p_epoch bigint,
++ p_claim uuid,p_status text,p_provider_id text,p_failure text
++) returns boolean language plpgsql security invoker
++set search_path=pg_catalog,crm_private as $$
++declare
++ r crm_private.readable_booking_route_authority%rowtype;
++ t crm_private.readable_booking_template_authority%rowtype;
++begin
++ if p_claim is null or p_status is null or p_status not in ('UNKNOWN','PENDING','APPROVED','REJECTED','PAUSED')
++ or (p_failure is not null and p_failure !~ '^[a-z][a-z0-9_]{2,63}$')
++ or (p_status='APPROVED' and p_failure is null and coalesce(p_provider_id,'') !~ '^[0-9]{5,32}$')
++ or (p_provider_id is not null and p_provider_id !~ '^[0-9]{5,32}$') then return false; end if;
++ select * into r from crm_private.readable_booking_route_authority where artist_id=p_artist for update;
++ if not found or (r.integration_key,r.waba_id,r.phone_number_id,r.credential_generation,r.authority_epoch)
++   is distinct from (p_key,p_waba,p_phone,p_generation,p_epoch) then return false; end if;
++ if not exists(select 1 from public.artist_integrations i
++   where i.artist_id=p_artist and i.integration_type='whatsapp'
++   and i.provider='meta_cloud_api' and i.integration_key=p_key and i.is_enabled) then return false; end if;
++ select * into t from crm_private.readable_booking_template_authority
++   where artist_id=p_artist and template_name=p_name for update;
++ if not found or (t.integration_key,t.waba_id,t.phone_number_id,t.credential_generation,t.authority_epoch)
++   is distinct from (p_key,p_waba,p_phone,p_generation,p_epoch)
++   or t.readback_claim_id is distinct from p_claim
++   or t.readback_claim_expires_at is null or t.readback_claim_expires_at<=clock_timestamp()
++ then return false; end if;
++ update crm_private.readable_booking_template_authority set
++  approval_status=case when p_failure is null then p_status else 'UNKNOWN' end,
++  observed_provider_template_id=case when p_failure is null and p_status='APPROVED' then p_provider_id else null end,
++  -- Conservative lower bound on observation time, not client-supplied clock.
++  verified_at=case when p_failure is null then t.readback_claim_expires_at-interval '5 minutes' else null end,
++  evidence_revision=case when p_failure is null and p_status='APPROVED' then p_claim else null end,
++  last_failure_code=p_failure,readback_claim_id=null,readback_claim_expires_at=null
++ where artist_id=p_artist and template_name=p_name;
++ return true;
++end $$;
++
++-- Revocation or rotation invalidates every earlier claim/evidence snapshot.
++-- No automatic re-enable, no update of prior evidence's generation.
++create function crm_private.readable_booking_invalidate_private(
++ p_artist uuid,p_expected_generation uuid,p_expected_epoch bigint,p_new_generation uuid
++) returns boolean language plpgsql security invoker
++set search_path=pg_catalog,crm_private as $$
++declare r crm_private.readable_booking_route_authority%rowtype;
++begin
++ select * into r from crm_private.readable_booking_route_authority where artist_id=p_artist for update;
++ if not found or (r.credential_generation,r.authority_epoch) is distinct from (p_expected_generation,p_expected_epoch)
++ or p_new_generation is null
++ or p_new_generation::text !~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
++ then return false; end if;
++ update crm_private.readable_booking_route_authority
++ set enabled=false,credential_generation=p_new_generation,authority_epoch=r.authority_epoch+1
++ where artist_id=p_artist;
++ update crm_private.readable_booking_template_authority
++ set enabled=false,readback_claim_id=null,readback_claim_expires_at=null
++ where artist_id=p_artist;
++ return true;
++end $$;
++
++revoke all on function crm_private.readable_booking_claim_private(uuid,text,text,text,text,uuid,bigint) from public,anon,authenticated,service_role;
++revoke all on function crm_private.readable_booking_record_private(uuid,text,text,text,text,uuid,bigint,uuid,text,text,text) from public,anon,authenticated,service_role;
++revoke all on function crm_private.readable_booking_invalidate_private(uuid,uuid,bigint,uuid) from public,anon,authenticated,service_role;
++
++-- Preserve the old resolver ABI. The extra evidence endpoint can only
++-- return an eligible v5 card for the same live backend lease.
++create function public.service_resolve_readable_booking_payload(p_outbox_id uuid,p_worker_id text)
++returns jsonb language plpgsql stable security definer
++set search_path=pg_catalog,public,crm_private as $$
++declare result jsonb;
++begin
++ if not crm_private.is_service_backend() then
++  raise exception 'readable booking resolution is backend-only' using errcode='42501';
++ end if;
++ select to_jsonb(q)||jsonb_build_object('readable_approval',e,'readable_opt_in',e) into result
++ from public.service_resolve_whatsapp_booking_card_payload(p_outbox_id,p_worker_id) q
++ join public.communication_messages m on m.id=q.communication_message_id
++ join public.communication_conversations c on c.id=m.conversation_id
++ cross join lateral (select crm_private.readable_booking_authority_snapshot(q.artist_id,q.template_name,q.template_language,c.integration_key) e) a
++ where q.delivery_allowed and e is not null;
++ return result;
++end $$;
++-- Only explicitly staged rows are eligible for readback. No implicit
++-- registration of accounts or templates; no active template mutation.
++alter table crm_private.readable_booking_template_authority
++ add column next_readback_at timestamptz not null default now();
++create function public.service_claim_readable_booking_evidence(p_limit integer)
++returns jsonb language plpgsql security definer
++set search_path=pg_catalog,public,crm_private as $$
++declare r crm_private.readable_booking_route_authority%rowtype;
++ t crm_private.readable_booking_template_authority%rowtype;
++ s crm_private.booking_card_artist_settings%rowtype;
++ claim uuid; result jsonb:='[]'::jsonb; expires timestamptz;
++begin
++ if not crm_private.is_service_backend() then
++  raise exception 'readable evidence claim is backend-only' using errcode='42501';
++ end if;
++ if p_limit is null or p_limit not between 1 and 20 then raise exception 'invalid claim limit' using errcode='22023'; end if;
++ select * into r from crm_private.readable_booking_route_authority
++ where artist_id='a1111111-1111-4111-8111-111111111111'::uuid for update;
++ if not found then return result; end if;
++ if not exists(select 1 from public.artists a join crm_private.artist_state st on st.artist_id=a.id
++  where a.id=r.artist_id and a.is_active and st.is_active)
++ or (select count(*) from public.artist_integrations i where i.artist_id=r.artist_id
++  and i.integration_type='whatsapp' and i.provider='meta_cloud_api' and i.is_enabled)<>1
++ then return result; end if;
++ select * into s from crm_private.booking_card_artist_settings where artist_id=r.artist_id;
++ if not found or not s.whatsapp_enabled or s.arrival_guide_url is null or s.preparation_guide_url is null then return result; end if;
++ for t in select * from crm_private.readable_booking_template_authority x
++  where x.artist_id=r.artist_id and x.next_readback_at<=clock_timestamp()
++  and (x.readback_claim_expires_at is null or x.readback_claim_expires_at<=clock_timestamp())
++  order by x.next_readback_at,x.template_name limit p_limit
++ loop
++  claim:=crm_private.readable_booking_claim_private(r.artist_id,t.template_name,r.integration_key,
++   r.waba_id,r.phone_number_id,r.credential_generation,r.authority_epoch);
++  if claim is null then continue; end if;
++  update crm_private.readable_booking_template_authority x set next_readback_at=x.readback_claim_expires_at
++  where x.artist_id=r.artist_id and x.template_name=t.template_name
++  returning x.readback_claim_expires_at into expires;
++  result:=result||jsonb_build_array(jsonb_build_object(
++   'artist_id',r.artist_id,'kind',replace(t.template_name,'booking_card_tattoo','booking_tattoo'),
++   'template_name',t.template_name,'template_language',t.template_language,
++   'integration_key',r.integration_key,'waba_id',r.waba_id,'phone_number_id',r.phone_number_id,
++   'credential_generation',r.credential_generation,'authority_epoch',r.authority_epoch::text,
++   'claim_id',claim,'claim_expires_at',expires,'arrival_guide_url',s.arrival_guide_url,
++   'preparation_guide_url',s.preparation_guide_url));
++ end loop;
++ return result;
++end $$;
++create function public.service_record_readable_booking_evidence(
++ p_artist_id uuid,p_template_name text,p_integration_key text,p_waba_id text,p_phone_number_id text,
++ p_credential_generation uuid,p_authority_epoch text,p_claim_id uuid,p_status text,p_provider_template_id text,p_failure_code text
++) returns boolean language plpgsql security definer
++set search_path=pg_catalog,public,crm_private as $$
++declare recorded boolean;
++begin
++ if not crm_private.is_service_backend() then
++  raise exception 'readable evidence record is backend-only' using errcode='42501';
++ end if;
++ if p_authority_epoch is null or p_authority_epoch !~ '^[1-9][0-9]{0,18}$' or
++    p_authority_epoch::numeric>9223372036854775807 then return false; end if;
++ recorded:=crm_private.readable_booking_record_private(p_artist_id,p_template_name,p_integration_key,p_waba_id,p_phone_number_id,
++  p_credential_generation,p_authority_epoch::bigint,p_claim_id,p_status,p_provider_template_id,p_failure_code);
++ if recorded then
++  update crm_private.readable_booking_template_authority set next_readback_at=clock_timestamp()+
++   case when p_failure_code is not null then interval '30 minutes'
++    when p_status='APPROVED' then interval '12 hours' when p_status='PENDING' then interval '15 minutes'
++    else interval '30 minutes' end
++  where artist_id=p_artist_id and template_name=p_template_name;
++ end if;
++ return coalesce(recorded,false);
++end $$;
++-- Owner-only activation primitive. Separate from provider readback; the
++-- caller must present the exact reviewed identity and current evidence.
++-- No public RPC or grant. Nothing invokes it during migration.
++create function crm_private.readable_booking_pin_enable_private(
++ p_artist uuid,p_name text,p_generation uuid,p_epoch bigint,p_revision uuid,p_provider_id text
++) returns boolean language plpgsql security invoker
++set search_path=pg_catalog,crm_private as $$
++declare r crm_private.readable_booking_route_authority%rowtype;
++ t crm_private.readable_booking_template_authority%rowtype;
++begin
++ select * into r from crm_private.readable_booking_route_authority where artist_id=p_artist for update;
++ if not found or (r.credential_generation,r.authority_epoch) is distinct from (p_generation,p_epoch) then return false; end if;
++ select * into t from crm_private.readable_booking_template_authority where artist_id=p_artist and template_name=p_name for update;
++ if not found or (t.integration_key,t.waba_id,t.phone_number_id,t.credential_generation,t.authority_epoch)
++ is distinct from (r.integration_key,r.waba_id,r.phone_number_id,r.credential_generation,r.authority_epoch)
++ or t.approval_status<>'APPROVED' or t.last_failure_code is not null
++ or t.evidence_revision is null or t.evidence_revision is distinct from p_revision
++ or t.observed_provider_template_id is distinct from p_provider_id
++ or p_provider_id is null or t.verified_at is null
++ or t.verified_at<=clock_timestamp()-interval '24 hours' or t.verified_at>clock_timestamp()
++ or (t.pinned_provider_template_id is not null and t.pinned_provider_template_id<>p_provider_id)
++ or not exists(select 1 from public.artist_integrations i where i.artist_id=r.artist_id
++  and i.integration_type='whatsapp' and i.provider='meta_cloud_api' and i.integration_key=r.integration_key and i.is_enabled)
++ or (select count(*) from public.artist_integrations i where i.artist_id=r.artist_id
++  and i.integration_type='whatsapp' and i.provider='meta_cloud_api' and i.is_enabled)<>1
++ then return false; end if;
++ update crm_private.readable_booking_template_authority set pinned_provider_template_id=p_provider_id,enabled=true
++ where artist_id=p_artist and template_name=p_name;
++ update crm_private.readable_booking_route_authority set enabled=true where artist_id=p_artist;
++ return true;
++end $$;
++revoke all on function crm_private.readable_booking_parameters(uuid,text),
++ crm_private.readable_booking_approved(uuid,text,text,text),
++ crm_private.readable_booking_payload_valid(uuid,uuid,text,text,text,jsonb,text),
++ crm_private.readable_booking_pin_enable_private(uuid,text,uuid,bigint,uuid,text)
++ from public,anon,authenticated,service_role;
++revoke all on function public.service_resolve_readable_booking_payload(uuid,text),
++ public.service_claim_readable_booking_evidence(integer),
++ public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)
++ from public,anon,authenticated,service_role;
++grant execute on function public.service_resolve_readable_booking_payload(uuid,text),
++ public.service_claim_readable_booking_evidence(integer),
++ public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)
++ to service_role;
+diff --git a/supabase/tests/407_readable_booking_permanent.sql b/supabase/tests/407_readable_booking_permanent.sql
+new file mode 100644
+--- /dev/null
++++ b/supabase/tests/407_readable_booking_permanent.sql
+@@ -0,0 +1,164 @@
++-- Permanent readable booking integration. Synthetic rollback only.
++begin;
++select no_plan();
++select set_config('request.jwt.claims','{"role":"service_role"}',true);
++
++insert into auth.users(id,email) values
++ ('c7111111-1111-4111-8111-111111111111','group-cards-owner@example.test');
++insert into public.profiles(id,email,display_name,role,is_active) values
++ ('c7111111-1111-4111-8111-111111111111','group-cards-owner@example.test','Group Cards Owner','owner',true);
++update public.artist_memberships set access_level='owner',can_view_finance=true,
++ can_manage_finance=true,can_manage_sessions=true,can_manage_integrations=true,is_active=true
++where profile_id='c7111111-1111-4111-8111-111111111111'
++ and artist_id='a1111111-1111-4111-8111-111111111111';
++
++insert into public.clients(id,full_name,email,phone) values
++ ('c7121111-1111-4111-8111-111111111111','Synthetic Group Card','group-card-client@example.test','+447700900611');
++insert into public.enquiries(
++ id,client_id,artist_id,reference_number,idempotency_key,intake_fingerprint,status,
++ intake_state,submitted_full_name,submitted_email,privacy_notice_version,privacy_acknowledged_at
++) values (
++ 'c7171111-1111-4111-8111-111111111111','c7121111-1111-4111-8111-111111111111',
++ 'a1111111-1111-4111-8111-111111111111','PENDING',
++ 'c7172222-2222-4222-8222-222222222222',repeat('7',64),'accepted','complete',
++ 'Synthetic Group Card','group-card-client@example.test','2026-08-05',now()
++);
++insert into public.projects(id,client_id,enquiry_id,artist_id,title,status,currency) values
++ ('c7131111-1111-4111-8111-111111111111',
++ 'c7121111-1111-4111-8111-111111111111',
++ 'c7171111-1111-4111-8111-111111111111',
++ 'a1111111-1111-4111-8111-111111111111','Group confirmation fixture','active','GBP');
++insert into crm_private.gmail_thread_contexts(artist_id,client_id,enquiry_id,provider_thread_id,subject,created_at,updated_at)
++values ('a1111111-1111-4111-8111-111111111111',
++ 'c7121111-1111-4111-8111-111111111111',
++ 'c7171111-1111-4111-8111-111111111111','group-card-synthetic-thread','Tattoo booking',now()-interval '2 days',now()-interval '2 days');
++
++insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,status,
++ start_at,end_at,duration_hours,price,currency) values
++ ('c7141111-1111-4111-8111-111111111111','c7121111-1111-4111-8111-111111111111',
++ 'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
++ 'tattoo_session','confirmed',date_trunc('day',now())+interval '80 days 11 hours',
++ date_trunc('day',now())+interval '80 days 18 hours',7,980,'GBP'),
++ ('c7142222-2222-4222-8222-222222222222','c7121111-1111-4111-8111-111111111111',
++ 'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
++ 'tattoo_session','confirmed',date_trunc('day',now())+interval '81 days 11 hours',
++ date_trunc('day',now())+interval '81 days 18 hours',7,910,'GBP'),
++ ('c7143333-3333-4333-8333-333333333333','c7121111-1111-4111-8111-111111111111',
++ 'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
++ 'tattoo_session','confirmed',date_trunc('day',now())+interval '82 days 11 hours',
++ date_trunc('day',now())+interval '82 days 18 hours',7,560,'GBP');
++
++select is((select count(*)::int from crm_private.booking_cards where
++ project_id='c7131111-1111-4111-8111-111111111111'),0,
++ 'unpaid sessions produce no confirmation cards');
++
++
++
++-- Rollback-only provider metadata, never actual approval or a real send.
++update public.artist_integrations set is_enabled=false
++where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='whatsapp';
++insert into public.artist_integrations(artist_id,integration_type,provider,integration_key,configuration,is_enabled)
++select 'a1111111-1111-4111-8111-111111111111','whatsapp','meta_cloud_api','vladimir-production','{}'::jsonb,true
++where not exists(select 1 from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='whatsapp' and integration_key='vladimir-production');
++update public.artist_integrations set is_enabled=true
++where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='whatsapp' and integration_key='vladimir-production';
++update crm_private.booking_card_artist_settings
++set email_enabled=true,whatsapp_enabled=true,instagram_enabled=false,
++ whatsapp_tattoo_template_name='booking_card_tattoo_cash_v4',whatsapp_tattoo_template_status='APPROVED',
++ whatsapp_consultation_template_name='booking_card_consultation_v3',whatsapp_consultation_template_status='APPROVED',
++ whatsapp_template_language='en_GB',appointment_start_from=null
++where artist_id='a1111111-1111-4111-8111-111111111111';
++insert into crm_private.whatsapp_template_proposals(artist_id,kind,template_name,template_language,approval_status,provider_template_id,verified_at)
++values ('a1111111-1111-4111-8111-111111111111','booking_tattoo_cash_clean','booking_card_tattoo_cash_v4','en_GB','APPROVED','123456789012345',now())
++on conflict(artist_id,kind) do update set template_name=excluded.template_name,template_language=excluded.template_language,
++ approval_status=excluded.approval_status,provider_template_id=excluded.provider_template_id,verified_at=excluded.verified_at;
++insert into public.communication_conversations(id,artist_id,channel,integration_key,external_contact_id,client_id,link_state,state)
++values ('c7181111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111','whatsapp','vladimir-production','447700900611','c7121111-1111-4111-8111-111111111111','linked','open');
++insert into public.communication_messages(conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp)
++values ('c7181111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','text','Hello',now()-interval '1 minute');
++
++
++-- No automatic activation. Stage only synthetic provider identity.
++insert into crm_private.readable_booking_route_authority
++ (artist_id,integration_key,waba_id,phone_number_id,credential_generation)
++values('a1111111-1111-4111-8111-111111111111','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111');
++insert into crm_private.readable_booking_template_authority
++ (artist_id,template_name,integration_key,waba_id,phone_number_id,credential_generation,authority_epoch)
++values('a1111111-1111-4111-8111-111111111111','booking_card_tattoo_cash_group_3_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111',1);
++select ok(not exists(select 1 from crm_private.readable_booking_route_authority where enabled),'new route defaults off');
++select ok(not exists(select 1 from crm_private.readable_booking_template_authority where enabled),'new template defaults off');
++select throws_ok($t$select public.service_claim_readable_booking_evidence(0)$t$,'22023','invalid claim limit','invalid claim limit rejected');
++
++create temp table readable_claim as select public.service_claim_readable_booking_evidence(1)->0 as c;
++select ok((select c->>'claim_id' is not null and c->>'authority_epoch'='1' and c->>'template_name'='booking_card_tattoo_cash_group_3_v5' from readable_claim),'service claim carries exact authority and lease');
++select is(public.service_claim_readable_booking_evidence(1),'[]'::jsonb,'another claim cannot reserve same template');
++select ok(not public.service_record_readable_booking_evidence('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_group_3_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111','2',
++(select (c->>'claim_id')::uuid from readable_claim),'APPROVED','10003',null),'wrong epoch refused');
++select ok(public.service_record_readable_booking_evidence('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_group_3_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111','1',
++(select (c->>'claim_id')::uuid from readable_claim),'APPROVED','10003',null),'exact claim records approval');
++select ok(not public.service_record_readable_booking_evidence('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_group_3_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111','1',
++(select (c->>'claim_id')::uuid from readable_claim),'APPROVED','10003',null),'consumed claim cannot be replayed');
++select ok((select not enabled and pinned_provider_template_id is null and evidence_revision=(select (c->>'claim_id')::uuid from readable_claim)
++ from crm_private.readable_booking_template_authority),'provider approval cannot enable delivery');
++select is(public.service_claim_readable_booking_evidence(1),'[]'::jsonb,'approved readback not immediately claimed again');
++select ok(not crm_private.readable_booking_pin_enable_private('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_group_3_v5','11111111-1111-4111-8111-111111111111',1,
++(select (c->>'claim_id')::uuid from readable_claim),'10004'),'different provider ID cannot be pinned');
++select ok(crm_private.readable_booking_pin_enable_private('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_group_3_v5','11111111-1111-4111-8111-111111111111',1,
++(select (c->>'claim_id')::uuid from readable_claim),'10003'),'owner-only pin of exact fresh revision succeeds');
++select set_config('request.jwt.claims',
++ '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
++-- Prove the fixture really selects the intended channel before recording money.
++select results_eq($group_test$select channel,outcome from crm_private.resolve_booking_card_channel(
++ 'c7121111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')$group_test$,
++ $group_expected$values ('whatsapp'::text,'selected'::text)$group_expected$,'real latest inbound selects whatsapp');
++select lives_ok($group_receipt$select public.record_grouped_session_deposit_receipt(
++ 'c7151111-1111-4111-8111-111111111111','[{"session_id":"c7141111-1111-4111-8111-111111111111","amount":100},{"session_id":"c7142222-2222-4222-8222-222222222222","amount":120},{"session_id":"c7143333-3333-4333-8333-333333333333","amount":80}]'::jsonb,300,'studio_direct')$group_receipt$,
++ 'one grouped receipt is accepted');
++select set_config('request.jwt.claims','{"role":"service_role"}',true);
++create temporary view grouped_channel_cards as select b.* from crm_private.booking_cards b
++where b.project_id='c7131111-1111-4111-8111-111111111111' and b.superseded_at is null;
++
++select results_eq($$select d.channel::text from crm_private.booking_card_deliveries d join grouped_channel_cards b on b.id=d.booking_card_id$$,
++ $$values ('whatsapp'::text)$$,'one grouped card through whatsapp, no email or sibling channel');
++
++
++select ok((select p.template_name='booking_card_tattoo_cash_group_3_v5'
++ and jsonb_array_length(p.body_parameters)=7 and p.body_parameters->>4='£2,450'
++ and p.body_parameters->>5='£300' and p.body_parameters->>6='£2,150'
++ and p.body_parameters->>1 like '%£880 due)%' and p.body_parameters->>2 like '%£790 due)%'
++ and p.body_parameters->>3 like '%£480 due)%'
++ from crm_private.booking_card_whatsapp_payloads p join grouped_channel_cards b on b.id=p.booking_card_id),
++ 'actual creator queues v5 exact unequal totals');
++create temp view readable_job as select o.id,p.communication_message_id from public.integration_outbox o
++ join crm_private.booking_card_whatsapp_payloads p on p.communication_message_id=o.communication_message_id
++ join grouped_channel_cards b on b.id=p.booking_card_id where o.kind='whatsapp_message';
++select is((select count(*)::int from readable_job),1,'exactly one real queue job');
++update public.integration_outbox set next_attempt_at=now()-interval '1 second' where id=(select id from readable_job);
++select is((select count(*)::int from public.claim_whatsapp_outbox_by_id((select id from readable_job),'v5-proof-worker',120) where job_valid),1,'real queue claim valid');
++create temp table readable_envelope as select public.service_resolve_readable_booking_payload((select id from readable_job),'v5-proof-worker') e;
++select ok((select e->'readable_approval'->>'evidenceRevision'=(select c->>'claim_id' from readable_claim)
++ and e->'readable_approval'->>'authorityEpoch'='1' and e->>'template_name'='booking_card_tattoo_cash_group_3_v5'
++ from readable_envelope),'new service resolver returns exact evidence revision');
++select is(public.service_resolve_readable_booking_payload((select id from readable_job),'wrong-worker'),null::jsonb,'wrong worker cannot resolve authority');
++select ok(not exists(select 1 from unnest(array['anon','authenticated','service_role']) r
++ cross join (select p.oid from pg_proc p join pg_namespace n on n.oid=p.pronamespace
++ where n.nspname='crm_private' and p.proname like 'readable_booking_%') f
++ where has_function_privilege(r,f.oid,'EXECUTE')),'all new private functions closed to API roles');
++select ok((select bool_and(not has_function_privilege('anon',p.oid,'EXECUTE') and
++ not has_function_privilege('authenticated',p.oid,'EXECUTE') and has_function_privilege('service_role',p.oid,'EXECUTE'))
++ from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname='public'
++ and p.proname in ('service_claim_readable_booking_evidence','service_record_readable_booking_evidence','service_resolve_readable_booking_payload')),
++ 'exactly service role can execute three backend RPCs');
++select ok(crm_private.readable_booking_invalidate_private('a1111111-1111-4111-8111-111111111111',
++'11111111-1111-4111-8111-111111111111',1,'22222222-2222-4222-8222-222222222222'),'rotation invalidates enabled authority');
++select is(public.service_resolve_readable_booking_payload((select id from readable_job),'v5-proof-worker'),null::jsonb,'rotation denies already queued card');
++select is(public.service_begin_communication_send((select id from readable_job),'v5-proof-worker')->>'reason',
++ 'readable_booking_ineligible','intent refuses stale rotation');
++select ok((select provider_send_started_at is null from public.integration_outbox where id=(select id from readable_job)),'no durable intent on rotation');
++select * from finish(true);
++rollback;
+diff --git a/workers/lib/supabase.js b/workers/lib/supabase.js
+--- a/workers/lib/supabase.js
++++ b/workers/lib/supabase.js
+@@ -49,6 +49,9 @@
+   'record_whatsapp_outbox_result',
+   'service_begin_communication_send',
+   'service_resolve_whatsapp_booking_card_payload',
++  'service_resolve_readable_booking_payload',
++  'service_claim_readable_booking_evidence',
++  'service_record_readable_booking_evidence',
+   'service_resolve_whatsapp_lifecycle_payload',
+   'service_claim_whatsapp_template_smoke_test',
+   'service_record_whatsapp_template_smoke_result',
+diff --git a/workers/lib/whatsapp-drain.js b/workers/lib/whatsapp-drain.js
+--- a/workers/lib/whatsapp-drain.js
++++ b/workers/lib/whatsapp-drain.js
+@@ -293,7 +293,26 @@
+       if (payloadList.length !== 1) {
+         throw new WhatsappDrainError('whatsapp_booking_card_resolution_invalid');
+       }
+-      const payloadEnvelope = payloadList[0];
++      let payloadEnvelope = payloadList[0];
++      if(payloadEnvelope?.is_booking_card===true&&isReadableFamily(payloadEnvelope.template_name)
++        &&payloadEnvelope.delivery_allowed===true){
++        if(env?.WHATSAPP_READABLE_BOOKING_V5_ENABLED!=='true')
++          return recordFailure(supabase,job.outbox_id,workerId,'whatsapp_booking_card_obsolete');
++        const evidenceEnvelope=await supabase.rpc('service_resolve_readable_booking_payload',{
++          p_outbox_id:job.outbox_id,p_worker_id:workerId,
++        });
++        if(!evidenceEnvelope||Array.isArray(evidenceEnvelope)
++          ||evidenceEnvelope.is_booking_card!==true
++          ||evidenceEnvelope.booking_card_id!==payloadEnvelope.booking_card_id
++          ||evidenceEnvelope.communication_message_id!==payloadEnvelope.communication_message_id
++          ||evidenceEnvelope.artist_id!==payloadEnvelope.artist_id
++          ||evidenceEnvelope.template_name!==payloadEnvelope.template_name
++          ||evidenceEnvelope.template_language!==payloadEnvelope.template_language
++          ||JSON.stringify(evidenceEnvelope.body_parameters)!==JSON.stringify(payloadEnvelope.body_parameters)
++          ||evidenceEnvelope.delivery_allowed!==true)
++          return recordFailure(supabase,job.outbox_id,workerId,'whatsapp_booking_card_obsolete');
++        payloadEnvelope=evidenceEnvelope;
++      }
+       bookingTemplate = validateBookingTemplatePayload(payloadEnvelope, job);
+       if (payloadEnvelope?.is_booking_card === true && !bookingTemplate) {
+         throw new WhatsappDrainError('whatsapp_booking_card_payload_invalid');
+diff --git a/workers/whatsapp-drain-worker.js b/workers/whatsapp-drain-worker.js
+--- a/workers/whatsapp-drain-worker.js
++++ b/workers/whatsapp-drain-worker.js
+@@ -6,7 +6,7 @@
+ import { maintainWhatsappBookingTemplates } from './lib/whatsapp-booking-templates.js';
+ import { maintainWhatsappLifecycleTemplates } from './lib/whatsapp-booking-templates.js';
+ import { maintainWhatsappCoexistenceState } from './lib/whatsapp-booking-templates.js';
+-import { maintainWhatsappTemplateProposals } from './lib/whatsapp-reviewed-proposals.js';
++import { maintainWhatsappTemplateProposals, maintainReadableBookingEvidence } from './lib/whatsapp-reviewed-proposals.js';
+
+ // Outbound WhatsApp drain. It has no public surface: workers_dev and preview
+ // URLs are off and the Worker has no route. Production invokes it from the
+@@ -156,6 +156,15 @@
+     }
+   }
+
++  if (env?.WHATSAPP_READABLE_BOOKING_READBACK_ENABLED === 'true') {
++    try {
++      const summary=await maintainReadableBookingEvidence(env);
++      console.log('whatsapp readable booking evidence',JSON.stringify(summary));
++    } catch(error) {
++      console.error('whatsapp readable booking evidence failed',JSON.stringify({code:safeFailureCode(error)}));
++    }
++  }
++
+   let outboundResponse;
+   try {
+     const result = await drain(env);
+diff --git a/scripts/test-whatsapp-drain.mjs b/scripts/test-whatsapp-drain.mjs
+--- a/scripts/test-whatsapp-drain.mjs
++++ b/scripts/test-whatsapp-drain.mjs
+@@ -141,6 +141,10 @@
+           purpose: null, body_parameters: null, delivery_allowed: false,
+         }]);
+       }
++      if (name === 'service_resolve_readable_booking_payload') {
++        const row=bookingPayloadsByOutbox[args.p_outbox_id]?.[0];
++        return Response.json(row??null);
++      }
+       if (name === 'service_resolve_whatsapp_booking_card_payload') {
+         if (Object.prototype.hasOwnProperty.call(bookingPayloadsByOutbox, args.p_outbox_id)) {
+           return Response.json(bookingPayloadsByOutbox[args.p_outbox_id]);
+diff --git a/scripts/test-worker-modules.mjs b/scripts/test-worker-modules.mjs
+--- a/scripts/test-worker-modules.mjs
++++ b/scripts/test-worker-modules.mjs
+@@ -341,6 +341,7 @@
+     // Photos and remaining voice notes (specs/messages-media), private leased queue.
+     'service_claim_communication_media',
+     'service_claim_lifecycle_whatsapp_template_targets',
++    'service_claim_readable_booking_evidence',
+     'service_claim_video_booking_template_targets',
+     'service_claim_whatsapp_audio_transcriptions',
+     // Read-only Meta Coexistence evidence.
+@@ -354,11 +355,13 @@
+     'service_record_booking_card_template_status',
+     'service_record_lifecycle_whatsapp_template_failure',
+     'service_record_lifecycle_whatsapp_template_status',
++    'service_record_readable_booking_evidence',
+     'service_record_video_booking_template_status',
+     'service_record_whatsapp_coexistence_state',
+     'service_record_whatsapp_template_proposal',
+     'service_record_whatsapp_template_smoke_result',
+     // Leased, backend-only structured payloads for booking and lifecycle Utility templates.
++    'service_resolve_readable_booking_payload',
+     'service_resolve_whatsapp_booking_card_payload',
+     'service_resolve_whatsapp_lifecycle_payload',
+   ]);
+diff --git a/supabase/tests/050_rls_roles.sql b/supabase/tests/050_rls_roles.sql
+--- a/supabase/tests/050_rls_roles.sql
++++ b/supabase/tests/050_rls_roles.sql
+@@ -919,6 +919,9 @@
+   ('public.service_claim_whatsapp_template_proposals(integer)', false, false, true),
+   ('public.service_record_whatsapp_template_proposal(uuid,text,text,text,text,text)', false, false, true),
+   ('public.service_resolve_whatsapp_booking_card_payload(uuid,text)', false, false, true),
++  ('public.service_resolve_readable_booking_payload(uuid,text)', false, false, true),
++  ('public.service_claim_readable_booking_evidence(integer)', false, false, true),
++  ('public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)', false, false, true),
+
+   -- Invoicing (20260920121000). Browser-callable and finance-gated: every one
+   -- of these re-derives the artist from the record it is given and requires
