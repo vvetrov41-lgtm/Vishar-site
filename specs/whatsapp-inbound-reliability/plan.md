@@ -1,0 +1,10 @@
+# Implementation plan
+
+1. Evidence: verify deployment, final installed RPC definitions, existing canonical/legacy identity and provider delivery/recovery options. Preserve sanitized evidence only. Individual incident root cause requires provider-side event evidence.
+2. Bounded Worker slice: align inbound text character count with database and reject ambiguous ordinary inbound RPC acknowledgements as retryable. Test exact response contract (message_id, conversation_id, changed), duplicate acknowledgement, media ordering, Unicode limit. Keep existing route authorization and booking behavior intact. This slice alone does not solve invalid-event loss.
+3. Design durable receipt transaction before ACK; resolve route using existing signed WABA + phone binding. Route mismatch must not authorize a different artist. Evaluate safe aggregate route failure signal separately from private in-scope quarantine. Reuse existing provider/queue contracts where possible; prove retention, lease, idempotency, atomic state transitions and crash recovery in isolated PostgreSQL. Coordinate manifest/migration ownership before touching shared files.
+4. Extend documented identity and coexistence handling, including unknown schema, payload-size limits and mixed batches. Trace all phone-only assumptions, canonical ID/alias mapping, outbound paths, historical imports and booking actions. Do not widen a regexp alone.
+5. Project durable incident counts into the existing Today health contract (#1572), and verify canonical Inbox/MCP and triage (#1554) without duplicate downstream work. Add tests for genuine failures, recovery, quiet periods, access controls.
+6. Full CI exact head, composition checks, independent Antigravity review, guarded release ordering, production readback and acceptance only under existing gates. No new paid resource.
+
+Current claim: spec directory, webhook implementation and webhook tests only. Shared SQL/Today/manifest files require fresh claim coordination before implementation.
