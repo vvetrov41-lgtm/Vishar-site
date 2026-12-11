@@ -135,6 +135,7 @@ function fakeSupabase() {
     calls,
     async rpc(name, args) {
       calls.push({ name, args });
+      if (name === 'service_apply_whatsapp_booking_card_action') return { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' };
       return inboundReceipt();
     },
   };
@@ -335,7 +336,7 @@ await test('a tap on a no-longer-actionable booking card is still recorded as th
 
 await test('an applied or replayed booking tap is not recorded a second time', async () => {
   for (const result of [
-    { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'confirmed' },
+    { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' },
     { applied: false, replayed: true, reason: 'provider_event_replayed' },
   ]) {
     const calls = [];
@@ -838,7 +839,7 @@ await test('an inbound text at 4096 Unicode code points reaches the database unc
 });
 
 await test('ordinary inbound acknowledgement requires a committed message and conversation receipt', async () => {
-  for (const receipt of [null, {}, { changed: true },
+  for (const receipt of [null, undefined, [], {}, { changed: true },
     { ...inboundReceipt(), message_id: 'not-a-uuid' },
     { ...inboundReceipt(), conversation_id: null },
     { ...inboundReceipt(), changed: 'true' }]) {
@@ -856,6 +857,58 @@ await test('an idempotent duplicate receipt is a successful inbound acknowledgem
     postRequest(payloadFor({ messages: [inboundText()] }), V_SECRET), env(), db,
   );
   assert.equal(response.status, 200);
+});
+
+await test('ambiguous booking action results cannot acknowledge a missing button event', async () => {
+  for (const result of [null, undefined, {}, { applied: true }, { applied: false, reason: 'unexpected' }, { applied: false, replayed: false, reason: 'provider_event_replayed' }]) {
+    const calls = [];
+    const db = { async rpc(name) { calls.push(name); return result; } };
+    const response = await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundBookingButton()] })), env(), db);
+    assert.equal(response.status, 503);
+    assert.deepEqual(calls, ['service_apply_whatsapp_booking_card_action']);
+  }
+});
+
+await test('mixed batch retry recovers audio queue after ambiguous second receipt without duplicating canonical messages', async () => {
+  const audio = { from: '447700900001', id: 'wamid.SYNTHETICBATCHAUDIO', timestamp: TS, type: 'audio', audio: { id: '123456789012' } };
+  const text = inboundText({ id: 'wamid.SYNTHETICBATCHTEXT' });
+  const records = new Map(), jobs = new Set(), calls = [];
+  let first = true;
+  const db = { async rpc(name, args) {
+    calls.push(name);
+    const id = args.p_provider_message_id;
+    if (name === 'record_whatsapp_inbound_message') {
+      const changed = !records.has(id);
+      records.set(id, true);
+      if (first && id === text.id) return null; // commit occurred but ACK lost
+      return inboundReceipt(changed);
+    }
+    assert.equal(name, 'service_queue_whatsapp_audio_transcription');
+    assert.ok(records.has(id)); jobs.add(id);
+    return { queued: true };
+  } };
+  const request = () => postRequest(payloadFor({ messages: [audio, text] }));
+  assert.equal((await handleWhatsappWebhook(request(), env(), db)).status, 503);
+  first = false;
+  assert.equal((await handleWhatsappWebhook(request(), env(), db)).status, 200);
+  assert.equal(records.size, 2);
+  assert.equal(jobs.size, 1);
+  assert.equal(calls.filter(n => n === 'service_queue_whatsapp_audio_transcription').length, 2);
+});
+
+await test('invalid ordinary audio receipt stops before queueing the media', async () => {
+  const calls = [];
+  const audio = { from: '447700900001', id: 'wamid.SYNTHETICUNACKAUDIO', timestamp: TS, type: 'audio', audio: { id: '123456789012' } };
+  const db = { async rpc(name) { calls.push(name); return null; } };
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({ messages: [audio] })), env(), db)).status, 503);
+  assert.deepEqual(calls, ['record_whatsapp_inbound_message']);
+});
+
+await test('over-limit Unicode text is still unsupported until durable quarantine exists', async () => {
+  const db = fakeSupabase();
+  const body = '😀'.repeat(4097);
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundText({ body })] })), env(), db)).status, 200);
+  assert.equal(db.calls.length, 0); // documented current defect, not final acceptance
 });
 
 if (failures > 0) {

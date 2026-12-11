@@ -298,8 +298,17 @@ async function ingestMessages(value, route, supabase) {
       // the ordinary inbound record, which is idempotent on the provider
       // message id, so a webhook retry cannot duplicate it. The opaque payload
       // is never stored.
-      if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable') {
-        continue;
+      const applied = actionResult?.applied === true && actionResult?.replayed === false
+        && ((actionResult.action === 'confirm_attendance' && actionResult.outcome === 'attendance_confirmed')
+          || (actionResult.action === 'request_reschedule' && actionResult.outcome === 'reschedule_requested'));
+      const replayed = actionResult?.applied === false && actionResult?.replayed === true
+        && actionResult?.reason === 'provider_event_replayed';
+      if (applied || replayed) continue;
+      if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable'
+          || actionResult?.replayed === true) {
+        const error = new Error('whatsapp_booking_action_receipt_invalid');
+        error.code = 'whatsapp_booking_action_receipt_invalid';
+        throw error;
       }
     }
 

@@ -9,3 +9,5 @@
 - [ ] T07 Full exact-head CI, independent Antigravity review, integration and release gates. Production unchanged until authorized.
 
 T03 local evidence: baseline 43/43; red regression run 2/46 failures (Unicode drop and ambiguous ACK), then green 46/46 plus unrouted change test; Node v22.23.5, syntax checks passed. Ordinary inbound RPC receipt shape matches installed production definition. This is not full CI, durable capture, or independent review.
+
+T03 follow-up: all seven active hosted checks passed at 22a10df. Independent advisory review identified mixed-batch/media and receipt shape gaps. Added synthetic replay and queue ordering tests, undefined/array receipt cases, 4097-character known-defect observation. Additional red case (1/50 failed): null booking action result returns HTTP 200. Installed SQL contract inspected read-only; valid action outcomes attendance_confirmed/reschedule_requested, explicit provider_event_replayed or action_unavailable. Candidate now rejects ambiguous booking acknowledgements. 50/50 local + route visibility check pass. Batch mock demonstrates Worker sequencing; not independent proof of database idempotency.
