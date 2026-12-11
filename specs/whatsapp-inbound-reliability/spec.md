@@ -1,0 +1,17 @@
+# P0 WhatsApp inbound reliability (#1609)
+
+## Problem and evidence
+
+On 2026-12-11 a business-app-confirmed inbound reply was absent from both production message relations. The individual event is not reconstructible from current evidence; no historical signed payload or receipt is available yet. Do not infer its contents or root cause. Production Worker version b1b5b4c5-2fd3-4da3-a6c8-37f2d9e00652; exact CRM base f48fd04b4e5ae5ba648397eb118335e21c552322. Read-only database comparison found matching stored inbound identities (23/23 for the affected artist on that day); this cannot detect omissions before persistence. Baseline webhook suite 43/43. Signed synthetic reproduction confirmed 200 without a write for invalid sender/ID/timestamp, BSUID-only, overlength UTF-16 body, missing/unknown route, and unknown message-bearing field; mixed batch lost an item; null RPC result acknowledged; thrown RPC returned 503. Production database wrapper accepts digits only; canonical body length is 4096 PostgreSQL characters.
+
+## Requirements and acceptance
+
+- R1: Every authenticated in-scope message-bearing event is durably captured or its canonical committed message is verified before a successful acknowledgement. A malformed event must not silently disappear. Non-message control events classified explicitly; unauthorized/foreign routes cannot access or create artist-scoped data. Preserve signature and maximum request-size controls.
+- R2: Persist a bounded private receipt with scoped identity, minimal metadata, outcome and retry state; securely retain recoverable payload only as necessary, with retention, access controls and deletion. Never log raw content, phone, provider ID, credentials or tokens; expose safe reason categories and counts.
+- R3: Idempotent retry by trusted account, artist and provider identity; concurrent claims, ambiguous commit, mixed batch and duplicate delivery cannot duplicate messages, booking actions or automation. No retry side effects on already committed events.
+- R4: Support documented provider BSUID and phone aliases without unverified linking or merging; preserve cross-artist/account isolation, legacy consumers and outbound routing. Unknown identity remains quarantined, not fabricated. Correct Unicode code-point length at Worker/database boundary; over-limit text retained in bounded quarantine until supported, not truncated silently.
+- R5: Distinguish live inbound, app outbound echoes, coexistence history and non-message sync. No historical imports triggering new-client automation. Verify provider supported recovery read-only before recommending it; do not reconnect or alter provider configuration without appropriate authorization.
+- R6: Artist-scoped Today alert only on actual unresolved inbound failures or stale unresolved receipt, not normal quiet periods; accurate recovery state; no raw client data in health summaries. Inbox/MCP readback from canonical records. Coordinate #1554 and #1572.
+- R7: Signed synthetic tests including batch, invalid signature, identity scope, retries, ambiguous acknowledgement, long text, Unicode, provider schema, coexistence, and exact-head integration/CI. Independent Antigravity review. Production release/readback separate, with backward compatibility and rollback gates.
+
+No device WhatsApp access, real client test messages, manual production message edits, provider reconnect, or production mutation in this task's diagnostic/candidate stages.
