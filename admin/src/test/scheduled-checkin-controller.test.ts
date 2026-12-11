@@ -26,7 +26,7 @@ function fixture(){
  };
  const rpc=vi.fn<CrmClient['rpc']>(async(_name,args)=>{
    const action=args?.p_action;
-   if(action==='observe')return ok({...scope,outcome:'observed',currentRevision:terminal?changed:revision,currentGeneration:generation,serverNow:1000,
+   if(action==='observe')return ok({...scope,outcome:'observed',scheduledAt:'2026-12-12T10:00:00Z',currentRevision:terminal?changed:revision,currentGeneration:generation,serverNow:1000,
      canRecover:!terminal,recovery:bound&&!terminal?'pending':'clear',
      ...(bound&&!terminal?{originalAttempt:bound}:{}),
      ...(currentAdmission&&!bound?{currentAdmission}:{}),
@@ -73,7 +73,7 @@ describe('durable cancellation controller (real transport, reducer, mock RPC/sto
   expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).toEqual(['observe','recover','observe']);
   expect(await f.controller.confirm(ticket)).toEqual({state:'cancelled'});
   expect(f.record()?.state).toBe('settled');
-  expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).toEqual(['observe','recover','observe','prepare','cancel','observe','reconcile','observe']);
+  expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).toEqual(['observe','recover','observe','observe','prepare','cancel','observe','reconcile','observe']);
   expect(await f.controller.confirm(ticket)).toEqual({state:'unavailable'});
   expect(f.cancelCount()).toBe(1);
   expect(await f.controller.recover()).toEqual({state:'cancelled'});
@@ -111,6 +111,19 @@ describe('durable cancellation controller (real transport, reducer, mock RPC/sto
   expect(await f.controller.confirm(ticket)).toEqual({state:'pending'});
   expect(f.record()?.state).toBe('pending');
   expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).not.toContain('prepare');
+ });
+ it('fresh read of the same admission allows deliberate confirmation after the local sample ages',async()=>{
+  const f=fixture(),ticket=await ready(f);
+  f.advance(6000);
+  expect(await f.controller.confirm(ticket)).toEqual({state:'cancelled'});
+  expect(f.cancelCount()).toBe(1);
+ });
+ it('changed scheduled time invalidates confirmation even if the revision is repeated',async()=>{
+  const f=fixture(),ticket=await ready(f);
+  f.rpc.mockResolvedValueOnce(ok({...scope,outcome:'observed',currentRevision:revision,currentGeneration:ticket.admission.generation,
+    scheduledAt:'2026-12-12T11:00:00Z',serverNow:1000,canRecover:true,recovery:'clear',currentAdmission:ticket.admission}));
+  expect(await f.controller.confirm(ticket)).toEqual({state:'unavailable'});
+  expect(f.cancelCount()).toBe(0);
  });
  it('scope A-B-A invalidates previous confirmation ticket',async()=>{
   const f=fixture(),ticket=await ready(f);

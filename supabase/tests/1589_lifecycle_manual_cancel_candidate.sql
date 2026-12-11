@@ -653,6 +653,7 @@ declare
  current_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
  original_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
  pending_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
+ discovery jsonb;
  settled_a crm_private.lifecycle_cancel_admission_candidate%rowtype;
  settled_outcome text;
  readback jsonb;
@@ -665,8 +666,41 @@ begin
  if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
  perform crm_private.require_artist_access(p_artist,'manage_automations');
  perform crm_private.require_active_artist(p_artist);
- if p_action is null or p_action not in ('observe','recover','prepare','cancel','reconcile') then
+ if p_action is null or p_action not in ('discover','observe','recover','prepare','cancel','reconcile') then
    return unavailable;
+ end if;
+ -- A bounded, read-only exact-session projection. Never infer delivery
+ -- channel/status from rule templates or a truncated execution history.
+ -- This response is not an admission or cancellation authorization.
+ if p_action='discover' then
+   if p_job is not null or p_generation is not null or p_challenge is not null
+     or p_revision is not null or p_attempt is not null or p_current_generation is not null
+     or p_current_challenge is not null or p_current_revision is not null or p_refresh is not null
+     or not exists(select 1 from public.sessions s where s.id=p_session and s.artist_id=p_artist)
+   then return unavailable; end if;
+   select coalesce(jsonb_agg(q.item),'[]'::jsonb) into discovery
+   from (
+     select jsonb_build_object('jobId',j.id,'scheduledAt',j.scheduled_at,'channel','unresolved',
+       'state',case
+         when j.status='cancelled' and exists(
+           select 1 from crm_private.lifecycle_manual_cancel_candidate d
+           where d.artist_id=p_artist and d.session_id=p_session and d.job_id=j.id and d.purpose='post_session_checkin'
+         ) then 'cancelled'
+         when j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
+           and not exists(select 1 from public.email_messages m where m.automation_job_id=j.id)
+           and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads m where m.automation_job_id=j.id)
+           and not exists(select 1 from crm_private.lifecycle_instagram_payloads m where m.automation_job_id=j.id)
+         then 'scheduled'
+         else 'unknown' end) as item
+     from public.automation_jobs j
+     where j.artist_id=p_artist and j.session_id=p_session
+       and j.action_type='send_client_message' and j.message_purpose='post_session_checkin'
+     order by j.id limit 2
+   ) q;
+   if jsonb_array_length(discovery)>1 then return unavailable; end if;
+   return jsonb_build_object('outcome',case when jsonb_array_length(discovery)=0 then 'none' else 'discovered' end,
+     'actorId',actor,'artistId',p_artist,'sessionId',p_session)
+     ||case when jsonb_array_length(discovery)=1 then discovery->0 else '{}'::jsonb end;
  end if;
  -- The authoritative observation acquires the job, logical occurrence,
  -- session, rule and schedule locks; all admission actions use this order.
@@ -695,6 +729,7 @@ begin
  if p_action='observe' then
    readback:=jsonb_build_object('outcome','observed','actorId',actor,'artistId',p_artist,
    'sessionId',p_session,'jobId',p_job,'currentRevision',current_rev,
+   'scheduledAt',(select j.scheduled_at from public.automation_jobs j where j.id=p_job and j.artist_id=p_artist and j.session_id=p_session),
    'currentGeneration',coalesce(current_a.generation,0),'serverNow',now_ms,
    'canRecover',can_prepare or pending_a.client_attempt_id is not null,
    'recovery',case when pending_a.client_attempt_id is not null then 'pending'
@@ -1205,11 +1240,20 @@ select ok(not has_function_privilege('anon','public.lifecycle_cancel_admitted_ca
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000022');
 set local role authenticated;
 select throws_ok($$select pg_temp.admitted('observe')$$,'42501',null,'read-only actor cannot observe admission');
+select throws_ok($$select public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')$$,'42501',null,'read-only actor cannot discover check-in');
 reset role;
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
 set local role authenticated;
 select set_config('test.admit_rev',pg_temp.admitted('observe')->>'currentRevision',true);
 select is(pg_temp.admitted('observe')->>'currentGeneration','0','initial generation is zero and observation creates no admission');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'jobId','c1589000-0000-4000-8000-000000000011','exact discovery finds only requested session job');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'channel','unresolved','discovery never assumes delivery channel');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'state','scheduled','unattempted pending job has scheduled display state');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000071',null,'discover')->>'outcome','none','authorized job-free session returns none');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000099',null,'discover')->>'outcome','unavailable','missing session never treated as none');
+select is(pg_temp.admitted('discover')->>'outcome','unavailable','discovery rejects a caller-selected job');
+select is(pg_temp.admitted('observe')->>'currentGeneration','0','discovery does not issue an admission');
+select is(pg_temp.admitted('observe')->>'scheduledAt',public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'scheduledAt','locked observation independently returns exact display time');
 select set_config('test.admit_one',pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))::text,true);
 select is(current_setting('test.admit_one')::jsonb->>'outcome','admitted','first explicit recovery issues admission');
 select is(current_setting('test.admit_one')::jsonb->>'actorId','c1589000-0000-4000-8000-000000000021','receipt actor derived from authenticated identity');
@@ -1272,6 +1316,7 @@ update public.automation_jobs set attempt_count=1 where id='c1589000-0000-4000-8
 set local role authenticated;
 select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000011',null)->>'outcome',
  'too_late_or_uncertain','attempted pending job fails closed');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'state','unknown','attempted pending job is not presented as scheduled');
 reset role;
 select is((select status::text from public.automation_jobs where id='c1589000-0000-4000-8000-000000000011'),'pending','refusal preserves job state');
 
@@ -1290,6 +1335,7 @@ select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000
  'too_late_or_uncertain','original revision with a competing revision fails closed');
 select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000041',null)->>'outcome',
  'too_late_or_uncertain','replacement revision also fails closed');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'outcome','unavailable','multiple job revisions refuse discovery');
 reset role;
 select is((select count(*)::int from public.automation_jobs where session_id='c1589000-0000-4000-8000-000000000006' and message_purpose='post_session_checkin' and status='pending'),2,
  'refused ambiguous cancellation preserves both revisions');

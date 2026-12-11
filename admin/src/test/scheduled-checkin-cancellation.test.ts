@@ -1,13 +1,13 @@
 import {describe,it,expect,vi} from 'vitest';
 import type {CrmClient} from '../lib/api';
-import {createScheduledCheckinCancellationTransport,checkinClock,type CheckinScope,type CheckinAdmission,type CheckinAttempt} from '../lib/scheduled-checkin-cancellation';
+import {createScheduledCheckinCancellationTransport,discoverScheduledCheckin,checkinClock,type CheckinScope,type CheckinAdmission,type CheckinAttempt} from '../lib/scheduled-checkin-cancellation';
 
 const id=(n:number)=>`c1589000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const scope:CheckinScope={actorId:id(21),artistId:id(2),sessionId:id(6),jobId:id(11)};
 const rev='a'.repeat(64);
 const admission:CheckinAdmission={...scope,revision:rev,generation:1,admissionChallenge:id(81),validUntil:61000};
 const attempt:CheckinAttempt={...admission,operationId:id(91)};
-const observed={...scope,outcome:'observed',currentRevision:rev,currentGeneration:1,serverNow:1000,canRecover:true,recovery:'clear',currentAdmission:admission};
+const observed={...scope,outcome:'observed',scheduledAt:'2026-12-12T10:00:00Z',currentRevision:rev,currentGeneration:1,serverNow:1000,canRecover:true,recovery:'clear',currentAdmission:admission};
 const ok=(data:unknown)=>({data,error:null});
 function fixture(){
   let mono=100,wall=1000,online=true,actor=scope.actorId;
@@ -18,7 +18,7 @@ function fixture(){
   const client={rpc,auth:{getSession,onAuthStateChange:(callback:typeof authChange)=>{authChange=callback;return {data:{subscription:{unsubscribe}}};}}} as unknown as Pick<CrmClient,'rpc'|'auth'>;
   const transport=createScheduledCheckinCancellationTransport(client,{mono:()=>mono,wall:()=>wall,online:()=>online});
   transport.setScope(scope);
-  return {transport,rpc,getSession,unsubscribe,authChange:()=>authChange?.('SIGNED_OUT',null),actor:(id:string)=>{actor=id;},advance:(ms:number)=>{mono+=ms;wall+=ms;},suspend:(ms:number)=>{wall+=ms;},offline:()=>{online=false;}};
+  return {client,transport,rpc,getSession,unsubscribe,authChange:()=>authChange?.('SIGNED_OUT',null),actor:(id:string)=>{actor=id;},advance:(ms:number)=>{mono+=ms;wall+=ms;},suspend:(ms:number)=>{wall+=ms;},offline:()=>{online=false;}};
 }
 describe('scheduled check-in real transport contract (mock RPC)',()=>{
   it('uses only fenced endpoint, exact scope and independently verified recovery',async()=>{
@@ -152,4 +152,24 @@ describe('scheduled check-in real transport contract (mock RPC)',()=>{
     expect(checkinClock(s,{mono:()=>250,wall:()=>9000,online:()=>true}).clockFresh).toBe(false);
     expect(checkinClock({...s,startedWall:1000},{mono:()=>250,wall:()=>5050,online:()=>true}).clockFresh).toBe(false);
   });
+});
+
+
+describe('narrow exact-session discovery',()=>{
+ it('accepts exact authenticated projection and never sends selected job',async()=>{
+  const f=fixture();
+  f.rpc.mockResolvedValueOnce(ok({...scope,outcome:'discovered',scheduledAt:'2026-12-12T10:00:00Z',channel:'unresolved',state:'scheduled'}));
+  expect(await discoverScheduledCheckin(f.client,scope,()=>true)).toMatchObject({outcome:'discovered',jobId:scope.jobId,channel:'unresolved'});
+  expect(f.rpc).toHaveBeenCalledExactlyOnceWith('manage_scheduled_checkin_cancellation',{p_artist:scope.artistId,p_session:scope.sessionId,p_job:null,p_action:'discover'});
+ });
+ it('rejects foreign scope, claimed delivery channel, missing authorization and late response',async()=>{
+  for(const patch of [{artistId:id(99)},{actorId:id(22)},{channel:'whatsapp'},{scheduledAt:'bad'}]){
+   const f=fixture();f.rpc.mockResolvedValueOnce(ok({...scope,outcome:'discovered',scheduledAt:'2026-12-12T10:00:00Z',channel:'unresolved',state:'scheduled',...patch}));
+   expect(await discoverScheduledCheckin(f.client,scope,()=>true)).toEqual({outcome:'unavailable'});
+  }
+  const f=fixture();f.actor(id(22));
+  expect(await discoverScheduledCheckin(f.client,scope,()=>true)).toEqual({outcome:'unavailable'});expect(f.rpc).not.toHaveBeenCalled();
+  let current=true;f.actor(scope.actorId);f.rpc.mockImplementationOnce(async()=>{current=false;return ok({...scope,outcome:'none'});});
+  expect(await discoverScheduledCheckin(f.client,scope,()=>current)).toEqual({outcome:'unavailable'});
+ });
 });

@@ -11,7 +11,7 @@ export type CheckinSettlement = CheckinAttempt & { outcome: TerminalOutcome; cur
 type Clock = { mono: () => number; wall: () => number; online: () => boolean };
 type ClockSample = { serverNow: number; startedMono: number; startedWall: number; endedMono: number; endedWall: number };
 export type CheckinObservation = CheckinScope & Readonly<{
-  epoch: number; currentRevision: string; currentGeneration: number;
+  epoch: number; currentRevision: string; currentGeneration: number; scheduledAt:string;
   recovery: 'clear' | 'pending' | 'unavailable'; canRecover: boolean;
   originalAttempt?: CheckinAttempt; currentAdmission?: CheckinAdmission; settlement?: CheckinSettlement;
   serverNow: number; clockFresh: boolean;
@@ -63,7 +63,10 @@ export function createScheduledCheckinCancellationTransport(client: Pick<CrmClie
   // call invalidate on sign-out intent, scope change, visibility loss/unmount.
   function advance() { epoch++;current=null;sample=null;prepareStarted=false;preparedTicket=null; }
   function invalidate() { advance();active=null; }
-  const subscription=client.auth.onAuthStateChange(()=>invalidate()).data.subscription;
+  const subscription=client.auth.onAuthStateChange((event,session)=>{
+    if(event==='INITIAL_SESSION'&&active&&session?.user?.id===active.actorId)return;
+    invalidate();
+  }).data.subscription;
   function setScope(scope:CheckinScope|null) {
     invalidate();
     if(!disposed && scope && scopeMatches(scope,scope)) active=Object.freeze({...scope});
@@ -90,7 +93,7 @@ export function createScheduledCheckinCancellationTransport(client: Pick<CrmClie
     const response=await request(ctx,'observe',exact?attemptArgs(exact):{});
     const v=response?.body;
     if(!isCurrent(ctx)||!response||!v||v.outcome!=='observed'||!scopeMatches(v,ctx.scope)||!revision(v.currentRevision)||
-      !count(v.currentGeneration)||!count(v.serverNow)||typeof v.canRecover!=='boolean'||
+      typeof v.scheduledAt!=='string'||!Number.isFinite(Date.parse(v.scheduledAt))||!count(v.currentGeneration)||!count(v.serverNow)||typeof v.canRecover!=='boolean'||
       (v.recovery!=='clear'&&v.recovery!=='pending'&&v.recovery!=='unavailable'))return null;
     const original=parseAttempt(v.originalAttempt,ctx.scope);
     const admission=parseAdmission(v.currentAdmission,ctx.scope);
@@ -102,7 +105,7 @@ export function createScheduledCheckinCancellationTransport(client: Pick<CrmClie
     const settlement:CheckinSettlement|undefined=settled&&proof&&(proof.outcome==='cancelled'||proof.outcome==='safe_to_confirm_again')?
       Object.freeze({...settled,outcome:proof.outcome,currentRevision:v.currentRevision}):undefined;
     sample={...response.timing,serverNow:v.serverNow};
-    current=Object.freeze({...ctx.scope,epoch:ctx.epoch,currentRevision:v.currentRevision,currentGeneration:v.currentGeneration,
+    current=Object.freeze({...ctx.scope,epoch:ctx.epoch,currentRevision:v.currentRevision,currentGeneration:v.currentGeneration,scheduledAt:new Date(v.scheduledAt).toISOString(),
       recovery:v.recovery,canRecover:v.canRecover,...checkinClock(sample,clock),
       ...(original?{originalAttempt:original}:{}),...(admission?{currentAdmission:admission}:{}),...(settlement?{settlement}:{})});
     return current;
@@ -202,4 +205,25 @@ export function createScheduledCheckinCancellationTransport(client: Pick<CrmClie
     return {receipt:{...refreshed.settlement,refreshId},observation:refreshed};
   }
   return Object.freeze({setScope,invalidate,observe,view,recover,prepare,cancel,reconcile,dispose(){disposed=true;invalidate();subscription.unsubscribe();}});
+}
+
+
+// Separate read-only discovery. Missing/ambiguous/denied is never permission
+// to act; only a freshly confirmed controller can send a mutation.
+export type CheckinSessionScope=Omit<CheckinScope,'jobId'>;
+export type CheckinDiscovery={outcome:'none'}|{outcome:'unavailable'}|({outcome:'discovered';scheduledAt:string;channel:'unresolved';state:'scheduled'|'cancelled'|'unknown'}&CheckinScope);
+export async function discoverScheduledCheckin(client:Pick<CrmClient,'rpc'|'auth'>,scope:CheckinSessionScope,isCurrent:()=>boolean):Promise<CheckinDiscovery>{
+ const unavailable={outcome:'unavailable'} as const;
+ try{
+  if(!isCurrent()||!uuid(scope.actorId)||!uuid(scope.artistId)||!uuid(scope.sessionId))return unavailable;
+  const session=await client.auth.getSession();
+  if(session.error||session.data.session?.user?.id!==scope.actorId||!isCurrent())return unavailable;
+  const r=await client.rpc(RPC,{p_artist:scope.artistId,p_session:scope.sessionId,p_job:null,p_action:'discover'});
+  const v=obj(r.data);
+  if(r.error||!isCurrent()||!v||v.actorId!==scope.actorId||v.artistId!==scope.artistId||v.sessionId!==scope.sessionId)return unavailable;
+  if(v.outcome==='none')return {outcome:'none'};
+  if(v.outcome!=='discovered'||!uuid(v.jobId)||typeof v.scheduledAt!=='string'||!Number.isFinite(Date.parse(v.scheduledAt))||
+    v.channel!=='unresolved'||(v.state!=='scheduled'&&v.state!=='cancelled'&&v.state!=='unknown'))return unavailable;
+  return {...scope,jobId:v.jobId,outcome:'discovered',scheduledAt:v.scheduledAt,channel:v.channel,state:v.state};
+ }catch{return unavailable;}
 }

@@ -1,10 +1,11 @@
 // Unmounted application controller. The canonical IndexedDB store is shared
 // with the persistent-browser tests. No provider calls or automatic retries.
 import {createAdmittedJournalStore,type AdmittedJournalStore} from '../../../specs/1589-checkin-cancellation/admitted-journal-store.mjs';
-import {createScheduledCheckinCancellationTransport,type CheckinScope,type CheckinAdmission,type CheckinAttempt,type CheckinObservation} from './scheduled-checkin-cancellation';
+import type {CrmClient} from './api';
+import {discoverScheduledCheckin,createScheduledCheckinCancellationTransport,type CheckinSessionScope,type CheckinDiscovery,type CheckinScope,type CheckinAdmission,type CheckinAttempt,type CheckinObservation} from './scheduled-checkin-cancellation';
 
 type Transport=ReturnType<typeof createScheduledCheckinCancellationTransport>;
-type Ready=Readonly<{state:'ready';admission:CheckinAdmission;epoch:number;confirmationId:string}>;
+type Ready=Readonly<{state:'ready';admission:CheckinAdmission;epoch:number;confirmationId:string;scheduledAt:string}>;
 export type CheckinControllerState=Ready|{state:'unavailable'|'pending'|'needs_recovery'|'cancelled'};
 const unavailable=():CheckinControllerState=>({state:'unavailable'});
 const pending=():CheckinControllerState=>({state:'pending'});
@@ -24,13 +25,13 @@ export function createScheduledCheckinController(transport:Transport,store:Admit
   if(disposed||generation!==g||!scope||!sameScope(scope,s))return false;
   if(!o)return true;
   const now=transport.view();
-  return !!now&&now.epoch===o.epoch&&sameScope(now,s)&&now.currentRevision===o.currentRevision&&now.currentGeneration===o.currentGeneration;
+  return !!now&&now.epoch===o.epoch&&sameScope(now,s)&&now.currentRevision===o.currentRevision&&now.currentGeneration===o.currentGeneration&&now.scheduledAt===o.scheduledAt;
  }
  function arm(g:number,s:CheckinScope,o:CheckinObservation,a:CheckinAdmission):CheckinControllerState {
   if(!valid(g,s,o))return unavailable();
   const now=transport.view();
   if(!now||!live(now,a))return unavailable();
-  armed=Object.freeze({state:'ready',admission:Object.freeze({...a}),epoch:now.epoch,confirmationId:randomId()});
+  armed=Object.freeze({state:'ready',admission:Object.freeze({...a}),epoch:now.epoch,confirmationId:randomId(),scheduledAt:now.scheduledAt});
   return armed;
  }
  async function exclusive(fn:(g:number,s:CheckinScope)=>Promise<CheckinControllerState>):Promise<CheckinControllerState>{
@@ -102,9 +103,13 @@ export function createScheduledCheckinController(transport:Transport,store:Admit
  async function confirm(ticket:Ready):Promise<CheckinControllerState>{
   return exclusive(async(g,s)=>{
    const exact=armed;armed=null; // single use, even on a storage or network failure
-   if(!exact||ticket.confirmationId!==exact.confirmationId||ticket.epoch!==exact.epoch||!sameAdmission(ticket.admission,exact.admission))return unavailable();
-   const view=transport.view(),a=exact.admission;
-   if(!view||view.epoch!==exact.epoch||!valid(g,s,view)||!live(view,a))return unavailable();
+   if(!exact||ticket.confirmationId!==exact.confirmationId||ticket.epoch!==exact.epoch||ticket.scheduledAt!==exact.scheduledAt||!sameAdmission(ticket.admission,exact.admission))return unavailable();
+   const previous=transport.view(),a=exact.admission;
+   if(!previous||previous.epoch!==exact.epoch||!valid(g,s,previous)||!previous.currentAdmission||!sameAdmission(previous.currentAdmission,a))return unavailable();
+   // Refresh only the clock and the exact already-confirmed admission.
+   // No new admission or automatic re-confirmation after changed state.
+   const view=await transport.observe();
+   if(!view||!valid(g,s,view)||view.scheduledAt!==exact.scheduledAt||!live(view,a))return unavailable();
    const attempt=Object.freeze({...a,operationId:randomId()});
    const reserved=await store.transition(s,{action:'reserve',attempt},admissionView(view,a));
    if(reserved.outcome!=='stored'||reserved.record.state!=='pending'||!sameAttempt(reserved.record.attempt,attempt))return unavailable();
@@ -140,4 +145,64 @@ export function createCheckinBrowserController(transport:Transport,indexedDB:IDB
   host.removeEventListener('offline',invalidate);
   controller.dispose();
  }});
+}
+
+
+export type CheckinHostFactory=(scope:CheckinSessionScope,onInvalidated:()=>void)=>ReturnType<typeof createScheduledCheckinHost>|null;
+// Mount boundary: all authority is private to a single session/actor host.
+// Destroy on auth, navigation, sign-out intent or browser lifecycle loss.
+export function createScheduledCheckinHost(client:Pick<CrmClient,'rpc'|'auth'>,scope:CheckinSessionScope,onInvalidated:()=>void,host:Window=window){
+ const exact=Object.freeze({...scope});
+ let disposed=false,controller:ReturnType<typeof createCheckinBrowserController>|null=null;
+ let authSubscription:{unsubscribe:()=>void}|null=null;
+ let discovery:Extract<CheckinDiscovery,{outcome:'discovered'}>|null=null;
+ let discovering=false;
+ const dispose=()=>{
+  if(disposed)return;
+  disposed=true;controller?.dispose();controller=null;discovery=null;
+  authSubscription?.unsubscribe();
+  host.document.removeEventListener('visibilitychange',visibility);
+  host.document.removeEventListener('freeze',invalidate);
+  host.removeEventListener('pagehide',invalidate);
+  host.removeEventListener('offline',invalidate);
+ };
+ const invalidate=()=>{if(!disposed){dispose();onInvalidated();}};
+ const visibility=()=>{if(host.document.visibilityState!=='visible')invalidate();};
+ authSubscription=client.auth.onAuthStateChange((event,session)=>{
+  if(event==='INITIAL_SESSION'&&session?.user?.id===exact.actorId)return;
+  // Defer initial synchronous event until the subscription is assigned.
+  if(!authSubscription){queueMicrotask(invalidate);return;}
+  invalidate();
+ }).data.subscription;
+ host.document.addEventListener('visibilitychange',visibility);
+ host.document.addEventListener('freeze',invalidate);
+ host.addEventListener('pagehide',invalidate);
+ host.addEventListener('offline',invalidate);
+ async function discover():Promise<CheckinDiscovery>{
+  if(disposed||discovering)return {outcome:'unavailable'};
+  discovering=true;
+  controller?.dispose();controller=null;discovery=null;
+  const result=await discoverScheduledCheckin(client,exact,()=>!disposed);
+  discovering=false;
+  if(disposed)return {outcome:'unavailable'};
+  if(result.outcome==='discovered'){
+   discovery=result;
+   try{
+    const storage=host.indexedDB;
+    const transport=createScheduledCheckinCancellationTransport(client);
+    try{controller=createCheckinBrowserController(transport,storage,host);controller.setScope(result);}
+    catch{transport.dispose();throw Error('checkin storage unavailable');}
+   }catch{discovery=null;return {outcome:'unavailable'};}
+  }
+  return result;
+ }
+ async function recover():Promise<CheckinControllerState>{
+  if(disposed||!controller||!discovery)return unavailable();
+  return controller.recover();
+ }
+ async function confirm(ticket:Ready):Promise<CheckinControllerState>{
+  if(disposed||!controller||!discovery)return unavailable();
+  return controller.confirm(ticket);
+ }
+ return Object.freeze({discover,recover,confirm,dispose,invalidate});
 }

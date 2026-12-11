@@ -206,7 +206,7 @@ try {
         rpc:async(name,args)=>{
           if(name!=='manage_scheduled_checkin_cancellation')throw Error('unexpected endpoint');
           calls.push(args.p_action);
-          if(args.p_action==='observe')return ok({...scope,outcome:'observed',currentRevision:terminal?changed:revision,currentGeneration:generation,
+          if(args.p_action==='observe')return ok({...scope,outcome:'observed',scheduledAt:'2026-12-12T10:00:00Z',currentRevision:terminal?changed:revision,currentGeneration:generation,
             serverNow:Date.now(),canRecover:!terminal,recovery:bound&&!terminal?'pending':'clear',
             ...(bound&&!terminal?{originalAttempt:bound}:{}),...(admission&&!bound?{currentAdmission:admission}:{}),
             ...(terminal&&args.p_attempt===terminal.operationId?{settlement:{...terminal,outcome:'cancelled',currentRevision:changed}}:{})});
@@ -242,7 +242,7 @@ try {
   const firstController=await controllerCase(resumed,'lost');
   assert.equal(firstController.result.state,'pending');
   assert.equal(firstController.record.state,'pending');
-  assert.deepEqual(firstController.calls,['observe','recover','observe','prepare','cancel']);
+  assert.deepEqual(firstController.calls,['observe','recover','observe','observe','prepare','cancel']);
   if(ephemeral){await resumed.close();}else{await context.close();context=undefined;await launch();}
   const controllerResumed=await page();
   const restoredController=await controllerCase(controllerResumed,'resume',firstController.state);
@@ -253,7 +253,7 @@ try {
   const lifecycle=await controllerCase(controllerResumed,'lifecycle');
   assert.equal(lifecycle.result.state,'pending');
   assert.equal(lifecycle.record.state,'pending');
-  assert.deepEqual(lifecycle.calls,['observe','recover','observe','prepare']);
+  assert.deepEqual(lifecycle.calls,['observe','recover','observe','observe','prepare']);
   console.log(`PASS ${mode} actual controller pagehide during prepare preserves journal and refuses cancel`);
 
 
