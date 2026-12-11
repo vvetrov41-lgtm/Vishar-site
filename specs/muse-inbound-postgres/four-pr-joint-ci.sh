@@ -15,8 +15,8 @@ if [[ "$mode" == ci ]]; then
   [[ ${GITHUB_REF:-} == refs/pull/1573/merge && ${GITHUB_BASE_REF:-} == agent/platform-telegram-self-service ]]
   [[ ${EXPECTED_BASE:-} == "$base" && $(git rev-parse HEAD) == "${EXPECTED_HEAD:-}" ]]
   # The payload is pinned to the already locally tested Inbox version. Only
-  # this CI harness may differ from it on the actual PR checkout.
-  diff -u <(printf '%s\n' .github/workflows/muse-inbound-postgres-candidate.yml specs/muse-inbound-postgres/four-pr-joint-ci.sh) <(git diff --name-only "$inbox" HEAD)
+  # this CI harness and its current installed Worker fixture may differ.
+  diff -u <(printf '%s\n' .github/workflows/muse-inbound-postgres-candidate.yml specs/muse-inbound-postgres/four-pr-joint-ci.sh specs/muse-inbound-postgres/installed-gmail-worker.test.mjs) <(git diff --name-only "$inbox" HEAD)
   [[ $(supabase --version) == 2.110.0 ]]
 fi
 for ref in "$base" "$inbox" "$intake" "$contacts" "$marketing"; do
@@ -121,6 +121,9 @@ node --test workers/lib/gmail-inbound-capture.test.mjs specs/muse-inbound-captur
 for fixture in installed-history-continuation-test.sql review-page-test.sql review-decision-page-test.sql recovery-catchup-test.sql; do
   "${psql_local[@]}" -f "specs/muse-inbound-postgres/$fixture"
 done
+# Fixture loads the current checkout Worker. The diff guard above proves its
+# product source is byte-identical to the immutable Inbox payload.
+MUSE_INBOUND_LOCAL_CI=true node --test "$root/specs/muse-inbound-postgres/installed-gmail-worker.test.mjs"
 node specs/marketing-hub/muse-crm-installed-integration.mjs
 [[ $("${psql_local[@]}" -c "select concat_ws(':',(select count(*) from crm_private.google_contacts_oauth_generations),(select count(*) from crm_private.google_contacts_recovery_receipts),(select count(*) from crm_private.google_contacts_send_intents),(select count(*) from crm_private.muse_m08_authority),(select count(*) from crm_private.muse_m08_receipt),(select count(*) from crm_private.muse_m08_fact))") == 0:0:0:0:0:0 ]]
 printf 'VISHAR_FOUR_PR_DB_PASS: %s\n' "$expected_tree"

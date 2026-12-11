@@ -92,6 +92,10 @@ jobs:
           supabase db lint --local --schema muse_inbound --level error --fail-on error
       - name: Test durable normal Gmail continuation hold on installed schema
         run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-postgres/installed-history-continuation-test.sql
+      - name: Test current scheduled Gmail Worker against installed RPCs
+        env:
+          MUSE_INBOUND_LOCAL_CI: 'true'
+        run: node --test specs/muse-inbound-postgres/installed-gmail-worker.test.mjs
       - name: Verify committed follow-up migration and prepare installed tests
         env:
           MUSE_MIGRATION_LOCAL_CI: 'true'
