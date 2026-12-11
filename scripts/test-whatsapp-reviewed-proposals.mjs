@@ -357,7 +357,7 @@ console.log('All 12 dormant booking arities, static rows, byte bounds and artist
   const target={...cashTarget,integration_key:'synthetic-route',kind:'booking_tattoo_cash_pair_v5',
     template_name:'booking_card_tattoo_cash_pair_v5'};
   const expected={...__testing.definition(target),id:'10003',status:'APPROVED'};
-  const env={SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'synthetic-service-role-token',
+  const env={SUPABASE_URL:'https://synthetic.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'unit-test-service-role-placeholder',
     [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify({wabaId:'10001',accessToken:'synthetic-access-token-for-tests'})};
   const partial=(cursor='cursor-1')=>({data:[],paging:{next:'https://untrusted.example/never-follow',cursors:{after:cursor}}});
   const duplicate=structuredClone(expected);
