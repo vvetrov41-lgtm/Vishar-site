@@ -84,7 +84,8 @@ export function journalTransition(scope,record,request,observation) {
     const receipt=request.receipt;
     if(receipt?.outcome!=='retired_admission'||!sameAttempt(receipt.retiredAttempt,record.attempt)||
       !sameAdmission(receipt.currentAdmission,observation)||receipt.currentAdmission.generation<=record.admission.generation||
-      !valid(request.refreshId)||request.refreshId!==receipt.refreshId)return refuse(record);
+      !valid(request.refreshId)||request.refreshId!==receipt.refreshId||
+      !generation(request.epoch)||request.epoch!==observation.epoch)return refuse(record);
     return {record:{schema:2,state:'admitted',admission:pick(receipt.currentAdmission,admissionFields)},outcome:'retired'};
   }
   return refuse(record);

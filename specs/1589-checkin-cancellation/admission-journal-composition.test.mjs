@@ -8,7 +8,7 @@ const scope={artistId:'artist',sessionId:'session',jobId:'job'};
 const localScope={...scope,actorId:'a'};
 const auth=(now=10,actor='a')=>({authorized:true,actor,now,validUntil:100});
 const recover=(s,challenge,expectedGeneration)=>transition(s,{scope,action:'recover',revision:s.revision,challenge,expectedGeneration},auth());
-const observation=a=>({...a,eligible:true,clockFresh:true,serverNow:10});
+const observation=a=>({...a,eligible:true,clockFresh:true,serverNow:10,epoch:3});
 const install=(r,expected=null,record)=>journalTransition(localScope,record,{action:'install',receipt:r,challenge:r.challenge,expected},observation(r));
 const retireRequest={scope,action:'reconcile',attempt:'p1',generation:1,originalRevision:'v1',admissionChallenge:'r1',revision:'v1',currentGeneration:2,currentAdmissionChallenge:'r2',challenge:'rr'};
 function pending(){
@@ -22,12 +22,12 @@ function pending(){
 test('actual synthetic server receipts install and replace the exact retired unbound attempt',()=>{
  const {a,p,attempt}=pending(),b=recover(a.state,'r2',1);
  const receipt=transition(b.state,retireRequest,auth());
- const r=journalTransition(localScope,p.record,{action:'replaceRetired',expected:attempt,receipt,refreshId:'rr'},observation(b));
+ const r=journalTransition(localScope,p.record,{action:'replaceRetired',epoch:3,expected:attempt,receipt,refreshId:'rr'},observation(b));
  assert.equal(r.outcome,'retired');assert.equal(r.record.admission.generation,2);
  assert.equal(transition(b.state,{scope,action:'prepare',generation:1,admissionChallenge:'r1',revision:'v1',attempt:'p1'},auth()).outcome,'unavailable');
  const next=journalTransition(localScope,r.record,{action:'reserve',attempt:{...r.record.admission,operationId:'p2'}},observation(b));
  assert.equal(next.outcome,'stored');
- assert.equal(journalTransition(localScope,next.record,{action:'replaceRetired',expected:attempt,receipt,refreshId:'rr'},observation(b)).outcome,'unavailable');
+ assert.equal(journalTransition(localScope,next.record,{action:'replaceRetired',epoch:3,expected:attempt,receipt,refreshId:'rr'},observation(b)).outcome,'unavailable');
 });
 test('stale current admission cannot authorize retirement after a newer recovery',()=>{
  const {a}=pending(),b=recover(a.state,'r2',1),c=recover(b.state,'r3',2);
@@ -72,7 +72,7 @@ test('read-only retirement correlation is repeatable but local CAS admits it onc
  const {a,p,attempt}=pending(),b=recover(a.state,'r2',1);
  const one=transition(b.state,retireRequest,auth()),two=transition(b.state,retireRequest,auth());
  assert.deepEqual(one,two);assert.equal(one.state,b.state);
- const req={action:'replaceRetired',expected:attempt,receipt:one,refreshId:'rr'};
+ const req={action:'replaceRetired',epoch:3,expected:attempt,receipt:one,refreshId:'rr'};
  const r=journalTransition(localScope,p.record,req,observation(b));
  assert.equal(r.outcome,'retired');
  assert.equal(journalTransition(localScope,r.record,{...req,receipt:two},observation(b)).outcome,'unavailable');

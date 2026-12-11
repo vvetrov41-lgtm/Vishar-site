@@ -352,3 +352,37 @@ describe('late cancellation receipts', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 });
+
+
+describe('recovery after stale cancellation errors', () => {
+  for (const mode of ['revision', 'ABA', 'recovery unavailable'] as const) {
+    it(`retains uncertainty on a delayed rejection after ${mode}`, async () => {
+      let reject!: (error: Error) => void;
+      const onCancel = vi.fn(() => new Promise<CheckinCancelOutcome>((_, fail) => { reject = fail; }));
+      const { rerender } = render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel message' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm message cancellation' }));
+      const revised: ScheduledCheckin = mode === 'recovery unavailable' ? {...message,recovery:{state:'unavailable'}} : {...message,revision:'revision-b'};
+      rerender(<ScheduledCheckinCard message={revised} language="en" onCancel={onCancel} />);
+      if (mode === 'ABA') rerender(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} />);
+      await act(async () => reject(new Error('late rejection')));
+      expect(screen.getByRole('status')).toHaveTextContent('Cancellation not confirmed');
+      expect(screen.queryByRole('button', { name:'Cancel message' })).not.toBeInTheDocument();
+      expect(onCancel).toHaveBeenCalledTimes(1);
+    });
+  }
+  it('rechecks a previously unavailable attempt on fresh observation without rearming',async()=>{
+    const onCancel=vi.fn(async ():Promise<CheckinCancelOutcome>=>'not_available');
+    const onReconcile=vi.fn(async (request:Omit<CheckinReconciliation,'outcome'>):Promise<CheckinReconciliation>=>({...request,outcome:'safe_to_confirm_again'}));
+    const {rerender}=render(<ScheduledCheckinCard message={message} language="en" onCancel={onCancel} onReconcile={onReconcile}/>);
+    fireEvent.click(screen.getByRole('button',{name:'Cancel message'}));
+    fireEvent.click(screen.getByRole('button',{name:'Confirm message cancellation'}));
+    await screen.findByText('Message unavailable');
+    rerender(<ScheduledCheckinCard message={{...message,revision:'revision-b'}} language="en" onCancel={onCancel} onReconcile={onReconcile}/>);
+    expect(screen.getByRole('status')).toHaveTextContent('Cancellation not confirmed');
+    expect(screen.queryByRole('button',{name:'Cancel message'})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button',{name:'Refresh message status'}));
+    await screen.findByRole('button',{name:'Cancel message'});
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+});

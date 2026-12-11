@@ -115,9 +115,10 @@ try {
   if(ephemeral){await peer.close();await restored.close();}else{await context.close();context=undefined;await launch();}
   const resumed=await page();
   assert.deepEqual((await expanded(resumed)).record.attempt,selected);
-  const retire={action:'replaceRetired',expected:selected,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:selected,currentAdmission:next,refreshId:'refresh-1'}};
-  assert.equal((await expanded(resumed,{...retire,receipt:{...retire.receipt,refreshId:'wrong'}},{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
-  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'retired');
+  const retire={action:'replaceRetired',epoch:3,expected:selected,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:selected,currentAdmission:next,refreshId:'refresh-1'}};
+  assert.equal((await expanded(resumed,{...retire,receipt:{...retire.receipt,refreshId:'wrong'}},{...next,eligible:true,clockFresh:true,serverNow:10,epoch:3})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10,epoch:4})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10,epoch:3})).outcome,'retired');
   assert.deepEqual((await expanded(resumed)).record,{schema:2,state:'admitted',admission:next});
   console.log(`PASS ${mode} expanded journal recovery and exact retirement CAS`);
   const calls=await resumed.evaluate(async ({scope,next,later,name})=>{
@@ -131,7 +132,7 @@ try {
     return {calls,result,record:(await store.read(scope)).record};
   },{scope,next,later,name:expandedName});
   assert.deepEqual(calls.calls,['reserve','prepare']);assert.equal(calls.result.outcome,'still_uncertain');assert.deepEqual(calls.record.attempt,later);
-  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
+  assert.equal((await expanded(resumed,retire,{...next,eligible:true,clockFresh:true,serverNow:10,epoch:3})).outcome,'unavailable');
   assert.deepEqual((await expanded(resumed)).record.attempt,later);
   console.log(`PASS ${mode} real durable journal precedes mock transport, lost reply preserves new attempt`);
   // Expiration during an actual IndexedDB commit must not send prepare.
@@ -171,7 +172,7 @@ try {
   assert.equal((await expanded(resumed,undefined,undefined,lostName)).record.state,'settled');
   assert.equal((await expanded(resumed,{action:'reserve',attempt},{...admit,eligible:true,clockFresh:true,serverNow:10},lostName)).outcome,'unavailable');
   const freshInstall={action:'install',expected:admit,expectedAttempt:attempt,receipt:{...next,outcome:'admitted'},challenge:next.admissionChallenge};
-  assert.equal((await expanded(resumed,freshInstall,{...next,eligible:true,clockFresh:true,serverNow:10},lostName)).outcome,'installed');
+  assert.equal((await expanded(resumed,freshInstall,{...next,eligible:true,clockFresh:true,serverNow:10,epoch:3},lostName)).outcome,'installed');
   console.log(`PASS ${mode} exact bound settlement persists; only fresh explicit admission re-arms`);
   // Fault-inject an incompatible record in this disposable database only.
   await resumed.evaluate(async ({scope,name})=>{

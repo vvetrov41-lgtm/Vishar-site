@@ -85,7 +85,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     // Changes to eligibility, recovery or revision (including A-B-A) cannot
     // re-use an earlier success. The pending attempt is retained.
     cancelGeneration.current += 1;
-    setResult(previous => previous === 'cancelled' || previous === 'already_cancelled' ? 'error' : previous);
+    setResult(previous => previous === 'cancelled' || previous === 'already_cancelled' || previous === 'not_available' ? 'error' : previous);
     return () => { cancelGeneration.current += 1; };
   }, [observation]);
   const validReceipt = recoveryAvailable && !blockedByConflict && activeAttempt && reconciled?.observation === receiptObservation
@@ -114,8 +114,8 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
     inFlight.current = true;
     setBusy(true);
     setSubmitting(true);
+    const generation = cancelGeneration.current;
     try {
-      const generation = cancelGeneration.current;
       const current = { jobId: message.jobId, sessionId: message.sessionId, artistId: message.artistId, revision: message.revision, operationId: crypto.randomUUID() };
       setReconciled(null);
       setAttempt(current);
@@ -123,7 +123,7 @@ function CheckinCard({ message, language, onCancel, onReconcile }: Props) {
       if (generation !== cancelGeneration.current) return;
       setResult(['cancelled', 'already_cancelled', 'too_late_or_uncertain', 'not_available'].includes(outcome) ? outcome : 'error');
     } catch {
-      setResult('error');
+      if (generation === cancelGeneration.current) setResult('error');
     } finally {
       inFlight.current = false;
       setConfirmation(null);

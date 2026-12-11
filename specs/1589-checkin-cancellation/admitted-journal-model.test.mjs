@@ -8,7 +8,7 @@ const install=(record,admission=a,expected=null)=>step(scope,record,{action:'ins
 const reserve=(record,at=attempt,admission=a)=>step(scope,record,{action:'reserve',attempt:at},{...admission,eligible:true,clockFresh:true,serverNow:10});
 const start=()=>install(undefined).record;
 const pending=()=>reserve(start()).record;
-const retired=(record,receiptPatch={},expected=attempt,observation=b)=>step(scope,record,{action:'replaceRetired',expected,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:attempt,currentAdmission:b,refreshId:'refresh-1',...receiptPatch}},{...observation,eligible:true,clockFresh:true,serverNow:10});
+const retired=(record,receiptPatch={},expected=attempt,observation=b)=>step(scope,record,{action:'replaceRetired',expected,epoch:3,refreshId:'refresh-1',receipt:{outcome:'retired_admission',retiredAttempt:attempt,currentAdmission:b,refreshId:'refresh-1',...receiptPatch}},{...observation,eligible:true,clockFresh:true,serverNow:10,epoch:observation.epoch??3});
 const denied=(result,record)=>{assert.equal(result.outcome,'unavailable');assert.equal(result.record,record);};
 test('missing journal never authorizes reservation',()=>denied(reserve(undefined),undefined));
 test('exact recovery receipt installs admission without preparing or cancelling',()=>assert.deepEqual(install(undefined),{record:{schema:2,state:'admitted',admission:a},outcome:'installed'}));
@@ -84,3 +84,5 @@ test('cancelled settled record never re-arms even on apparent fresh admission',(
  denied(step(scope,r,{action:'install',receipt:{...b,outcome:'admitted'},challenge:'r2',expected:a,expectedAttempt:attempt},{...b,eligible:true,clockFresh:true,serverNow:10}),r);
  denied(reserve(r),r);
 });
+
+test('unbound retirement cannot apply a stale host epoch',()=>{const p=pending();denied(retired(p,{},attempt,{...b,epoch:4}),p);denied(retired(p,{},attempt,{...b,epoch:0}),p);});
