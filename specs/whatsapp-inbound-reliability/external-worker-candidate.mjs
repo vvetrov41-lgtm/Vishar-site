@@ -9,7 +9,13 @@ export function createExternalReceiptAdapter({resolve, db, cipher}) {
     const sealed=[];
     // Limit concurrent crypto calls and stop starting new work on failure.
     for(let i=0;i<items.length;i+=8) {
-      sealed.push(...await Promise.all(items.slice(i,i+8).map(x=>c.seal(scope,crypto.randomUUID(),x))));
+      sealed.push(...await Promise.all(items.slice(i,i+8).map(async x=>{
+        const id=crypto.randomUUID();
+        const envelope=await c.seal(scope,id,x);
+        if(!isObject(envelope)||envelope.receiptId!==id
+          ||typeof envelope.fingerprint!=='string'||!/^[A-Za-z0-9_-]{43}$/.test(envelope.fingerprint)) reject();
+        return envelope;
+      })));
     }
     return sealed;
   }
@@ -49,6 +55,7 @@ export function createExternalReceiptAdapter({resolve, db, cipher}) {
       let item;
       try {item=await c.open(binding.scope,claimed.receiptId,claimed.envelope);}
       catch {return quarantine(binding.scope,claimed);}
+      if(!isObject(item)) return quarantine(binding.scope,claimed);
       if(claimed.parentId!==null) {
         if(item.parent!==claimed.parentId) return quarantine(binding.scope,claimed);
         const result=await db.effect(binding.scope,claimed,item);

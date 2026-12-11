@@ -503,15 +503,15 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
 
       if (change.field === 'smb_message_echoes') {
         for (const echo of Array.isArray(value?.message_echoes) ? value.message_echoes : []) {
-          if (!await attempt(() => ingestEchoes({ message_echoes: [echo] }, route, supabase))) break delivery;
+          if (!await attempt(() => ingestEchoes({ ...value, message_echoes: [echo] }, route, supabase))) break delivery;
         }
         continue;
       }
       for (const message of Array.isArray(value?.messages) ? value.messages : []) {
-        if (!await attempt(() => ingestMessages({ messages: [message] }, route, supabase))) break delivery;
+        if (!await attempt(() => ingestMessages({ ...value, messages: [message] }, route, supabase))) break delivery;
       }
       for (const status of Array.isArray(value?.statuses) ? value.statuses : []) {
-        if (!await attempt(() => ingestStatuses({ statuses: [status] }, route, supabase))) break delivery;
+        if (!await attempt(() => ingestStatuses({ ...value, statuses: [status] }, route, supabase))) break delivery;
       }
       // history and smb_app_state_sync are not interpreted; unknown change
       // content is ignored without persistence.

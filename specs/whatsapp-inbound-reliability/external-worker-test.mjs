@@ -101,4 +101,26 @@ const badTransfer=createExternalReceiptAdapter({resolve:async()=>({scope}),ciphe
  db:{claim:async()=>validClaim,transfer:async()=>Array(3).fill('invalid')}});
 await assert.rejects(()=>badTransfer.processOne(scope));
 pass('invalid transfer acknowledgement rejected');
+for(const fp of [undefined,null,'',42,'not-a-digest']){
+ let called=0;
+ const worker=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>({seal:async(s,id,x)=>({...await cipher.seal(s,id,x),fingerprint:fp})}),
+ db:{capture:async(s,items)=>{called++;return items.map(x=>x.receiptId);}}});
+ await assert.rejects(()=>worker.capture(scope,[item]));
+ assert.equal(called,0);
+}
+pass('malformed sealed fingerprint rejected before storage');
+let wrongIdCalls=0;
+const wrongSealedId=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>({seal:async(s,id,x)=>cipher.seal(s,crypto.randomUUID(),x)}),
+ db:{capture:async(s,items)=>{wrongIdCalls++;return items.map(x=>x.receiptId);}}});
+await assert.rejects(()=>wrongSealedId.capture(scope,[item]));
+assert.equal(wrongIdCalls,0);
+pass('sealed identity must equal proposed row identity before admission');
+for(const opened of [null,7,'text',[]]){
+ let quarantined=0;
+ const worker=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>({open:async()=>opened}),
+ db:{claim:async()=>validClaim,quarantine:async()=>{quarantined++;return 'quarantine';}}});
+ assert.equal(await worker.processOne(scope),'quarantine');
+ assert.equal(quarantined,1);
+}
+pass('non-object decrypted content quarantined explicitly');
 console.log('External Worker adapter tests: '+n+'/'+n);

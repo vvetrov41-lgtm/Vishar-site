@@ -37,3 +37,5 @@ Bounded legacy media ACK checkpoint: RED 2/57, GREEN 58/58 Worker tests + unrout
 Independent static advisory d304d63 identified poison batch and existing media source conflict; addressed bounded sibling progression without dropping failed events (503 remains). RED 3/60, GREEN 60/60, crypto 27/27. Five-failure budget limits outages; permanent conflicts and external-key acceptance/rotation/ACK binding remain gates. New exact-head review required. No production change.
 
 External Worker fixture hardening: 24/24 (12 additional assertion groups), malformed claim, contradictory UUID ACK, absent key, bounded crypto, ambiguous transition and invalid transfer rejection. Two red checkpoints reproduced. Server ACK binding and same-binding key rotation remain incomplete. No new SQL functional evidence, migration or activation. 
+
+Static re-review eb92494 exit 0, findings addressed: preserve value context, validate sealed fingerprint/identity before admission, quarantine non-object decrypted payload. Adapter 27/27, Worker 60/60. Not an independent approval on new head; external SQL acceptance and migration ownership remain blocked.
