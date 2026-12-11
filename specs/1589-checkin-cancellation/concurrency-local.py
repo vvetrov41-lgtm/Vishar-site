@@ -583,6 +583,94 @@ try:
     assert count_artifacts(11,fourth)=='0,0,0'
     assert sql(f"select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='{id(11,fourth)}'")=='1'
     print('PASS 15 prepare first: concurrent recovery refuses, own binding restores, foreign denies, exact cancel replay has one audit',flush=True)
+    # Preserve existing FK/authorization boundaries. A pending lifecycle job
+    # prevents hard deletion of its anchor; a job-free adjacent member can be
+    # removed by a privileged maintenance writer (not a new product API).
+    fifth='c1589500'
+    sql("begin; "+fixtures.replace('c1589000',fifth).replace('cancel-baseline','cancel-delete').replace('cancel-manager','cancel-delete-manager').replace('cancel-reader','cancel-delete-reader')+"commit")
+    da,ds,dj=id(2,fifth),id(6,fifth),id(11,fifth)
+    before_delete=generation_for(da)
+    blocked=launch(f"begin; delete from public.sessions where id='{ds}'; commit",'cancel-1589-anchor-delete')
+    out,err=blocked.communicate(timeout=18)
+    assert blocked.returncode!=0 and '23503' in err,(out,err)
+    assert generation_for(da)==before_delete
+    assert sql(f"select count(*) from public.sessions where id='{ds}'")=='1'
+    adjacent=id(97,fifth)
+    sql(f"""insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+      select '{adjacent}',artist_id,client_id,project_id,appointment_type,start_at-interval '1 day',end_at-interval '1 day','confirmed'
+      from public.sessions where id='{ds}'""")
+    assert sql(f"select count(*) from public.automation_jobs where session_id='{adjacent}'")=='0'
+    def deletion_observe():
+        claims=json.dumps({'role':'authenticated','sub':id(21,fifth)})
+        return f"select set_config('request.jwt.claims','{claims}',true); set local role authenticated; select public.lifecycle_cancel_admitted_candidate('{da}','{ds}','{dj}','observe')::text"
+    snapshot=json.loads(holder.run("begin; set local statement_timeout='12s'; "+deletion_observe()).splitlines()[-1])
+    assert snapshot['canRecover'] is True,snapshot
+    before_delete=generation_for(da)
+    contender=launch(f"begin; delete from public.sessions where id='{adjacent}'; commit",'cancel-1589-member-delete')
+    refused_writer(contender)
+    assert sql(f"select count(*) from public.sessions where id='{adjacent}'")=='1'
+    holder.run('commit')
+    assert generation_for(da)==before_delete
+    sql(f"delete from public.sessions where id='{adjacent}'")
+    assert generation_for(da)==before_delete+1
+    assert sql(f"select count(*) from public.sessions where id='{adjacent}'")=='0'
+    after=json.loads(sql('begin; '+deletion_observe()+'; commit').splitlines()[-1])
+    assert after['currentRevision']!=snapshot['currentRevision'] and after['canRecover'] is True
+    assert count_artifacts(11,fifth)=='0,0,0'
+    print('PASS 16 deletion: anchor FK refuses; actual adjacent deletion conflict rolls back, retry invalidates old revision',flush=True)
+
+    # Real owner-only project transfer, same studio, no routed/financial
+    # state. A distinct proposed session exercises the permitted product path.
+    # No synthetic bypass of the ownership guard.
+    owner=id(98,fifth); ta=id(99,fifth); tp=id(100,fifth); ts=id(101,fifth); tc=id(102,fifth)
+    sql(f"""begin;
+      insert into auth.users(id,email) values ('{owner}','cancel-transfer-owner@example.test');
+      insert into public.profiles(id,email,display_name,role,is_active) values
+      ('{owner}','cancel-transfer-owner@example.test','Synthetic Transfer Owner','owner',true);
+      insert into public.artists(id,workspace_id,slug,display_name,timezone,default_currency,is_active)
+      values ('{ta}','{id(1,fifth)}','cancel-transfer-destination','Synthetic Transfer Destination','Europe/London','GBP',true);
+      insert into public.clients(id,full_name,email) values ('{tc}','Synthetic Transfer Client','cancel-transfer-client@example.test');
+      insert into public.projects(id,client_id,artist_id,title,status) values
+      ('{tp}','{tc}','{da}','Synthetic Transfer Project','active');
+      insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,status,start_at,end_at)
+      values ('{ts}','{tc}','{tp}','{da}','tattoo_session','proposed',date_trunc('hour',now())+interval '80 days',date_trunc('hour',now())+interval '80 days 4 hours');
+      commit""")
+    def transfer_state():
+        return json.loads(sql(f"""select jsonb_build_object('project',p.artist_id,'session',s.artist_id,
+          'version',s.calendar_version,'audit',(select count(*) from public.activity_log where project_id=p.id and event_type='artist.work_transferred'),
+          'outbox',(select count(*) from public.integration_outbox where project_id=p.id or session_id=s.id))::text
+          from public.projects p join public.sessions s on s.project_id=p.id where p.id='{tp}' and s.id='{ts}'"""))
+    def transfer_rpc(actor):
+        claims=json.dumps({'role':'authenticated','sub':actor})
+        return f"select set_config('request.jwt.claims','{claims}',true); set local role authenticated; select public.transfer_work_to_artist(null,'{tp}','{ta}','workload_balance')->>'changed'"
+    original=transfer_state()
+    assert original['outbox']==0 and original['audit']==0,original
+    denied=launch('begin; '+transfer_rpc(id(21,fifth))+'; commit','cancel-1589-transfer-denied')
+    out,err=denied.communicate(timeout=18)
+    assert denied.returncode!=0 and '42501' in err,(out,err)
+    assert transfer_state()==original
+    old_g=generation_for(da); dest_g=int(sql(f"select coalesce((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='{ta}'),0)"))
+    # Same actual cancellation observation locks source generation but
+    # not the proposed session being transferred.
+    snapshot=json.loads(holder.run("begin; set local statement_timeout='12s'; "+deletion_observe()).splitlines()[-1])
+    assert snapshot['canRecover'] is True
+    contender=launch('begin; '+transfer_rpc(owner)+'; commit','cancel-1589-transfer-conflict')
+    refused_writer(contender)
+    assert transfer_state()==original
+    holder.run('commit')
+    assert generation_for(da)==old_g and int(sql(f"select coalesce((select generation from crm_private.lifecycle_schedule_generation_candidate where artist_id='{ta}'),0)"))==dest_g
+    assert sql('begin; '+transfer_rpc(owner)+'; commit').splitlines()[-1]=='true'
+    transferred=transfer_state()
+    assert transferred['project']==ta and transferred['session']==ta
+    assert transferred['audit']==1 and transferred['outbox']==0,transferred
+    assert generation_for(da)==old_g+1 and generation_for(ta)==dest_g+1
+    assert sql('begin; '+transfer_rpc(owner)+'; commit').splitlines()[-1]=='false'
+    assert transfer_state()==transferred
+    assert generation_for(da)==old_g+1 and generation_for(ta)==dest_g+1
+    after=json.loads(sql('begin; '+deletion_observe()+'; commit').splitlines()[-1])
+    assert after['currentRevision']!=snapshot['currentRevision']
+    print('PASS 17 protected owner transfer: manager denied, conflict rollback, fresh retry moves once and invalidates source observation',flush=True)
+
 finally:
     if contender is not None and contender.poll() is None:
         contender.terminate();contender.communicate(timeout=5)
