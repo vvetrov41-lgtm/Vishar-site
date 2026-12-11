@@ -704,6 +704,14 @@ begin
        crm_private.lifecycle_admission_receipt_candidate(pending_a)||
        jsonb_build_object('operationId',pending_a.client_attempt_id));
    end if;
+   -- Independent current-admission readback for the authenticated client.
+   -- Do not synthesize corroboration from the recovery response.
+   if can_prepare and current_a.client_attempt_id is null
+      and current_a.job_id=p_job and current_a.revision=current_rev
+      and current_a.valid_until>now_ms then
+     readback:=readback||jsonb_build_object('currentAdmission',
+       crm_private.lifecycle_admission_receipt_candidate(current_a));
+   end if;
    -- Independent readback of a specific bound operation, never a settlement
    -- inferred from ordinary clear. Reuse the same locks and original identity.
    if p_attempt is not null and p_generation is not null and p_challenge is not null and p_revision is not null then
@@ -1208,6 +1216,8 @@ select is(current_setting('test.admit_one')::jsonb->>'actorId','c1589000-0000-40
 select is(pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'))->>'outcome','unavailable','delayed recovery cannot supersede newer admission');
 select set_config('test.admit_two',pg_temp.admitted('recover',1,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'))::text,true);
 select is(current_setting('test.admit_two')::jsonb->>'generation','2','second recovery advances exact actor occurrence generation');
+select is(pg_temp.admitted('observe')->'currentAdmission',current_setting('test.admit_two')::jsonb-'outcome'-'challenge'-'serverNow','independent observation corroborates exact current admission');
+
 select is(pg_temp.admitted('recover',2,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))->>'outcome','unavailable','replayed recovery challenge refused');
 select is(pg_temp.admitted('prepare',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091')->>'outcome','unavailable','retired admission cannot prepare');
 select is(pg_temp.admitted('reconcile',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000096')->>'outcome','unavailable','retirement requires exact current admission');
@@ -1220,6 +1230,7 @@ reset role;
 update crm_private.lifecycle_cancel_admission_candidate set valid_until=0 where actor_id='c1589000-0000-4000-8000-000000000021' and generation=2;
 set local role authenticated;
 select is(pg_temp.admitted('prepare',2,'c1589000-0000-4000-8000-000000000082',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000092')->>'outcome','unavailable','server clock refuses expired admission');
+select ok(not (pg_temp.admitted('observe') ? 'currentAdmission'),'expired admission omitted from authenticated current observation');
 select set_config('test.admit_three',pg_temp.admitted('recover',2,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'))::text,true);
 select is(pg_temp.admitted('prepare',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000093')->>'outcome','prepared','current admission binds an exact attempt');
 select is(pg_temp.admitted('prepare',3,'c1589000-0000-4000-8000-000000000083',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000094')->>'outcome','unavailable','consumed admission cannot prepare twice');
