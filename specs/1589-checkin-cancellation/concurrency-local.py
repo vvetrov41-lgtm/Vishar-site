@@ -439,10 +439,15 @@ try:
     other_artist=id(2,'c1589100'); other_session=id(6,'c1589100')
     a_before=schedule_generation(); b_before=generation_for(other_artist)
     other_start=session_start(other_session)
+    prior_start=session_start(prior)
+    # Use distinct session rows for artist A: otherwise the contender
+    # waits on the holder's base tuple before the generation trigger runs.
+    assert prior != later
     holder.run("begin; set local statement_timeout='12s'; "+shift_session(later,1))
-    contender=launch("begin; "+shift_session(other_session,1)+"; "+shift_session(later,1)+"; commit",'cancel-1589-multi-artist-conflict')
+    contender=launch("begin; "+shift_session(other_session,1)+"; "+shift_session(prior,1)+"; commit",'cancel-1589-multi-artist-conflict')
     refused_writer(contender)
     assert session_start(other_session)==other_start
+    assert session_start(prior)==prior_start
     assert generation_for(other_artist)==b_before
     holder.run(shift_session(other_session,1))
     holder.run('commit')
