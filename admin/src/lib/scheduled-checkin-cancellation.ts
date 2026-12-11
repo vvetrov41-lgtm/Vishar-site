@@ -165,7 +165,11 @@ export function createScheduledCheckinCancellationTransport(client: Pick<CrmClie
     const exact=parseAttempt(attempt,ctx.scope);
     if(!exact||!sameAttempt(exact,prepared)||!sameAttempt(exact,preparedTicket))return null;
     preparedTicket=null; // no second send even if the first response is lost
-    const r=await request(ctx,'cancel',attemptArgs(exact));
+    // A prepared ticket does not use admission expiry as reservation expiry.
+    // However a stale/discontinuous host clock or offline state invalidates
+    // this interactive send; preserve the durable attempt for recovery.
+    if(!view()?.clockFresh)return null;
+    const r=await request(ctx,'cancel',attemptArgs(exact),()=>view()?.clockFresh===true);
     const received=parseAttempt(r?.body,ctx.scope);
     return isCurrent(ctx)&&received&&sameAttempt(received,exact)&&(r?.body.outcome==='cancelled'||r?.body.outcome==='already_cancelled')?
       {...received,outcome:r.body.outcome}:null;

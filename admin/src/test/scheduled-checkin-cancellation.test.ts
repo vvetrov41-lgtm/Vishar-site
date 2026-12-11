@@ -108,6 +108,19 @@ describe('scheduled check-in real transport contract (mock RPC)',()=>{
     expect(await f.transport.cancel(attempt,v.epoch,prepared)).toBeNull();
     expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).toEqual(['observe','prepare','cancel']);
   });
+  it('prepared ticket refuses suspension or disconnect, without reusing admission expiry',async()=>{
+    for(const mode of ['suspended','offline','during session validation'] as const){
+      const f=fixture();
+      f.rpc.mockResolvedValueOnce(ok(observed)).mockResolvedValueOnce(ok({...attempt,outcome:'prepared'}));
+      const v=(await f.transport.observe())!,prepared=(await f.transport.prepare(attempt,v.epoch))!;
+      if(mode==='suspended')f.suspend(10000);
+      if(mode==='offline')f.offline();
+      if(mode==='during session validation')f.getSession.mockImplementationOnce(async()=>{f.suspend(10000);return {data:{session:{user:{id:scope.actorId}}},error:null};});
+      expect(await f.transport.cancel(attempt,v.epoch,prepared)).toBeNull();
+      expect(await f.transport.cancel(attempt,v.epoch,prepared)).toBeNull();
+      expect(f.rpc.mock.calls.map(([,args])=>args?.p_action)).toEqual(['observe','prepare']);
+    }
+  });
   it('rejects wrong receipt identity',async()=>{
     const f=fixture();
     f.rpc.mockResolvedValueOnce(ok(observed)).mockResolvedValueOnce(ok({...attempt,actorId:id(22),outcome:'prepared'}));

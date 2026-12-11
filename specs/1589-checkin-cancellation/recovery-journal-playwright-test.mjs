@@ -7,6 +7,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 const require = createRequire(new URL('../../admin/package.json', import.meta.url));
 const mode = process.argv[2] ?? 'webkit';
 const ephemeral = process.argv.includes('--ephemeral');
@@ -17,10 +18,17 @@ const source = await readFile(new URL('./recovery-journal-store.mjs', import.met
 const admittedStore = await readFile(new URL('./admitted-journal-store.mjs', import.meta.url));
 const admittedModel = await readFile(new URL('./admitted-journal-model.mjs', import.meta.url));
 const confirmationModel = await readFile(new URL('./confirmed-attempt-model.mjs', import.meta.url));
+// Bundle the actual typed application controller and transport, with the
+// exact canonical IndexedDB store. All RPC responses below are synthetic.
+const bundle=await require('esbuild').build({stdin:{
+  contents:"export * from './admin/src/lib/scheduled-checkin-cancellation.ts'; export * from './admin/src/lib/scheduled-checkin-controller.ts'; export * from './specs/1589-checkin-cancellation/admitted-journal-store.mjs';",
+  resolveDir:fileURLToPath(new URL('../../',import.meta.url)),loader:'ts'
+},bundle:true,write:false,format:'esm',platform:'browser',target:'es2022'});
 const server = createServer((req, res) => {
   if (req.url === '/journal.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(source); }
   else if (req.url === '/admitted-journal-store.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(admittedStore); }
   else if (req.url === '/admitted-journal-model.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(admittedModel); }
+  else if (req.url === '/controller.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(bundle.outputFiles[0].text); }
   else if (req.url === '/confirmed-attempt-model.mjs') { res.writeHead(200, { 'Content-Type': 'text/javascript' }); res.end(confirmationModel); }
   else if (req.url === '/') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!doctype html><title>Synthetic journal test</title>'); }
   else { res.writeHead(404); res.end(); }
@@ -181,6 +189,73 @@ try {
   assert.deepEqual(await expanded(resumed),{outcome:'unavailable'});
   assert.equal((await expanded(resumed,install,{...admit,eligible:true,clockFresh:true,serverNow:10})).outcome,'unavailable');
   console.log(`PASS ${mode} incompatible expanded record refuses read and replacement`);
+  // Keep only synthetic server state outside the browser, as a stand-in for
+  // an authenticated service across a page/browser restart.
+  async function controllerCase(p,phase,state=null) {
+    return p.evaluate(async ({phase,state})=>{
+      const {createScheduledCheckinCancellationTransport,createCheckinBrowserController,createAdmittedJournalStore}=await import('/controller.mjs');
+      const id=n=>'c1589000-0000-4000-8000-'+String(n).padStart(12,'0');
+      const scope={actorId:id(21),artistId:id(2),sessionId:id(6),jobId:phase==='lifecycle'?id(12):id(11)};
+      const revision='a'.repeat(64),changed='b'.repeat(64),calls=[];
+      let generation=state?.generation??0,admission,bound=state?.bound,terminal=state?.terminal;
+      const name='vishar-scheduled-checkin-cancellation-v2';
+      const store=createAdmittedJournalStore(indexedDB,name);
+      const ok=data=>({data,error:null});
+      const client={auth:{getSession:async()=>({data:{session:{user:{id:scope.actorId}}},error:null}),
+        onAuthStateChange:()=>({data:{subscription:{unsubscribe(){}}}})},
+        rpc:async(name,args)=>{
+          if(name!=='manage_scheduled_checkin_cancellation')throw Error('unexpected endpoint');
+          calls.push(args.p_action);
+          if(args.p_action==='observe')return ok({...scope,outcome:'observed',currentRevision:terminal?changed:revision,currentGeneration:generation,
+            serverNow:Date.now(),canRecover:!terminal,recovery:bound&&!terminal?'pending':'clear',
+            ...(bound&&!terminal?{originalAttempt:bound}:{}),...(admission&&!bound?{currentAdmission:admission}:{}),
+            ...(terminal&&args.p_attempt===terminal.operationId?{settlement:{...terminal,outcome:'cancelled',currentRevision:changed}}:{})});
+          if(args.p_action==='recover'){
+            admission={...scope,revision,generation:++generation,admissionChallenge:args.p_challenge,validUntil:Date.now()+60000};
+            return ok({...admission,outcome:'admitted',challenge:args.p_challenge,serverNow:Date.now()});
+          }
+          if(args.p_action==='prepare'){
+            const persisted=await store.read(scope);
+            if(persisted.outcome!=='read'||persisted.record.state!=='pending'||persisted.record.attempt.operationId!==args.p_attempt)throw Error('missing durable reservation');
+            bound={...admission,operationId:args.p_attempt};
+            if(phase==='lifecycle')window.dispatchEvent(new Event('pagehide'));
+            return ok({...bound,outcome:'prepared'});
+          }
+          if(args.p_action==='cancel'){terminal=bound;throw Error('synthetic lost cancellation response');}
+          if(args.p_action==='reconcile'&&terminal)return ok({...terminal,outcome:'cancelled',currentRevision:changed,refreshId:args.p_refresh});
+          return ok({outcome:'unavailable'});
+        }};
+      const transport=createScheduledCheckinCancellationTransport(client);
+      const controller=createCheckinBrowserController(transport,indexedDB);
+      controller.setScope(scope);
+      let result;
+      try{
+        result=await controller.recover();
+        if(phase!=='resume'){
+          if(result.state!=='ready')throw Error('controller not armed: '+JSON.stringify(result));
+          result=await controller.confirm(result);
+        }
+        return {result,calls,record:(await store.read(scope)).record,state:{generation,bound,terminal}};
+      }finally{controller.dispose();}
+    },{phase,state});
+  }
+  const firstController=await controllerCase(resumed,'lost');
+  assert.equal(firstController.result.state,'pending');
+  assert.equal(firstController.record.state,'pending');
+  assert.deepEqual(firstController.calls,['observe','recover','observe','prepare','cancel']);
+  if(ephemeral){await resumed.close();}else{await context.close();context=undefined;await launch();}
+  const controllerResumed=await page();
+  const restoredController=await controllerCase(controllerResumed,'resume',firstController.state);
+  assert.equal(restoredController.result.state,'cancelled');
+  assert.equal(restoredController.record.state,'settled');
+  assert.deepEqual(restoredController.calls,['observe','reconcile','observe']);
+  console.log(`PASS ${mode} actual controller + RPC adapter + durable IndexedDB: lost cancel response, restart, exact settlement without resend`);
+  const lifecycle=await controllerCase(controllerResumed,'lifecycle');
+  assert.equal(lifecycle.result.state,'pending');
+  assert.equal(lifecycle.record.state,'pending');
+  assert.deepEqual(lifecycle.calls,['observe','recover','observe','prepare']);
+  console.log(`PASS ${mode} actual controller pagehide during prepare preserves journal and refuses cancel`);
+
 
 
 } finally {
