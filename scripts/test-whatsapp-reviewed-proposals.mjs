@@ -280,3 +280,42 @@ assert.throws(()=>__testing.definition({
    }
  }
  console.log('Clean WhatsApp replacement identities preserve placeholder arity, buttons and old provider contracts.');
+
+// Dormant v5 candidates. No provider submission or dispatch is exercised.
+for (const [kind,count] of [
+  ['booking_tattoo_cash_single_v5',1],
+  ['booking_tattoo_cash_pair_v5',2],
+]) {
+  const target={...cashTarget,kind,template_name:kind.replace('booking_tattoo','booking_card_tattoo')};
+  const candidate=__testing.definition(target);
+  const body=candidate.components[0];
+  const example=body.example.body_text[0];
+  assert.equal(candidate.category,'UTILITY');
+  assert.equal(candidate.language,'en_GB');
+  assert.deepEqual(candidate.components.slice(1),cashCard.components.slice(1));
+  assert.equal(body.text.match(/^• /gm).length,count);
+  assert.equal(example.length,count+4);
+  assert.deepEqual(body.text.match(/\{\{\d+\}\}/g),example.map((_,i)=>'{{'+(i+1)+'}}'));
+  assert.ok(example.every(x=>!/[\r\n\t]/.test(x)));
+  const render=params=>body.text.replace(/\{\{(\d+)\}\}/g,(_,i)=>params[Number(i)-1]);
+  const preview=render(example);
+  assert.ok(preview.includes(count===2?'Your tattoo sessions are confirmed for:':'Your tattoo session is confirmed for:'));
+  assert.ok(preview.includes('\n\nPayment details:\nTotal cost: '));
+  assert.ok(preview.includes('\nDeposit received: '));
+  assert.ok(preview.includes('\nRemaining balance: '));
+  assert.ok(preview.includes('Cash payment is preferred, if convenient for you.'));
+  assert.equal(preview.includes('per session'),count===2);
+  if(count===2) {
+    assert.ok(preview.includes('10:00–17:00\n• Sunday'));
+    assert.ok(preview.includes('Remaining balance: £1,400 (£700 per session)'));
+    const unequal=render(['Alex','Saturday, 23 January 2027, 10:00–17:00 (£650 due)','Sunday, 24 January 2027, 11:00–18:00 (£750 due)','£1,800','£400','£1,400']);
+    assert.ok(unequal.includes('£650 due)\n• Sunday'));
+    assert.ok(unequal.includes('11:00–18:00 (£750 due)'));
+    assert.ok(unequal.includes('Remaining balance: £1,400\n'));
+    assert.ok(!unequal.includes('per session'));
+  }
+  assert.ok(__testing.matches({...candidate,id:'1234567890123',status:'PENDING'},candidate));
+  assert.equal(__testing.matches(cashCard,candidate),false);
+  assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+}
+console.log('Dormant readable v5 single and paired WhatsApp proposal definitions passed.');

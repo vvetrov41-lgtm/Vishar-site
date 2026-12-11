@@ -23,6 +23,8 @@ const KINDS = Object.freeze({
   reminder_consultation_directions: 'vishar_lifecycle_consultation_v6',
   reminder_consultation_video: 'vishar_lifecycle_consultation_video_v1',
   booking_tattoo_cash_clean: 'booking_card_tattoo_cash_v4',
+  booking_tattoo_cash_single_v5: 'booking_card_tattoo_cash_single_v5',
+  booking_tattoo_cash_pair_v5: 'booking_card_tattoo_cash_pair_v5',
   booking_consultation_clean: 'booking_card_consultation_v4',
   reminder_consultation_clean: 'vishar_lifecycle_consultation_v7',
   reminder_consultation_video_clean: 'vishar_lifecycle_consultation_video_v2',
@@ -59,7 +61,7 @@ function definition(target) {
   if (target.kind === 'reminder_24h_clean' && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Reviewed clean 24h reminder is only configured for Vladimir');
   }
-  if (['booking_tattoo_cash','booking_tattoo_cash_clean','reminder_consultation_video_clean'].includes(target.kind) && target.artist_id !== VLADIMIR_ID) {
+  if (['booking_tattoo_cash','booking_tattoo_cash_clean','booking_tattoo_cash_single_v5','booking_tattoo_cash_pair_v5','reminder_consultation_video_clean'].includes(target.kind) && target.artist_id !== VLADIMIR_ID) {
     throw new Error('Cash-preference tattoo card is only configured for Vladimir');
   }
   if (NEW_CONSULTATION_KINDS.has(target.kind)
@@ -83,6 +85,35 @@ function definition(target) {
       'If you have any questions, just message me here.',
     ].join('\n');
     example=['Alex','Monday, 16 November 2026','12:00','£250','Remaining balance on the day','£730'];
+    buttons=[
+      {type:'URL',text:'Get directions',url},
+      {type:'URL',text:'How to prepare',url:faq},
+    ];
+  } else if (['booking_tattoo_cash_single_v5','booking_tattoo_cash_pair_v5'].includes(target.kind)) {
+    // Candidate identities only: a later migration must register exact approved
+    // provider definitions before dispatch may select these templates.
+    // Static line breaks keep each date independent of provider text parameters.
+    const pair=target.kind === 'booking_tattoo_cash_pair_v5';
+    text=[
+      'Hi {{1}},',
+      '',
+      pair ? 'Your tattoo sessions are confirmed for:' : 'Your tattoo session is confirmed for:',
+      '',
+      '• {{2}}',
+      ...(pair ? ['• {{3}}'] : []),
+      '',
+      'Payment details:',
+      pair ? 'Total cost: {{4}}' : 'Total cost: {{3}}',
+      pair ? 'Deposit received: {{5}}' : 'Deposit received: {{4}}',
+      pair ? 'Remaining balance: {{6}}' : 'Remaining balance: {{5}}',
+      '',
+      'Cash payment is preferred, if convenient for you.',
+      '',
+      'See you then! If you have any questions, just message me here.',
+    ].join('\n');
+    example=pair
+      ? ['Alex','Saturday, 23 January 2027, 10:00–17:00','Sunday, 24 January 2027, 10:00–17:00','£1,800','£400','£1,400 (£700 per session)']
+      : ['Alex','Saturday, 23 January 2027, 10:00–17:00','£900','£200','£700'];
     buttons=[
       {type:'URL',text:'Get directions',url},
       {type:'URL',text:'How to prepare',url:faq},
