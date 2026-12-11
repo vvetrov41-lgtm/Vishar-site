@@ -79,3 +79,32 @@ jobs:
           test ! -f supabase/.temp/project-ref
           supabase stop --no-backup
           test -z "$(docker ps -a --filter name=vishar-1589-local-ci --format '{{.Names}}')"
+
+  journal-webkit:
+    name: Isolated recovery journal WebKit
+    if: github.event.pull_request.number == 1590 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+      - name: Install locked browser test dependencies
+        working-directory: admin
+        run: npm ci
+      - name: Install the locked WebKit browser
+        working-directory: admin
+        run: npx --no-install playwright-core install --with-deps webkit
+      - name: Verify exact candidate and durable journal behavior
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          node specs/1589-checkin-cancellation/recovery-journal-playwright-test.mjs webkit
