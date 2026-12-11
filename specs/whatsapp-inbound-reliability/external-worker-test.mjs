@@ -40,7 +40,16 @@ await adapter.capture(scope,[history]);assert.equal(await adapter.processOne(sco
 const tampered={...item,change:{...item.change,value:{...item.change.value,extra:'tamper'}}};
 const capture=await adapter.capture(scope,[tampered]);
 const row=records.get(capture.receipt_ids[0]);row.envelope={...row.envelope,ciphertext:'A'.repeat(40)};
-assert.equal(await adapter.processOne(scope),'quarantine');assert.equal(effects.length,3);pass('tampered ciphertext quarantined before effect');
+await assert.rejects(()=>adapter.processOne(scope));
+assert.equal(row.state,'leased');assert.equal(effects.length,3);
+pass('authentication failure leaves lease recoverable before effect');
+const malformed={...tampered,change:{...tampered.change,value:{...tampered.change.value,extra:'invalid encoding'}}};
+const malformedCapture=await adapter.capture(scope,[malformed]);
+const malformedRow=records.get(malformedCapture.receipt_ids[0]);
+malformedRow.envelope={...malformedRow.envelope,ciphertext:'!'};
+assert.equal(await adapter.processOne(scope),'quarantine');
+assert.equal(malformedRow.state,'quarantine');assert.equal(effects.length,3);
+pass('structurally malformed envelope quarantined before effect');
 await assert.rejects(()=>adapter.capture({...scope,artistId:'a1111111-1111-4111-8111-111111111111'},[item]));pass('resolver mismatch rejected');
 const noAck=createExternalReceiptAdapter({resolve:async()=>({scope}),cipher:async()=>cipher,db:{...db,capture:async()=>[]}});
 await assert.rejects(()=>noAck.capture(scope,[item]));pass('missing admission acknowledgement rejected');
@@ -123,4 +132,27 @@ for(const opened of [null,7,'text',[]]){
  assert.equal(quarantined,1);
 }
 pass('non-object decrypted content quarantined explicitly');
+const recoveryItem={kind:'signed_change_v1',change:{field:'messages',value:{metadata:{phone_number_id:scope.phoneNumberId},messages:[{type:'text',text:{body:'synthetic recovery'}}]}}};
+const recovered=await adapter.capture(scope,[recoveryItem]);
+const recoverRow=records.get(recovered.receipt_ids[0]);
+let unavailable=true;
+const recovering=createExternalReceiptAdapter({resolve:async()=>({scope}),db,cipher:async()=>({
+ seal:cipher.seal,open:async(...args)=>{
+  if(unavailable)throw new Error('synthetic transient crypto outage');
+  return cipher.open(...args);
+ }
+})});
+await assert.rejects(()=>recovering.processOne(scope));
+assert.equal(recoverRow.state,'leased');
+assert.equal(effects.length,3);
+pass('transient open failure neither quarantines nor commits');
+unavailable=false;
+// Simulate lease expiry/reclaim in the in-memory fixture only.
+recoverRow.state='pending';
+assert.equal(await recovering.processOne(scope),'transferred');
+assert.equal(recoverRow.fence,2);
+assert.equal(await recovering.processOne(scope),'committed');
+assert.equal(effects.length,4);
+assert.equal(await recovering.processOne(scope),null);
+pass('recoverable open succeeds after reclaim with one effect');
 console.log('External Worker adapter tests: '+n+'/'+n);

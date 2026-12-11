@@ -13,6 +13,18 @@ function invalid() {
   error.code = 'whatsapp_receipt_crypto_invalid';
   return error;
 }
+// Only positive structural evidence is terminal. WebCrypto authentication
+// errors may also mean wrong key custody or runtime failure, so do not
+// classify OperationError (or any unknown runtime exception) as corruption.
+const malformedEnvelopes = new WeakSet();
+function malformedEnvelope() {
+  const error=invalid();
+  malformedEnvelopes.add(error);
+  return error;
+}
+export function isMalformedWhatsappReceiptEnvelope(error) {
+  return typeof error==='object' && error!==null && malformedEnvelopes.has(error);
+}
 function scopeTuple(s) {
   if (!s || ['routeId','artistId','integrationKey','wabaId','phoneNumberId'].some(k=>typeof s[k]!=='string')
       || !UUID.test(s.routeId) || !UUID.test(s.artistId)
@@ -78,20 +90,33 @@ export async function createWhatsappReceiptCipher(encryptionKey,fingerprintKey) 
       async open(scope,expectedId,envelope) {
         try {
           const route=scopeTuple(scope);
+          // A missing/mismatched authority or unknown envelope version may
+          // be a configuration/rollout issue. Keep it recoverable.
           if(typeof expectedId!=='string'||!UUID.test(expectedId)||!envelope||envelope.version!==1
              ||envelope.receiptId!==expectedId) throw invalid();
+          // These checks establish an impossible v1 encoding without asking
+          // the crypto runtime or deciding which key was supplied.
+          const encoded=(value,min,max)=>typeof value==='string'&&value.length>=min&&value.length<=max
+            &&value.length%4!==1&&/^[A-Za-z0-9_-]+$/.test(value);
+          if(!encoded(envelope.fingerprint,43,43)||!encoded(envelope.nonce,16,16)
+             ||!encoded(envelope.ciphertext,23,Math.ceil((LIMIT+16)*4/3))) throw malformedEnvelope();
           const fingerprint=unb64(envelope.fingerprint,32);
           const nonce=unb64(envelope.nonce,12);
           const ciphertext=unb64(envelope.ciphertext,LIMIT+16);
-          if(fingerprint.length!==32||nonce.length!==12||ciphertext.length<17) throw invalid();
+          if(fingerprint.length!==32||nonce.length!==12||ciphertext.length<17) throw malformedEnvelope();
           const bytes=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce,
             additionalData:aad(route,expectedId,envelope.fingerprint),tagLength:128},cipher,ciphertext));
+          // An authentication mismatch is NOT proof of damage: the
+          // correct version's encryption or HMAC key may be unavailable.
           if(!await crypto.subtle.verify('HMAC',digest,fingerprint,fpInput(route,bytes))) throw invalid();
           const item=JSON.parse(dec.decode(bytes));
           if(canonical(item)!==dec.decode(bytes)) throw invalid();
           payloadBytes(item);
           return item;
-        } catch { throw invalid(); }
+        } catch (error) {
+          if(isMalformedWhatsappReceiptEnvelope(error)) throw error;
+          throw invalid();
+        }
       }
     });
   } catch { throw invalid(); }

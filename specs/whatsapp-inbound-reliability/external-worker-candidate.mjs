@@ -1,3 +1,5 @@
+import { isMalformedWhatsappReceiptEnvelope } from '../../workers/lib/whatsapp-receipt-crypto.js';
+
 export function createExternalReceiptAdapter({resolve, db, cipher}) {
   const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
   const uuid = x => typeof x === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -54,7 +56,12 @@ export function createExternalReceiptAdapter({resolve, db, cipher}) {
       const c=await cipher(binding.scope);
       let item;
       try {item=await c.open(binding.scope,claimed.receiptId,claimed.envelope);}
-      catch {return quarantine(binding.scope,claimed);}
+      catch(error) {
+        if(isMalformedWhatsappReceiptEnvelope(error)) return quarantine(binding.scope,claimed);
+        // Unknown failures, including wrong key/failed authentication, leave
+        // the fenced lease recoverable. Do not surface raw runtime errors.
+        reject();
+      }
       if(!isObject(item)) return quarantine(binding.scope,claimed);
       if(claimed.parentId!==null) {
         if(item.parent!==claimed.parentId) return quarantine(binding.scope,claimed);

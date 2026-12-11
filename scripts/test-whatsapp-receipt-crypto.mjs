@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createWhatsappReceiptCipher } from '../workers/lib/whatsapp-receipt-crypto.js';
+import { createWhatsappReceiptCipher, isMalformedWhatsappReceiptEnvelope } from '../workers/lib/whatsapp-receipt-crypto.js';
 const scope={routeId:'66666666-6666-4666-8666-666666666666',artistId:'a1111111-1111-4111-8111-111111111111',integrationKey:'vladimir-production',wabaId:'200000000001',phoneNumberId:'100000000001',routeVersion:1,keyVersion:1};
 const a='10000000-0000-4000-8000-000000000001',b='10000000-0000-4000-8000-000000000002';
 const key=crypto.getRandomValues(new Uint8Array(32)),mac=crypto.getRandomValues(new Uint8Array(32));
@@ -35,4 +35,22 @@ await rejects(()=>cipher.seal({...scope,routeId:[scope.routeId]},a,item),'route 
 await rejects(()=>cipher.seal({...scope,phoneNumberId:Number(scope.phoneNumberId)},a,item),'provider identity must be a string');
 await rejects(()=>cipher.seal(scope,a,{list:new Array(1)}),'sparse non-JSON arrays rejected');
 check(Object.isFrozen(first)&&Object.isFrozen(cipher),'envelope and API immutable');
+// Exercise the actual cipher path, not only a stub adapter.
+for(const method of ['decrypt','verify']){
+ const original=crypto.subtle[method];
+ try{
+  crypto.subtle[method]=async()=>{throw new DOMException('synthetic transient failure','OperationError');};
+  await assert.rejects(()=>cipher.open(scope,a,first),e=>e.code==='whatsapp_receipt_crypto_invalid'&&!isMalformedWhatsappReceiptEnvelope(e));
+ }finally{crypto.subtle[method]=original;}
+ assert.deepEqual(await cipher.open(scope,a,first),item);
+ check(true,'transient '+method+' failure remains recoverable');
+}
+await assert.rejects(()=>cipher.open(scope,a,{...first,ciphertext:'!'}),isMalformedWhatsappReceiptEnvelope);
+check(true,'impossible ciphertext encoding is positively malformed');
+await assert.rejects(()=>cipher.open(scope,a,{...first,version:2}),e=>!isMalformedWhatsappReceiptEnvelope(e));
+check(true,'unsupported format version remains recoverable');
+await assert.rejects(()=>other.open(scope,a,first),e=>!isMalformedWhatsappReceiptEnvelope(e));
+await assert.rejects(()=>otherMac.open(scope,a,first),e=>!isMalformedWhatsappReceiptEnvelope(e));
+check(true,'wrong encryption or fingerprint key is not proof of corruption');
+check(!isMalformedWhatsappReceiptEnvelope({code:'whatsapp_receipt_crypto_invalid'}),'generic error cannot impersonate structural evidence');
 console.log('WhatsApp receipt crypto tests: '+n+'/'+n);

@@ -39,3 +39,5 @@ Independent static advisory d304d63 identified poison batch and existing media s
 External Worker fixture hardening: 24/24 (12 additional assertion groups), malformed claim, contradictory UUID ACK, absent key, bounded crypto, ambiguous transition and invalid transfer rejection. Two red checkpoints reproduced. Server ACK binding and same-binding key rotation remain incomplete. No new SQL functional evidence, migration or activation. 
 
 Static re-review eb92494 exit 0, findings addressed: preserve value context, validate sealed fingerprint/identity before admission, quarantine non-object decrypted payload. Adapter 27/27, Worker 60/60. Not an independent approval on new head; external SQL acceptance and migration ownership remain blocked.
+
+Dot transient-open finding reproduced and addressed: structural malformed envelope classification separate from uncertain crypto failures. Crypto 33/33; adapter 30/30; webhook 60/60. In-memory reclaim only, no external SQL acceptance. Prior 120bb8d six CI green; owner permission recorded for gated release; no bypass of independent review or production guards.
