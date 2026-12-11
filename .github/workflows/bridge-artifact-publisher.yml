@@ -22,7 +22,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 22
-      - run: node --test scripts/bridge-publisher/publish.test.mjs
+      - run: node --test scripts/bridge-publisher/*.test.mjs
   publish:
     # Hard lock: no enrolled independent issuer, provider evidence adapter or credentials yet.
     # Do not remove solely because the synthetic contract passes.

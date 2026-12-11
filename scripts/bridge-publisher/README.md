@@ -10,5 +10,7 @@ A permit binds source repository ID, commit, tree, workflow SHA, CI run/job/atte
 
 The actual S3 adapter requires a separately provisioned bucket-scoped credential (short-lived session credentials supported) and a pinned trusted AWS CLI. Live conditional-write concurrency, independent issuer, private transfer, current provider proof adapter, protected ref and scoped credential enrollment remain outstanding. No live workflow uses this code. The workflow stays hard-disabled for publication until independent review and ARM admission; do not flip the lock solely to exercise it.
 
-Run offline synthetic tests with Node 22: `node --test scripts/bridge-publisher/publish.test.mjs`. The tests do not use networks or real credentials.
+Run offline synthetic tests with Node 22: `node --test scripts/bridge-publisher/*.test.mjs`. The tests do not use networks or real credentials.
 
+
+The read-only provider adapter observe-source.mjs compares exact private repository, current main, merged PR and reviewed tree, CI workflow/blob/run/attempt/job and review records, then re-reads main and attempt. It returns observations only: a GitHub review record does not prove independent actor identity, artifact count does not prove the producer, and expectedWorkerSha256 is the input expectation (not a digest extracted by this adapter). Source records matching never authorizes a write. A trusted caller must supply authenticated GET transport and independently verify native review identity and artifact bytes/producer. No private data is committed; the public CI uses fixtures only.
