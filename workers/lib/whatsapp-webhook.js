@@ -466,7 +466,22 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
   const summary = { unrouted: 0 };
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload?.entry)) return summary;
 
-  for (const entry of payload.entry) {
+  // A single failed RPC must not starve independent siblings. Still refuse
+  // to acknowledge the delivery; the durable journal is not active yet.
+  // Bound extra failed attempts during a database outage.
+  const maxFailures = 5;
+  let failures = 0;
+  let firstFailureCode;
+  async function attempt(run) {
+    try {
+      await run();
+    } catch (error) {
+      failures++;
+      firstFailureCode ??= safeFailureCode(error);
+    }
+    return failures < maxFailures;
+  }
+  delivery: for (const entry of payload.entry) {
     const wabaId = typeof entry?.id === 'string' ? entry.id.trim() : '';
     if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry?.changes)) continue;
 
@@ -487,14 +502,26 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
       }
 
       if (change.field === 'smb_message_echoes') {
-        await ingestEchoes(value, route, supabase);
+        for (const echo of Array.isArray(value?.message_echoes) ? value.message_echoes : []) {
+          if (!await attempt(() => ingestEchoes({ message_echoes: [echo] }, route, supabase))) break delivery;
+        }
         continue;
       }
-      await ingestMessages(value, route, supabase);
-      await ingestStatuses(value, route, supabase);
+      for (const message of Array.isArray(value?.messages) ? value.messages : []) {
+        if (!await attempt(() => ingestMessages({ messages: [message] }, route, supabase))) break delivery;
+      }
+      for (const status of Array.isArray(value?.statuses) ? value.statuses : []) {
+        if (!await attempt(() => ingestStatuses({ statuses: [status] }, route, supabase))) break delivery;
+      }
       // history and smb_app_state_sync are not interpreted; unknown change
       // content is ignored without persistence.
     }
+  }
+  if (failures) {
+    console.warn('whatsapp webhook partial delivery', JSON.stringify({
+      failures, unrouted: summary.unrouted,
+    }));
+    throw receiptFailure(firstFailureCode);
   }
   return summary;
 }

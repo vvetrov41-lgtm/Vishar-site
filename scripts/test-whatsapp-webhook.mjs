@@ -1040,12 +1040,37 @@ await test('image delivery retries after ambiguous queue acknowledgement without
   }};
   const request=()=>postRequest(payloadFor({messages:[image,next]}));
   assert.equal((await handleWhatsappWebhook(request(),env(),db)).status,503);
-  assert.equal(records.size,1);
+  assert.equal(records.size,2);
   assert.equal(jobs.size,1);
   loseAck=false;
   assert.equal((await handleWhatsappWebhook(request(),env(),db)).status,200);
   assert.equal(records.size,2);
   assert.equal(jobs.size,1);
+});
+
+await test('one rejected media item does not hide subsequent messages or status events', async () => {
+  const image={from:'447700900001',id:'wamid.SYNTHETICREJECTEDPHOTO',timestamp:TS,type:'image',image:{id:'123456789012'}};
+  const next=inboundText({id:'wamid.SYNTHETICLATERMESSAGE'});
+  const db=fakeSupabase();
+  const original=db.rpc.bind(db);
+  db.rpc=async(name,args)=>{
+    if(name==='service_queue_communication_media'){
+      db.calls.push({name,args});
+      throw new Error('synthetic media conflict');
+    }
+    return original(name,args);
+  };
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[image,next],statuses:[statusEvent()]})),env(),db)).status,503);
+  assert.deepEqual(db.calls.map(c=>c.name),['record_whatsapp_inbound_message','service_queue_communication_media','record_whatsapp_inbound_message','record_whatsapp_message_status']);
+  assert.equal(db.calls[2].args.p_provider_message_id,next.id);
+});
+
+await test('unavailable database stops after a bounded number of independent failures', async () => {
+  const calls=[];
+  const db={async rpc(name,args){calls.push(args.p_provider_message_id);throw new Error('synthetic database outage');}};
+  const messages=Array.from({length:12},(_,i)=>inboundText({id:'wamid.SYNTHETICOUTAGE'+i}));
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages})),env(),db)).status,503);
+  assert.equal(calls.length,5);
 });
 
 if (failures > 0) {
