@@ -911,6 +911,83 @@ await test('over-limit Unicode text is still unsupported until durable quarantin
   assert.equal(db.calls.length, 0); // documented current defect, not final acceptance
 });
 
+await test('dormant receipt mode captures complete signed changes before acknowledgement without direct CRM writes', async () => {
+  const db = fakeSupabase(), batches = [];
+  const malformed = { id: 'wamid.SYNTHETICBSUID001', from: 'non-phone-identity', timestamp: 123, type: 'text', text: { body: 'synthetic' } };
+  const payload = payloadFor({ messages: [inboundText(), malformed], statuses: [statusEvent()] });
+  payload.entry[0].changes[0].value.contacts = [{ user_id: 'synthetic-user-id' }];
+  for (const field of ['history', 'smb_app_state_sync', 'smb_message_echoes', 'future_unknown']) {
+    payload.entry[0].changes.push({ field, value: { metadata: { phone_number_id: V_PHONE }, synthetic: [1, 2] } });
+  }
+  const sink = { async capture(scope, items) {
+    batches.push({ scope, items }); return { receipt_ids: items.map((_, i) => String(i + 1)) };
+  } };
+  assert.equal((await handleWhatsappWebhook(postRequest(payload), env(), db, sink)).status, 200);
+  assert.equal(db.calls.length, 0);
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].scope.artistId, V_ID);
+  assert.equal(batches[0].scope.integrationKey, 'vladimir-production');
+  assert.equal(Object.hasOwn(batches[0].scope, 'appSecret'), false);
+  assert.equal(Object.hasOwn(batches[0].scope, 'bindingName'), false);
+  assert.deepEqual(batches[0].items.map(i => i.change), payload.entry[0].changes);
+  assert.ok(batches[0].items.every(i => i.kind === 'signed_change_v1'));
+});
+
+await test('receipt mode rejects incomplete or ambiguous durable acknowledgements', async () => {
+  for (const result of [null, undefined, {}, { receipt_ids: [] }, { receipt_ids: ['0'] }, { receipt_ids: [1.5] }, { receipt_ids: [1, 2] }, { receipt_ids: ['bad'] }]) {
+    const db = fakeSupabase();
+    const response = await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundText()] })), env(), db, { async capture() { return result; } });
+    assert.equal(response.status, 503);
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+await test('receipt mode never assigns an unverified route or malformed change to an artist', async () => {
+  for (const payload of [
+    payloadFor({ phoneNumberId: '999999999999', messages: [inboundText()] }),
+    { object: 'whatsapp_business_account', entry: [{ id: V_WABA, changes: [{ field: 'messages', value: { messages: [inboundText()] } }] }] },
+    { object: 'whatsapp_business_account', entry: [{ id: V_WABA, changes: [null] }] },
+  ]) {
+    const db = fakeSupabase(); let captured = 0;
+    const response = await handleWhatsappWebhook(postRequest(payload), env(), db, { async capture() { captured++; return { receipt_ids: [1] }; } });
+    assert.equal(response.status, 503);
+    assert.equal(captured, 0);
+    assert.equal(db.calls.length, 0);
+  }
+});
+
+await test('receipt mode does not capture invalid signatures', async () => {
+  let captured = 0;
+  const response = await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundText()] }), 'wrong-secret'), env(), fakeSupabase(), { async capture() { captured++; } });
+  assert.equal(response.status, 401);
+  assert.equal(captured, 0);
+});
+
+await test('receipt mode batches independently verified shared-secret routes and retries partial capture', async () => {
+  const sharedEnv = env({ ARTIST_WHATSAPP_KRISTINA_HPRODUCTION: JSON.stringify({ phoneNumberId: K_PHONE, wabaId: K_WABA, appSecret: V_SECRET }) });
+  const payload = payloadFor({ messages: [inboundText()] });
+  payload.entry.push(payloadFor({ wabaId: K_WABA, phoneNumberId: K_PHONE, messages: [inboundText({ id: 'wamid.SYNTHETICOTHERROUTE' })] }).entry[0]);
+  let failed = true;
+  const records = new Map(), calls = [];
+  const sink = { async capture(scope, items) {
+    calls.push(scope.artistId);
+    if (scope.artistId === K_ID && failed) throw new Error('synthetic database outage');
+    const ids = items.map(item => {
+      const key = JSON.stringify([scope.artistId, item]);
+      if (!records.has(key)) records.set(key, records.size + 1);
+      return records.get(key);
+    });
+    return { receipt_ids: ids };
+  } };
+  const db = fakeSupabase();
+  assert.equal((await handleWhatsappWebhook(postRequest(payload), sharedEnv, db, sink)).status, 503);
+  failed = false;
+  assert.equal((await handleWhatsappWebhook(postRequest(payload), sharedEnv, db, sink)).status, 200);
+  assert.equal(records.size, 2);
+  assert.deepEqual(calls, [V_ID, K_ID, V_ID, K_ID]);
+  assert.equal(db.calls.length, 0);
+});
+
 if (failures > 0) {
   console.error(`WhatsApp webhook tests failed: ${failures} of ${passes + failures}`);
   process.exit(1);

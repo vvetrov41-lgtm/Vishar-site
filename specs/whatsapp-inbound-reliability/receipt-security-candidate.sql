@@ -45,7 +45,7 @@ create function wa_candidate.sealed_capture(r uuid,v bigint,items jsonb) returns
 language plpgsql security definer set search_path=pg_catalog,wa_candidate,extensions as $$
 declare item jsonb; envelope jsonb; result bigint[]:='{}'; h bytea; receipt_id bigint;
   keyrow wa_candidate.seal_keys%rowtype; cap wa_candidate.capture_limits%rowtype;
-  used_rows bigint; used_bytes bigint; item_bytes bigint;
+  used_rows bigint; used_bytes bigint; item_bytes bigint; prior_state text; prior_expiry timestamptz;
 begin
   perform wa_candidate.authorize_route(r,v);
   if items is null or jsonb_typeof(items)<>'array' or octet_length(items::text)>524288 then
@@ -61,17 +61,27 @@ begin
     from wa_candidate.receipts where route_id=r;
   for item in select value from jsonb_array_elements(items) loop
     h:=extensions.hmac(convert_to(jsonb_build_array(r,v,item)::text,'UTF8'),keyrow.fingerprint_key,'sha256');
-    select id into receipt_id from wa_candidate.receipts where route_id=r and route_version=v and fingerprint=h;
-    if not found then
+    select id,state,retain_until into receipt_id,prior_state,prior_expiry
+      from wa_candidate.receipts where route_id=r and route_version=v and fingerprint=h;
+    if found then
+      if prior_state<>'committed' and (prior_state='expired' or prior_expiry<=clock_timestamp()) then
+        -- No successful acknowledgement of a known unresolved expired event.
+        -- Recovery after retention requires a separate reviewed policy.
+        raise exception 'receipt retention expired' using errcode='53000';
+      end if;
+    else
+      -- Reserve the immutable receipt identity before sealing. The dedupe HMAC
+      -- remains stable across redelivery; the ciphertext binds to this row.
+      receipt_id:=nextval(pg_get_serial_sequence('wa_candidate.receipts','id'));
       envelope:=jsonb_build_object('sealed',encode(extensions.pgp_sym_encrypt(
-        jsonb_build_array(r,v,item)::text,encode(keyrow.encryption_key,'hex'),
+        jsonb_build_array(r,v,receipt_id,item)::text,encode(keyrow.encryption_key,'hex'),
         'cipher-algo=aes256,compress-algo=0'),'base64'));
       item_bytes:=octet_length(envelope::text);
       if used_rows>=cap.max_rows or used_bytes+item_bytes>cap.max_bytes then
         raise exception 'receipt admission capacity' using errcode='53000';
       end if;
-      insert into wa_candidate.receipts(route_id,route_version,fingerprint,payload)
-        values(r,v,h,envelope) returning id into receipt_id;
+      insert into wa_candidate.receipts(id,route_id,route_version,fingerprint,payload) overriding system value
+        values(receipt_id,r,v,h,envelope);
       used_rows:=used_rows+1; used_bytes:=used_bytes+item_bytes;
     end if;
     result:=array_append(result,receipt_id);
@@ -109,16 +119,17 @@ begin
   select * into strict k from wa_candidate.seal_keys where route_id=r and route_version=v;
   begin
     decoded:=extensions.pgp_sym_decrypt(decode(q.payload->>'sealed','base64'),encode(k.encryption_key,'hex'))::jsonb;
-    if jsonb_typeof(decoded) is distinct from 'array' or jsonb_array_length(decoded)<>3
+    if jsonb_typeof(decoded) is distinct from 'array' or jsonb_array_length(decoded)<>4
        or decoded->>0 is distinct from r::text or decoded->>1 is distinct from v::text
-       or extensions.hmac(convert_to(decoded::text,'UTF8'),k.fingerprint_key,'sha256') is distinct from q.fingerprint then
+       or decoded->>2 is distinct from i::text
+       or extensions.hmac(convert_to(jsonb_build_array(r,v,decoded->3)::text,'UTF8'),k.fingerprint_key,'sha256') is distinct from q.fingerprint then
       raise exception 'invalid sealed receipt';
     end if;
   exception when others then
     -- No crypto error details, ciphertext or plaintext in the response.
     raise exception 'sealed receipt integrity failure' using errcode='22000';
   end;
-  return decoded->2;
+  return decoded->3;
 end $$;
 revoke all on function wa_candidate.authorize_route(uuid,bigint),wa_candidate.open_sealed(uuid,bigint,bigint,bigint),
   wa_candidate.sealed_capture(uuid,bigint,jsonb),wa_candidate.sealed_claim(uuid,bigint)
@@ -211,14 +222,16 @@ begin
   perform crm_private.require_artist_access(a,'view_integrations');
   select coalesce(jsonb_agg(jsonb_build_object(
     'integration_key',integration_key,'quarantined',quarantined,'expired',expired,
-    'stale',stale,'previous_binding',previous_binding,
-    'needs_attention',(quarantined+expired+stale+previous_binding)>0
+    'stale',stale,'recovering',recovering,'previous_binding',previous_binding,
+    'needs_attention',(quarantined+expired+stale+recovering+previous_binding)>0
   ) order by integration_key),'[]'::jsonb) into result from (
     select x.integration_key,
       count(q.id) filter(where q.state='quarantine' and q.route_version=t.route_version) as quarantined,
       count(q.id) filter(where q.state='expired') as expired,
       count(q.id) filter(where q.state in ('pending','leased') and q.route_version=t.route_version
         and q.created_at<clock_timestamp()-interval '5 minutes') as stale,
+      count(q.id) filter(where q.state in ('pending','leased') and q.replay_count>0
+        and q.route_version=t.route_version) as recovering,
       count(q.id) filter(where q.state in ('pending','leased','quarantine')
         and q.route_version is distinct from t.route_version) as previous_binding
     from wa_candidate.authorities t

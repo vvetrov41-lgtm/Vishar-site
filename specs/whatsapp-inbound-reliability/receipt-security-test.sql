@@ -171,3 +171,44 @@ set role authenticated;
 select wa_candidate.health('a1111111-1111-4111-8111-111111111111')::text as stale_health \gset
 reset role;
 select pg_temp.check_ok((:'stale_health'::jsonb->0->>'stale')::integer=1,'stale unresolved current receipt signals health');
+-- Even a paired payload + fingerprint swap must fail immutable row binding.
+set session authorization wa_proof_route_v;
+select wa_candidate.sealed_capture('66666666-6666-4666-8666-666666666666',2,'[{"type":"unknown","body":"pair one"},{"type":"unknown","body":"pair two"}]');
+select * from wa_candidate.sealed_claim('66666666-6666-4666-8666-666666666666',2) \gset p_
+select * from wa_candidate.sealed_claim('66666666-6666-4666-8666-666666666666',2) \gset p2_
+reset session authorization;
+select payload::text as p_payload,encode(fingerprint,'hex') as p_hash from wa_candidate.receipts where id=:p_receipt_id \gset
+select payload::text as p2_payload,encode(fingerprint,'hex') as p2_hash from wa_candidate.receipts where id=:p2_receipt_id \gset
+update wa_candidate.receipts set fingerprint=extensions.gen_random_bytes(32) where id=:p_receipt_id;
+update wa_candidate.receipts set payload=:'p_payload'::jsonb,fingerprint=decode(:'p_hash','hex') where id=:p2_receipt_id;
+update wa_candidate.receipts set payload=:'p2_payload'::jsonb,fingerprint=decode(:'p2_hash','hex') where id=:p_receipt_id;
+set session authorization wa_proof_route_v;
+select set_config('wa.test_id',:'p_receipt_id',false),set_config('wa.test_fence',:'p_fence',false);
+do $$ begin
+ perform wa_candidate.sealed_process('66666666-6666-4666-8666-666666666666',2,current_setting('wa.test_id')::bigint,current_setting('wa.test_fence')::bigint);
+ raise exception 'FAIL paired swap accepted';
+exception when data_exception then raise notice 'PASS: ciphertext and fingerprint pair swap rejected'; end $$;
+reset session authorization;
+update wa_candidate.receipts set fingerprint=extensions.gen_random_bytes(32) where id=:p_receipt_id;
+update wa_candidate.receipts set payload=:'p2_payload'::jsonb,fingerprint=decode(:'p2_hash','hex') where id=:p2_receipt_id;
+update wa_candidate.receipts set payload=:'p_payload'::jsonb,fingerprint=decode(:'p_hash','hex') where id=:p_receipt_id;
+-- Expired event cannot return a durable-success ACK on redelivery.
+update wa_candidate.receipts set retain_until=clock_timestamp()-interval '1 second' where id=:p_receipt_id;
+select wa_candidate.expire();
+set session authorization wa_proof_route_v;
+do $$ begin
+ perform wa_candidate.sealed_capture('66666666-6666-4666-8666-666666666666',2,'[{"type":"unknown","body":"pair one"}]');
+ raise exception 'FAIL expired receipt acknowledged';
+exception when sqlstate '53000' then raise notice 'PASS: expired unresolved duplicate not acknowledged'; end $$;
+reset session authorization;
+-- The actual maintenance primitive, not a manual state assignment, must
+-- transition an exhausted lease into an auditable recoverable quarantine.
+update wa_candidate.receipts set attempts=8,lease_until=clock_timestamp()-interval '1 second' where id=:p2_receipt_id;
+select wa_candidate.exhaust();
+select pg_temp.check_ok((select state='quarantine' and reason='retries_exhausted' and payload is not null from wa_candidate.receipts where id=:p2_receipt_id),'sealed exhausted lease reaches quarantine through maintenance');
+select set_config('request.jwt.claims','{"sub":"f1609000-0000-4000-8000-000000000001","role":"authenticated"}',false);
+set role authenticated;
+select wa_candidate.requeue('a1111111-1111-4111-8111-111111111111','66666666-6666-4666-8666-666666666666',:p2_receipt_id,'66666666-6666-4666-8666-666666666609') as rq \gset
+select wa_candidate.health('a1111111-1111-4111-8111-111111111111')::text as recovering_health \gset
+reset role;
+select pg_temp.check_ok(:'rq'='t' and (:'recovering_health'::jsonb->0->>'recovering')::int=1 and (:'recovering_health'::jsonb->0->>'needs_attention')::boolean,'requeue remains visible until verified recovery');

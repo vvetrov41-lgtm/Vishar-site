@@ -491,7 +491,71 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
   return summary;
 }
 
-export async function handleWhatsappWebhook(request, env, supabase = null) {
+// Dormant adapter seam: no production caller supplies a receipt sink yet.
+// Capture complete changes so unsupported schemas, history and identity context
+// are not silently discarded. A future processor must split/classify each
+// change, preserve canonical event idempotency and distinguish historical
+// events before this mode can be enabled. No request field can enable it.
+function receiptFailure(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+
+function validReceiptId(value) {
+  if (Number.isSafeInteger(value)) return value > 0;
+  return typeof value === 'string' && /^[1-9][0-9]{0,18}$/.test(value)
+    && BigInt(value) <= 9223372036854775807n;
+}
+
+async function captureSignedPayload(payload, routes, matchedBindings, sink) {
+  if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)
+      || payload.entry.length === 0) {
+    throw receiptFailure('whatsapp_receipt_envelope_invalid');
+  }
+  const batches = new Map();
+  // Resolve the entire batch first. Never guess an artist from a WABA alone,
+  // even when only one binding has a matching app secret.
+  for (const entry of payload.entry) {
+    const wabaId = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry.changes) || entry.changes.length === 0) {
+      throw receiptFailure('whatsapp_receipt_envelope_invalid');
+    }
+    for (const change of entry.changes) {
+      const phoneNumberId = typeof change?.value?.metadata?.phone_number_id === 'string'
+        ? change.value.metadata.phone_number_id.trim() : '';
+      if (!PROVIDER_ID.test(phoneNumberId)) {
+        throw receiptFailure('whatsapp_receipt_route_unverified');
+      }
+      const route = resolveSignedRoute(routes, matchedBindings, wabaId, phoneNumberId);
+      if (!route) throw receiptFailure('whatsapp_receipt_route_unverified');
+      if (!batches.has(route.bindingName)) {
+        // The trusted sink resolves its own scoped credentials and version
+        // from this verified route tuple; do not pass the Meta app secret.
+        batches.set(route.bindingName, { scope: Object.freeze({
+          artistId: route.artistId, integrationKey: route.integrationKey,
+          wabaId: route.wabaId, phoneNumberId: route.phoneNumberId,
+        }), items: [] });
+      }
+      batches.get(route.bindingName).items.push({ kind: 'signed_change_v1', change });
+    }
+  }
+  for (const { scope, items } of batches.values()) {
+    let result;
+    try {
+      result = await sink.capture(scope, items);
+    } catch {
+      // Do not propagate provider payloads or sink exception text/codes.
+      throw receiptFailure('whatsapp_receipt_capture_failed');
+    }
+    if (!Array.isArray(result?.receipt_ids) || result.receipt_ids.length !== items.length
+        || !result.receipt_ids.every(validReceiptId)) {
+      throw receiptFailure('whatsapp_receipt_ack_invalid');
+    }
+  }
+}
+
+export async function handleWhatsappWebhook(request, env, supabase = null, receiptSink = null) {
   const url = new URL(request.url);
   if (url.pathname !== WHATSAPP_WEBHOOK_PATH) return new Response('Not found', { status: 404 });
 
@@ -520,7 +584,8 @@ export async function handleWhatsappWebhook(request, env, supabase = null) {
 
   try {
     assertJsonContentType(request);
-    if (!supabase || typeof supabase.rpc !== 'function') {
+    if (receiptSink !== null ? typeof receiptSink?.capture !== 'function'
+        : (!supabase || typeof supabase.rpc !== 'function')) {
       throw new WhatsappWebhookError('whatsapp_webhook_database_unavailable', 503);
     }
 
@@ -542,6 +607,10 @@ export async function handleWhatsappWebhook(request, env, supabase = null) {
       throw new WhatsappWebhookError('whatsapp_webhook_json_invalid', 400);
     }
 
+    if (receiptSink !== null) {
+      await captureSignedPayload(payload, routes, matchedBindings, receiptSink);
+      return new Response('EVENT_RECEIVED', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }
     const summary = await processPayload(payload, routes, matchedBindings, supabase);
     if (summary.unrouted > 0) {
       console.warn('whatsapp webhook unrouted changes', JSON.stringify({ unrouted: summary.unrouted }));
