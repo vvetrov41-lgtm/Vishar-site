@@ -905,11 +905,45 @@ await test('invalid ordinary audio receipt stops before queueing the media', asy
   assert.deepEqual(calls, ['record_whatsapp_inbound_message']);
 });
 
-await test('over-limit Unicode text is still unsupported until durable quarantine exists', async () => {
-  const db = fakeSupabase();
-  const body = '😀'.repeat(4097);
-  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundText({ body })] })), env(), db)).status, 200);
-  assert.equal(db.calls.length, 0); // documented current defect, not final acceptance
+await test('long inbound text is passed unchanged to the canonical RPC and acknowledged only after persistence', async () => {
+  const section = '### Synthetic sleeve design\n**Contrast:** deep shadows and highlights.\nhttps://example.invalid/reference/portrait\n';
+  for (const length of [4095,4096,4097,8192,16384,32768,65536]) {
+    const body=section.repeat(Math.ceil(length/section.length)).slice(0,length);
+    const db=fakeSupabase();
+    assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[inboundText({body})]})),env(),db)).status,200);
+    assert.equal(db.calls.length,1);
+    assert.equal(db.calls[0].args.p_body,body);
+  }
+  const db=fakeSupabase(),body='😀'.repeat(4097);
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[inboundText({body})]})),env(),db)).status,200);
+  assert.equal(db.calls[0].args.p_body,body);
+});
+
+await test('long text rejected by the existing database remains unacknowledged while siblings progress', async () => {
+  const long=inboundText({id:'wamid.SYNTHETICLONGREJECT1',body:'x'.repeat(8192)});
+  const next=inboundText({id:'wamid.SYNTHETICLONGSIBLING1'});
+  const calls=[];
+  const db={async rpc(name,args){
+    calls.push(args);
+    if(args.p_provider_message_id===long.id)throw new Error('synthetic database limit');
+    return inboundReceipt();
+  }};
+  assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages:[long,next]})),env(),db)).status,503);
+  assert.equal(calls.length,2);
+  assert.equal(calls[0].p_body,long.text.body);
+  assert.equal(calls[1].p_provider_message_id,next.id);
+});
+
+await test('signed receipt sink captures a long Markdown body in full before ACK', async () => {
+  const body=('### Synthetic brief\n**Detail:** 😀 https://example.invalid/image\n').repeat(700);
+  const payload=payloadFor({messages:[inboundText({body})]});
+  const db=fakeSupabase();
+  const sink={async capture(scope,items){
+    assert.equal(items[0].change.value.messages[0].text.body,body);
+    return {receipt_ids:[1]};
+  }};
+  assert.equal((await handleWhatsappWebhook(postRequest(payload),env(),db,sink)).status,200);
+  assert.equal(db.calls.length,0);
 });
 
 await test('dormant receipt mode captures complete signed changes before acknowledgement without direct CRM writes', async () => {

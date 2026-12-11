@@ -315,8 +315,11 @@ async function ingestMessages(value, route, supabase) {
     let body = null;
     if (messageType === 'text') {
       body = typeof message?.text?.body === 'string' ? message.text.body : '';
-      // PostgreSQL char_length counts Unicode code points, not UTF-16 units.
-      if (!body.trim() || Array.from(body).length > 4096) continue;
+      if (!body.trim()) continue;
+      // The outbound API's 4096-character limit is not a safe inbound
+      // filter. Pass the complete bounded request body to the canonical
+      // RPC. Until storage accepts longer text, its rejection must produce
+      // a retryable response, never an acknowledged silent drop.
     }
 
     const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
