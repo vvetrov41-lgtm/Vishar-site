@@ -148,6 +148,52 @@ definition=manual[manual.index('-- A session/purpose'):manual.index('insert into
 fixtures=manual[manual.index('insert into public.workspaces'):manual.index('create function pg_temp.as_cancel_profile')]
 positive=baseline[baseline.index('-- Positive control'):baseline.index('-- Assert the guard')]
 second=fixtures.replace('c1589000','c1589100').replace('cancel-baseline','cancel-race').replace('cancel-manager','cancel-race-manager').replace('cancel-reader','cancel-race-reader')
+# Exercise the migration-shaped privilege boundary independently before the
+# legacy test-only primitives are installed. All SQL rolls back; the original
+# 17 scenarios then use the existing exact fixture without grant changes.
+import importlib.util
+promotion_path='specs/1589-checkin-cancellation/promotion-candidate.py'
+promotion_source=committed_fixture(promotion_path)
+promotion_spec=importlib.util.spec_from_loader('promotion_candidate',loader=None)
+promotion_module=importlib.util.module_from_spec(promotion_spec)
+exec(compile(promotion_source,promotion_path,'exec'),promotion_module.__dict__)
+promoted=promotion_module.render(definition)
+endpoint='public.'+promotion_module.ENDPOINT
+signature=promotion_module.SIGNATURE
+for name,signature_old in promotion_module.LEGACY.items():
+    assert f'public.{name}(' not in promoted
+acl_checks=[]
+for name,signature_old in promotion_module.LEGACY.items():
+    acl_checks.append(f"to_regprocedure('public.{name}({signature_old})') is null")
+    for role in ('anon','authenticated','service_role'):
+        acl_checks.append(f"not has_function_privilege('{role}','crm_private.{name}({signature_old})','execute')")
+for role in ('anon','service_role'):
+    acl_checks.append(f"not has_function_privilege('{role}','{endpoint}({signature})','execute')")
+acl_checks.append(f"has_function_privilege('authenticated','{endpoint}({signature})','execute')")
+for table in ('lifecycle_manual_cancel_candidate','lifecycle_cancel_operation_candidate','lifecycle_cancel_attempt_binding_candidate','lifecycle_cancel_admission_candidate','lifecycle_schedule_generation_candidate'):
+    for role in ('anon','authenticated','service_role'):
+        for privilege in ('select','insert','update','delete'):
+            acl_checks.append(f"not has_table_privilege('{role}','crm_private.{table}','{privilege}')")
+# Same synthetic source/artist as existing fixture. No provider or actual
+# customer is contacted. The public operation must work with legacy denied.
+promotion_checks=f"""
+select case when {' and '.join(acl_checks)} then 'ACL_OK' else 'ACL_FAILED' end;
+{auth()}
+select set_config('test.promoted_rev',{endpoint}('{id(2)}','{id(6)}','{id(11)}','observe')->>'currentRevision',true);
+select {endpoint}('{id(2)}','{id(6)}','{id(11)}','recover',0,'{id(81)}',current_setting('test.promoted_rev'))->>'outcome';
+select {endpoint}('{id(2)}','{id(6)}','{id(11)}','prepare',1,'{id(81)}',current_setting('test.promoted_rev'),'{id(91)}')->>'outcome';
+select {endpoint}('{id(2)}','{id(6)}','{id(11)}','cancel',1,'{id(81)}',current_setting('test.promoted_rev'),'{id(91)}')->>'outcome';
+select {endpoint}('{id(2)}','{id(6)}','{id(11)}','cancel',1,'{id(81)}',current_setting('test.promoted_rev'),'{id(91)}')->>'outcome';
+reset role;
+select count(*) from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='{id(11)}';
+"""
+promotion_result=sql("begin; "+promoted+fixtures+promotion_checks+"rollback").splitlines()
+assert 'ACL_OK' in promotion_result,promotion_result
+assert promotion_result[-5:]==['admitted','prepared','cancelled','cancelled','1'],promotion_result[-8:]
+assert sql("select to_regprocedure('"+endpoint+"("+signature+")') is null")=='t'
+assert sql("select count(*) from public.clients")=='0'
+print('PASS promotion boundary: only fenced public endpoint callable, legacy helpers private, 60 storage ACL checks, one exact cancellation audit; rollback',flush=True)
+
 sql("begin; "+definition+fixtures+positive+second+"commit")
 sql("begin; "+service+"set local role service_role; select public.service_set_gmail_integration('"+id(2)+"','google_gmail_cancel_control','cancel-control-sender@example.test',array['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send']::text[]); commit")
 print('FIXTURES: exact candidate functions, isolated migrated database, synthetic clients only',flush=True)
