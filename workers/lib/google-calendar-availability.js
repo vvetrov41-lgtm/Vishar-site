@@ -197,6 +197,40 @@ export function createGoogleAvailabilityProvider({
   }
 
   return {
+    async removeOwnedStudioProjection(job) {
+      if (targetCalendarId !== 'info@labeltattooprivate.co.uk') {
+        throw new CalendarConnectorError('provider_route_invalid');
+      }
+      const eventId = await stableGoogleAvailabilityEventId(job.artist_id, job.availability_block_id);
+      if (job.calendar_event_id && job.calendar_event_id !== eventId) {
+        throw new CalendarConnectorError('calendar_event_identity_mismatch');
+      }
+      const eventPath = `${calendarPath}/${encodeURIComponent(eventId)}`;
+      const response = await fetchImpl(eventPath, { method: 'GET', headers });
+      if (response.status === 404 || response.status === 410) return;
+      const body = await readProviderJson(response);
+      if (!response.ok) throw providerError(response.status, body);
+      if (body.status === 'cancelled') return;
+      const identity = body.extendedProperties?.private;
+      if (body.id !== eventId || identity?.visharAvailabilityBlockId !== job.availability_block_id
+          || identity?.visharArtistId !== job.artist_id || typeof body.etag !== 'string' || !body.etag
+          || !/^[0-9]{1,9}$/.test(identity?.visharCalendarVersion ?? '')) {
+        throw new CalendarConnectorError('calendar_event_identity_mismatch');
+      }
+      // A newer provider projection belongs to a concurrent later version.
+      if (Number(identity.visharCalendarVersion) > Number(job.calendar_version)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      // Never use cleanupPrimaryEvent here: native personal events must remain.
+      const deletion = await fetchImpl(`${eventPath}?sendUpdates=none`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${accessToken}`, 'If-Match': body.etag },
+      });
+      if (deletion.ok || deletion.status === 404 || deletion.status === 410) return;
+      if (deletion.status === 412) throw new CalendarConnectorError('calendar_provider_unavailable');
+      throw providerError(deletion.status, await readProviderJson(deletion));
+    },
+
     async createEvent(job) {
       const result = await insertEvent(job);
       await cleanupPrimaryEvent(result.providerEventId);
