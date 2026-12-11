@@ -314,6 +314,15 @@ jobs:
           receipt_dir="$(mktemp -d "${RUNNER_TEMP:?}/crm-pages-upload.XXXXXXXX")"
           trap 'rm -rf -- "$receipt_dir"' EXIT
           receipt="$receipt_dir/wrangler.ndjson"
+          # The build can outlive its initial canonical-source check.
+          if [ "$GITHUB_EVENT_NAME" = 'push' ]; then
+            canonical_ref="refs/heads/$CANONICAL_BRANCH"
+            if ! canonical_tip="$(git ls-remote --exit-code origin "$canonical_ref")" ||
+               [ "$canonical_tip" != "$RELEASE_SHA"$'\t'"$canonical_ref" ]; then
+              echo 'Canonical CRM HEAD could not be confirmed immediately before operator upload.' >&2
+              exit 1
+            fi
+          fi
           WRANGLER_OUTPUT_FILE_PATH="$receipt" ../node_modules/.bin/wrangler pages deploy dist \
             --project-name "$INTERNAL_PAGES_PROJECT" --branch production \
             --commit-hash "$RELEASE_SHA" --commit-dirty=false

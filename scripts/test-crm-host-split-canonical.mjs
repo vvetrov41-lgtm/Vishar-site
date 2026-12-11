@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -142,4 +142,38 @@ for (const [name, setup] of [
   assert.equal(child.status, 1);
   assert.equal(child.stdout, '');
   assert.equal(child.stderr, 'Cannot read a verified same-run internal Pages upload receipt.\n');
+});
+
+test('operator upload rechecks the canonical branch after building and before any write', t => {
+  const workflow = readFileSync(new URL('../.github/workflows/crm-host-split-operator.yml',import.meta.url),'utf8');
+  const section = workflow.split('      - name: Deploy the operator build to the internal Pages project\n')[1]?.split('\n      - name: ')[0];
+  assert.ok(section);
+  const run = section.split('        run: |\n')[1].trimEnd().split('\n').map(line=>line.slice(10)).join('\n');
+  const dir = mkdtempSync(join(tmpdir(),'arm-pages-tip-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  for (const path of ['admin','bin','node_modules','node_modules/.bin','temp']) mkdirSync(join(dir,path));
+  const writes=join(dir,'writes');
+  const reads=join(dir,'reads');
+  const script=(name,body)=>writeFileSync(join(dir,name),'#!/bin/bash\n'+body,{mode:0o700});
+  script('bin/git','[ "$*" = "ls-remote --exit-code origin refs/heads/canonical" ] || exit 42\nprintf "%s\\n" lookup >> "$READS"\n[ "$MODE" != failed ] || exit 17\ncase "$MODE" in current|drift) printf "%s\\t%s\\n" "$TIP" refs/heads/canonical;; esac');
+  script('node_modules/.bin/wrangler','printf "%s\\n" upload >> "$WRITES"');
+  script('bin/node','echo 11111111-aaaa-4aaa-8aaa-111111111111');
+  const environments = [
+    ['push','drift','b'.repeat(40),1,1,0],
+    ['push','empty','',1,1,0],
+    ['push','failed','',1,1,0],
+    ['push','current',commit,0,1,1],
+    ['workflow_dispatch','failed','',0,0,1],
+  ];
+  for (const [event,mode,tip,status,lookups,uploads] of environments) {
+    writeFileSync(writes,'');writeFileSync(reads,'');
+    const out=spawnSync('/bin/bash',['-c',run],{cwd:join(dir,'admin'),encoding:'utf8',timeout:5000,env:{
+      PATH:join(dir,'bin')+':/usr/bin:/bin',RUNNER_TEMP:join(dir,'temp'),RELEASE_SHA:commit,CANONICAL_BRANCH:'canonical',
+      GITHUB_EVENT_NAME:event,INTERNAL_PAGES_PROJECT:'synthetic',WRITES:writes,READS:reads,MODE:mode,TIP:tip,
+    }});
+    assert.equal(out.error,undefined);
+    assert.equal(out.status,status,event+' '+mode+' '+out.stderr);
+    assert.equal(readFileSync(reads,'utf8'),lookups?'lookup\n':'');
+    assert.equal(readFileSync(writes,'utf8'),uploads?'upload\n':'');
+  }
 });
