@@ -131,3 +131,39 @@ provider readback freshness and claim scheduling for each version. Use
 private durable opt-in state with explicit activation, reviewed grants and
 a rollback path; no temporary objects in the real migration. No registration,
 provider calls, active runtime edits, or production mutations in this slice.
+
+## Provider account and credential generation evidence (isolated)
+
+    node specs/readable-booking-confirmation/test-binding-evidence.mjs
+
+The existing provider binding resolver chooses an encrypted Worker binding
+by route key. That key alone does not prove that a rotated binding still
+targets the approved WABA and sender. The isolated binding-evidence candidate
+reads the binding's WABA ID, phone-number ID and explicit non-secret UUIDv4
+credentialGeneration, validates phone membership through the WABA phone
+numbers edge, and confirms the unique exact approved template through the
+WABA template edge. It returns only identity metadata, never the token or
+raw provider response. Incomplete pagination is rejected rather than
+following a provider-supplied URL or treating a partial list as absence.
+The provider's own documented edges:
+- https://www.postman.com/meta/whatsapp-business-platform/request/e9ady51/get-phone-numbers
+- https://developers.facebook.com/docs/graph-api/reference/whats-app-business-hsm/
+
+The pre-send comparison requires both persisted opt-in and fresh approval
+to agree with the actual selected binding, artist, route, template name,
+language, WABA, sender, credential generation and provider template ID.
+Invalid, stale, future-dated, failed or revoked evidence fails closed.
+47 synthetic scenarios, including wrong WABA/phone/generation, wrong
+artist and route, duplicate provider components, partial pages, and
+revocation. No Meta account was queried.
+
+Remaining integration work is substantive: provide an authoritative private
+evidence store and a compatible backend-only resolver/RPC for the evidence;
+record readback with generation/lease ownership, not a second unguarded
+write; include the pre-send comparison before durable send intent, and
+reuse the same selected binding for serialization. An operator-controlled
+credential rotation must create a new generation in every relevant
+deployment; merely replacing a token while retaining its generation is
+not a proven rotation guard. Prove installed-schema ACL, outbox trigger,
+and concurrent revocation/rotation behavior. Do not expose WABA metadata
+in CRM-readable configuration. No production credentials or flags changed.
