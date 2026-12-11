@@ -45,3 +45,57 @@ provider candidates only through authorized release order. Maintain existing
 active template until approved readback and controlled activation. If a
 candidate is invalid or not approved, preserve the existing eligible path
 without truncation, duplication, or historical resend.
+
+## Isolated sender candidate
+
+The overlapping open #1207 touches the live Worker sender and drain. Its
+2026-12-07 review recommends archive without merge because the canonical
+implementation superseded it. Coordination comment is on that PR; no
+decision to close or modify another owner's work is assumed.
+
+The sender candidate is intentionally held here, not in either live file.
+The harness archives the exact checked-out Worker and existing drain tests
+into a disposable directory, applies exact-marker changes, and uses only
+the existing synthetic fetch mock. No provider HTTP request or credentials.
+It deletes the temporary checkout on exit.
+
+    bash specs/readable-booking-confirmation/run-candidate.sh > /tmp/readable-booking-previews.jsonl
+    bash specs/readable-booking-confirmation/run-transport-candidate.sh /tmp/readable-booking-previews.jsonl
+
+Admission is restricted to the exact 12 v5 identities, each with its own
+arity (5–16), en_GB, Vladimir, valid single-line parameters and the
+conservative rendered-byte budget. Unknown variants fail closed. Other
+booking/lifecycle identities retain their existing limit and serialization.
+The drain validates new payloads before durable send intent and respects the
+existing database-provided delivery decision. The mocked allowed flag is
+not proof of a provider approval or an installed-schema gate.
+
+Provider references checked 2026-12-11:
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/components
+- https://developers.facebook.com/documentation/business-messaging/whatsapp/templates/template-review
+- https://www.twilio.com/docs/content/using-variables-with-content-api
+
+Meta requires ordered positional parameters, examples, non-dangling fixed
+text, and rejects excessive variables relative to message length. Twilio
+documents a heuristic of at least 2n+1 fixed words. This does not prove
+acceptance of 16 parameters in the actual WABA or availability of 12 new
+template slots. Submit only through reviewed registration and confirm each
+exact definition/status independently. Rejected/unapproved candidates must
+not be selected. No bulk live send to test the arity.
+
+## Integration constraint discovered
+
+The current database resolver
+`public.service_resolve_whatsapp_booking_card_payload` admits a fixed list
+of templates and compares the payload's name with the single
+`settings.whatsapp_tattoo_template_name`. Simply registering twelve
+templates or extending Worker arities cannot activate this feature safely.
+A forward-only migration must retain the existing v4 path and introduce an
+artist-scoped opt-in with a cardinality-specific exact-name mapping; select
+v5 only on fresh approval for that identity, matching language, provider
+template ID, valid current booking snapshot and a bounded exact payload.
+Use the same predicate at enqueue and send-time, preserve previously queued
+v4 eligibility and revalidate v5 approval/opt-in without changing old
+payloads. Do not silently reroute or regenerate an already queued v5 send.
+All other card kinds and artists stay on their current routes. Coordinate
+the shared manifest and migration ordering before touching them.
