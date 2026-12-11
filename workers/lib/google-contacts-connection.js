@@ -1,4 +1,4 @@
-import { CalendarConnectorError, decryptTokenRecord, encryptTokenRecord } from './google-calendar.js';
+import { CalendarConnectorError, decryptTokenRecord, encryptTokenRecord, loadArtistTokenRecord, validateCalendarRoute, validateCalendarTokenRecord } from './google-calendar.js';
 import { validateGoogleContactsTokenScope } from './google-contacts.js';
 import { readSupabaseConfig } from './supabase.js';
 
@@ -105,4 +105,28 @@ export async function loadVersionedContactsCredential(env,expected) {
     throw changed();
   }
   return record;
+}
+
+
+// Both Calendar drains must agree with Contacts on credential authority.
+// A legacy projection is never evidence of the current OAuth generation.
+// This is a read-side guard, not a transaction spanning provider side effects.
+export async function loadCalendarConnectionCredential(env, job, route, fetchImpl = fetch) {
+  if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED !== 'true') {
+    return loadArtistTokenRecord(env, job, route);
+  }
+  const {artist}=validateCalendarRoute(route,job);
+  const backend=createContactsConnectionBackend(env,fetchImpl);
+  const identity={artistId:job.artist_id,integrationKey:route.integration_key};
+  const snapshot=await backend.inspect(identity);
+  if(!snapshot.generation || account(snapshot.accountEmail)!==artist.expectedEmail) throw changed();
+  const expected={...identity,generation:snapshot.generation,accountEmail:artist.expectedEmail};
+  const before=await backend.readBinding(expected);
+  if(before.bindingUpdatedAt!==snapshot.bindingUpdatedAt) throw changed();
+  const credential=await loadVersionedContactsCredential(env,expected);
+  if(typeof credential.scope!=='string') throw changed();
+  const validated=validateCalendarTokenRecord(credential,artist);
+  const after=await backend.readBinding(expected);
+  if(after.bindingUpdatedAt!==before.bindingUpdatedAt) throw changed();
+  return validated;
 }

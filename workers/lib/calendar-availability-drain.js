@@ -1,10 +1,10 @@
 import { createSupabaseClient } from './supabase.js';
 import {
   CalendarConnectorError,
-  loadArtistRefreshToken,
   refreshGoogleAccessToken,
   validateCalendarRoute,
 } from './google-calendar.js';
+import { loadCalendarConnectionCredential } from './google-contacts-connection.js';
 import { createGoogleAvailabilityProvider } from './google-calendar-availability.js';
 
 const CALENDAR_AVAILABILITY_KINDS = new Set([
@@ -93,7 +93,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
   });
   const route = firstRow(resolved);
   const { calendarId } = validateCalendarRoute(route, claimed);
-  const refreshToken = await loadArtistRefreshToken(env, claimed, route);
+  const {refreshToken} = await loadCalendarConnectionCredential(env, claimed, route, fetchImpl);
   const accessToken = await refreshGoogleAccessToken(env, refreshToken, fetchImpl);
   const provider = createGoogleAvailabilityProvider({
     accessToken,
