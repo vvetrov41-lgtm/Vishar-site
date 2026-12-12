@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Immutable local-only joint acceptance. No hosted database or provider credentials.
 set -euo pipefail
-base=284ea5f34616459c9db4da15552ef37f54299778
-inbox=5334af6bad463de29e9143c6c01e19d09d97606b
-intake=8739d335bafa2ec79a7df6b42ed1b4b75ebcd340
-contacts=fb2dbeaeb18671e8c6b960559aa1cedaf9b8d85e
-marketing=355a38705ea515043861a268c33316b19b2898c7
-expected_tree=48f9606431b9e32bc897c6deda13a4449da8dc3b
+base=435c8ac15b93b1556559ff65e7172f7a8a0e91da
+inbox=598f1b25ba93d7b0328c42586b2e929dca01478f
+intake=ff44fbb50df0a81ace65fdc99566d2152b1ed6e6
+contacts=fa12ad57966f880bb215019eb2412b7da8385c3e
+marketing=12410a6e9653851c71a95714829416b7563d7773
+expected_tree=3a8a0f83bc06ca922748925a49fca7d71273500e
 root=$(git rev-parse --show-toplevel)
 mode=${1:-ci}
 [[ $# -le 1 && ( "$mode" == ci || "$mode" == --compose-only ) ]]
@@ -41,7 +41,7 @@ commit_local() {
   git -c user.name='Vishar CI' -c user.email=ci@example.invalid -c core.hooksPath=/dev/null commit -qm "$1"
 }
 apply_clean() {
-  # Intake predates #1611. Apply only its own delta so it cannot undo the prefix.
+  # Apply only the source delta from the common ancestor, preserving the prefix.
   git diff --binary "$base...$1" > "$tmp/delta.patch"
   git apply --index --3way "$tmp/delta.patch"
   commit_local "$2"
@@ -71,34 +71,20 @@ if git apply --index --3way "$tmp/delta.patch"; then echo 'Expected conflict abs
 [[ $(git diff --name-only --diff-filter=U) == $(printf '%s\n' "$workflow" "$acl") ]]
 resolve_union "$workflow" "$acl"
 commit_local 'Pinned Marketing, preserve both validation blocks'
-git diff --binary "$base" "$inbox" > "$tmp/delta.patch"
-if git apply --index --3way "$tmp/delta.patch"; then echo 'Expected conflict absent; re-pin'; exit 1; fi
-[[ $(git diff --name-only --diff-filter=U) == $(printf '%s\n' "$manifest" "$acl") ]]
-resolve_union "$acl"
-python3 - "$manifest" <<'PY'
-from pathlib import Path
-import subprocess, sys
-p = Path(sys.argv[1])
-def entries(stage):
-    lines = subprocess.check_output(['git','show',f':{stage}:{p}'],text=True).splitlines()
-    m = dict(l.split('\t',1) for l in lines)
-    assert len(m) == len(lines) and list(m) == sorted(m)
-    return m
-base, ours, theirs = (entries(i) for i in (1,2,3))
-out = {}
-for k in base.keys() | ours.keys() | theirs.keys():
-    a,b,c = base.get(k),ours.get(k),theirs.get(k)
-    if b == c: v = b
-    elif a == b: v = c
-    elif a == c: v = b
-    else: raise AssertionError('Non-disjoint manifest edit: '+k)
-    if v is not None: out[k] = v
-assert len(out) == 1195
-p.write_text(''.join(f'{k}\t{out[k]}\n' for k in sorted(out)))
-PY
-git add "$manifest"
-commit_local 'Pinned Inbox, preserve all expected ACL and function entries'
-[[ $(git rev-parse HEAD^{tree}) == "$expected_tree" && -z $(git status --porcelain) ]]
+# The shared Inbox ACLs and hashes now live on the base.
+for path in "$manifest" "$acl"; do
+  [[ $(git rev-parse "$base:$path") == $(git rev-parse "$inbox:$path") ]]
+done
+[[ $(git hash-object "$manifest") == eff5b743334bb1ba00e218c22b49495dc7d2ff91 ]]
+[[ $(wc -l < "$manifest") -eq 1195 ]]
+apply_clean "$inbox" 'Pinned Inbox continuation and review UI'
+git diff --exit-code HEAD^ HEAD -- "$manifest" "$acl" "$workflow"
+actual_tree=$(git rev-parse HEAD^{tree})
+if [[ "$actual_tree" != "$expected_tree" ]]; then
+  echo "Joint tree mismatch: $actual_tree expected $expected_tree" >&2
+  exit 1
+fi
+[[ -z $(git status --porcelain) ]] || exit 1
 [[ ! -e supabase/.temp/project-ref ]]
 printf 'VISHAR_FOUR_PR_TREE_PASS: %s\n' "$expected_tree"
 [[ "$mode" == ci ]] || exit 0
