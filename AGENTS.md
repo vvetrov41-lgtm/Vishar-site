@@ -227,7 +227,7 @@ The [shared engineering standard](https://github.com/vvetrov41-lgtm/Vishar-Engin
 
 ## Vishar engineering skills
 
-Reviewed Vishar skills, pinned to [Vishar-Engineering `4471c15`](https://github.com/vvetrov41-lgtm/Vishar-Engineering/tree/4471c15e4d218832132e7df169527a496b1db32c/skills), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
+Reviewed Vishar skills, pinned to [Vishar-Engineering `805f6b8`](https://github.com/vvetrov41-lgtm/Vishar-Engineering/tree/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
 
 - `vishar-verified-debugging`: bugs, failed CI and completion claims.
 - `vishar-plan-execution`: multi-step tasks and resuming after lost context.
