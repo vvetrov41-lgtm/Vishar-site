@@ -1,3 +1,5 @@
+import { createSupabaseClient } from './lib/supabase.js';
+import { metaCaptureScopes, runMetaInboundCapture } from './lib/muse-meta-capture.js';
 import { observedDeliveryOutages, MARKETING_SPEND_INCIDENT_URL } from './lib/marketing-spend-incident.mjs';
 import telegramWorker from './telegram-drain-worker.js';
 import { drainMetaConversionOutbox } from './lib/meta-ads.js';
@@ -390,6 +392,24 @@ export async function runSharedCreativeObservationRefresh(env, { scheduledTime, 
   }
 }
 
+// Default-off capture of committed communication references. No provider
+// access or classifier dispatch; existing shared cron owns the periodic work.
+export async function runSharedMuseMetaCapture(env) {
+  const plan = metaCaptureScopes(env);
+  if (plan.state === 'disabled') return plan;
+  try {
+    if (plan.state !== 'ready') throw Error('muse_meta_scope_invalid');
+    const client = createSupabaseClient(env);
+    const result = await runMetaInboundCapture(env, { rpc: client.rpc });
+    console.log('muse meta capture', JSON.stringify(result));
+    if (result.state !== 'completed') throw Error('muse_meta_capture_incomplete');
+    return result;
+  } catch {
+    console.error('muse meta capture failed');
+    throw failure('muse_meta_capture_failed', 'Muse Meta capture failed');
+  }
+}
+
 async function settle(tasks) {
   const results = await Promise.allSettled(tasks);
   const failed = results.find((result) => result.status === 'rejected');
@@ -442,6 +462,13 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       if (env?.VISHAR_ENVIRONMENT === 'production'
           && env?.WHATSAPP_SHARED_DRAIN_ENABLED === 'true') {
         tasks.push(runSharedWhatsappDrain(env));
+      }
+
+      // Capture references only, separately from provider maintenance.
+      // Explicit artist configuration plus database policy are both required.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MUSE_META_CAPTURE_ENABLED === 'true') {
+        tasks.push(runSharedMuseMetaCapture(env));
       }
 
       // Instagram webhook subscription and token renewal.

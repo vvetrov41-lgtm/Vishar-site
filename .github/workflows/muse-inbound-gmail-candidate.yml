@@ -1,0 +1,26 @@
+name: Muse inbound Gmail candidate
+on:
+  pull_request:
+    paths:
+      - 'specs/muse-inbound-capture/**'
+      - 'workers/lib/gmail-inbound-*'
+      - 'workers/gmail-metadata-snapshot.js'
+      - 'workers/gmail-metadata-snapshot.test.js'
+      - '.github/workflows/muse-inbound-gmail-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify immutable candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - name: Run synthetic Gmail transport, planner and capture tests
+        run: node --test specs/muse-inbound-capture/history-capture.test.mjs workers/lib/gmail-inbound-history.test.mjs workers/lib/gmail-inbound-capture.test.mjs workers/lib/gmail-inbound-store.test.mjs workers/lib/gmail-inbound-metadata.test.mjs workers/lib/gmail-inbound-recovery.test.mjs workers/lib/gmail-inbound-enrollment.test.mjs workers/gmail-metadata-snapshot.test.js
