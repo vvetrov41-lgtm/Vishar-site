@@ -170,7 +170,10 @@ for name,signature_old in promotion_module.LEGACY.items():
 for role in ('anon','service_role'):
     acl_checks.append(f"not has_function_privilege('{role}','{endpoint}({signature})','execute')")
 acl_checks.append(f"has_function_privilege('authenticated','{endpoint}({signature})','execute')")
-for table in ('lifecycle_manual_cancel_candidate','lifecycle_cancel_operation_candidate','lifecycle_cancel_attempt_binding_candidate','lifecycle_cancel_admission_candidate','lifecycle_schedule_generation_candidate'):
+for role in ('anon','authenticated','service_role'):
+    acl_checks.append(f"not has_function_privilege('{role}','crm_private.lifecycle_cancel_admitted_core_candidate(uuid,uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')")
+
+for table in ('lifecycle_manual_cancel_candidate','lifecycle_cancel_operation_candidate','lifecycle_cancel_attempt_binding_candidate','lifecycle_cancel_admission_candidate','lifecycle_schedule_generation_candidate','lifecycle_checkin_plugin_grant_candidate'):
     for role in ('anon','authenticated','service_role'):
         for privilege in ('select','insert','update','delete'):
             acl_checks.append(f"not has_table_privilege('{role}','crm_private.{table}','{privilege}')")
@@ -192,7 +195,7 @@ assert 'ACL_OK' in promotion_result,promotion_result
 assert promotion_result[-5:]==['admitted','prepared','cancelled','cancelled','1'],promotion_result[-8:]
 assert sql("select to_regprocedure('"+endpoint+"("+signature+")') is null")=='t'
 assert sql("select count(*) from public.clients")=='0'
-print('PASS promotion boundary: only fenced public endpoint callable, legacy helpers private, 60 storage ACL checks, one exact cancellation audit; rollback',flush=True)
+print('PASS promotion boundary: only fenced public endpoint callable, legacy helpers private, 72 storage ACL checks, one exact cancellation audit; rollback',flush=True)
 
 sql("begin; "+definition+fixtures+positive+second+"commit")
 sql("begin; "+service+"set local role service_role; select public.service_set_gmail_integration('"+id(2)+"','google_gmail_cancel_control','cancel-control-sender@example.test',array['https://www.googleapis.com/auth/gmail.readonly','https://www.googleapis.com/auth/gmail.send']::text[]); commit")

@@ -12,6 +12,7 @@ LEGACY = {
     'lifecycle_cancel_operation_candidate': 'uuid,uuid,uuid,text,text,uuid,text',
     'lifecycle_cancel_bound_attempt_candidate': 'uuid,uuid,uuid,text,uuid,text,text,uuid,text',
     'lifecycle_cancel_bound_observation_candidate': 'uuid,uuid,uuid',
+    'lifecycle_checkin_plugin_candidate': 'uuid,uuid,text,bigint,uuid,text,uuid',
 }
 ENDPOINT = 'manage_scheduled_checkin_cancellation'
 SIGNATURE = 'uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid'

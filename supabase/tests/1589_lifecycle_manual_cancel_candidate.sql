@@ -619,6 +619,9 @@ create table crm_private.lifecycle_cancel_admission_candidate (
  challenge uuid not null,
  valid_until bigint not null,
  client_attempt_id uuid,
+ -- Browser and separately approved plugin principals share the monotonic
+ -- generation but cannot read or consume each other's receipts.
+ principal_id uuid not null default '00000000-0000-0000-0000-000000000000',
  primary key(actor_id,artist_id,session_id,generation),
  unique(actor_id,artist_id,session_id,challenge),
  unique(actor_id,client_attempt_id),
@@ -637,8 +640,8 @@ $admission_receipt$;
 revoke all on function crm_private.lifecycle_admission_receipt_candidate(crm_private.lifecycle_cancel_admission_candidate)
  from public,anon,authenticated,service_role;
 
-create function public.lifecycle_cancel_admitted_candidate(
- p_artist uuid,p_session uuid,p_job uuid,p_action text,
+create function crm_private.lifecycle_cancel_admitted_core_candidate(
+ p_principal uuid,p_artist uuid,p_session uuid,p_job uuid,p_action text,
  p_generation bigint default null,p_challenge uuid default null,p_revision text default null,
  p_attempt uuid default null,p_current_generation bigint default null,p_current_challenge uuid default null,
  p_current_revision text default null,p_refresh uuid default null
@@ -664,12 +667,7 @@ declare
  unavailable constant jsonb:=jsonb_build_object('outcome','unavailable');
 begin
  if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
- -- Browser-only until a separately scoped OAuth tool contract is reviewed.
- -- OAuth clients must never bypass the independent client ceiling and
- -- server-selected artist merely by invoking an authenticated Data API RPC.
- if coalesce(auth.jwt() ? 'client_id',false) then
-   raise exception 'check-in cancellation is not enabled for OAuth clients' using errcode='42501';
- end if;
+ if p_principal is null then raise exception 'principal required' using errcode='42501'; end if;
  perform crm_private.require_artist_access(p_artist,'manage_automations');
  perform crm_private.require_active_artist(p_artist);
  if p_action is null or p_action not in ('discover_due','discover','observe','recover','prepare','cancel','reconcile') then
@@ -758,6 +756,7 @@ begin
  join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.actor_id=a.actor_id and b.client_attempt_id=a.client_attempt_id
  join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=b.operation_id
  where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+ and a.principal_id=p_principal
  and o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.job_id=p_job and o.outcome is null;
  -- A reservation for a different job in the logical occurrence is
  -- unresolved; do not admit a replacement on another job identity.
@@ -780,7 +779,7 @@ begin
    -- Independent current-admission readback for the authenticated client.
    -- Do not synthesize corroboration from the recovery response.
    if can_prepare and current_a.client_attempt_id is null
-      and current_a.job_id=p_job and current_a.revision=current_rev
+      and current_a.principal_id=p_principal and current_a.job_id=p_job and current_a.revision=current_rev
       and current_a.valid_until>now_ms then
      readback:=readback||jsonb_build_object('currentAdmission',
        crm_private.lifecycle_admission_receipt_candidate(current_a));
@@ -792,6 +791,7 @@ begin
        join crm_private.lifecycle_cancel_attempt_binding_candidate b on b.actor_id=a.actor_id and b.client_attempt_id=a.client_attempt_id
        join crm_private.lifecycle_cancel_operation_candidate o on o.operation_id=b.operation_id
        where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.job_id=p_job
+       and a.principal_id=p_principal
        and a.generation=p_generation and a.challenge=p_challenge and a.revision=p_revision and a.client_attempt_id=p_attempt
        and o.actor_id=actor and o.artist_id=p_artist and o.session_id=p_session and o.job_id=p_job
        and o.revision=p_revision and o.outcome is not null;
@@ -831,15 +831,16 @@ begin
         where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session and a.challenge=p_challenge)
       then return unavailable; end if;
    insert into crm_private.lifecycle_cancel_admission_candidate
-     (actor_id,artist_id,session_id,generation,job_id,revision,challenge,valid_until)
+     (actor_id,artist_id,session_id,generation,job_id,revision,challenge,valid_until,principal_id)
    values(actor,p_artist,p_session,coalesce(current_a.generation,0)+1,p_job,current_rev,p_challenge,
-     now_ms+60000) returning * into current_a; -- candidate 60s, policy not selected for release
+     now_ms+60000,p_principal) returning * into current_a; -- candidate 60s, policy not selected for release
    return crm_private.lifecycle_admission_receipt_candidate(current_a)||
      jsonb_build_object('outcome','admitted','challenge',p_challenge,'serverNow',now_ms);
  end if;
  if p_attempt is null or p_generation is null or p_challenge is null then return unavailable; end if;
  select * into original_a from crm_private.lifecycle_cancel_admission_candidate a
  where a.actor_id=actor and a.artist_id=p_artist and a.session_id=p_session
+   and a.principal_id=p_principal
    and a.generation=p_generation and a.job_id=p_job and a.challenge=p_challenge and a.revision=p_revision;
  if not found then return unavailable; end if;
  if p_action='prepare' then
@@ -878,6 +879,7 @@ begin
  if not can_prepare or active_operation or current_a.generation<=original_a.generation
    or current_a.generation is distinct from p_current_generation
    or current_a.challenge is distinct from p_current_challenge
+   or current_a.principal_id is distinct from p_principal
    or current_a.job_id is distinct from p_job or current_a.revision is distinct from current_rev
    or current_a.client_attempt_id is not null or current_a.valid_until<=now_ms
    or exists(select 1 from crm_private.lifecycle_cancel_attempt_binding_candidate b where b.actor_id=actor and b.client_attempt_id=p_attempt)
@@ -889,9 +891,137 @@ begin
    'currentAdmission',crm_private.lifecycle_admission_receipt_candidate(current_a));
 end;
 $admitted$;
+revoke all on function crm_private.lifecycle_cancel_admitted_core_candidate(uuid,uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)
+ from public,anon,authenticated,service_role;
+
+-- Same browser contract as before; the model cannot supply a principal.
+create function public.lifecycle_cancel_admitted_candidate(
+ p_artist uuid,p_session uuid,p_job uuid,p_action text,
+ p_generation bigint default null,p_challenge uuid default null,p_revision text default null,
+ p_attempt uuid default null,p_current_generation bigint default null,p_current_challenge uuid default null,
+ p_current_revision text default null,p_refresh uuid default null
+) returns jsonb language plpgsql security definer
+set search_path=pg_catalog,public,crm_private as $browser$
+begin
+ if coalesce(auth.jwt() ? 'client_id',false) then
+   raise exception 'check-in cancellation is not enabled for OAuth clients' using errcode='42501';
+ end if;
+ return crm_private.lifecycle_cancel_admitted_core_candidate(
+   '00000000-0000-0000-0000-000000000000',p_artist,p_session,p_job,p_action,
+   p_generation,p_challenge,p_revision,p_attempt,p_current_generation,p_current_challenge,p_current_revision,p_refresh);
+end
+$browser$;
 revoke all on function public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)
  from public,anon,authenticated,service_role;
 grant execute on function public.lifecycle_cancel_admitted_candidate(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid) to authenticated;
+
+-- Candidate grant: exact registered profile-bound application, human and
+-- Artist. No rows are seeded and no grant-management or activation RPC exists.
+-- Rotating the grant UUID invalidates every receipt issued under the old grant.
+create table crm_private.lifecycle_checkin_plugin_grant_candidate (
+ gpt_client_id uuid not null references crm_private.gpt_action_clients(id),
+ profile_id uuid not null references public.profiles(id),
+ artist_id uuid not null references public.artists(id),
+ grant_id uuid not null unique default gen_random_uuid()
+   check(grant_id<>'00000000-0000-0000-0000-000000000000'),
+ can_read boolean not null default false,
+ can_cancel boolean not null default false check(not can_cancel or can_read),
+ primary key(gpt_client_id,profile_id,artist_id)
+);
+create function crm_private.rotate_checkin_plugin_grant_candidate() returns trigger
+language plpgsql set search_path=pg_catalog as $rotate$
+begin
+ new.grant_id:=gen_random_uuid();
+ return new;
+end
+$rotate$;
+revoke all on function crm_private.rotate_checkin_plugin_grant_candidate() from public,anon,authenticated,service_role;
+create trigger rotate_checkin_plugin_grant_candidate before update on crm_private.lifecycle_checkin_plugin_grant_candidate
+for each row execute function crm_private.rotate_checkin_plugin_grant_candidate();
+alter table crm_private.lifecycle_checkin_plugin_grant_candidate enable row level security;
+revoke all on crm_private.lifecycle_checkin_plugin_grant_candidate from public,anon,authenticated,service_role;
+
+-- Test-only plugin contract. The promotion renderer keeps this PRIVATE until
+-- the OAuth grant lifecycle and actual user-confirmed tool invocation are
+-- independently reviewed. No caller-selected artist, actor, or principal.
+create function public.lifecycle_checkin_plugin_candidate(
+ p_session uuid,p_job uuid,p_action text,p_generation bigint default null,
+ p_challenge uuid default null,p_revision text default null,p_attempt uuid default null
+) returns jsonb language plpgsql security definer
+set search_path=pg_catalog,public,crm_private as $plugin$
+declare
+ ctx record;
+ grant_row crm_private.lifecycle_checkin_plugin_grant_candidate%rowtype;
+ selected uuid;
+ result jsonb;
+ prepared jsonb;
+ unavailable constant jsonb:=jsonb_build_object('outcome','unavailable');
+begin
+ if p_action is null or p_action not in ('discover','observe','preview','confirm','status')
+ then return unavailable; end if;
+ select * into ctx from crm_private.require_gpt_client_context();
+ if ctx.binding_mode is distinct from 'profile' then
+   raise exception 'profile-bound OAuth client required' using errcode='42501';
+ end if;
+ -- Lock the exact registration and persisted artist selector. Re-resolve
+ -- after locking to avoid stale context or a disabled registration.
+ perform 1 from crm_private.gpt_action_clients c
+ where c.id=ctx.gpt_client_id and c.is_active for share nowait;
+ if not found then raise exception 'OAuth registration unavailable' using errcode='42501'; end if;
+ select a.artist_id into selected from crm_private.gpt_profile_artist_contexts a
+ where a.gpt_client_id=ctx.gpt_client_id and a.profile_id=auth.uid() for share nowait;
+ if selected is distinct from ctx.artist_id then
+   raise exception 'explicit Artist context required' using errcode='42501';
+ end if;
+ select * into ctx from crm_private.require_gpt_client_context();
+ if ctx.artist_id is distinct from selected or ctx.binding_mode is distinct from 'profile' then
+   raise exception 'OAuth context changed' using errcode='42501';
+ end if;
+ perform crm_private.require_artist_access(selected,'view_sessions');
+ perform crm_private.require_artist_access(selected,'manage_automations');
+ select * into grant_row from crm_private.lifecycle_checkin_plugin_grant_candidate g
+ where g.gpt_client_id=ctx.gpt_client_id and g.profile_id=auth.uid() and g.artist_id=selected
+ for share nowait;
+ if not found or not grant_row.can_read or (p_action in ('preview','confirm') and not grant_row.can_cancel) then
+   raise exception 'scoped check-in grant required' using errcode='42501';
+ end if;
+ if p_action='discover' then
+   if p_job is not null or p_generation is not null or p_challenge is not null or p_revision is not null or p_attempt is not null then return unavailable; end if;
+   return crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,null,'discover');
+ end if;
+ if p_job is null or p_session is null then return unavailable; end if;
+ if p_action='observe' then
+   if p_generation is not null or p_challenge is not null or p_revision is not null or p_attempt is not null then return unavailable; end if;
+   result:=crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,p_job,'observe');
+   -- A read-only grant must not receive an admission, even a prior one.
+   return result-'currentAdmission'-'originalAttempt'-'settlement';
+ end if;
+ if p_generation is null or p_challenge is null or p_revision is null then return unavailable; end if;
+ if p_action='preview' then
+   if p_attempt is not null then return unavailable; end if;
+   return crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,p_job,'recover',p_generation,p_challenge,p_revision);
+ end if;
+ if p_attempt is null then return unavailable; end if;
+ -- Status is an exact, read-only receipt lookup; ordinary clear is not proof.
+ result:=crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,p_job,'observe',p_generation,p_challenge,p_revision,p_attempt);
+ if result ? 'settlement' then return result->'settlement'; end if;
+ if p_action='status' then return unavailable; end if;
+ -- The user-confirmed plugin action must reuse one exact preview and attempt
+ -- ID. Prepare and cancel are one DB transaction, not two remote requests.
+ -- A lost response can be resolved with status; never blindly re-send.
+ prepared:=crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,p_job,'prepare',p_generation,p_challenge,p_revision,p_attempt);
+ if prepared->>'outcome' is distinct from 'prepared' then return unavailable; end if;
+ result:=crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,p_job,'cancel',p_generation,p_challenge,p_revision,p_attempt);
+ if not coalesce(result->>'outcome' in ('cancelled','already_cancelled','stale_revision','too_late_or_uncertain','abandoned'),false) then
+   -- Never commit a hidden prepared reservation on malformed/unknown result.
+   raise exception 'check-in result unavailable' using errcode='40001';
+ end if;
+ return result;
+end
+$plugin$;
+revoke all on function public.lifecycle_checkin_plugin_candidate(uuid,uuid,text,bigint,uuid,text,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.lifecycle_checkin_plugin_candidate(uuid,uuid,text,bigint,uuid,text,uuid) to authenticated;
 
 insert into public.workspaces (id, slug, display_name, workspace_type, is_active)
 values ('c1589000-0000-4000-8000-000000000001','cancel-baseline-ws','Cancellation baseline','studio',true);
@@ -1442,5 +1572,88 @@ set local role authenticated;
 select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000010','client_already_updated')->>'outcome',
  'already_cancelled','repeat original request remains idempotent after rule recreation');
 reset role;
+-- Isolated synthetic plugin occurrence. No real OAuth registration is
+-- modified and no broad automation ceiling is enabled.
+insert into public.sessions (id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+select 'c1589000-0000-4000-8000-000000000201',artist_id,client_id,project_id,appointment_type,
+ now()+interval '30 days',now()+interval '30 days 4 hours','confirmed'
+from public.sessions where id='c1589000-0000-4000-8000-000000000006';
+insert into public.automation_events(id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
+values ('c1589000-0000-4000-8000-000000000202','c1589000-0000-4000-8000-000000000203',
+ 'c1589000-0000-4000-8000-000000000002','appointment.scheduled','session','c1589000-0000-4000-8000-000000000201',now());
+insert into public.automation_jobs(id,rule_id,rule_version,event_id,artist_id,action_type,action_title,action_priority,
+ scheduled_at,status,attempt_count,schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,session_id)
+select 'c1589000-0000-4000-8000-000000000204',r.id,r.version,'c1589000-0000-4000-8000-000000000202',r.artist_id,
+ 'send_client_message','Synthetic plugin checkin','normal',s.end_at+interval '24 hours','pending',0,'session_end',1440,
+ 'tattoo_session','post_session_checkin','email','en',s.id
+from public.sessions s join public.automation_rules r on r.id='c1589000-0000-4000-8000-000000000007'
+where s.id='c1589000-0000-4000-8000-000000000201';
+
+insert into crm_private.gpt_action_clients(id,artist_id,binding_mode,integration_key,display_name,oauth_client_id,can_read_appointments,is_active)
+values
+ ('c1589000-0000-4000-8000-000000000211',null,'profile','checkin-synthetic-a','Synthetic Checkin A','oauth-checkin-synthetic-a',false,true),
+ ('c1589000-0000-4000-8000-000000000212',null,'profile','checkin-synthetic-b','Synthetic Checkin B','oauth-checkin-synthetic-b',false,true);
+insert into crm_private.gpt_profile_artist_contexts(gpt_client_id,profile_id,artist_id)
+select g.id,'c1589000-0000-4000-8000-000000000021','c1589000-0000-4000-8000-000000000002'
+from crm_private.gpt_action_clients g where g.integration_key in ('checkin-synthetic-a','checkin-synthetic-b');
+create function pg_temp.plugin_checkin(p_action text,p_generation bigint default null,p_challenge uuid default null,p_revision text default null,p_attempt uuid default null)
+returns jsonb language sql as $t$
+ select public.lifecycle_checkin_plugin_candidate('c1589000-0000-4000-8000-000000000201',
+ case when p_action='discover' then null else 'c1589000-0000-4000-8000-000000000204'::uuid end,
+ p_action,p_generation,p_challenge,p_revision,p_attempt)
+$t$;
+grant execute on function pg_temp.plugin_checkin(text,bigint,uuid,text,uuid) to authenticated;
+select ok(not has_function_privilege('authenticated','crm_private.lifecycle_cancel_admitted_core_candidate(uuid,uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
+ and not has_table_privilege('authenticated','crm_private.lifecycle_checkin_plugin_grant_candidate','insert')
+ and not has_table_privilege('authenticated','crm_private.lifecycle_checkin_plugin_grant_candidate','update'),'plugin principal and grant are private');
+
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id','oauth-checkin-synthetic-a')::text,true);
+set local role authenticated;
+select throws_ok($$select pg_temp.plugin_checkin('discover')$$,'42501',null,'registered client has no default checkin grant');
+reset role;
+insert into crm_private.lifecycle_checkin_plugin_grant_candidate(gpt_client_id,profile_id,artist_id,can_read,can_cancel)
+values
+ ('c1589000-0000-4000-8000-000000000211','c1589000-0000-4000-8000-000000000021','c1589000-0000-4000-8000-000000000002',true,false),
+ ('c1589000-0000-4000-8000-000000000212','c1589000-0000-4000-8000-000000000021','c1589000-0000-4000-8000-000000000002',true,true);
+set local role authenticated;
+select is(pg_temp.plugin_checkin('discover')->>'jobId','c1589000-0000-4000-8000-000000000204','scoped read finds exact session job without broad automation ceiling');
+select set_config('test.plugin_rev',pg_temp.plugin_checkin('observe')->>'currentRevision',true);
+select ok(not (pg_temp.plugin_checkin('observe') ? 'currentAdmission'),'plugin observe does not expose confirmation admission');
+select throws_ok($$select pg_temp.plugin_checkin('preview',0,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'))$$,'42501',null,'read-only plugin grant cannot issue preview');
+select throws_ok($$select pg_temp.plugin_checkin('confirm',1,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000231')$$,'42501',null,'read-only plugin grant cannot confirm cancellation');
+select is(public.lifecycle_checkin_plugin_candidate('c1589000-0000-4000-8000-000000000099',null,'discover')->>'outcome','unavailable','unknown session does not leak metadata');
+reset role;
+update crm_private.lifecycle_checkin_plugin_grant_candidate set can_cancel=true where gpt_client_id='c1589000-0000-4000-8000-000000000211';
+set local role authenticated;
+select is(pg_temp.plugin_checkin('preview',0,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'))->>'outcome','admitted','narrow write grant issues one scoped preview');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000201','c1589000-0000-4000-8000-000000000204','prepare',1,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000231')->>'outcome','unavailable','browser cannot consume plugin preview even for same actor');
+select ok(not (public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000201','c1589000-0000-4000-8000-000000000204','observe') ? 'currentAdmission'),'browser cannot read plugin preview');
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id','oauth-checkin-synthetic-b')::text,true);
+select is(pg_temp.plugin_checkin('confirm',1,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000231')->>'outcome','unavailable','second registered plugin cannot use first preview');
+reset role;
+update crm_private.lifecycle_checkin_plugin_grant_candidate set can_cancel=false where gpt_client_id='c1589000-0000-4000-8000-000000000211';
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id','oauth-checkin-synthetic-a')::text,true);
+set local role authenticated;
+select throws_ok($$select pg_temp.plugin_checkin('confirm',1,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000231')$$,'42501',null,'revocation closes confirmation');
+reset role;
+update crm_private.lifecycle_checkin_plugin_grant_candidate set can_cancel=true where gpt_client_id='c1589000-0000-4000-8000-000000000211';
+set local role authenticated;
+select is(pg_temp.plugin_checkin('confirm',1,'c1589000-0000-4000-8000-000000000221',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000231')->>'outcome','unavailable','restored capability cannot revive old grant preview');
+select is(pg_temp.plugin_checkin('preview',1,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'))->>'outcome','admitted','fresh preview after grant rotation');
+select is(pg_temp.plugin_checkin('confirm',2,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000232')->>'outcome','cancelled','atomic plugin confirm cancels exact occurrence');
+select is(pg_temp.plugin_checkin('status',2,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000232')->>'outcome','cancelled','exact plugin status resolves lost response');
+select is(pg_temp.plugin_checkin('confirm',2,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000232')->>'outcome','cancelled','identical plugin repeat reads terminal receipt');
+select is(pg_temp.plugin_checkin('status',2,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000233')->>'outcome','unavailable','guessed attempt cannot read settlement');
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id','oauth-checkin-synthetic-b')::text,true);
+select is(pg_temp.plugin_checkin('status',2,'c1589000-0000-4000-8000-000000000222',current_setting('test.plugin_rev'),'c1589000-0000-4000-8000-000000000232')->>'outcome','unavailable','second plugin cannot read first terminal receipt');
+reset role;
+select is((select count(*)::int from public.activity_log where event_type='automation.job_cancelled' and metadata->>'job_id'='c1589000-0000-4000-8000-000000000204'),1,'plugin cancellation produces exactly one audit');
+select is((select count(*)::int from crm_private.lifecycle_cancel_operation_candidate where job_id='c1589000-0000-4000-8000-000000000204' and outcome is null),0,'atomic plugin operation leaves no hidden pending reservation');
+select is((select count(*)::int from crm_private.gpt_action_clients where integration_key in ('checkin-synthetic-a','checkin-synthetic-b') and can_manage_automations),0,'broad automation ceiling remains off');
+select ok(not exists(select 1 from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000204')
+ and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000204')
+ and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000204'),'plugin cancellation creates no delivery artifact');
+
 select * from finish();
 rollback;
