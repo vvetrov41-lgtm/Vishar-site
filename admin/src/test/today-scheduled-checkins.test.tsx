@@ -53,4 +53,32 @@ describe('Today due checkins',()=>{
   expect(screen.queryByRole('button',{name:'Cancel message'})).not.toBeInTheDocument();
   expect(f.host.recover).not.toHaveBeenCalled();
  });
+ it('publishes healthy artist while another read is still pending, then shows partial failure',async()=>{
+  const f=fixture();let resolve!:(value:CheckinDueResult)=>void;
+  f.reader.mockImplementation((_actor,artist)=>artist===a.id?Promise.resolve({outcome:'due',items:[item],hasMore:false}):new Promise(r=>{resolve=r;}));
+  render(<TodayScheduledCheckins {...f.props}/>);
+  await screen.findByText('Synthetic client');
+  expect(screen.getByText('Loading message statuses…')).toBeInTheDocument();
+  expect(f.factory).not.toHaveBeenCalled();
+  await act(async()=>resolve({outcome:'unavailable'}));
+  expect(screen.getByText('Synthetic client')).toBeInTheDocument();
+  expect(screen.queryByText('Loading message statuses…')).not.toBeInTheDocument();
+  expect(screen.getByText('Some message statuses are unavailable')).toBeInTheDocument();
+ });
+ it('refresh invalidates old results and publishes the fresh healthy artist without waiting',async()=>{
+  const f=fixture();let old!:(value:CheckinDueResult)=>void;let fresh!:(value:CheckinDueResult)=>void;
+  let reads=0;
+  f.reader.mockImplementation((_actor,artist)=>artist===a.id?Promise.resolve({outcome:'due',items:[item],hasMore:false}):new Promise(r=>{if(++reads===1)old=r;else fresh=r;}));
+  render(<TodayScheduledCheckins {...f.props}/>);
+  await screen.findByText('Synthetic client');
+  fireEvent.click(screen.getByRole('button',{name:'Refresh'}));
+  await screen.findByText('Synthetic client');
+  await act(async()=>old({outcome:'unavailable'}));
+  expect(screen.queryByText('Some message statuses are unavailable')).not.toBeInTheDocument();
+  expect(screen.getByText('Loading message statuses…')).toBeInTheDocument();
+  await act(async()=>fresh({outcome:'due',items:[],hasMore:false}));
+  expect(screen.queryByText('Loading message statuses…')).not.toBeInTheDocument();
+  expect(f.factory).not.toHaveBeenCalled();
+ });
+
 });
