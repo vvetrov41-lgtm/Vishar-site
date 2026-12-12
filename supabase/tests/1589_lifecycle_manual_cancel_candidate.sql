@@ -1576,7 +1576,7 @@ reset role;
 -- modified and no broad automation ceiling is enabled.
 insert into public.sessions (id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
 select 'c1589000-0000-4000-8000-000000000201',artist_id,client_id,project_id,appointment_type,
- now()+interval '30 days',now()+interval '30 days 4 hours','confirmed'
+ date_trunc('hour',now())+interval '30 days',date_trunc('hour',now())+interval '30 days 4 hours','confirmed'
 from public.sessions where id='c1589000-0000-4000-8000-000000000006';
 insert into public.automation_events(id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
 values ('c1589000-0000-4000-8000-000000000202','c1589000-0000-4000-8000-000000000203',
