@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Immutable local-only joint acceptance. No hosted database or provider credentials.
 set -euo pipefail
-base=f48fd04b4e5ae5ba648397eb118335e21c552322
-inbox=330315cb21f8660c18461731a312ea9bc4e73860
+base=5ac3aaf8a92374ea2694df416373f654fb0826da
+inbox=a8d848a276a8cecaf30a30c9d9693c44e1619534
 intake=030f1ca863f762fbdbf3595ed29740323a0eaae5
-contacts=1ee4d439339f54af1f8e04596d5f13facabd638e
-marketing=fb68da787e9f7d2a9834d0ca17e0ed8991fe35e9
-expected_tree=7fac60b801699184f7a358f2d66a3df7287db1d8
+contacts=148ce82100120b0a93b7ff9909a931016916d901
+marketing=8dbeedbb2421a176ec6f8363dfb7fa06279343d1
+expected_tree=1c893ecca6bdaee280a6c67d64d9e20ea6a26ea4
 root=$(git rev-parse --show-toplevel)
 mode=${1:-ci}
 [[ $# -le 1 && ( "$mode" == ci || "$mode" == --compose-only ) ]]
@@ -14,21 +14,10 @@ if [[ "$mode" == ci ]]; then
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == pull_request ]]
   [[ ${GITHUB_REF:-} == refs/pull/1573/merge && ${GITHUB_BASE_REF:-} == agent/platform-telegram-self-service ]]
   [[ ${EXPECTED_BASE:-} == "$base" && $(git rev-parse HEAD) == "${EXPECTED_HEAD:-}" ]]
-  # The payload is pinned to the already locally tested Inbox version.
-  # Only the explicitly listed test harness, fixtures and candidate notes differ.
-  diff -u <(printf '%s\n' .github/workflows/muse-inbound-postgres-candidate.yml \
-    specs/muse-inbound-postgres/activation-candidate/README.md \
-    specs/muse-inbound-postgres/activation-candidate/capture-health.sql \
-    specs/muse-inbound-postgres/activation-candidate/capture-health.test.sql \
-    specs/muse-inbound-postgres/activation-candidate/oauth-lifecycle.sql \
-    specs/muse-inbound-postgres/activation-candidate/oauth-lifecycle.test.sql \
-    specs/muse-inbound-postgres/activation-candidate/recovery-catchup-fence.sql \
-    specs/muse-inbound-postgres/activation-candidate/recovery-generations.sql \
-    specs/muse-inbound-postgres/activation-candidate/recovery-generations.test.sql \
-    specs/muse-inbound-postgres/activation-candidate/recovery-identity.sql \
-    specs/muse-inbound-postgres/activation-candidate/recovery-identity.test.sql \
-    specs/muse-inbound-postgres/four-pr-joint-ci.sh \
-    specs/muse-inbound-postgres/installed-gmail-worker.test.mjs) <(git diff --name-only "$inbox" HEAD)
+  # The new Inbox pin already includes the rollback-only fixtures.
+  # Only this composition script may differ from the reviewed payload.
+  git merge-base --is-ancestor "$inbox" HEAD
+  [[ $(git diff --name-only "$inbox" HEAD) == specs/muse-inbound-postgres/four-pr-joint-ci.sh ]]
   [[ $(supabase --version) == 2.110.0 ]]
 fi
 for ref in "$base" "$inbox" "$intake" "$contacts" "$marketing"; do
@@ -52,7 +41,8 @@ commit_local() {
   git -c user.name='Vishar CI' -c user.email=ci@example.invalid -c core.hooksPath=/dev/null commit -qm "$1"
 }
 apply_clean() {
-  git diff --binary "$base" "$1" > "$tmp/delta.patch"
+  # Intake predates #1611. Apply only its own delta so it cannot undo the prefix.
+  git diff --binary "$base...$1" > "$tmp/delta.patch"
   git apply --index --3way "$tmp/delta.patch"
   commit_local "$2"
 }
