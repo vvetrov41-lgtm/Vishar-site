@@ -216,6 +216,8 @@ export function verifyTodayLineage(source) {
     ['20261206190000', '20261206190040'],
     // PR #1573: first dormant inbound queue migration, with no later inbound or Worker-first SQL.
     ['20261206190040', '20261206230935'],
+    // PR #1610: bounded WhatsApp inbound text, database before webhook Worker.
+    ['20261206230935', '20261212212806'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
