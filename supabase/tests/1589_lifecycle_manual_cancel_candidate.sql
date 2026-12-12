@@ -426,7 +426,7 @@ begin
      result:=public.cancel_pending_lifecycle_job_candidate(p_artist,p_job,o.reason)->>'outcome';
      if result not in ('cancelled','already_cancelled','too_late_or_uncertain') then result:='too_late_or_uncertain'; end if;
    end if;
-   update crm_private.lifecycle_cancel_operation_candidate a set outcome=result,settled_at=now()
+   update crm_private.lifecycle_cancel_operation_candidate a set outcome=result,settled_at=greatest(a.created_at,clock_timestamp())
    where a.operation_id=o.operation_id;
    return jsonb_build_object('outcome',result,'operation_id',o.operation_id,'revision',o.revision);
  end if;
@@ -439,7 +439,7 @@ begin
    return jsonb_build_object('outcome','cancelled','operation_id',o.operation_id,'revision',o.revision,'current_revision',revision);
  end if;
  if o.outcome is null then
-   update crm_private.lifecycle_cancel_operation_candidate a set outcome='abandoned',settled_at=now()
+   update crm_private.lifecycle_cancel_operation_candidate a set outcome='abandoned',settled_at=greatest(a.created_at,clock_timestamp())
    where a.operation_id=o.operation_id;
  end if;
  return jsonb_build_object('outcome',case when eligible then 'safe_to_confirm_again' else 'still_uncertain' end,
@@ -1654,6 +1654,11 @@ select is((select count(*)::int from crm_private.gpt_action_clients where integr
 select ok(not exists(select 1 from public.email_messages where automation_job_id='c1589000-0000-4000-8000-000000000204')
  and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads where automation_job_id='c1589000-0000-4000-8000-000000000204')
  and not exists(select 1 from crm_private.lifecycle_instagram_payloads where automation_job_id='c1589000-0000-4000-8000-000000000204'),'plugin cancellation creates no delivery artifact');
+
+select ok(not exists (
+ select 1 from crm_private.lifecycle_cancel_operation_candidate
+ where settled_at < created_at
+), 'same-transaction settlement never predates the cancellation reservation');
 
 select * from finish();
 rollback;
