@@ -24,17 +24,18 @@
     }
   ],
   "own_migrations": [
-    "20261211195532_readable_booking_authority_storage.sql",
-    "20261211204322_readable_booking_authority_integration.sql"
+    "20261212213020_readable_booking_authority_storage.sql",
+    "20261212213022_readable_booking_authority_integration.sql"
   ],
   "composition": "exact source SQL migration files and 8 upstream pgTAP files; explicit ACL union, not full Worker/PR merge",
   "function_count": 1200,
   "pgtap_files": 312,
   "pgtap_assertions": 7913,
-  "patch_sha256": "79344976e38487e94ec6c2d042575d0a2456f945d38cb96253a95766eabd2872",
+  "patch_sha256": "2d2583a238846cae12d17a197ad166be8bbb22adff012f4214736183a622d60b",
   "manifest_sha256": "58a6b9ab1908686ecd5b7fab56b740152611b0d91bd2b5eef08bb94c9fa0d176",
   "permanent_pgtap_assertions": 35,
   "rollout_concurrency_checks": 8,
   "rollout_fixture_setup_assertions": 17,
-  "prior_patch_sha256": "59c98a92ad0d45648f89c048773dd7d29851f1ff1ee4c1ec0136c70829acae45"
+  "prior_patch_sha256": "79344976e38487e94ec6c2d042575d0a2456f945d38cb96253a95766eabd2872",
+  "reissue_note": "Unpublished filenames reissued after #1610. Historical source heads, ordered dependencies, installed manifest and test counts describe the prior proof only. Regenerate on promotion."
 }

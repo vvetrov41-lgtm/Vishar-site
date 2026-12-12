@@ -1,7 +1,7 @@
-diff --git a/supabase/migrations/20261211204322_readable_booking_authority_integration.sql b/supabase/migrations/20261211204322_readable_booking_authority_integration.sql
+diff --git a/supabase/migrations/20261212213022_readable_booking_authority_integration.sql b/supabase/migrations/20261212213022_readable_booking_authority_integration.sql
 new file mode 100644
 --- /dev/null
-+++ b/supabase/migrations/20261211204322_readable_booking_authority_integration.sql
++++ b/supabase/migrations/20261212213022_readable_booking_authority_integration.sql
 @@ -0,0 +1,975 @@
 +-- Default-OFF readable booking authority integration. No seed/registration.
 +-- Enrollment is distinct from permission to deliver already queued v5 cards.
