@@ -6,11 +6,11 @@ set -euo pipefail
 [[ "${GITHUB_REF:-}" == refs/pull/1539/merge ]]
 [[ ! -e supabase/.temp/project-ref ]]
 [[ "$(supabase --version)" == 2.110.0 ]]
-base=284ea5f34616459c9db4da15552ef37f54299778
-intake=8739d335bafa2ec79a7df6b42ed1b4b75ebcd340
-contacts=fb2dbeaeb18671e8c6b960559aa1cedaf9b8d85e
-muse=355a38705ea515043861a268c33316b19b2898c7
-expected_tree=754de04b6295689e75868c9689dad73022ee7546
+base=435c8ac15b93b1556559ff65e7172f7a8a0e91da
+intake=ff44fbb50df0a81ace65fdc99566d2152b1ed6e6
+contacts=fa12ad57966f880bb215019eb2412b7da8385c3e
+muse=12410a6e9653851c71a95714829416b7563d7773
+expected_tree=01bc42259003781cb597b2f221d9b58e4c746127
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
@@ -57,9 +57,9 @@ p.write_text(prefix + intake + '\n' + marketing + suffix)
 PYWORKFLOW
 test "$(git hash-object "$workflow")" = bd228a0596a6faaf15ecffeff29a138f62ddfaca
 git add "$workflow"
-test "$(git rev-parse ":1:$acl")" = 49d38d70c8a1bfcec1d22077784b425fb6a3e6ba
-test "$(git rev-parse ":2:$acl")" = 677f92d74b81d6e524a2f21f4e27b9b3b38f7f30
-test "$(git rev-parse ":3:$acl")" = c66c9a0b0063d4b26f5ee79e95fdd17698716297
+test "$(git rev-parse ":1:$acl")" = 17df57224f89ffbc11fd8fa129f819bed12a82e5
+test "$(git rev-parse ":2:$acl")" = 19c55af61d110366bb7571e14a86bf91c5da7b32
+test "$(git rev-parse ":3:$acl")" = fbafd088010414698e463a55ec4f0f7ea20f0f10
 # Preserve both explicit service-only ACL inventories; no privilege change.
 git show ":2:$acl" > "$acl"
 python3 - "$acl" <<'PY'
@@ -76,7 +76,7 @@ extra="""  -- M08 Muse admission and read-only reconciliation are CRM Worker onl
 """
 p.write_text(s.replace(anchor,extra+anchor))
 PY
-test "$(git hash-object "$acl")" = 8db400e6a877ce1b5b40cd80c391579b333f884d
+test "$(git hash-object "$acl")" = 7dd11ed40a3eeede29c85bcbaad7a26360b89bd9
 git add "$acl"
 git diff --cached --check
 test "$(git write-tree)" = "$expected_tree"
@@ -84,7 +84,7 @@ git -c user.name='Vishar CI' -c user.email='ci@example.invalid' -c core.hooksPat
 test "$(git rev-parse HEAD^{tree})" = "$expected_tree"
 test -z "$(git status --porcelain)"
 for ref in "$base" "$intake" "$contacts" "$muse"; do git merge-base --is-ancestor "$ref" HEAD; done
-test "$(git hash-object supabase/function-manifest.tsv)" = 6aed39359ac87875f9e461530bc271334a185f52
+test "$(git hash-object supabase/function-manifest.tsv)" = eff5b743334bb1ba00e218c22b49495dc7d2ff91
 test "$(git hash-object specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx)" = d87068bb9862599715fc0bbec2f14c06e2436b3f
 test "$(git hash-object specs/1587-optional-email-intake/native-receipt-and-public-gate.sql)" = cef357f83fb8ed32603bac7734c4b92669e8feb7
 test "$(git rev-parse "$previous:admin/package-lock.json")" = 91e46d7af78c8790a6fbec5301638b4e77898fec
@@ -96,7 +96,7 @@ psql_local=(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERR
 # Reuse only this job's disposable stack. No linked/project reset.
 supabase db reset --local --no-seed
 ledger="select version from supabase_migrations.schema_migrations where version > '20261206190040' order by version"
-cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261206230935 20261212212806 20261212213013 20261212213014 20261212213016)
+cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261206230935 20261212212806 20261212213006 20261212213008 20261212213009 20261212213011 20261212213013 20261212213014 20261212213016)
 "${psql_local[@]}" -f scripts/function-manifest.sql > "$tmp/function-manifest.tsv"
 node scripts/check-function-manifest.mjs --compare "$tmp/function-manifest.tsv"
 zero_rows() {
