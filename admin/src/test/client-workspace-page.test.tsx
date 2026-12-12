@@ -10,6 +10,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
+  OWNER_ID,
+  SESSION,
   CONVERSATIONS,
   LINKED_CONVERSATION_ID,
   PROJECT_ID,
@@ -28,6 +30,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
 });
 
 describe('client workspace', () => {
@@ -247,4 +250,36 @@ describe('client workspace', () => {
     expect(await screen.findAllByLabelText('Artist: Vladimir Vishar')).not.toHaveLength(0);
     expect(VLADIMIR_ARTIST_ID).toBeTruthy();
   });
+});
+
+
+describe('gated client check-in surface',()=>{
+ const pastId='c1589000-0000-4000-8000-000000000006';
+ const jobId='c1589000-0000-4000-8000-000000000011';
+ const session={...SESSION,id:pastId,status:'completed',start_at:'2026-08-29T10:00:00Z',end_at:'2026-08-29T16:00:00Z'};
+ const rpcName='manage_scheduled_checkin_cancellation';
+ it('does not discover on client load; explicitly selects the exact authorized row',async()=>{
+  vi.stubEnv('VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED','true');
+  const rpc=vi.fn(async()=>({data:{outcome:'discovered',actorId:OWNER_ID,artistId:VLADIMIR_ARTIST_ID,sessionId:pastId,jobId,scheduledAt:'2026-08-30T16:00:00Z',state:'scheduled',channel:'unresolved'},error:null}));
+  const view=renderWithSession(<App/>,{role:'owner',path:`/clients/${CLIENT_ID}`,extraSessions:[session],rpcHandlers:{[rpcName]:rpc}});
+  const heading=await screen.findByRole('heading',{name:'Wellbeing checks'});
+  const section=heading.closest('section')!;
+  expect(rpc).not.toHaveBeenCalled();
+  fireEvent.change(within(section).getByLabelText('Select session'),{target:{value:pastId}});
+  expect(rpc).not.toHaveBeenCalled();
+  fireEvent.click(within(section).getByRole('button',{name:'Check message'}));
+  await within(section).findByRole('button',{name:'Cancel message'});
+  expect(rpc).toHaveBeenCalledExactlyOnceWith({p_artist:VLADIMIR_ARTIST_ID,p_session:pastId,p_job:null,p_action:'discover'});
+  fireEvent.click(screen.getByRole('button',{name:'Messages'}));
+  expect(screen.queryByRole('button',{name:'Cancel message'})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Work'}));
+  expect(view.rpcCalls.filter(call=>call.name===rpcName)).toHaveLength(1);
+ });
+ it('default-off build makes no check-in read or card',async()=>{
+  vi.stubEnv('VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED','false');
+  const view=renderWithSession(<App/>,{role:'owner',path:`/clients/${CLIENT_ID}`,extraSessions:[session]});
+  await screen.findByText('Fixture Client');
+  expect(screen.queryByRole('heading',{name:'Wellbeing checks'})).not.toBeInTheDocument();
+  expect(view.rpcCalls.some(call=>call.name===rpcName)).toBe(false);
+ });
 });
