@@ -11,7 +11,7 @@ if os.environ.get("MUSE_MIGRATION_LOCAL_CI") != "true":
 source = Path(__file__).resolve().parent
 root = source.parents[1]
 migrations = root / "supabase" / "migrations"
-target = migrations / "20261207013003_muse_inbound_recovery_projection.sql"
+target = migrations / "20261212213006_muse_inbound_recovery_projection.sql"
 parts = ("recovery-inventory.sql","meta-route.sql","pinned-review-projection.sql")
 body = "-- Inbound recovery, explicit Meta capture policy, and provisional operator read.\n-- No enrollment, historical capture, cursor reset, classification or activation.\n"
 for part in parts:

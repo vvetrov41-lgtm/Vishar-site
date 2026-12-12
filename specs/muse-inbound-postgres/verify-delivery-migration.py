@@ -10,7 +10,7 @@ if os.environ.get("MUSE_MIGRATION_LOCAL_CI") != "true":
 source = Path(__file__).resolve().parent
 root = source.parents[1]
 migrations = root / "supabase" / "migrations"
-target = migrations / "20261207100306_muse_inbound_delivery_enrollment.sql"
+target = migrations / "20261212213008_muse_inbound_delivery_enrollment.sql"
 body = "-- Private delivery ledger and initial gap-fenced Gmail enrollment.\n-- No grants, account enrollment, classification dispatch or activation.\n"
 for part in ("classification-delivery.sql","gmail-enrollment.sql"):
     body += "\n-- Source: specs/muse-inbound-postgres/" + part + "\n"
