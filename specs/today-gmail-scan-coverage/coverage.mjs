@@ -3,6 +3,7 @@
 const validId = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{4,255}$/u.test(v);
 const token = (v) => typeof v === 'string' && v.length > 0 && v.length <= 4096 && v.trim() === v;
 const object = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const MAX_TRACKED_CURSORS = 500;
 const incomplete = (reason) => ({ status: 'incomplete', reason });
 
 export function assessPage(input) {
@@ -45,10 +46,11 @@ export function advancePage(state, page) {
       || (state.cursor === null ? state.seenCursors.length !== 0 : state.seenCursors.at(-1) !== state.cursor)) {
     return incomplete('scope_or_checkpoint_mismatch');
   }
+  if (state.seenCursors.length > MAX_TRACKED_CURSORS) return incomplete('cursor_limit');
   const result = assessPage(page);
   if (result.status !== 'more_pages') return result;
   if (state.seenCursors.includes(result.nextCursor)) return incomplete('cursor_cycle');
-  if (state.seenCursors.length >= 500) return incomplete('cursor_limit');
+  if (state.seenCursors.length >= MAX_TRACKED_CURSORS) return incomplete('cursor_limit');
   return { status: 'more_pages', nextState: {
     binding: state.binding, window: state.window, cursor: result.nextCursor,
     seenCursors: [...state.seenCursors, result.nextCursor],

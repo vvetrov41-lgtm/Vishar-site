@@ -73,3 +73,14 @@ test('reject sparse checkpoint before enumerating a page', () => {
   const next = { ...state, cursor: 'page-2', seenCursors: [, 'page-2'] };
   assert.deepEqual(advancePage(next, scoped(next, { messages: [] })), { status: 'incomplete', reason: 'scope_or_checkpoint_mismatch' });
 });
+
+test('restored checkpoints stay within the cursor budget even on the last page', () => {
+  const restored = (count) => {
+    const seenCursors = Array.from({ length: count }, (_, i) => `page-${i}`);
+    return { ...state, cursor: seenCursors.at(-1), seenCursors };
+  };
+  const atLimit = restored(500);
+  assert.deepEqual(advancePage(atLimit, scoped(atLimit, { messages: [] })), { status: 'enumerated' });
+  const overLimit = restored(501);
+  assert.deepEqual(advancePage(overLimit, scoped(overLimit, { messages: [] })), { status: 'incomplete', reason: 'cursor_limit' });
+});
