@@ -1356,25 +1356,144 @@ await test('v2: exclusive and unknown choices are refused', async () => {
   assert.equal(response.status, 400);
 });
 
-await test('v2: WhatsApp-first enquiry may omit email but needs an international number', async () => {
+await test('v2: WhatsApp-first enquiry still requires a valid email on public self-service', async () => {
   let calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
   let result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }));
+  assert.equal(result.response.status, 400);
+  assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0, 'default phase refuses receipt writes against the old DB');
+
+  // Historical pre-rollout v2 WhatsApp receipt with matching idempotency key reconciles cleanly.
+  calls = stubBackend({
+    state: {
+      replayed: true,
+      intakeState: 'complete',
+      enquiryId: '11111111-1111-4111-8111-111111111119',
+      referenceNumber: 'ENQ-2026-0998',
+      fileIds: V2_FILE_IDS,
+    },
+  });
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }), {env:{...env,BOOKING_GUARDED_LEGACY_EMAIL_REPLAY:'true'}});
   assert.equal(result.response.status, 200, JSON.stringify(result.payload));
-  let args = intakeArgs(calls);
-  assert.equal(args.p_client.email, null);
-  assert.equal(args.p_client.phone, '+447700900123');
-  assert.equal(args.p_client.preferred_contact, 'WhatsApp');
+  assert.equal(result.payload.replayed, true);
+  assert.equal(result.payload.reference, 'ENQ-2026-0001');
 
   calls = stubBackend();
-  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '612 345 678' } }));
-  assert.equal(result.payload.code, 'invalid_whatsapp_number');
-  assert.equal(calls.rpc.length, 0);
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: '   ', phone: '+34612345678' } }));
+  assert.equal(result.response.status, 400);
+  assert.equal(result.payload.code, 'invalid_email');
 
+  calls = stubBackend();
   result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'broken', phone: '+34612345678' } }));
   assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0);
 
+  calls = stubBackend();
   result = await send(v2Form({ fields: { preferredReply: 'Email', email: '', phone: '+34612345678' } }));
   assert.equal(result.payload.code, 'invalid_email');
+  assert.equal(calls.rpc.length, 0);
+
+  calls = stubBackend({ state: { fileIds: V2_FILE_IDS } });
+  result = await send(v2Form({ fields: { preferredReply: 'WhatsApp', email: 'vera@example.test', phone: '07700 900123' } }));
+  assert.equal(result.response.status, 200, JSON.stringify(result.payload));
+  const args = intakeArgs(calls);
+  assert.equal(args.p_client.email, 'vera@example.test');
+  assert.equal(args.p_client.phone, '+447700900123');
+  assert.equal(args.p_client.preferred_contact, 'WhatsApp');
+});
+
+await test('v2: pre-migration Worker rejects blank email without a persistence call or emergency email', async () => {
+  const calls = stubBackend({ state: { replayed: false, fileIds: V2_FILE_IDS } });
+  let fallbackCalls = 0;
+  const {response,payload} = await send(
+    v2Form({fields:{preferredReply:'WhatsApp',email:'',phone:'07700 900123'}}),
+    {env:{...env,BOOKING_FALLBACK_ENABLED:'true',BOOKING_FALLBACK_GMAIL_SERVICE:{
+      async deliverFailedBooking(){fallbackCalls += 1;return {accepted:true};},
+    }}},
+  );
+  assert.equal(response.status,400,JSON.stringify(payload));
+  assert.equal(payload.code,'invalid_email');
+  assert.deepEqual(calls.rpc,[]);
+  assert.equal(fallbackCalls,0);
+});
+
+await test('v2: blank-email WhatsApp outage does not enter Gmail fallback while valid-email outage still falls back', async () => {
+  let fallbackCalls = 0;
+  const fallbackEnv = {
+    ...env,
+    BOOKING_FALLBACK_ENABLED: 'true',
+    BOOKING_GUARDED_LEGACY_EMAIL_REPLAY: 'true',
+    BOOKING_FALLBACK_GMAIL_SERVICE: {
+      async deliverFailedBooking() {
+        fallbackCalls += 1;
+        return { accepted: true, deduplicated: false };
+      },
+    },
+  };
+
+  stubBackend({
+    rpc: {
+      create_trusted_enquiry_intake: () => new Response('upstream unavailable', { status: 503 }),
+    },
+  });
+  let result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 503);
+  assert.equal(fallbackCalls, 0);
+
+  result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: 'vera@example.test', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 202);
+  assert.equal(result.payload.emailFallback, true);
+  assert.equal(fallbackCalls, 1);
+
+  fallbackCalls = 0;
+  stubBackend({
+    state: {
+      replayed: true,
+      intakeState: 'complete',
+      enquiryId: '11111111-1111-4111-8111-111111111119',
+      fileIds: V2_FILE_IDS,
+    },
+  });
+  result = await send(
+    v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+    { env: fallbackEnv },
+  );
+  assert.equal(result.response.status, 200);
+  assert.equal(result.payload.replayed, true);
+  assert.equal(fallbackCalls, 0);
+});
+
+await test('v2: guarded missing-email refusal is exact and cannot mask an outage', async () => {
+  const rejection = 'a valid client email is required';
+  const replayEnv = { ...env, BOOKING_GUARDED_LEGACY_EMAIL_REPLAY: 'true' };
+  for (const [status, message, expectedStatus, expectedCode] of [
+    [400, rejection, 400, 'invalid_email'],
+    [400, 'idempotency key was reused with a different manual intake payload', 400, 'enquiry_rejected'],
+    [503, rejection, 503, 'database_unavailable'],
+    [429, rejection, 503, 'database_unavailable'],
+  ]) {
+    stubBackend({
+      rpc: {
+        create_trusted_enquiry_intake: () => Response.json(
+          { code: '22023', message, details: 'synthetic-must-not-escape', hint: null },
+          { status },
+        ),
+      },
+    });
+    const result = await send(
+      v2Form({ fields: { preferredReply: 'WhatsApp', email: '', phone: '07700 900123' } }),
+      { env: replayEnv },
+    );
+    assert.equal(result.response.status, expectedStatus, JSON.stringify(result.payload));
+    assert.equal(result.payload.code, expectedCode);
+    assert.equal(JSON.stringify(result.payload).includes('synthetic-must-not-escape'), false);
+  }
 });
 
 await test('v2: email first with a backup WhatsApp keeps both contacts', async () => {

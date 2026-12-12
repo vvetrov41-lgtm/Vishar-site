@@ -141,7 +141,7 @@ function field(form, name) {
  * Validates the text half of the submission and returns the shape the intake
  * RPC expects. Throws a RequestError with a safe code and message on failure.
  */
-export function parseEnquiryFields(form) {
+export function parseEnquiryFields(form, { allowHistoricalV2WhatsAppEmailOmission = false } = {}) {
   const idempotencyKey = field(form, 'idempotencyKey').trim();
   if (!isUuid(idempotencyKey)) {
     throw new RequestError('invalid_idempotency_key', 'Please refresh the page and try again.');
@@ -209,9 +209,8 @@ export function parseEnquiryFields(form) {
     throw new RequestError('missing_required_field', 'Please complete all required fields.');
   }
 
-  // A v2 WhatsApp-first client may leave email out; any email given must be valid.
-  const emailOptional = v2 && enquiry.preferredReply === 'WhatsApp';
-  if (!(emailOptional && !enquiry.email) && !EMAIL_PATTERN.test(enquiry.email)) {
+  const allowHistoricalOmission = allowHistoricalV2WhatsAppEmailOmission && v2 && enquiry.preferredReply === 'WhatsApp' && !enquiry.email;
+  if (!allowHistoricalOmission && !EMAIL_PATTERN.test(enquiry.email)) {
     throw new RequestError('invalid_email', 'A valid email is required.');
   }
 
@@ -251,15 +250,6 @@ export function parseEnquiryFields(form) {
     throw new RequestError(
       'missing_whatsapp_number',
       'A WhatsApp number is required when WhatsApp is selected.'
-    );
-  }
-
-  // Without an email the phone is the only way to match and reach the client,
-  // so it must be unambiguous: international form after UK 07 conversion.
-  if (emailOptional && !enquiry.email && !/^\+[1-9][0-9]{6,14}$/.test(enquiry.phone)) {
-    throw new RequestError(
-      'invalid_whatsapp_number',
-      'Please enter your WhatsApp number with the country code, for example +44 7700 900123.'
     );
   }
 

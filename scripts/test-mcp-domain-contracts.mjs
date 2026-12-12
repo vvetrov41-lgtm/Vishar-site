@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { handleMcpRequest, MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
 import { mcpToolDefinitions } from '../workers/lib/mcp-domain.js';
+import { buildPluginTools } from './build-mcp-plugin-tools.mjs';
 
 const TOKEN = 'header.payload.signature.with.sufficient.length';
 const PUBLISHABLE = 'sb_publishable_synthetic_value_1234567890';
@@ -262,6 +263,19 @@ for (const forbidden of ['sql', 'rpc', 'table', 'integration_key', 'access_token
   assert.equal(payload.result.isError, true);
   assert.equal(payload.result.structuredContent.error, 'permission_denied');
   assert.doesNotMatch(JSON.stringify(payload), /provider_secret_internal_detail/);
+}
+
+{
+  const byName = new Map(buildPluginTools().map((t) => [t.name, t.definition]));
+  const manualSchema = byName.get('crm_create_manual_enquiry')?.inputSchema;
+  assert.ok(manualSchema, 'crm_create_manual_enquiry must be registered');
+  assert.equal(manualSchema.required.includes('privacy_acknowledged'), false);
+  assert.deepEqual(manualSchema.properties.client.required, ['full_name']);
+
+  const commSchema = byName.get('crm_create_enquiry_from_communication')?.inputSchema;
+  assert.ok(commSchema, 'crm_create_enquiry_from_communication must be registered');
+  assert.equal(commSchema.required.includes('privacy_acknowledged'), false);
+  assert.deepEqual(commSchema.properties.client.required, ['full_name']);
 }
 
 console.log('MCP domain tests passed: stateless 2026-07-28 transport, auth wall, capability-scoped Artist selectors, bounded CRM/Gmail tools, no arbitrary DB/provider escape hatch.');
