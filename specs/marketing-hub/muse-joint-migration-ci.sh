@@ -6,11 +6,11 @@ set -euo pipefail
 [[ "${GITHUB_REF:-}" == refs/pull/1539/merge ]]
 [[ ! -e supabase/.temp/project-ref ]]
 [[ "$(supabase --version)" == 2.110.0 ]]
-base=f48fd04b4e5ae5ba648397eb118335e21c552322
+base=5ac3aaf8a92374ea2694df416373f654fb0826da
 intake=030f1ca863f762fbdbf3595ed29740323a0eaae5
-contacts=1ee4d439339f54af1f8e04596d5f13facabd638e
+contacts=148ce82100120b0a93b7ff9909a931016916d901
 muse=8b337e9d4ff6e10ca8a25bdf19158ad3c8818d6a
-expected_tree=b2ef456ebfb7b1189ce65111f6a80010ac9e48c1
+expected_tree=3adf59a5277f1e835f1b06c7dc4859d7a91a30b1
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
@@ -43,7 +43,7 @@ fi
 acl=supabase/tests/050_rls_roles.sql
 test "$(git diff --name-only --diff-filter=U)" = "$acl"
 test "$(git rev-parse ":1:$acl")" = 3b3dcedb7a0ab5aefff225da99f4da3fc97e5487
-test "$(git rev-parse ":2:$acl")" = c8e190cbb864c63b020715e6ad5f480761adea0e
+test "$(git rev-parse ":2:$acl")" = 677f92d74b81d6e524a2f21f4e27b9b3b38f7f30
 test "$(git rev-parse ":3:$acl")" = 69d58d248bbe0912e09cab2636bd88278ca3ca17
 # Preserve both explicit service-only ACL inventories; no privilege change.
 git show ":2:$acl" > "$acl"
@@ -61,7 +61,7 @@ extra="""  -- M08 Muse admission and read-only reconciliation are CRM Worker onl
 """
 p.write_text(s.replace(anchor,extra+anchor))
 PY
-test "$(git hash-object "$acl")" = 7533f97b15c523ee5ae916b2780e56d6dfa3ef6e
+test "$(git hash-object "$acl")" = 8db400e6a877ce1b5b40cd80c391579b333f884d
 git add "$acl"
 git diff --cached --check
 test "$(git write-tree)" = "$expected_tree"
@@ -69,7 +69,7 @@ git -c user.name='Vishar CI' -c user.email='ci@example.invalid' -c core.hooksPat
 test "$(git rev-parse HEAD^{tree})" = "$expected_tree"
 test -z "$(git status --porcelain)"
 for ref in "$base" "$intake" "$contacts" "$muse"; do git merge-base --is-ancestor "$ref" HEAD; done
-test "$(git hash-object supabase/function-manifest.tsv)" = ab6d8a3cabe8558dc0bc25c7ba60884c9262e3e7
+test "$(git hash-object supabase/function-manifest.tsv)" = 273aafbf4a7f1fb8a28f8b1132f42d29b963ea4a
 test "$(git hash-object specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx)" = d87068bb9862599715fc0bbec2f14c06e2436b3f
 test "$(git hash-object specs/1587-optional-email-intake/native-receipt-and-public-gate.sql)" = 19dfa59f61e2a540114d06fcb9cefbd77369be62
 test "$(git rev-parse "$previous:admin/package-lock.json")" = 91e46d7af78c8790a6fbec5301638b4e77898fec
@@ -81,7 +81,7 @@ psql_local=(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERR
 # Reuse only this job's disposable stack. No linked/project reset.
 supabase db reset --local --no-seed
 ledger="select version from supabase_migrations.schema_migrations where version > '20261206190040' order by version"
-cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261209220000 20261210111917 20261210115112)
+cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261206230935 20261209220000 20261210111917 20261210115112)
 "${psql_local[@]}" -f scripts/function-manifest.sql > "$tmp/function-manifest.tsv"
 node scripts/check-function-manifest.mjs --compare "$tmp/function-manifest.tsv"
 zero_rows() {
