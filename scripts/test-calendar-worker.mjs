@@ -12,6 +12,7 @@ import {
   validateCalendarRoute,
 } from '../workers/lib/google-calendar.js';
 import { calendarProjectionForAppointment, drainCalendarOutbox } from '../workers/lib/calendar-drain.js';
+import { loadCalendarConnectionCredential } from '../workers/lib/google-contacts-connection.js';
 
 let passes = 0;
 let failures = 0;
@@ -366,6 +367,60 @@ await test('token custody selects a separate encrypted envelope per artist and p
   assert.equal(oldRecord.eventLabelId, null);
 });
 
+// The versioned credential reader must never silently fall back to the
+// mutable projection after an uncertain or changed generation.
+await test('fenced Calendar credentials reject stale, missing and mismatched generations', async () => {
+  const generation='d3333333-3333-4333-8333-333333333333';
+  const route=routeFor();
+  const binding={
+    artistId:vladimirId,integrationKey:route.integration_key,
+    accountEmail:route.external_account_label,generation,
+    integrationId:'d6666666-6666-4666-8666-666666666666',
+    bindingUpdatedAt:'2026-12-09T10:00:00.000Z',enabled:true,
+    observedAt:'2026-12-09T10:00:01.000Z',
+  };
+  for(const mode of ['current','missing-generation','missing-envelope','wrong-generation','wrong-account','wrong-scope','rotated','changed-timestamp','backend-error']){
+    const keys=[]; let reads=0;
+    const envelope=await encryptTokenRecord({
+      refreshToken:'versioned-refresh',accountEmail:mode==='wrong-account'?'wrong@example.test':binding.accountEmail,
+      scope:mode==='wrong-scope'?'https://www.googleapis.com/auth/contacts':
+        'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/contacts',
+      oauthGeneration:mode==='wrong-generation'?'d4444444-4444-4444-8444-444444444444':generation,
+      eventLabelId:wisteriaLabelId,
+    },encryptionKey);
+    const tokenEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:'true',
+      SUPABASE_URL:'https://example.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'test-service-role',
+      CALENDAR_OAUTH_TOKENS:{get:async key=>{
+        keys.push(key);
+        assert.equal(key,'artist:'+vladimirId+':contacts:'+generation);
+        return mode==='missing-envelope'?null:envelope;
+      }}};
+    const fetchImpl=async(url,init)=>{
+      assert.equal(init.redirect,'manual');
+      assert.equal(JSON.parse(init.body).p_artist_id,vladimirId);
+      if(String(url).endsWith('/inspect_google_contacts_oauth_connection')) {
+        if(mode==='backend-error') return Response.json({}, {status:503});
+        return Response.json({...binding,generation:mode==='missing-generation'?null:generation});
+      }
+      assert.ok(String(url).endsWith('/read_google_contacts_oauth_binding'));
+      reads++;
+      if(mode==='rotated'&&reads===2) return Response.json({}, {status:409});
+      return Response.json({...binding,bindingUpdatedAt:mode==='changed-timestamp'&&reads===2?
+        '2026-12-09T10:00:02.000Z':binding.bindingUpdatedAt});
+    };
+    if(mode==='current'){
+      const record=await loadCalendarConnectionCredential(tokenEnv,job(),route,fetchImpl);
+      assert.equal(record.refreshToken,'versioned-refresh');
+      assert.equal(record.eventLabelId,wisteriaLabelId);
+      assert.equal(reads,2);
+      assert.equal(keys.length,1);
+    } else {
+      await assert.rejects(loadCalendarConnectionCredential(tokenEnv,job(),route,fetchImpl));
+      assert.ok(keys.every(key=>key.endsWith(':contacts:'+generation)));
+    }
+  }
+});
+
 await test('refresh-token exchange stays server-side and maps invalid_grant safely', async () => {
   const successFetch = async (_url, init) => {
     assert.equal(init.method, 'POST');
@@ -516,20 +571,26 @@ await test('delete is idempotent when Google reports an already missing event', 
   );
 });
 
-await test('drain skips stale versions and creates only the current styled artist event', async () => {
+for (const fenced of [false,true]) await test('drain skips stale versions and creates only the current styled artist event' + (fenced?' (versioned)':' (legacy)'), async () => {
+  const generation='d3333333-3333-4333-8333-333333333333';
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-vladimir',
-    scope: 'https://www.googleapis.com/auth/calendar.events',
+    scope: 'https://www.googleapis.com/auth/calendar.events' + (fenced?' https://www.googleapis.com/auth/contacts':''),
+    oauthGeneration: fenced?generation:undefined,
     accountEmail: 'vvetrov41@gmail.com',
   }, encryptionKey);
   const rpcCalls = [];
   const googleCalls = [];
   const drainEnv = {
     ...env,
+    GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:fenced?'true':'false',
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
     CALENDAR_OAUTH_TOKENS: {
-      get: async (key) => key === `artist:${vladimirId}` ? tokenEnvelope : null,
+      get: async (key) => {
+        assert.equal(key,`artist:${vladimirId}`+(fenced?':contacts:'+generation:''));
+        return tokenEnvelope;
+      },
     },
   };
 
@@ -547,6 +608,13 @@ await test('drain skips stale versions and creates only the current styled artis
       }
       if (name === 'resolve_outbox_route') {
         return Response.json([routeFor(vladimirId, args.p_outbox_id)]);
+      }
+      if (fenced && ['inspect_google_contacts_oauth_connection','read_google_contacts_oauth_binding'].includes(name)) {
+        const route=routeFor(vladimirId);
+        return Response.json({artistId:vladimirId,integrationKey:route.integration_key,
+          accountEmail:route.external_account_label,generation,
+          integrationId:'d6666666-6666-4666-8666-666666666666',enabled:true,
+          bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
       }
       if (name === 'record_calendar_outbox_result') {
         return Response.json({ status: 'succeeded' });
@@ -568,6 +636,7 @@ await test('drain skips stale versions and creates only the current styled artis
     fetchImpl,
     workerId: 'calendar-worker-test',
   });
+  assert.equal(rpcCalls.filter(x=>x.name==='read_google_contacts_oauth_binding').length,fenced?2:0);
   assert.equal(result.claimed, 2);
   assert.equal(result.obsolete, 1);
   assert.equal(result.succeeded, 1);

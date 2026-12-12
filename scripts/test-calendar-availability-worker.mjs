@@ -223,20 +223,26 @@ await test('Kristina Time Off route remains exact with no Vladimir fallback', as
   );
 });
 
-await test('availability drain retires stale versions and sends only the current Kristina block', async () => {
+for (const fenced of [false,true]) await test('availability drain retires stale versions and sends only the current Kristina block' + (fenced?' (versioned)':' (legacy)'), async () => {
+  const generation='d3333333-3333-4333-8333-333333333333';
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-kristina',
-    scope: 'https://www.googleapis.com/auth/calendar.events',
+    scope: 'https://www.googleapis.com/auth/calendar.events' + (fenced?' https://www.googleapis.com/auth/contacts':''),
+    oauthGeneration: fenced?generation:undefined,
     accountEmail: 'kristina@example.test',
   }, encryptionKey);
   const rpcCalls = [];
   const googleCalls = [];
   const drainEnv = {
     ...env,
+    GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:fenced?'true':'false',
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
     CALENDAR_OAUTH_TOKENS: {
-      get: async (key) => key === `artist:${kristinaId}` ? tokenEnvelope : null,
+      get: async (key) => {
+        assert.equal(key,`artist:${kristinaId}`+(fenced?':contacts:'+generation:''));
+        return tokenEnvelope;
+      },
     },
   };
 
@@ -264,6 +270,13 @@ await test('availability drain retires stale versions and sends only the current
       if (name === 'resolve_outbox_route') {
         return Response.json([routeFor(kristinaId, args.p_outbox_id)]);
       }
+      if (fenced && ['inspect_google_contacts_oauth_connection','read_google_contacts_oauth_binding'].includes(name)) {
+        const route=routeFor(kristinaId);
+        return Response.json({artistId:kristinaId,integrationKey:route.integration_key,
+          accountEmail:route.external_account_label,generation,
+          integrationId:'d6666666-6666-4666-8666-666666666666',enabled:true,
+          bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
+      }
       if (name === 'record_calendar_availability_outbox_result') {
         return Response.json({ status: 'succeeded' });
       }
@@ -284,6 +297,7 @@ await test('availability drain retires stale versions and sends only the current
     fetchImpl,
     workerId: 'calendar-availability-worker-test',
   });
+  assert.equal(rpcCalls.filter(x=>x.name==='read_google_contacts_oauth_binding').length,fenced?2:0);
   assert.equal(result.claimed, 2);
   assert.equal(result.obsolete, 1);
   assert.equal(result.succeeded, 1);

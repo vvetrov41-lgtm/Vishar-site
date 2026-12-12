@@ -137,3 +137,8 @@ Given an outbox row or provider request does not resolve to the authoritative ow
 
 - 2026-09-17: Initial clarified scope created from the requested WhatsApp-contact automation and current production architecture.
 - 2026-09-20: Scope extended so an explicit WhatsApp preference on a trusted enquiry is an independent eligibility proof, with conflict and canonical-phone guards; raw/unmatched WhatsApp ingestion remains ineligible.
+
+
+## 2026-12-09 recovery extension (#1594)
+
+Confirmed three terminal OAuth-blocked jobs in production; no eligible artist-client pair lacked a job at audit. Retain terminal treatment of revoked consent until fresh same-account provider authorization is verified. A recovery receipt must identify the current integration binding and be consumed at most once. Reopen only still-eligible prior OAuth failures in their original outbox row, preserve audit history, and search before creating. Never treat metadata enablement or an absent/malformed provider response as recovery. Temporary provider errors remain bounded retries; timeout or ambiguous create must never immediately result in a second same-phone POST in the batch. Today must project authorization and unresolved Contacts backlog via #1572, without disclosing contacts. Keep cross-drain concurrency and ambiguous outcome recovery explicit release blockers.

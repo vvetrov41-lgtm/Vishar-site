@@ -1,0 +1,132 @@
+import { CalendarConnectorError, decryptTokenRecord, encryptTokenRecord, loadArtistTokenRecord, validateCalendarRoute, validateCalendarTokenRecord } from './google-calendar.js';
+import { validateGoogleContactsTokenScope } from './google-contacts.js';
+import { readSupabaseConfig } from './supabase.js';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const changed = () => new CalendarConnectorError('google_contacts_recovery_binding_changed');
+const account = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
+const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+export function googleContactsCredentialKey(artistId, generation) {
+  if (!UUID.test(artistId || '') || !UUID.test(generation || '')) throw changed();
+  return 'artist:' + artistId + ':contacts:' + generation;
+}
+
+// Fixed endpoints, reused validated backend configuration, bounded request,
+// no redirect or automatic mutation retry. All arguments originate server-side.
+export function createContactsConnectionBackend(env, fetchImpl = fetch) {
+  const {url,authHeaders}=readSupabaseConfig(env);
+  async function call(name, body) {
+    try {
+      const response=await fetchImpl(url+'/rest/v1/rpc/'+name,{
+        method:'POST',headers:{...authHeaders,'Content-Type':'application/json',Accept:'application/json'},
+        redirect:'manual',signal:AbortSignal.timeout(15000),body:JSON.stringify(body),
+      });
+      if(!response.ok) throw changed();
+      return await response.json();
+    } catch { throw changed(); }
+  }
+  const identity=expected=>({
+    p_artist_id:expected.artistId,p_integration_key:expected.integrationKey,
+  });
+  return {
+    async inspect(expected) {
+      const result=await call('inspect_google_contacts_oauth_connection',identity(expected));
+      if (!result || result.artistId!==expected.artistId || result.integrationKey!==expected.integrationKey
+        || (result.integrationId!==null && !UUID.test(result.integrationId || ''))
+        || (result.generation!==null && !UUID.test(result.generation || ''))
+        || (result.bindingUpdatedAt!==null && !timestamp(result.bindingUpdatedAt))
+        || (result.integrationId===null && (result.generation!==null || result.bindingUpdatedAt!==null))
+        || (result.integrationId!==null && !timestamp(result.bindingUpdatedAt))
+        || (result.accountEmail!==null && typeof result.accountEmail!=='string')) throw changed();
+      return result;
+    },
+    async connect(expected,before) {
+      return call('connect_google_contacts_oauth_generation',{
+        ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
+        p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
+        p_expected_previous_generation:before.generation,
+      });
+    },
+    async readBinding(expected) {
+      const result=await call('read_google_contacts_oauth_binding',{
+        ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
+      });
+      if(!result || result.enabled!==true || result.artistId!==expected.artistId
+        || result.integrationKey!==expected.integrationKey || result.generation!==expected.generation
+        || account(result.accountEmail)!==account(expected.accountEmail)
+        || !timestamp(result.bindingUpdatedAt) || !timestamp(result.observedAt)) throw changed();
+      return result;
+    },
+    async claimRecoveryChecks(limit=2) {
+      if(!Number.isSafeInteger(limit)||limit<1||limit>4) throw changed();
+      const result=await call('claim_google_contacts_recovery_checks',{p_limit:limit});
+      if(!Array.isArray(result)||result.length>limit||result.some(row=>!row
+        ||!UUID.test(row.artistId||'')||!UUID.test(row.generation||'')||!UUID.test(row.attemptId||'')
+        ||!Number.isSafeInteger(row.attemptCount)||row.attemptCount<1||row.attemptCount>8
+        ||!/^google_calendar_[a-z][a-z0-9-]{1,62}$/.test(row.integrationKey||'')
+        ||!/^\S+@\S+$/.test(account(row.accountEmail)))) throw changed();
+      if(new Set(result.map(row=>row.generation)).size!==result.length) throw changed();
+      return result;
+    },
+    async recordRecoveryFailure(row,error) {
+      const result=await call('record_google_contacts_recovery_check_failure',{
+        p_generation:row.generation,p_attempt_id:row.attemptId,p_error:error,
+      });
+      if(typeof result!=='boolean') throw changed();
+      return result;
+    },
+    async recover(proof) {
+      const result=await call('recover_google_contacts_after_oauth',{
+        ...identity(proof),p_account_label:proof.accountEmail,p_generation:proof.generation,
+        p_binding_updated_at:proof.bindingUpdatedAt,p_verified_at:proof.verifiedAt,
+      });
+      if(!Number.isSafeInteger(result)||result<0) throw changed();
+      return result;
+    },
+  };
+}
+
+export async function storeVersionedContactsCredential(env,expected,record) {
+  const key=googleContactsCredentialKey(expected.artistId,expected.generation);
+  const envelope=await encryptTokenRecord({...record,oauthGeneration:expected.generation},
+    env.CALENDAR_TOKEN_ENCRYPTION_KEY);
+  await env.CALENDAR_OAUTH_TOKENS.put(key,envelope);
+  return envelope;
+}
+
+// No read of the mutable Calendar token for fenced Contacts. A delayed
+// callback can only write its own immutable generation key.
+export async function loadVersionedContactsCredential(env,expected) {
+  const raw=await env.CALENDAR_OAUTH_TOKENS.get(googleContactsCredentialKey(expected.artistId,expected.generation));
+  if(!raw) throw changed();
+  const record=validateGoogleContactsTokenScope(await decryptTokenRecord(raw,env.CALENDAR_TOKEN_ENCRYPTION_KEY));
+  if(record.oauthGeneration!==expected.generation || account(record.accountEmail)!==account(expected.accountEmail)) {
+    throw changed();
+  }
+  return record;
+}
+
+
+// Both Calendar drains must agree with Contacts on credential authority.
+// A legacy projection is never evidence of the current OAuth generation.
+// This is a read-side guard, not a transaction spanning provider side effects.
+export async function loadCalendarConnectionCredential(env, job, route, fetchImpl = fetch) {
+  if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED !== 'true') {
+    return loadArtistTokenRecord(env, job, route);
+  }
+  const {artist}=validateCalendarRoute(route,job);
+  const backend=createContactsConnectionBackend(env,fetchImpl);
+  const identity={artistId:job.artist_id,integrationKey:route.integration_key};
+  const snapshot=await backend.inspect(identity);
+  if(!snapshot.generation || account(snapshot.accountEmail)!==artist.expectedEmail) throw changed();
+  const expected={...identity,generation:snapshot.generation,accountEmail:artist.expectedEmail};
+  const before=await backend.readBinding(expected);
+  if(before.bindingUpdatedAt!==snapshot.bindingUpdatedAt) throw changed();
+  const credential=await loadVersionedContactsCredential(env,expected);
+  if(typeof credential.scope!=='string') throw changed();
+  const validated=validateCalendarTokenRecord(credential,artist);
+  const after=await backend.readBinding(expected);
+  if(after.bindingUpdatedAt!==before.bindingUpdatedAt) throw changed();
+  return validated;
+}
