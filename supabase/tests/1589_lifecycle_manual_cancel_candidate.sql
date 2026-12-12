@@ -963,28 +963,34 @@ begin
  if ctx.binding_mode is distinct from 'profile' then
    raise exception 'profile-bound OAuth client required' using errcode='42501';
  end if;
- -- Lock the exact registration and persisted artist selector. Re-resolve
- -- after locking to avoid stale context or a disabled registration.
- perform 1 from crm_private.gpt_action_clients c
- where c.id=ctx.gpt_client_id and c.is_active for share nowait;
- if not found then raise exception 'OAuth registration unavailable' using errcode='42501'; end if;
- select a.artist_id into selected from crm_private.gpt_profile_artist_contexts a
- where a.gpt_client_id=ctx.gpt_client_id and a.profile_id=auth.uid() for share nowait;
- if selected is distinct from ctx.artist_id then
-   raise exception 'explicit Artist context required' using errcode='42501';
- end if;
- select * into ctx from crm_private.require_gpt_client_context();
- if ctx.artist_id is distinct from selected or ctx.binding_mode is distinct from 'profile' then
-   raise exception 'OAuth context changed' using errcode='42501';
- end if;
- perform crm_private.require_artist_access(selected,'view_sessions');
- perform crm_private.require_artist_access(selected,'manage_automations');
- select * into grant_row from crm_private.lifecycle_checkin_plugin_grant_candidate g
- where g.gpt_client_id=ctx.gpt_client_id and g.profile_id=auth.uid() and g.artist_id=selected
- for share nowait;
- if not found or not grant_row.can_read or (p_action in ('preview','confirm') and not grant_row.can_cancel) then
-   raise exception 'scoped check-in grant required' using errcode='42501';
- end if;
+ -- A concurrent registration, selection or grant change is inconclusive.
+ -- Never treat lock contention as a terminal receipt or retry confirmation.
+ begin
+   -- Lock the exact registration and persisted artist selector. Re-resolve
+   -- after locking to avoid stale context or a disabled registration.
+   perform 1 from crm_private.gpt_action_clients c
+   where c.id=ctx.gpt_client_id and c.is_active for share nowait;
+   if not found then raise exception 'OAuth registration unavailable' using errcode='42501'; end if;
+   select a.artist_id into selected from crm_private.gpt_profile_artist_contexts a
+   where a.gpt_client_id=ctx.gpt_client_id and a.profile_id=auth.uid() for share nowait;
+   if selected is distinct from ctx.artist_id then
+     raise exception 'explicit Artist context required' using errcode='42501';
+   end if;
+   select * into ctx from crm_private.require_gpt_client_context();
+   if ctx.artist_id is distinct from selected or ctx.binding_mode is distinct from 'profile' then
+     raise exception 'OAuth context changed' using errcode='42501';
+   end if;
+   perform crm_private.require_artist_access(selected,'view_sessions');
+   perform crm_private.require_artist_access(selected,'manage_automations');
+   select * into grant_row from crm_private.lifecycle_checkin_plugin_grant_candidate g
+   where g.gpt_client_id=ctx.gpt_client_id and g.profile_id=auth.uid() and g.artist_id=selected
+   for share nowait;
+   if not found or not grant_row.can_read or (p_action in ('preview','confirm') and not grant_row.can_cancel) then
+     raise exception 'scoped check-in grant required' using errcode='42501';
+   end if;
+ exception when lock_not_available then
+   return unavailable;
+ end;
  if p_action='discover' then
    if p_job is not null or p_generation is not null or p_challenge is not null or p_revision is not null or p_attempt is not null then return unavailable; end if;
    return crm_private.lifecycle_cancel_admitted_core_candidate(grant_row.grant_id,selected,p_session,null,'discover');
