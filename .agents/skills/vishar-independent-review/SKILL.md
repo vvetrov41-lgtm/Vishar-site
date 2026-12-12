@@ -5,7 +5,7 @@ description: Use when a Vishar change is ready for review, when asked to review 
 
 # Independent review
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-independent-review/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-independent-review/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 Follow local workflow, security and release standards. This skill grants no new approvals, reviewer capability or spend.
 
