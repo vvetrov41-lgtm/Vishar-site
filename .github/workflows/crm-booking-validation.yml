@@ -168,8 +168,8 @@ jobs:
       - name: Scan repository for committed secrets
         run: npm run scan:secrets
 
-  admin:
-    name: Private CRM
+  admin-tests:
+    name: Private CRM tests and typecheck
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -201,6 +201,28 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+  admin-build-layout:
+    name: Private CRM build and layout
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: admin
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
       - name: Production build
         run: npm run build
 
@@ -211,6 +233,24 @@ jobs:
       - name: Verify private CRM artifact contains no staging endpoints or privileged credentials
         working-directory: .
         run: node scripts/check-private-crm-artifact.mjs admin/dist
+
+  admin:
+    name: Private CRM
+    if: ${{ always() }}
+    needs: [admin-tests, admin-build-layout]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both Private CRM lanes to succeed
+        shell: bash
+        env:
+          TESTS_RESULT: ${{ needs.admin-tests.result }}
+          LAYOUT_RESULT: ${{ needs.admin-build-layout.result }}
+        run: |
+          if [[ "$TESTS_RESULT" != success || "$LAYOUT_RESULT" != success ]]; then
+            echo 'Private CRM needs successful tests and build/layout checks.'
+            exit 1
+          fi
 
   offline-meta-browser:
     name: Offline Meta booking browser compatibility
