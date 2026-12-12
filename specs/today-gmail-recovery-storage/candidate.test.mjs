@@ -7,10 +7,16 @@ const artist = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
 const other = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
 const integration = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 const value = async (sql, args) => (await db.query(sql,args)).rows[0].result;
-const begin = previous => value('select crm_private.begin_today_gmail_recovery_candidate($1,$2,$3) result',
-  [artist,integration,previous]);
-const record = (g,kind,seq,a=artist) => value('select crm_private.record_today_gmail_evidence_candidate($1,$2,$3,$4,$5) result',
-  [a,integration,g,kind,seq]);
+const windows = new Map();
+const begin = async previous => {
+  const g = await value('select crm_private.begin_today_gmail_recovery_candidate($1,$2,$3) result',
+    [artist,integration,previous]);
+  if (g !== null) windows.set(g, await value(
+    'select recovery_window result from crm_private.today_gmail_recovery_candidate where binding_generation=$1',[g]));
+  return g;
+};
+const record = (g,kind,seq,a=artist) => value('select crm_private.record_today_gmail_evidence_candidate($1,$2,$3,$4,$5,$6) result',
+  [a,integration,g,windows.get(g),kind,seq]);
 const complete = (g,a=artist) => value('select crm_private.today_gmail_reconciled_candidate($1,$2,$3) result',
   [a,integration,g]);
 
@@ -18,8 +24,8 @@ try {
   await db.exec('create schema crm_private; create role anon; create role authenticated; create role service_role;');
   await db.exec(await readFile(new URL('./candidate.sql', import.meta.url),'utf8'));
   const finalize = (g,seq,done,rows,a=artist) => value(
-    'select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6::jsonb) result',
-    [a,integration,g,seq,done,JSON.stringify(rows)]);
+    'select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6,$7::jsonb) result',
+    [a,integration,g,windows.get(g),seq,done,JSON.stringify(rows)]);
   const old = await begin(null);
   assert.match(old,/^[a-f0-9-]{36}$/);
   assert.equal(await begin(null),null);
@@ -105,9 +111,10 @@ try {
 
   for (const role of ['anon','authenticated','service_role']) {
     for (const sig of ['begin_today_gmail_recovery_candidate(uuid,uuid,uuid)',
-      'record_today_gmail_evidence_candidate(uuid,uuid,uuid,text,bigint)',
+      'record_today_gmail_evidence_candidate(uuid,uuid,uuid,uuid,text,bigint)',
+      'rotate_today_gmail_window_candidate(uuid,uuid,uuid,uuid)',
       'today_gmail_reconciled_candidate(uuid,uuid,uuid)',
-      'commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,bigint,boolean,jsonb)']) {
+      'commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,uuid,bigint,boolean,jsonb)']) {
       assert.equal(await value("select has_function_privilege($1, 'crm_private.'||$2, 'EXECUTE') result",[role,sig]),false);
     }
     for (const table of ['today_gmail_recovery_candidate','today_gmail_fixture_snapshot','today_gmail_fixture_clients']) {

@@ -42,14 +42,16 @@ jobs:
           node -e 'if(require(process.argv[1]).version!=="0.6.2")process.exit(1)' "$scratch/node_modules/@electric-sql/pglite/package.json"
           git show 0d120564b1408f26af1e44d335aff3f79e160729:specs/today-gmail-recovery-storage/candidate.sql > "$scratch/candidate.sql"
           test "$(git hash-object "$scratch/candidate.sql")" = 5da921d7a131c5017ef8316a3ee42e8975aa44fb
-          line="$(grep -nF "assert.equal(await record(old,'inbox_committed',11),false);" "$scratch/candidate.test.mjs" | cut -d: -f1)"
+          git show 9f7da79fdb6074c1e115fb4001690fc795790a49:specs/today-gmail-recovery-storage/candidate.test.mjs > "$scratch/historical-candidate.test.mjs"
+          test "$(git hash-object "$scratch/historical-candidate.test.mjs")" = 769f32b9520b8fa12180616e09fe886fdff5c94e
+          line="$(grep -nF "assert.equal(await record(old,'inbox_committed',11),false);" "$scratch/historical-candidate.test.mjs" | cut -d: -f1)"
           test -n "$line"
-          if node "$scratch/candidate.test.mjs" > "$scratch/red.log" 2>&1; then
+          if node "$scratch/historical-candidate.test.mjs" > "$scratch/red.log" 2>&1; then
             echo 'Expected old SQL to fail the standalone receipt regression' >&2
             exit 1
           fi
           grep -F 'true !== false' "$scratch/red.log"
-          grep -F "candidate.test.mjs:$line:" "$scratch/red.log"
+          grep -F "historical-candidate.test.mjs:$line:" "$scratch/red.log"
           echo 'Old SQL failed the intended regression'
           cp "$fixture/candidate.sql" "$scratch/candidate.sql"
           node "$scratch/candidate.test.mjs"

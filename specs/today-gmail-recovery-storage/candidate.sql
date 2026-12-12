@@ -3,6 +3,7 @@ create table crm_private.today_gmail_recovery_candidate (
   artist_id uuid not null,
   integration_id uuid not null,
   binding_generation uuid not null default gen_random_uuid(),
+  recovery_window uuid not null default gen_random_uuid(),
   provider_read_seq bigint check (provider_read_seq >= 0),
   inbox_commit_seq bigint,
   primary key (artist_id, integration_id),
@@ -26,18 +27,33 @@ begin
     returning binding_generation into generation;
   else
     update crm_private.today_gmail_recovery_candidate
-    set binding_generation = gen_random_uuid(), provider_read_seq = null, inbox_commit_seq = null
+    set binding_generation = gen_random_uuid(), recovery_window = gen_random_uuid(),
+      provider_read_seq = null, inbox_commit_seq = null
     where artist_id = p_artist and integration_id = p_integration and binding_generation = p_previous
     returning binding_generation into generation;
   end if;
   return generation;
 end $$;
 
+-- Rotate only the expected active, unreconciled window. A new scan must
+-- establish its own provider-read evidence under the same binding.
+create function crm_private.rotate_today_gmail_window_candidate(
+  p_artist uuid, p_integration uuid, p_generation uuid, p_previous_window uuid
+) returns uuid language sql set search_path = pg_catalog
+as $$
+  update crm_private.today_gmail_recovery_candidate
+  set recovery_window = gen_random_uuid(), provider_read_seq = null
+  where artist_id = p_artist and integration_id = p_integration
+    and binding_generation = p_generation and recovery_window = p_previous_window
+    and inbox_commit_seq is null
+  returning recovery_window;
+$$;
+
 -- Sequences must come from the same authoritative current-binding writer.
 -- A provider read is not a commit. Only the first confirmed read is the anchor;
 -- later routine reads do not move it and cannot reopen completed recovery.
 create function crm_private.record_today_gmail_evidence_candidate(
-  p_artist uuid, p_integration uuid, p_generation uuid, p_kind text, p_seq bigint
+  p_artist uuid, p_integration uuid, p_generation uuid, p_window uuid, p_kind text, p_seq bigint
 ) returns boolean language plpgsql set search_path = pg_catalog
 as $$
 begin
@@ -48,7 +64,8 @@ begin
   update crm_private.today_gmail_recovery_candidate
   set provider_read_seq = p_seq
   where artist_id = p_artist and integration_id = p_integration
-    and binding_generation = p_generation and provider_read_seq is null;
+    and binding_generation = p_generation and recovery_window = p_window
+    and provider_read_seq is null;
   return found;
 end $$;
 
@@ -64,7 +81,8 @@ $$;
 revoke all on table crm_private.today_gmail_recovery_candidate
   from public, anon, authenticated, service_role;
 revoke all on function crm_private.begin_today_gmail_recovery_candidate(uuid,uuid,uuid),
-  crm_private.record_today_gmail_evidence_candidate(uuid,uuid,uuid,text,bigint),
+  crm_private.rotate_today_gmail_window_candidate(uuid,uuid,uuid,uuid),
+  crm_private.record_today_gmail_evidence_candidate(uuid,uuid,uuid,uuid,text,bigint),
   crm_private.today_gmail_reconciled_candidate(uuid,uuid,uuid)
   from public, anon, authenticated, service_role;
 
@@ -88,10 +106,10 @@ create table crm_private.today_gmail_fixture_snapshot (
 
 -- Only the trusted snapshot worker may attest to a complete scan. Pair the
 -- durable receipt with the snapshot rows in one statement/transaction; any
--- row error rolls the receipt back too. The generation filter fences writes
+-- row error rolls the receipt back too. The generation and window filters fence writes
 -- from a delayed worker even after the provider read succeeded.
 create function crm_private.commit_today_gmail_snapshot_candidate(
-  p_artist uuid, p_integration uuid, p_generation uuid, p_seq bigint,
+  p_artist uuid, p_integration uuid, p_generation uuid, p_window uuid, p_seq bigint,
   p_scan_complete boolean, p_rows jsonb
 ) returns boolean language plpgsql set search_path = pg_catalog
 as $$
@@ -105,7 +123,7 @@ begin
   update crm_private.today_gmail_recovery_candidate
   set inbox_commit_seq = p_seq
   where artist_id = p_artist and integration_id = p_integration
-    and binding_generation = p_generation
+    and binding_generation = p_generation and recovery_window = p_window
     and provider_read_seq is not null and p_seq > provider_read_seq
     and inbox_commit_seq is null;
   if not found then return false; end if;
@@ -119,5 +137,5 @@ end $$;
 
 revoke all on table crm_private.today_gmail_fixture_snapshot, crm_private.today_gmail_fixture_clients
   from public, anon, authenticated, service_role;
-revoke all on function crm_private.commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,bigint,boolean,jsonb)
+revoke all on function crm_private.commit_today_gmail_snapshot_candidate(uuid,uuid,uuid,uuid,bigint,boolean,jsonb)
   from public, anon, authenticated, service_role;
