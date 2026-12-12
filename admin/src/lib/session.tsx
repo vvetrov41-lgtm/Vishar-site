@@ -55,6 +55,7 @@ import { createInvoiceApi, type InvoiceApi } from './invoice-api';
 import { createControlPlaneApi, type ControlPlaneApi } from './control-plane-api';
 import { createLifecycleApi, type LifecycleApi } from './lifecycle-api';
 import {createScheduledCheckinHost,type CheckinHostFactory} from './scheduled-checkin-controller';
+import {discoverDueScheduledCheckins,type CheckinDueReader} from './scheduled-checkin-cancellation';
 import { createPlatformApi, type PlatformApi } from './platform-api';
 import { createSignupApi, type BootstrapResult, type SignupApi } from './signup-api';
 import { createStatisticsApi, type StatisticsApi } from './statistics-api';
@@ -102,6 +103,7 @@ export interface SessionValue {
   profile: Profile | null;
   /** Optional gated per-session cancellation host, never a raw CRM client. */
   checkinHost?: CheckinHostFactory;
+  checkinDue?: CheckinDueReader;
   memberships: ArtistMembership[];
   /** The server's answer about this account: the user-facing role, whether it
    *  founded its own tenant, and whether it may delete itself. Null while it
@@ -162,13 +164,15 @@ export function SessionProvider({
   const checkinHosts=useMemo(()=>{
     let closing=false;
     const hosts=new Set<ReturnType<typeof createScheduledCheckinHost>>();
+    const allowed=(actorId:string)=>!!client&&!closing&&!checkinSignoutIntent.current&&state==='active'&&profile?.is_active===true&&actorId===profile.id&&import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true';
+    const due:CheckinDueReader=(actorId,artistId)=>client&&allowed(actorId)?discoverDueScheduledCheckins(client,actorId,artistId,()=>allowed(actorId)):Promise.resolve({outcome:'unavailable'});
     const factory:CheckinHostFactory=(scope,onInvalidated)=>{
-      if(!client||closing||checkinSignoutIntent.current||state!=='active'||!profile?.is_active||scope.actorId!==profile.id||import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED!=='true')return null;
+      if(!client||!allowed(scope.actorId))return null;
       const host=createScheduledCheckinHost(client,scope,()=>{hosts.delete(host);onInvalidated();});
       hosts.add(host);
       return {...host,dispose(){hosts.delete(host);host.dispose();}};
     };
-    return {factory,invalidateAll(close=true){if(close)closing=true;for(const host of [...hosts])host.invalidate();hosts.clear();}};
+    return {factory,due,invalidateAll(close=true){if(close)closing=true;for(const host of [...hosts])host.invalidate();hosts.clear();}};
   },[client,profile?.id,profile?.is_active,state]);
   useEffect(()=>()=>checkinHosts.invalidateAll(false),[checkinHosts]);
   const api = useMemo<CrmApi | null>(() => {
@@ -502,6 +506,7 @@ export function SessionProvider({
       state,
       profile,
       checkinHost: state==='active'&&profile?.is_active?checkinHosts.factory:undefined,
+      checkinDue: state==='active'&&profile?.is_active?checkinHosts.due:undefined,
       memberships,
       account,
       api,

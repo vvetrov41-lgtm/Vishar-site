@@ -6,10 +6,12 @@ import type {CheckinDiscovery,CheckinSessionScope} from '../lib/scheduled-checki
 
 // The controller, not a presentational callback, owns the admission,
 // reservation, confirmation identity, and recovery journal.
-export function ManagedScheduledCheckin({scope,factory,language}:{scope:CheckinSessionScope;factory:CheckinHostFactory;language:Language}){
- return <ManagedCard key={JSON.stringify([scope.actorId,scope.artistId,scope.sessionId])} scope={scope} factory={factory} language={language}/>;
+type ManagedProps={scope:CheckinSessionScope;factory:CheckinHostFactory;language:Language;expectedJobId?:string;onCancelled?:()=>void};
+export function ManagedScheduledCheckin(props:ManagedProps){
+ const {scope,expectedJobId}=props;
+ return <ManagedCard key={JSON.stringify([scope.actorId,scope.artistId,scope.sessionId,expectedJobId])} {...props}/>;
 }
-function ManagedCard({scope,factory,language}:{scope:CheckinSessionScope;factory:CheckinHostFactory;language:Language}){
+function ManagedCard({scope,factory,language,expectedJobId,onCancelled}:ManagedProps){
  const ru=language==='ru';
  const [found,setFound]=useState<CheckinDiscovery|null>(null);
  const [result,setResult]=useState<CheckinControllerState|null>(null);
@@ -28,9 +30,16 @@ function ManagedCard({scope,factory,language}:{scope:CheckinSessionScope;factory
   });
   host.current=current;
   if(!current)setFound({outcome:'unavailable'});
-  else void current.discover().then(value=>{if(active&&host.current===current)setFound(value);}).catch(()=>{if(active&&host.current===current)setFound({outcome:'unavailable'});});
+  else void current.discover().then(value=>{
+   if(!active||host.current!==current)return;
+   if(expectedJobId&&value.outcome==='discovered'&&value.jobId!==expectedJobId){
+    current.dispose();host.current=null;setFound({outcome:'unavailable'});return;
+   }
+   setFound(value);
+   if(value.outcome==='discovered'&&value.state==='cancelled')onCancelled?.();
+  }).catch(()=>{if(active&&host.current===current)setFound({outcome:'unavailable'});});
   return ()=>{active=false;epoch.current++;running.current=false;host.current=null;current?.dispose();};
- },[factory,scope.actorId,scope.artistId,scope.sessionId,nonce]); // exact immutable scope
+ },[factory,scope.actorId,scope.artistId,scope.sessionId,expectedJobId,nonce]); // exact immutable scope
  async function run(action:'recover'|'confirm'){
   const current=host.current;
   if(!current||running.current||found?.outcome!=='discovered')return;
@@ -39,7 +48,7 @@ function ManagedCard({scope,factory,language}:{scope:CheckinSessionScope;factory
   const generation=epoch.current;
   try{
    const next=action==='confirm'&&result?.state==='ready'?await current.confirm(result):await current.recover();
-   if(generation===epoch.current&&host.current===current)setResult(next);
+   if(generation===epoch.current&&host.current===current){setResult(next);if(next.state==='cancelled')onCancelled?.();}
   }catch{if(generation===epoch.current&&host.current===current)setResult({state:'unavailable'});}
   finally{if(generation===epoch.current){running.current=false;setBusy(false);}}
  }

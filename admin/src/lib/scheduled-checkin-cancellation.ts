@@ -227,3 +227,28 @@ export async function discoverScheduledCheckin(client:Pick<CrmClient,'rpc'|'auth
   return {...scope,jobId:v.jobId,outcome:'discovered',scheduledAt:v.scheduledAt,channel:v.channel,state:v.state};
  }catch{return unavailable;}
 }
+
+export type CheckinDueItem=Extract<CheckinDiscovery,{outcome:'discovered'}>;
+export type CheckinDueResult={outcome:'due';items:CheckinDueItem[];hasMore:boolean}|{outcome:'unavailable'};
+export type CheckinDueReader=(actorId:string,artistId:string)=>Promise<CheckinDueResult>;
+export async function discoverDueScheduledCheckins(client:Pick<CrmClient,'rpc'|'auth'>,actorId:string,artistId:string,isCurrent:()=>boolean):Promise<CheckinDueResult>{
+ const unavailable={outcome:'unavailable'} as const;
+ try{
+  if(!uuid(actorId)||!uuid(artistId)||!isCurrent())return unavailable;
+  const session=await client.auth.getSession();
+  if(session.error||session.data.session?.user?.id!==actorId||!isCurrent())return unavailable;
+  const r=await client.rpc(RPC,{p_artist:artistId,p_session:null,p_job:null,p_action:'discover_due'});
+  const v=obj(r.data);
+  if(r.error||!isCurrent()||!v||v.outcome!=='due'||v.actorId!==actorId||v.artistId!==artistId||
+    !Array.isArray(v.items)||v.items.length>20||typeof v.hasMore!=='boolean')return unavailable;
+  const items:CheckinDueItem[]=[],seen=new Set<string>();
+  for(const item of v.items){
+   const q=obj(item);
+   if(!q||!uuid(q.sessionId)||!uuid(q.jobId)||seen.has(q.sessionId)||typeof q.scheduledAt!=='string'||
+      !Number.isFinite(Date.parse(q.scheduledAt))||q.state!=='scheduled'||q.channel!=='unresolved')return unavailable;
+   seen.add(q.sessionId);
+   items.push({outcome:'discovered',actorId,artistId,sessionId:q.sessionId,jobId:q.jobId,scheduledAt:q.scheduledAt,state:'scheduled',channel:'unresolved'});
+  }
+  return {outcome:'due',items,hasMore:v.hasMore};
+ }catch{return unavailable;}
+}

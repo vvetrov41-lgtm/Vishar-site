@@ -1,6 +1,6 @@
 import {describe,it,expect,vi} from 'vitest';
 import type {CrmClient} from '../lib/api';
-import {createScheduledCheckinCancellationTransport,discoverScheduledCheckin,checkinClock,type CheckinScope,type CheckinAdmission,type CheckinAttempt} from '../lib/scheduled-checkin-cancellation';
+import {createScheduledCheckinCancellationTransport,discoverScheduledCheckin,discoverDueScheduledCheckins,checkinClock,type CheckinScope,type CheckinAdmission,type CheckinAttempt} from '../lib/scheduled-checkin-cancellation';
 
 const id=(n:number)=>`c1589000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const scope:CheckinScope={actorId:id(21),artistId:id(2),sessionId:id(6),jobId:id(11)};
@@ -171,5 +171,21 @@ describe('narrow exact-session discovery',()=>{
   expect(await discoverScheduledCheckin(f.client,scope,()=>true)).toEqual({outcome:'unavailable'});expect(f.rpc).not.toHaveBeenCalled();
   let current=true;f.actor(scope.actorId);f.rpc.mockImplementationOnce(async()=>{current=false;return ok({...scope,outcome:'none'});});
   expect(await discoverScheduledCheckin(f.client,scope,()=>current)).toEqual({outcome:'unavailable'});
+ });
+});
+
+
+describe('bounded due checkin read',()=>{
+ const item={sessionId:scope.sessionId,jobId:scope.jobId,scheduledAt:'2026-12-12T10:00:00Z',state:'scheduled',channel:'unresolved'};
+ it('reads exact artist with no chosen session and preserves the truncation signal',async()=>{
+  const f=fixture();f.rpc.mockResolvedValueOnce(ok({outcome:'due',actorId:scope.actorId,artistId:scope.artistId,items:[item],hasMore:true}));
+  expect(await discoverDueScheduledCheckins(f.client,scope.actorId,scope.artistId,()=>true)).toMatchObject({outcome:'due',hasMore:true,items:[{...item,actorId:scope.actorId,artistId:scope.artistId}]});
+  expect(f.rpc).toHaveBeenCalledExactlyOnceWith('manage_scheduled_checkin_cancellation',{p_artist:scope.artistId,p_session:null,p_job:null,p_action:'discover_due'});
+ });
+ it('refuses wrong artist, duplicate session, or a malformed/oversized list',async()=>{
+  for(const patch of [{artistId:id(99)},{items:[item,item]},{items:[{...item,channel:'email'}]},{items:Array.from({length:21},(_,i)=>({...item,sessionId:id(100+i),jobId:id(200+i)}))}]){
+   const f=fixture();f.rpc.mockResolvedValueOnce(ok({outcome:'due',actorId:scope.actorId,artistId:scope.artistId,items:[item],hasMore:false,...patch}));
+   expect(await discoverDueScheduledCheckins(f.client,scope.actorId,scope.artistId,()=>true)).toEqual({outcome:'unavailable'});
+  }
  });
 });

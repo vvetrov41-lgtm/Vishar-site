@@ -666,8 +666,40 @@ begin
  if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
  perform crm_private.require_artist_access(p_artist,'manage_automations');
  perform crm_private.require_active_artist(p_artist);
- if p_action is null or p_action not in ('discover','observe','recover','prepare','cancel','reconcile') then
+ if p_action is null or p_action not in ('discover_due','discover','observe','recover','prepare','cancel','reconcile') then
    return unavailable;
+ end if;
+ -- Today lane: bounded read-only upcoming 24 hours plus overdue pending
+ -- work. No client text, names, admission, recovery or side effect.
+ if p_action='discover_due' then
+   perform crm_private.require_artist_access(p_artist,'view_sessions');
+   if p_session is not null or p_job is not null or p_generation is not null
+     or p_challenge is not null or p_revision is not null or p_attempt is not null
+     or p_current_generation is not null or p_current_challenge is not null
+     or p_current_revision is not null or p_refresh is not null
+   then return unavailable; end if;
+   select coalesce(jsonb_agg(jsonb_build_object('sessionId',q.session_id,'jobId',q.id,
+     'scheduledAt',q.scheduled_at,'state','scheduled','channel','unresolved')
+     order by q.scheduled_at,q.id),'[]'::jsonb) into discovery
+   from (
+     select j.id,j.session_id,j.scheduled_at
+     from public.automation_jobs j join public.sessions s on s.id=j.session_id and s.artist_id=j.artist_id
+     where j.artist_id=p_artist and j.action_type='send_client_message' and j.message_purpose='post_session_checkin'
+       and s.status in ('confirmed','completed') and s.appointment_type='tattoo_session'
+       and j.status='pending' and j.attempt_count=0 and j.lifecycle_revision=1
+       and j.scheduled_at<=clock_timestamp()+interval '24 hours'
+       and not exists(select 1 from public.automation_jobs other where other.artist_id=j.artist_id
+         and other.session_id=j.session_id and other.message_purpose=j.message_purpose and other.id<>j.id)
+       and not exists(select 1 from crm_private.lifecycle_manual_cancel_candidate d where d.artist_id=j.artist_id
+         and d.session_id=j.session_id and d.purpose=j.message_purpose)
+       and not exists(select 1 from public.email_messages m where m.automation_job_id=j.id)
+       and not exists(select 1 from crm_private.lifecycle_whatsapp_payloads m where m.automation_job_id=j.id)
+       and not exists(select 1 from crm_private.lifecycle_instagram_payloads m where m.automation_job_id=j.id)
+     order by j.scheduled_at,j.id limit 21
+   ) q;
+   return jsonb_build_object('outcome','due','actorId',actor,'artistId',p_artist,
+     'hasMore',jsonb_array_length(discovery)>20,
+     'items',case when jsonb_array_length(discovery)>20 then discovery-20 else discovery end);
  end if;
  -- A bounded, read-only exact-session projection. Never infer delivery
  -- channel/status from rule templates or a truncated execution history.
@@ -934,6 +966,11 @@ select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c158900
 reset role;
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
 set local role authenticated;
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')#>>'{items,0,sessionId}','c1589000-0000-4000-8000-000000000005','Today includes completed earlier session with due check-in');
+select is(jsonb_array_length(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')->'items'),1,'Today excludes future job outside next 24h');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')->>'hasMore','false','bounded Today list reports no truncation for one item');
+select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000005',null,'discover_due')->>'outcome','unavailable','Today list rejects caller-selected session');
+
 select throws_ok($$select public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000099','c1589000-0000-4000-8000-000000000010',null)$$,
  '42501',null,'unauthorized artist refused before job lookup');
 select is(public.cancel_pending_lifecycle_job_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000099',null)->>'outcome',
@@ -1240,6 +1277,7 @@ select ok(not has_function_privilege('anon','public.lifecycle_cancel_admitted_ca
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000022');
 set local role authenticated;
 select throws_ok($$select pg_temp.admitted('observe')$$,'42501',null,'read-only actor cannot observe admission');
+select throws_ok($$select public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')$$,'42501',null,'read-only actor cannot list due check-ins');
 select throws_ok($$select public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')$$,'42501',null,'read-only actor cannot discover check-in');
 reset role;
 select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
@@ -1253,6 +1291,7 @@ select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-00
 select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000099',null,'discover')->>'outcome','unavailable','missing session never treated as none');
 select is(pg_temp.admitted('discover')->>'outcome','unavailable','discovery rejects a caller-selected job');
 select is(pg_temp.admitted('observe')->>'currentGeneration','0','discovery does not issue an admission');
+select is(jsonb_array_length(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')->'items'),0,'Today does not relist cancelled earlier check-in');
 select is(pg_temp.admitted('observe')->>'scheduledAt',public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'scheduledAt','locked observation independently returns exact display time');
 select set_config('test.admit_one',pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))::text,true);
 select is(current_setting('test.admit_one')::jsonb->>'outcome','admitted','first explicit recovery issues admission');
