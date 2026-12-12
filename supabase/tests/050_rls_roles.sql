@@ -1001,6 +1001,11 @@ insert into expected_function_acl values
   ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
   ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
 
+  -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
+  ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('crm_private.muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('public.service_capture_muse_meta_refs(uuid,text,integer)', false, false, true),
+
   -- Dormant Google Contacts generation, recovery and durable send RPCs.
   -- No browser access. Private implementation helpers remain uncallable.
   ('public.claim_google_contacts_recovery_checks(integer)', false, false, true),
