@@ -5,7 +5,7 @@ description: Use when two or more approved Vishar tasks could run at the same ti
 
 # Independent task scheduling
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-parallel-execution/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-parallel-execution/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 Repository-local rules, approvals and security standards prevail. Use only capabilities the current agent actually has; this skill authorizes no new agents, spend or external writes.
 

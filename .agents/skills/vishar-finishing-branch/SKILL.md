@@ -5,7 +5,7 @@ description: Use when implementation on a Vishar branch is complete and you need
 
 # Finishing a branch
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-finishing-branch/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-finishing-branch/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 Repository-local rules and release gates prevail. This skill never authorizes provider changes, secrets, data changes, bypassing protections or a merge the project's own gates forbid.
 
@@ -26,12 +26,12 @@ Owner standing rules: agents merge PRs that pass every gate (2026-12-06), and a 
 
 A release is **safe** only when all of these hold:
 
-- Every file in the complete current diff falls in a change category that is admitted for automatic release, either by a merged and enabled repository release policy, or by an owner decision that explicitly admits that category for automatic release (a note that only names a pilot category does not). The owner admits categories after evidence; an unlisted, mixed or unclassified change is never treated as low-risk. This skill admits no category, and **as of 2026-12-10 no category is admitted in any Vishar repository.**
+- Every file in the complete current diff falls in a change category that is admitted for automatic release, either by a merged and enabled repository release policy, or by an owner decision that explicitly admits that category for automatic release (a note that only names a pilot category does not). The owner admits categories after evidence; an unlisted, mixed or unclassified change is never treated as low-risk. This skill admits no category, and **as of 2026-12-12 no category is admitted in any Vishar repository.**
 - Nothing in the diff is manual-risk, even inside an admitted category: schema or data migrations, payments, access or security rules, sensitive-action visibility, provider, credential or secret changes, deployment or CI settings that loosen checks, unusual production operations.
 - The repository's own release path exists and is used unchanged (its workflow, branch, required checks), with a rollback (revert of the merge) and a smoke check you can run.
 - Evidence is complete and current for the exact head. Stale or missing evidence means not safe.
 
-Dot's Engineering PR #52 (open, default off) is the eligibility check for the first pilot category, Vishar-site Calendar CSS. That category counts as admitted only after #52 is merged and switched on in Vishar-site; until then such a change goes to the owner, and afterwards it releases only through #52's checks, never around them. Do not widen it.
+Dot's Engineering PR #52 (merged 2026-12-11, default off) is the eligibility check for the first pilot category, Vishar-site Calendar CSS. That category counts as admitted only after #52 is switched on in Vishar-site; until then such a change goes to the owner, and afterwards it releases only through #52's checks, never around them. Do not widen it.
 
 | Situation | Action |
 |---|---|
