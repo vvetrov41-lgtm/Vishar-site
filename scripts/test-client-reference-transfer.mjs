@@ -14,6 +14,7 @@ function fixture() {
   async prepare(){return {...row}},
   async admit(g,v){assert.equal(g,row.generation);if(!enabled)return null;const first=!row.attempt; if(first)Object.assign(row,v,{attempt:randomUUID()});return {...row,admittedNow:first}},
   async objectIdentity(){return target&&{...identity}},
+  async readyReference(r){assert.deepEqual(r,{artistId:req.artistId,clientId:req.clientId,referenceId:row.generation});return row.state==='ready'&&target?{...row,object:{...identity}}:null},
   async finish(g,a,v){assert.equal(g,row.generation);assert.equal(a,row.attempt);assert.equal(v.digest,row.digest);assert.equal(v.objectId,identity.id);assert.equal(v.objectVersion,identity.version);row.state='ready';return 'ready'}
  };
  const response=b=>new Response(b,{headers:{'content-type':'image/png'}});
@@ -37,3 +38,5 @@ test('changed object identity blocks finish',async()=>{const f=fixture(),id=f.db
 test('cancelled state cannot upload',async()=>{const f=fixture();f.row.state='cancelled';assert.deepEqual(await transfer(f),{state:'cancelled'});assert.equal(f.calls,0)});
 test('denied actor never reads or writes',async()=>{const f=fixture();f.db.prepare=async()=>null;f.storage.read=async()=>assert.fail('unexpected read');assert.deepEqual(await transfer(f),{state:'denied'});assert.equal(f.calls,0)});
 test('wrong MIME and oversize refused before admission',async()=>{const f=fixture();f.storage.read=async()=>new Response(png,{headers:{'content-type':'image/jpeg'}});assert.deepEqual(await transfer(f),{state:'source_invalid'});f.storage.read=async()=>f.response(new Uint8Array(4*1024*1024+1));assert.deepEqual(await transfer(f),{state:'source_invalid'});assert.equal(f.row.attempt,null);assert.equal(f.calls,0)});
+
+test('ready replay after disable verifies same copy; disappearance stays pending without another write',async()=>{const f=fixture();assert.deepEqual(await transfer(f),{state:'ready',referenceId:f.row.generation});f.enabled=false;assert.deepEqual(await transfer(f),{state:'ready',referenceId:f.row.generation});f.target=null;assert.deepEqual(await transfer(f),{state:'pending'});assert.equal(f.calls,1)});

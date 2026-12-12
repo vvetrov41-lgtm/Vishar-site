@@ -66,7 +66,12 @@ export async function transferClientReference(req, {db,storage}) {
     row = await db.prepare(req);
     if (!row) return result('denied');
     const ext = paths(row,req);
-    if (row.state === 'ready') return ext ? {state:'ready',referenceId:row.generation} : result('pending');
+    if (row.state === 'ready') {
+      const referenceId = row.generation;
+      const readable = ext && await readClientReference(
+        {artistId:req.artistId,clientId:req.clientId,referenceId}, {db,storage});
+      return readable ? {state:'ready',referenceId} : result('pending');
+    }
     if (row.state === 'cancelled') return result('cancelled');
     if (row.state !== 'pending' || !ext) return result('pending');
     if (!row.attempt) {
