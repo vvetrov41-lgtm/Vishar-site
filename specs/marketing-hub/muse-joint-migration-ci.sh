@@ -6,11 +6,11 @@ set -euo pipefail
 [[ "${GITHUB_REF:-}" == refs/pull/1539/merge ]]
 [[ ! -e supabase/.temp/project-ref ]]
 [[ "$(supabase --version)" == 2.110.0 ]]
-base=5ac3aaf8a92374ea2694df416373f654fb0826da
-intake=030f1ca863f762fbdbf3595ed29740323a0eaae5
-contacts=148ce82100120b0a93b7ff9909a931016916d901
-muse=8b337e9d4ff6e10ca8a25bdf19158ad3c8818d6a
-expected_tree=3adf59a5277f1e835f1b06c7dc4859d7a91a30b1
+base=284ea5f34616459c9db4da15552ef37f54299778
+intake=8739d335bafa2ec79a7df6b42ed1b4b75ebcd340
+contacts=fb2dbeaeb18671e8c6b960559aa1cedaf9b8d85e
+muse=355a38705ea515043861a268c33316b19b2898c7
+expected_tree=754de04b6295689e75868c9689dad73022ee7546
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
@@ -35,16 +35,31 @@ merge() {
 }
 merge "$intake"
 merge "$contacts"
-# Dot's exact rehearsal identified only this single ACL-inventory conflict.
+# Dot's exact rehearsal identified shared ACL entries. Preserve both PR-specific validation steps too.
 if merge "$muse"; then
   echo 'Expected ACL conflict absent: re-pin the joint composition' >&2
   exit 1
 fi
 acl=supabase/tests/050_rls_roles.sql
-test "$(git diff --name-only --diff-filter=U)" = "$acl"
-test "$(git rev-parse ":1:$acl")" = 3b3dcedb7a0ab5aefff225da99f4da3fc97e5487
+workflow=.github/workflows/crm-booking-validation.yml
+test "$(git diff --name-only --diff-filter=U)" = "$(printf '%s\n' "$workflow" "$acl")"
+test "$(git rev-parse ":1:$workflow")" = c1264cab8dbce9104ba75146f6f5c836c6ee2ce4
+test "$(git rev-parse ":2:$workflow")" = 388dcdc2db5adb4adb07494eb0cd62e6a8922b94
+test "$(git rev-parse ":3:$workflow")" = 93e4f9bcb3957c8bb38b49678f826af8a8c1b020
+python3 - "$workflow" "$muse" <<'PYWORKFLOW'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+prefix, change = p.read_text().split('<<<<<<< HEAD\n')
+intake, change = change.split('=======\n')
+marketing, suffix = change.split('>>>>>>> ' + sys.argv[2] + '\n')
+p.write_text(prefix + intake + '\n' + marketing + suffix)
+PYWORKFLOW
+test "$(git hash-object "$workflow")" = bd228a0596a6faaf15ecffeff29a138f62ddfaca
+git add "$workflow"
+test "$(git rev-parse ":1:$acl")" = 49d38d70c8a1bfcec1d22077784b425fb6a3e6ba
 test "$(git rev-parse ":2:$acl")" = 677f92d74b81d6e524a2f21f4e27b9b3b38f7f30
-test "$(git rev-parse ":3:$acl")" = 69d58d248bbe0912e09cab2636bd88278ca3ca17
+test "$(git rev-parse ":3:$acl")" = c66c9a0b0063d4b26f5ee79e95fdd17698716297
 # Preserve both explicit service-only ACL inventories; no privilege change.
 git show ":2:$acl" > "$acl"
 python3 - "$acl" <<'PY'
@@ -69,9 +84,9 @@ git -c user.name='Vishar CI' -c user.email='ci@example.invalid' -c core.hooksPat
 test "$(git rev-parse HEAD^{tree})" = "$expected_tree"
 test -z "$(git status --porcelain)"
 for ref in "$base" "$intake" "$contacts" "$muse"; do git merge-base --is-ancestor "$ref" HEAD; done
-test "$(git hash-object supabase/function-manifest.tsv)" = 273aafbf4a7f1fb8a28f8b1132f42d29b963ea4a
+test "$(git hash-object supabase/function-manifest.tsv)" = 6aed39359ac87875f9e461530bc271334a185f52
 test "$(git hash-object specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx)" = d87068bb9862599715fc0bbec2f14c06e2436b3f
-test "$(git hash-object specs/1587-optional-email-intake/native-receipt-and-public-gate.sql)" = 19dfa59f61e2a540114d06fcb9cefbd77369be62
+test "$(git hash-object specs/1587-optional-email-intake/native-receipt-and-public-gate.sql)" = cef357f83fb8ed32603bac7734c4b92669e8feb7
 test "$(git rev-parse "$previous:admin/package-lock.json")" = 91e46d7af78c8790a6fbec5301638b4e77898fec
 test "$(grep -c '^MUSE_M08_RECEIVE_ENABLED = "false"$' wrangler.toml)" = 2
 test ! -e supabase/.temp/project-ref
@@ -81,7 +96,7 @@ psql_local=(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERR
 # Reuse only this job's disposable stack. No linked/project reset.
 supabase db reset --local --no-seed
 ledger="select version from supabase_migrations.schema_migrations where version > '20261206190040' order by version"
-cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261206230935 20261209220000 20261210111917 20261210115112)
+cmp <("${psql_local[@]}" -c "$ledger") <(printf '%s\n' 20261206230935 20261212212806 20261212213013 20261212213014 20261212213016)
 "${psql_local[@]}" -f scripts/function-manifest.sql > "$tmp/function-manifest.tsv"
 node scripts/check-function-manifest.mjs --compare "$tmp/function-manifest.tsv"
 zero_rows() {
