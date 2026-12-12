@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Immutable local-only joint acceptance. No hosted database or provider credentials.
 set -euo pipefail
-base=5ac3aaf8a92374ea2694df416373f654fb0826da
-inbox=a8d848a276a8cecaf30a30c9d9693c44e1619534
-intake=030f1ca863f762fbdbf3595ed29740323a0eaae5
-contacts=148ce82100120b0a93b7ff9909a931016916d901
-marketing=8dbeedbb2421a176ec6f8363dfb7fa06279343d1
-expected_tree=1c893ecca6bdaee280a6c67d64d9e20ea6a26ea4
+base=284ea5f34616459c9db4da15552ef37f54299778
+inbox=5334af6bad463de29e9143c6c01e19d09d97606b
+intake=8739d335bafa2ec79a7df6b42ed1b4b75ebcd340
+contacts=fb2dbeaeb18671e8c6b960559aa1cedaf9b8d85e
+marketing=355a38705ea515043861a268c33316b19b2898c7
+expected_tree=48f9606431b9e32bc897c6deda13a4449da8dc3b
 root=$(git rev-parse --show-toplevel)
 mode=${1:-ci}
 [[ $# -le 1 && ( "$mode" == ci || "$mode" == --compose-only ) ]]
@@ -114,7 +114,7 @@ done
 [[ $started == 1 ]]
 supabase db reset --local --no-seed
 psql_local=(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1)
-[[ $("${psql_local[@]}" -c 'select count(*)||'"'"':'"'"'||max(version) from supabase_migrations.schema_migrations') == 461:20261210212758 ]]
+[[ $("${psql_local[@]}" -c 'select count(*)||'"'"':'"'"'||max(version) from supabase_migrations.schema_migrations') == 462:20261212213017 ]]
 "${psql_local[@]}" -f scripts/function-manifest.sql > "$tmp/manifest.tsv"
 node scripts/check-function-manifest.mjs --compare "$tmp/manifest.tsv"
 supabase test db --local
