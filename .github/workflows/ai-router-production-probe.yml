@@ -32,7 +32,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ai-router-production-probe
+  group: vishar-crm-production-schema-worker-write
   cancel-in-progress: false
 
 jobs:

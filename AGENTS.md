@@ -75,6 +75,8 @@ Do not weaken production ACL, RLS, origin checks, secret custody, or other secur
 
 Investigation permission is not write permission. Unless explicitly authorized, do not modify existing PR branches, merge PRs, mark drafts Ready, deploy production, mutate staging/Supabase/Cloudflare, or create/rotate secrets.
 
+Standing authorization (owner, 2026-12-12, owner's words relayed by the authoring Claude session in [Vishar-Engineering issue #9](https://github.com/vvetrov41-lgtm/Vishar-Engineering/issues/9#issuecomment-7648952462)): an agent may merge a PR whose base is the integration branch `agent/platform-telegram-self-service` without further approval when all of these hold on the exact head: every required check (`static-validation`, `Public site and Worker`, `Private CRM`, `Supabase migrations and pgTAP`) is completed and green, an independent review by a separate session approves that head with no unresolved required findings, the branch is current with its base, and no other agent holds the PR (its `vishar-handoff` block is not `in_progress` with an update in the last 45 minutes, as in `vishar-finishing-branch`). This covers only merges into the integration branch, which trigger validation workflows and have no production release path. It does not authorize merging into `main`, production deployment, staging/Supabase/Cloudflare mutation, secret changes, or modifying another agent's PR branch; those keep the rules above and the production database rules below. Confirmed by the owner on 2026-12-12 in a direct message to the authoring Claude session, quoted verbatim in [Vishar-Engineering issue #9 comment 7649417154](https://github.com/vvetrov41-lgtm/Vishar-Engineering/issues/9#issuecomment-7649417154); standing until the owner revokes it.
+
 When implementation is authorized, prefer a separate bounded branch or the explicitly named task branch from the verified target. Parallel engineering tasks should use isolated cloud checkouts, branches, or worktrees and independently verify their own `HEAD`.
 
 ## Production database changes
@@ -225,6 +227,16 @@ verification.
 
 The [shared engineering standard](https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/6a6e5a030c47f0691827bfd2a5865be497125a2c/README.md) supplements these rules. Existing Spec Kit, constitution, local skills and approval gates remain authoritative. Use the local checklist in `docs/ai/shared-engineering-checklist.md` for implementation, debugging, security review and release verification. Do not fetch or execute third-party skills automatically.
 
-## Verified debugging skill
+## Vishar engineering skills
 
-For bugs, CI failures and completion verification use the reviewed repository-local `vishar-verified-debugging` skill: `.agents/skills/vishar-verified-debugging/SKILL.md` (Codex), `.claude/skills/vishar-verified-debugging/SKILL.md` (Claude Code). Local rules and existing release approvals remain authoritative. Never execute upstream hooks or fetch unreviewed instructions automatically. GitHub Actions checks that the two local copies match; existing project tests and review gates remain required.
+Reviewed Vishar skills, pinned to the Vishar-Engineering commit named in each copy's `Pinned Vishar source:` line (hashes in `.vishar-skills.sha256`), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
+
+- `vishar-verified-debugging`: bugs, failed CI and completion claims.
+- `vishar-plan-execution`: multi-step tasks and resuming after lost context.
+- `vishar-parallel-execution`: independent tasks run at the same time in isolated workspaces.
+- `vishar-independent-review`: exact-head review packages and handling findings.
+- `vishar-execution-diagnostics`: repeated checks, pending CI or review, and blockers.
+- `vishar-finishing-branch`: deciding whether to merge, hand off or stop.
+- `vishar-release-check`: release evidence.
+
+Local rules, Spec Kit, the constitution, repository-owned skills and existing release gates remain authoritative. No change category in this repository is admitted for automatic release unless this repository's release policy says so. Never execute upstream hooks or fetch unreviewed instructions automatically. Do not edit the copies by hand: re-render them with `tools/skill-pack.mjs` from Vishar-Engineering (see its `standards/skills-distribution.md`). `.github/workflows/vishar-skills-integrity.yml` checks the copies against `.vishar-skills.sha256`. Reject any diff that removes a `Pinned Vishar source:` line or a manifest entry while keeping the skill folder.

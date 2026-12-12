@@ -1,0 +1,15 @@
+a1c653838c9c18ce098d6a6baed9dc79a0f9c977924de69dc105b7b71979f114  .agents/skills/vishar-execution-diagnostics/SKILL.md
+d51e94997d6dc3e2ca16e33e4b21ecb4be91cfec96ddd2d71200de118d2e5d8d  .agents/skills/vishar-finishing-branch/SKILL.md
+079f614ccea67180210f6e845bb59913ac06b1f65f77ce98e13876c36a1faf5a  .agents/skills/vishar-independent-review/SKILL.md
+87e9ef34fd7adc834cfdc20b1d93ee1cdfb8d5c3d2952be88260b069bd0f0017  .agents/skills/vishar-parallel-execution/SKILL.md
+7f3d350650b13d0523c2a1960e8be88a28655792291b454fda7fbaff70c5f3cf  .agents/skills/vishar-plan-execution/SKILL.md
+5732f025d50f44a90106722e194715926574e2a45cdfc18594a56e9256645326  .agents/skills/vishar-release-check/SKILL.md
+fa526d8a03ebc065e4ab30287fd32e0b5206711758eab431a4c6c51a906d15be  .agents/skills/vishar-verified-debugging/SKILL.md
+a1c653838c9c18ce098d6a6baed9dc79a0f9c977924de69dc105b7b71979f114  .claude/skills/vishar-execution-diagnostics/SKILL.md
+d51e94997d6dc3e2ca16e33e4b21ecb4be91cfec96ddd2d71200de118d2e5d8d  .claude/skills/vishar-finishing-branch/SKILL.md
+079f614ccea67180210f6e845bb59913ac06b1f65f77ce98e13876c36a1faf5a  .claude/skills/vishar-independent-review/SKILL.md
+87e9ef34fd7adc834cfdc20b1d93ee1cdfb8d5c3d2952be88260b069bd0f0017  .claude/skills/vishar-parallel-execution/SKILL.md
+7f3d350650b13d0523c2a1960e8be88a28655792291b454fda7fbaff70c5f3cf  .claude/skills/vishar-plan-execution/SKILL.md
+5732f025d50f44a90106722e194715926574e2a45cdfc18594a56e9256645326  .claude/skills/vishar-release-check/SKILL.md
+fa526d8a03ebc065e4ab30287fd32e0b5206711758eab431a4c6c51a906d15be  .claude/skills/vishar-verified-debugging/SKILL.md
+a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400  docs/third-party/superpowers-LICENSE.txt

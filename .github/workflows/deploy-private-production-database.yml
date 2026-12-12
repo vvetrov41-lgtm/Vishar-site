@@ -26,7 +26,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: deploy-private-production-crm-database
+  group: vishar-crm-production-schema-worker-write
   cancel-in-progress: false
 
 jobs:

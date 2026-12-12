@@ -65,12 +65,17 @@ export function compareProductionMigrationLedger(cliOutput, files) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const ledgerFile = process.argv[2];
-    if (!ledgerFile) throw new Error('Usage: node scripts/check-production-migration-ledger.mjs <supabase-migration-list-file>');
+    const [ledgerFile, mode, ...extra] = process.argv.slice(2);
+    if (!ledgerFile || extra.length || (mode !== undefined && mode !== '--generic-release')) {
+      throw new Error('Usage: node scripts/check-production-migration-ledger.mjs <supabase-migration-list-file> [--generic-release]');
+    }
     const result = compareProductionMigrationLedger(
       readFileSync(ledgerFile, 'utf8'),
       readdirSync('supabase/migrations')
     );
+    if (mode === '--generic-release' && result.pending.includes('20261209220000')) {
+      throw new Error('Pending migration 20261209220000 requires a protected Worker-first rollout; generic production push blocked.');
+    }
     console.log('Production migration ledger aligned: '
       + result.productionApplied + ' applied, '
       + result.pending.length + ' pending: '
