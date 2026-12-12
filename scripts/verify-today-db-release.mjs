@@ -218,6 +218,8 @@ export function verifyTodayLineage(source) {
     ['20261206190040', '20261206230935'],
     // PR #1610: bounded WhatsApp inbound text, database before webhook Worker.
     ['20261206230935', '20261212212806'],
+    // PR #1573: recovery inventory and provisional review only, no enrollment or capture.
+    ['20261212212806', '20261212213006'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
