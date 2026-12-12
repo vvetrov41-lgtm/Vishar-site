@@ -5,7 +5,7 @@ description: Diagnose a Vishar defect or failed check and verify a bounded fix u
 
 # Verified debugging
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-verified-debugging/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-verified-debugging/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 This is an adapted, project-safe workflow inspired by Superpowers systematic-debugging, test-driven-development and verification-before-completion. Existing project rules, authorization, data custody and release approvals take precedence.
 

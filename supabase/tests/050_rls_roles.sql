@@ -995,6 +995,12 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Inbound history queue: only the verified Gmail backend can lease,
+  -- commit a page or record a gap. Browser roles must never execute these.
+  ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
+  ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
+  ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+
   -- Dormant Google Contacts generation, recovery and durable send RPCs.
   -- No browser access. Private implementation helpers remain uncallable.
   ('public.claim_google_contacts_recovery_checks(integer)', false, false, true),
