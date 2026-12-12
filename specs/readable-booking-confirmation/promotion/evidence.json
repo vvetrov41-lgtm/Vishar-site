@@ -1,0 +1,40 @@
+{
+  "source_head": "c398c411cfe2e7129c57d4c3324a9b4ab2de4346",
+  "canonical_base": "f48fd04b4e5ae5ba648397eb118335e21c552322",
+  "ordered_migrations": [
+    {
+      "pr": 1588,
+      "head": "030f1ca863f762fbdbf3595ed29740323a0eaae5",
+      "migration": "20261209220000_optional_email_operator_intake.sql"
+    },
+    {
+      "pr": 1595,
+      "head": "1ee4d439339f54af1f8e04596d5f13facabd638e",
+      "migration": "20261210111917_google_contacts_durable_recovery.sql"
+    },
+    {
+      "pr": 1539,
+      "head": "fb68da787e9f7d2a9834d0ca17e0ed8991fe35e9",
+      "migration": "20261210115112_muse_m08_receipt_transaction.sql"
+    },
+    {
+      "pr": 1606,
+      "head": "dda5e59a9517659135046a8487ee8d45c4d11084",
+      "migration": "20261211154700_personal_availability_local_only.sql"
+    }
+  ],
+  "own_migrations": [
+    "20261211195532_readable_booking_authority_storage.sql",
+    "20261211204322_readable_booking_authority_integration.sql"
+  ],
+  "composition": "exact source SQL migration files and 8 upstream pgTAP files; explicit ACL union, not full Worker/PR merge",
+  "function_count": 1200,
+  "pgtap_files": 312,
+  "pgtap_assertions": 7913,
+  "patch_sha256": "79344976e38487e94ec6c2d042575d0a2456f945d38cb96253a95766eabd2872",
+  "manifest_sha256": "58a6b9ab1908686ecd5b7fab56b740152611b0d91bd2b5eef08bb94c9fa0d176",
+  "permanent_pgtap_assertions": 35,
+  "rollout_concurrency_checks": 8,
+  "rollout_fixture_setup_assertions": 17,
+  "prior_patch_sha256": "59c98a92ad0d45648f89c048773dd7d29851f1ff1ee4c1ec0136c70829acae45"
+}

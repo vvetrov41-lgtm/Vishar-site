@@ -868,6 +868,187 @@ await test('video card sends body and confirmation replies without location head
   assert.equal(sent.template.components.length, 3);
 });
 
+// Permanent runtime v5 transport, dormant unless the deployment flag and
+// private resolver evidence both agree. Everything below uses mock Graph/RPC.
+function readableFixture(templateName,bodyParameters){
+  const credentials={phoneNumberId:vladimirPhoneNumberId,accessToken:vladimirToken,
+    wabaId:'10001',credentialGeneration:'11111111-1111-4111-8111-111111111111'};
+  const enabledEnv={...env,WHATSAPP_READABLE_BOOKING_V5_ENABLED:'true',
+    [bindingNameFor('whatsapp',VLADIMIR_KEY)]:JSON.stringify(credentials)};
+  const identity={artistId:route().artist_id,integrationKey:VLADIMIR_KEY,templateName,
+    language:'en_GB',wabaId:credentials.wabaId,phoneNumberId:credentials.phoneNumberId,
+    credentialGeneration:credentials.credentialGeneration,providerTemplateId:'10003',authorityEpoch:'1'};
+  const approved={...identity,evidenceRevision:'33333333-3333-4333-8333-333333333333',status:'APPROVED',lastFailureCode:null,verifiedAt:new Date().toISOString()};
+  const optIn={...identity,enabled:true};
+  const message={to:'447700900001',templateName,language:'en_GB',bodyParameters,
+    location:null,quickReplies:[],readableApproval:approved,readableOptIn:optIn,
+    readableIntentDeadline:new Date(Date.parse(approved.verifiedAt)+86400000).toISOString(),
+    readableIntentAuthority:{...identity,evidenceRevision:approved.evidenceRevision}};
+  const payload={is_booking_card:true,booking_card_id:'8b111111-1111-4111-8111-111111111111',
+    communication_message_id:claimedJob().whatsapp_message_id,artist_id:route().artist_id,
+    template_name:templateName,template_language:'en_GB',body_parameters:bodyParameters,
+    location_name:'Synthetic Studio',location_address:'1 Synthetic Street, London',
+    location_latitude:51.5,location_longitude:-0.1,confirm_payload:'booking_action:'+'a'.repeat(64),
+    reschedule_payload:'booking_action:'+'b'.repeat(64),delivery_allowed:true,
+    readable_approval:approved,readable_opt_in:optIn};
+  return {enabledEnv,message,payload,credentials};
+}
+
+function readableIntent(payload){
+  const verified=Date.parse(payload?.readable_approval?.verifiedAt);
+  return {proceed:true,readable_authority:payload?.readable_approval,readable_approval_deadline:Number.isFinite(verified)?new Date(verified+86400000).toISOString():null};
+}
+
+await test('v5 exact arities, matching approval and body-only serialization',async()=>{
+  const {__testing:proposal}=await import('../workers/lib/whatsapp-reviewed-proposals.js');
+  const {readableBody}=await import('../workers/lib/readable-booking-contract.mjs');
+  const rows=[];
+  for(let n=1;n<=12;n++)for(const unequal of [false,true]){
+    const template_name='booking_card_tattoo_cash_'+(n===1?'single':n===2?'pair':'group_'+n)+'_v5';
+    const body_parameters=['Alex',...Array.from({length:n},(_,i)=>(i+1)+' Feb 2030, 10:00–17:00'+(unequal&&n>1?' (£'+(700+i)+' due)':'')),
+      '£9,800','£2,500','£7,300'+(n>1&&!unequal?' (£730 per session)':'')];
+    rows.push({scenario:n+'-'+unequal,payload:{template_name,body_parameters}});
+  }
+  if(process.env.VISHAR_READABLE_PREVIEWS){
+    const {readFileSync}=await import('node:fs');
+    const previews=readFileSync(process.env.VISHAR_READABLE_PREVIEWS,'utf8').trim().split('\n').map(JSON.parse);
+    assert.equal(previews.length,24);
+    rows.splice(0,rows.length,...previews);
+  }
+  for(const {payload,scenario} of rows){
+    const {enabledEnv,message}=readableFixture(payload.template_name,payload.body_parameters);
+    const def=proposal.definition({artist_id:route().artist_id,kind:payload.template_name.replace('booking_card_tattoo','booking_tattoo'),
+      template_name:payload.template_name,template_language:'en_GB',arrival_guide_url:'https://vishartattoo.com/arrival/0123456789abcdef0123456789abcdef/',
+      preparation_guide_url:'https://vishartattoo.com/faq/'});
+    const body=readableBody(message.templateName,message.bodyParameters);
+    assert.equal(body,def.components[0].text.replace(/\{\{(\d+)\}\}/g,(_,i)=>message.bodyParameters[Number(i)-1]),scenario);
+    if(payload.rendered_text)assert.equal(body,payload.rendered_text,scenario);
+    const accepted=makeFetch();
+    assert.equal((await sendWhatsappTemplate(enabledEnv,route(),message,accepted.fetchImpl)).delivered,true,scenario);
+    assert.deepEqual(accepted.graphCalls[0].body.template.components,[{type:'body',parameters:message.bodyParameters.map(text=>({type:'text',text}))}],scenario);
+    for(const [r,m] of [
+      [route(),{...message,bodyParameters:message.bodyParameters.slice(0,-1)}],
+      [route(),{...message,bodyParameters:[...message.bodyParameters,'extra']}],
+      [route(),{...message,bodyParameters:['A\nB',...message.bodyParameters.slice(1)]}],
+      [route(),{...message,bodyParameters:['A\tB',...message.bodyParameters.slice(1)]}],
+      [route(),{...message,bodyParameters:['A     B',...message.bodyParameters.slice(1)]}],
+      [route(),{...message,bodyParameters:['A'.repeat(1024),...message.bodyParameters.slice(1)]}],
+      [route(),{...message,language:'en_US'}],
+      [kristinaRoute,message],
+      [route(),{...message,templateName:'booking_card_tattoo_cash_group_13_v5'}],
+      [route(),{...message,templateName:'booking_card_tattoo_cash_group_12_v6'}],
+      [route(),{...message,templateName:'booking_card_tattoo_v1',bodyParameters:Array(11).fill('a')}],
+    ]){
+      const rejected=makeFetch();
+      assert.equal((await sendWhatsappTemplate(enabledEnv,r,m,rejected.fetchImpl)).delivered,false,scenario);
+      assert.equal(rejected.graphCalls.length,0,scenario);
+    }
+  }
+  console.log('24 v5 previews accepted by mock transport; 264 malformed variants rejected.');
+});
+
+await test('v5 cannot send with flag alone or stale/mismatched resolver evidence',async()=>{
+  const params=['Alex','16 Jan 2030, 10:00–17:00','17 Jan 2030, 10:00–17:00','£1,960','£500','£1,460 (£730 per session)'];
+  const {enabledEnv,payload,message,credentials}=readableFixture('booking_card_tattoo_cash_pair_v5',params);
+  const cases=[
+    {label:'approved',environment:enabledEnv,payload,allowed:true},
+    {label:'default off',environment:{...enabledEnv,WHATSAPP_READABLE_BOOKING_V5_ENABLED:undefined},payload},
+    {label:'boolean flag',environment:{...enabledEnv,WHATSAPP_READABLE_BOOKING_V5_ENABLED:true},payload},
+    {label:'old SQL envelope',environment:enabledEnv,payload:{...payload,readable_approval:undefined,readable_opt_in:undefined}},
+    {label:'obsolete',environment:enabledEnv,payload:{...payload,delivery_allowed:false}},
+    {label:'bad arity',environment:enabledEnv,payload:{...payload,body_parameters:params.slice(1)}},
+    {label:'disabled opt-in',environment:enabledEnv,payload:{...payload,readable_opt_in:{...payload.readable_opt_in,enabled:false}}},
+    {label:'revoked',environment:enabledEnv,payload:{...payload,readable_approval:{...payload.readable_approval,status:'PAUSED'}}},
+    {label:'stale',environment:enabledEnv,payload:{...payload,readable_approval:{...payload.readable_approval,verifiedAt:new Date(Date.now()-86400001).toISOString()}}},
+    {label:'future',environment:enabledEnv,payload:{...payload,readable_approval:{...payload.readable_approval,verifiedAt:new Date(Date.now()+3600000).toISOString()}}},
+    {label:'different provider ID',environment:enabledEnv,payload:{...payload,readable_opt_in:{...payload.readable_opt_in,providerTemplateId:'10004'}}},
+    {label:'wrong artist',environment:enabledEnv,payload:{...payload,artist_id:kristinaJob.artist_id}},
+    {label:'invalid identity',environment:enabledEnv,payload:{...payload,template_name:'booking_card_tattoo_cash_group_13_v5'}},
+    {label:'send intent denied',environment:enabledEnv,payload,intentDenied:true},
+    ...[{wabaId:'20001'},{phoneNumberId:'20002'},{credentialGeneration:'22222222-2222-4222-8222-222222222222'},
+      {credentialGeneration:undefined}].map(c=>({label:JSON.stringify(c),environment:{...enabledEnv,
+      [bindingNameFor('whatsapp',VLADIMIR_KEY)]:JSON.stringify({...credentials,...c})},payload})),
+  ];
+  for(const c of cases){
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[c.payload]},sendIntent:c.intentDenied?{proceed:false,reason:'send_result_unknown'}:readableIntent(c.payload)});
+    const result=await drainWhatsappOutboxById(c.environment,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+    assert.equal(result.outcome,c.allowed?'succeeded':'failed',c.label);
+    assert.equal(mock.graphCalls.length,c.allowed?1:0,c.label);
+    assert.equal(mock.rpcCalls.some(x=>x.name==='service_begin_communication_send'),!!(c.allowed||c.intentDenied),c.label);
+  }
+  // A booking template must not escape through the generic lifecycle path.
+  const lifecycle={is_lifecycle:true,communication_message_id:claimedJob().whatsapp_message_id,
+    artist_id:route().artist_id,purpose:'session_reminder_24h',template_name:message.templateName,
+    template_language:'en_GB',body_parameters:params,delivery_allowed:true};
+  const alternate=makeFetch({lifecyclePayloadsByOutbox:{[VLADIMIR_OUTBOX]:[lifecycle]}});
+  assert.equal((await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:alternate.fetchImpl})).outcome,'failed');
+  assert.equal(alternate.graphCalls.length,0);
+  assert.equal(alternate.rpcCalls.some(x=>x.name==='service_begin_communication_send'),false);
+  const direct=makeFetch();
+  assert.equal((await sendWhatsappUtilityTemplate(enabledEnv,route(),{...message,purpose:'session_reminder_24h'},direct.fetchImpl)).delivered,false);
+  assert.equal(direct.graphCalls.length,0);
+  console.log(cases.length+' v5 drain cases plus two lifecycle bypass denials passed.');
+});
+
+await test('approval expires during intent: no Graph call, distinct definite local refusal',async()=>{
+  const params=['Alex','16 Jan 2030, 10:00–17:00','£980','£250','£730'];
+  for(const acknowledgementStatus of [200,500]){
+    const {enabledEnv,payload}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+    const originalNow=Date.now;
+    const t=originalNow();
+    payload.readable_approval.verifiedAt=new Date(t-86400000+1).toISOString();
+    let clock=t;
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},acknowledgementStatus,sendIntent:readableIntent(payload)});
+    try{
+      Date.now=()=>clock;
+      const result=await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:async(url,init)=>{
+        const response=await mock.fetchImpl(url,init);
+        if(String(url).endsWith('/service_begin_communication_send'))clock=t+1;
+        return response;
+      }});
+      assert.equal(result.outcome,acknowledgementStatus===200?'failed':'unrecorded');
+      assert.equal(mock.graphCalls.length,0);
+      assert.equal(mock.rpcCalls.filter(x=>x.name==='service_begin_communication_send').length,1);
+      const record=mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result');
+      assert.equal(record.args.p_error_code,'whatsapp_readable_preflight_refused');
+      assert.equal(record.args.p_succeeded,false);
+    }finally{Date.now=originalNow;}
+  }
+  // Lost acknowledgement: a subsequent unknown-intent denial must not resend.
+  const {enabledEnv,payload}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+  const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},sendIntent:{proceed:false,reason:'send_result_unknown'}});
+  await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+  assert.equal(mock.graphCalls.length,0);
+  assert.equal(mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result').args.p_error_code,'communication_send_result_unknown');
+});
+
+await test('v5 requires exact deadline-bound intent; legacy result cannot authorize',async()=>{
+  const params=['Alex','16 Jan 2030, 10:00–17:00','£980','£250','£730'];
+  const {enabledEnv,payload,message}=readableFixture('booking_card_tattoo_cash_single_v5',params);
+  for(const [label,intent,expected] of [
+    ['missing deadline',{...readableIntent(payload),readable_approval_deadline:undefined},'whatsapp_readable_preflight_refused'],
+    ['missing authority',{...readableIntent(payload),readable_authority:undefined},'whatsapp_readable_preflight_refused'],
+    ...['artistId','integrationKey','templateName','language','wabaId','phoneNumberId','credentialGeneration','providerTemplateId','authorityEpoch','evidenceRevision'].map(key=>[
+      'same deadline different '+key,{...readableIntent(payload),readable_authority:{...payload.readable_approval,[key]:'other'}},
+      'whatsapp_readable_preflight_refused']),
+    ['same deadline missing revision',{...readableIntent(payload),readable_authority:{...payload.readable_approval,evidenceRevision:undefined}},'whatsapp_readable_preflight_refused'],
+    ['invalid deadline',{...readableIntent(payload),readable_approval_deadline:'invalid'},'whatsapp_readable_preflight_refused'],
+    ['mismatched deadline',{...readableIntent(payload),readable_approval_deadline:new Date(Date.parse(payload.readable_approval.verifiedAt)+86400001).toISOString()},'whatsapp_readable_preflight_refused'],
+    ['definite ineligible',{proceed:false,reason:'readable_booking_ineligible'},'whatsapp_readable_preflight_refused'],
+    ['unknown outcome',{proceed:false,reason:'send_result_unknown'},'communication_send_result_unknown'],
+  ]){
+    const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[payload]},sendIntent:intent});
+    const result=await drainWhatsappOutboxById(enabledEnv,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+    assert.equal(result.outcome,'failed',label);
+    assert.equal(mock.graphCalls.length,0,label);
+    assert.equal(mock.rpcCalls.find(x=>x.name==='record_whatsapp_outbox_result').args.p_error_code,expected,label);
+  }
+  const mock=makeFetch();
+  const refused=await sendWhatsappTemplate(enabledEnv,route(),{...message,readableIntentDeadline:undefined},mock.fetchImpl);
+  assert.equal(refused.errorCode,'whatsapp_readable_preflight_refused');
+  assert.equal(mock.graphCalls.length,0);
+});
+
 if (failures > 0) {
   console.error(`WhatsApp drain tests failed: ${failures} of ${passes + failures}`);
   process.exit(1);
