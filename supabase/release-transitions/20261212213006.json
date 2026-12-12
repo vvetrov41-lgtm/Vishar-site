@@ -1,0 +1,6 @@
+{
+  "from": "20261212213006",
+  "to": "20261212213008",
+  "reason": "PR #1573: private delivery ledger only, no Gmail enrollment or activation.",
+  "pr": 1573
+}
