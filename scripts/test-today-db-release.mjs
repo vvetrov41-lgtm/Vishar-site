@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { compareProductionMigrationLedger } from './check-production-migration-ledger.mjs';
 import { verifyTodayLineage, deferredTodayMigration } from './verify-today-db-release.mjs';
 const valid = ' Local | Remote | Time\n 20261010080000 | 20261010080000 | t\n 20261010170000 | | t';
 assert.equal(verifyTodayLineage(valid), '20261010170000');
@@ -1016,4 +1018,31 @@ for (const invalid of [
 ]) {
   assert.throws(()=>verifyTodayLineage(invalid));
   assert.throws(()=>deferredTodayMigration(invalid));
+}
+
+
+// PR #1573: the database-only release source contains exactly the first
+// dormant inbound migration. Its exact predecessor is the verified CRM ledger.
+{
+  const pending = '20261206230935';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 452);
+  assert.equal(predecessor.at(-1), '20261206190040');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    '915921c050f8a5f7cef86ab1e2621e1d');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261210212758']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
 }

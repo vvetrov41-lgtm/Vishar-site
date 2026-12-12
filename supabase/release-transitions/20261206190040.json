@@ -1,0 +1,6 @@
+{
+  "from": "20261206190040",
+  "to": "20261206230935",
+  "reason": "PR #1573: first dormant inbound queue migration, with no later inbound or Worker-first SQL.",
+  "pr": 1573
+}
