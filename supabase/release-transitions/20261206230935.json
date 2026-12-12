@@ -1,0 +1,6 @@
+{
+  "from": "20261206230935",
+  "to": "20261212212806",
+  "reason": "PR #1610: bounded WhatsApp inbound text, database before webhook Worker.",
+  "pr": 1610
+}
