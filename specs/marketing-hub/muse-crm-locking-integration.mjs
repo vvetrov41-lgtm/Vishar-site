@@ -22,7 +22,7 @@ const definitions=`select md5(string_agg(pg_get_functiondef(p.oid),E'\\n' order 
  where (n.nspname='crm_private' and p.proname in ('muse_m08_authority_monotonic','muse_m08_immutable','muse_m08_transaction'))
  or (n.nspname='public' and p.proname in ('service_muse_m08_admit','service_muse_m08_reconcile'))
  having count(*)=5;`;
-const migration=readFileSync('supabase/migrations/20261210115112_muse_m08_receipt_transaction.sql','utf8');
+const migration=readFileSync('supabase/migrations/20261212213016_muse_m08_receipt_transaction.sql','utf8');
 assert.equal(run('postgres',"select current_database()||':'||current_user;"),'postgres:postgres');
 const installed=run('postgres',definitions);
 assert.match(installed,/^[0-9a-f]{32}$/);
