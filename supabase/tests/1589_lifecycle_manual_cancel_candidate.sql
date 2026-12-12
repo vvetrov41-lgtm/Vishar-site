@@ -664,6 +664,12 @@ declare
  unavailable constant jsonb:=jsonb_build_object('outcome','unavailable');
 begin
  if actor is null then raise exception 'operator sign-in required' using errcode='42501'; end if;
+ -- Browser-only until a separately scoped OAuth tool contract is reviewed.
+ -- OAuth clients must never bypass the independent client ceiling and
+ -- server-selected artist merely by invoking an authenticated Data API RPC.
+ if coalesce(auth.jwt() ? 'client_id',false) then
+   raise exception 'check-in cancellation is not enabled for OAuth clients' using errcode='42501';
+ end if;
  perform crm_private.require_artist_access(p_artist,'manage_automations');
  perform crm_private.require_active_artist(p_artist);
  if p_action is null or p_action not in ('discover_due','discover','observe','recover','prepare','cancel','reconcile') then
@@ -1291,6 +1297,18 @@ select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-00
 select is(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000099',null,'discover')->>'outcome','unavailable','missing session never treated as none');
 select is(pg_temp.admitted('discover')->>'outcome','unavailable','discovery rejects a caller-selected job');
 select is(pg_temp.admitted('observe')->>'currentGeneration','0','discovery does not issue an admission');
+-- A human capability is not an OAuth grant. Even the same authenticated
+-- actor may not call this browser endpoint with an OAuth claim.
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id','synthetic-oauth-checkin')::text,true);
+select throws_ok($$select pg_temp.admitted('observe')$$,'42501',null,'OAuth token cannot bypass browser-only admission');
+select throws_ok($$select pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))$$,'42501',null,'OAuth token cannot issue a browser admission');
+select throws_ok($$select public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')$$,'42501',null,'OAuth token cannot read browser due lane');
+select throws_ok($$select pg_temp.admitted('cancel',1,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'),'c1589000-0000-4000-8000-000000000091')$$,'42501',null,'OAuth token cannot cancel by direct RPC');
+select set_config('request.jwt.claims',jsonb_build_object('sub','c1589000-0000-4000-8000-000000000021','role','authenticated','client_id',null)::text,true);
+select throws_ok($$select pg_temp.admitted('observe')$$,'42501',null,'malformed OAuth claim fails closed');
+select pg_temp.as_cancel_profile('c1589000-0000-4000-8000-000000000021');
+select is(pg_temp.admitted('observe')->>'currentGeneration','0','denied OAuth calls produce no admission');
+
 select is(jsonb_array_length(public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002',null,null,'discover_due')->'items'),0,'Today does not relist cancelled earlier check-in');
 select is(pg_temp.admitted('observe')->>'scheduledAt',public.lifecycle_cancel_admitted_candidate('c1589000-0000-4000-8000-000000000002','c1589000-0000-4000-8000-000000000006',null,'discover')->>'scheduledAt','locked observation independently returns exact display time');
 select set_config('test.admit_one',pg_temp.admitted('recover',0,'c1589000-0000-4000-8000-000000000081',current_setting('test.admit_rev'))::text,true);
