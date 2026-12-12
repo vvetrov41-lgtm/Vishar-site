@@ -24,6 +24,9 @@ import assert from 'node:assert/strict';
 const WORKFLOW_DIR = '.github/workflows';
 const RELEASE = 'private-production-release.yml';
 const OBSERVER = 'private-production-release-observer.yml';
+const INVENTORY = 'cloudflare-production-inventory.yml';
+const MCP_FIRST_REPLY = 'mcp-production-first-reply.yml';
+const INVENTORY_SAMPLE = 'release/private-crm-rc903-inventory-preflight';
 const RELEASE_PREFIX = 'release/private-crm-rc';
 
 // Full releases that must keep working, including names that merely contain a
@@ -131,6 +134,24 @@ export function check(workflows) {
     }
   }
 
+  const inventory = workflows.get(INVENTORY);
+  const firstReply = workflows.get(MCP_FIRST_REPLY);
+  if (inventory && firstReply) {
+    const inventoryFilter = pushBranches(inventory);
+    const firstReplyFilter = pushBranches(firstReply);
+    if (!filterMatches(inventoryFilter, INVENTORY_SAMPLE) || filterMatches(firstReplyFilter, INVENTORY_SAMPLE)) {
+      errors.push('The ordinary inventory ref must start only the inventory workflow of this pair');
+    }
+    const replyPatterns = firstReplyFilter.filter((pattern) => !pattern.startsWith('!'));
+    if (replyPatterns.length === 0) errors.push(`${MCP_FIRST_REPLY} lacks its dedicated push route`);
+    for (const pattern of replyPatterns) {
+      for (const ref of samplesFor(pattern)) {
+        if (!filterMatches(firstReplyFilter, ref)) continue;
+        if (filterMatches(inventoryFilter, ref)) errors.push(`${INVENTORY} must not start for MCP first-reply ref ${ref}`);
+      }
+    }
+  }
+
   for (const ref of FULL_RELEASE_REFS) {
     if (!filterMatches(releaseFilter, ref)) errors.push(`${RELEASE} no longer starts for full release ref ${ref}`);
     if (!filterMatches(observerFilter, ref)) errors.push(`${OBSERVER} no longer observes full release ref ${ref}`);
@@ -173,6 +194,19 @@ function selfTest() {
   const drift = new Map(good);
   drift.set(OBSERVER, wf(['release/private-crm-rc*']));
   assert.ok(check(drift).some((error) => /push filter must equal/.test(error)));
+  const reply = 'release/private-crm-rc*-inventory-mcp-first-reply';
+  const inventory = 'release/private-crm-rc*-inventory-*';
+  const sole = [filter[0], filter[1], `!${inventory}`];
+  const inventoryGuard = guard.replace('  release/private-crm-rc*)', `  ${inventory}) exit 1 ;;\n  release/private-crm-rc*)`);
+  const overlap = new Map([
+    [RELEASE, wf(sole, inventoryGuard)], [OBSERVER, wf(sole, inventoryGuard)],
+    [INVENTORY, wf([inventory])], [MCP_FIRST_REPLY, wf([reply])],
+  ]);
+  assert.ok(check(overlap).some((error) => /must not start for MCP first-reply ref/.test(error)));
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`]));
+  assert.deepEqual(check(overlap), []);
+  overlap.set(INVENTORY, wf([inventory, `!${inventory}`]));
+  assert.ok(check(overlap).some((error) => /ordinary inventory ref/.test(error)));
   console.log('Release ref routing guard self-test passed.');
 }
 
