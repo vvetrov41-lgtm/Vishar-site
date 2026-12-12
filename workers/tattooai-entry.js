@@ -23,6 +23,7 @@ import { handleHostedBookingRequest, isHostedBookingPath } from './routes/hosted
 import { handlePublicBookingRequest, isPublicBookingPath } from './routes/public-booking.js';
 import { handleMetaFunnelRequest, isMetaFunnelPath } from './routes/meta-funnel.js';
 import { handleMarketingSpendRequest, isMarketingSpendPath } from './routes/marketing-spend.mjs';
+import {handleMuseM08Request,isMuseM08Path} from './routes/marketing-muse.mjs';
 import { handleCreativeObservationRequest, isCreativeObservationPath } from './routes/marketing-creative-observations.mjs';
 import { handleMarketingSpendIncident, isMarketingSpendIncidentPath } from './lib/marketing-spend-incident.mjs';
 import { createSupabaseClient } from './lib/supabase.js';
@@ -247,6 +248,7 @@ async function handleInternalCrmAgentDrain(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    if (isMuseM08Path(request)) return handleMuseM08Request(request, env);
     if (isCreativeObservationPath(request)) return handleCreativeObservationRequest(request, env);
     if (isMarketingSpendIncidentPath(request)) {
       return handleMarketingSpendIncident(request, env, account =>
