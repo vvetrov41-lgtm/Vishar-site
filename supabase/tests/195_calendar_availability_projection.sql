@@ -227,7 +227,7 @@ select pg_temp.calendar_availability_claims(
 select is(
   (public.update_artist_availability_block(
     (select (result ->> 'availability_block_id')::uuid from vladimir_block),
-    'personal',
+    'other',
     '2026-10-23T23:00:00Z',
     '2026-10-29T00:00:00Z',
     true,
