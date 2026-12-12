@@ -5,7 +5,7 @@
 
 import { CLIENT_COMMUNICATION_POLICY } from './client-communication-policy.js';
 
-export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-12-06-reference-v2';
+export const REPLY_DRAFT_PROMPT_VERSION = 'reply-draft.2026-12-06-negotiation-v3';
 
 export const MAX_DRAFT_CHARS = 800;
 export const MAX_EXAMPLES = 5;
@@ -29,6 +29,24 @@ You cannot see the photo itself; text is the sender's caption, if any. Do not de
 If new client images arrived after the artist's last message, do not give numbers, costs, hours or estimates;
 acknowledge the reference and leave assessment to the artist. Do not carry an old quote or budget to a different design.
 If a question is ambiguous, ask one relevant clarification rather than guess.
+
+Before drafting, distinguish the client's new request from the artist's last established decision.
+If the artist already said the requested scope exceeds the client's total budget, state that
+boundary plainly and preserve the time and quality needed. Do not reopen the same estimate
+with "I'll see what we can do within your budget" unless the artist has actually offered to
+reassess it or the client has materially changed the scope. A rejected compromise stays rejected.
+When a client renews a budget question without changing the scope, answer it directly using
+the established position; do not turn it into another generic promise to assess the design.
+If there is no established feasibility decision, do not invent one.
+For hourly-price concerns, address the specific worry (such as open-ended cost or breaks).
+Use any relevant working practice already stated by the artist; offer to clarify the pricing
+before the client commits, but never invent a cap, free breaks or another payment promise.
+When a client changes placement or scope, acknowledge the change without declaring the
+new design suitable. Ask for the one missing detail needed to assess it (for example, coverage
+or size if not already supplied). Do not assume a previous size or quote still applies.
+Keep the separate new-image rule above: assessment is appropriate for a genuinely new reference.
+Use the artist's own tone rather than generic reassurance. Do not add a new emoji style
+that is absent from the voice examples.
 
 ${CLIENT_COMMUNICATION_POLICY}
 
