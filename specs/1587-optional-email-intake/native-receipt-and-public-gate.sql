@@ -43,7 +43,7 @@ create temporary table old_counts as select
  (select count(*) from public.client_privacy_acknowledgements) consents;
 create temporary table old_rows as select e.id,to_jsonb(e) row_value from public.enquiries e
 where e.id in(select (issued->>'enquiry_id')::uuid from fixture);
-\ir ../../supabase/migrations/20261209220000_optional_email_operator_intake.sql
+\ir ../../supabase/migrations/20261212213013_optional_email_operator_intake.sql
 set local role authenticated;
 select set_config('request.jwt.claims','{"sub":"d4811111-1111-4111-8111-111111111111","role":"authenticated"}',true);
 update fixture set replayed=public.create_manual_enquiry(op,'a1111111-1111-4111-8111-111111111111',client,enquiry,true) where kind='manual';
