@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - 'specs/today-gmail-recovery-storage/**'
+      - 'specs/today-integration-health/**'
+      - 'specs/today-gmail-scan-coverage/**'
       - '.github/workflows/today-gmail-recovery-candidate.yml'
 permissions:
   contents: read
@@ -30,10 +32,12 @@ jobs:
           trap 'rm -rf -- "$scratch"' EXIT
           fixture=specs/today-gmail-recovery-storage
           cp "$fixture/candidate.test.mjs" "$fixture/composition.test.mjs" "$fixture/handoff-candidate.mjs" "$fixture/handoff-candidate.test.mjs" "$scratch/"
-          git show 4d9e81b35f1f89dd30214fa32636bbdfee051079:specs/today-integration-health/health-candidate.mjs > "$scratch/health-candidate.mjs"
-          git show 84378353e8c45bd9de1ef49c090110eb9d7b236e:specs/today-gmail-scan-coverage/coverage.mjs > "$scratch/coverage.mjs"
-          test "$(git hash-object "$scratch/health-candidate.mjs")" = a30a8229645576e550453a57661cf73a9d6a7d5c
-          test "$(git hash-object "$scratch/coverage.mjs")" = 4c85376bb5d869db64ba23e2c2913fe90cdef63a
+          projection=specs/today-integration-health/health-candidate.mjs
+          coverage=specs/today-gmail-scan-coverage/coverage.mjs
+          cp "$projection" "$coverage" "$scratch/"
+          test "$(git hash-object "$scratch/health-candidate.mjs")" = "$(git rev-parse "$EXPECTED_SHA:$projection")"
+          test "$(git hash-object "$scratch/coverage.mjs")" = "$(git rev-parse "$EXPECTED_SHA:$coverage")"
+          node --test specs/today-integration-health/health-candidate.test.mjs specs/today-gmail-scan-coverage/coverage.test.mjs
           npm install --prefix "$scratch" --no-save --ignore-scripts --package-lock=false --no-audit --no-fund @electric-sql/pglite@0.6.2
           node -e 'if(require(process.argv[1]).version!=="0.6.2")process.exit(1)' "$scratch/node_modules/@electric-sql/pglite/package.json"
           git show 0d120564b1408f26af1e44d335aff3f79e160729:specs/today-gmail-recovery-storage/candidate.sql > "$scratch/candidate.sql"
