@@ -75,6 +75,8 @@ Do not weaken production ACL, RLS, origin checks, secret custody, or other secur
 
 Investigation permission is not write permission. Unless explicitly authorized, do not modify existing PR branches, merge PRs, mark drafts Ready, deploy production, mutate staging/Supabase/Cloudflare, or create/rotate secrets.
 
+Standing authorization (owner, 2026-12-12, owner's words relayed by the authoring Claude session in [Vishar-Engineering issue #9](https://github.com/vvetrov41-lgtm/Vishar-Engineering/issues/9#issuecomment-7648952462)): an agent may merge a PR whose base is the integration branch `agent/platform-telegram-self-service` without further approval when all of these hold on the exact head: every required check (`static-validation`, `Public site and Worker`, `Private CRM`, `Supabase migrations and pgTAP`) is completed and green, an independent review by a separate session approves that head with no unresolved required findings, the branch is current with its base, and no other agent holds the PR (its `vishar-handoff` block is not `in_progress` with an update in the last 45 minutes, as in `vishar-finishing-branch`). This covers only merges into the integration branch, which trigger validation workflows and have no production release path. It does not authorize merging into `main`, production deployment, staging/Supabase/Cloudflare mutation, secret changes, or modifying another agent's PR branch; those keep the rules above and the production database rules below.
+
 When implementation is authorized, prefer a separate bounded branch or the explicitly named task branch from the verified target. Parallel engineering tasks should use isolated cloud checkouts, branches, or worktrees and independently verify their own `HEAD`.
 
 ## Production database changes
@@ -227,7 +229,7 @@ The [shared engineering standard](https://github.com/vvetrov41-lgtm/Vishar-Engin
 
 ## Vishar engineering skills
 
-Reviewed Vishar skills, pinned to [Vishar-Engineering `805f6b8`](https://github.com/vvetrov41-lgtm/Vishar-Engineering/tree/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
+Reviewed Vishar skills, pinned to the Vishar-Engineering commit named in each copy's `Pinned Vishar source:` line (hashes in `.vishar-skills.sha256`), are installed as identical copies in `.claude/skills/<name>/SKILL.md` (Claude Code) and `.agents/skills/<name>/SKILL.md` (Codex and other `.agents` readers):
 
 - `vishar-verified-debugging`: bugs, failed CI and completion claims.
 - `vishar-plan-execution`: multi-step tasks and resuming after lost context.
