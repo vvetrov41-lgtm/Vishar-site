@@ -56,3 +56,24 @@ test('duplicate ID across pages does not complete',async()=>{
 test('a different artist page is rejected',async()=>{
   const f=fixture();assert.equal(f.handoff.acceptPage({...first,artist:'a2'}).status,'incomplete');assert.equal((await f.handoff.commit()).status,'incomplete');assert.equal(f.attempts.length,0);
 });
+
+test('multiple messages for one client produce one newest row regardless of proof order', async () => {
+  const newer = { ...row, last_message_at:'2026-12-07T13:00:00Z', direction:'outbound' };
+  for (const reverse of [false, true]) {
+    const f=fixture();
+    assert.equal(f.handoff.acceptPage(first).status,'more_pages');
+    assert.equal(f.handoff.acceptPage(page('p2',['msg2'],[observed('msg2')])).status,'enumerated');
+    const receipts = [{id:'msg1',disposition:'included',row},{id:'msg2',disposition:'included',row:newer}];
+    f.setProof({...scope,receipts:reverse?receipts.reverse():receipts});
+    assert.equal((await f.handoff.commit()).status,'finalizer_accepted');
+    assert.deepEqual(f.attempts,[{scope,scanComplete:true,rows:[newer]}]);
+  }
+});
+test('equal timestamps keep first Gmail listing order, not receipt or metadata order', async () => {
+  const f=fixture();
+  const second = { ...row, direction:'outbound' };
+  assert.equal(f.handoff.acceptPage(page(null,['msg1','msg2'],[observed('msg2'),observed('msg1')])).status,'enumerated');
+  f.setProof({...scope,receipts:[{id:'msg2',disposition:'included',row:second},{id:'msg1',disposition:'included',row}]});
+  assert.equal((await f.handoff.commit()).status,'finalizer_accepted');
+  assert.deepEqual(f.attempts,[{scope,scanComplete:true,rows:[row]}]);
+});

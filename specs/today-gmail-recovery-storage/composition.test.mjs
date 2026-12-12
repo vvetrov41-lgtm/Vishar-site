@@ -16,6 +16,7 @@ test('enumeration and durable current-binding receipt are distinct', async () =>
   const begin = previous => value('select crm_private.begin_today_gmail_recovery_candidate($1,$2,$3) result', [artist,integration,previous]);
   const record = (g,kind,seq) => value('select crm_private.record_today_gmail_evidence_candidate($1,$2,$3,$4,$5) result', [artist,integration,g,kind,seq]);
   const reply = { client_id: client, last_message_at: '2026-12-07T12:00:00Z', direction: 'inbound' };
+  const newest = { ...reply, last_message_at: '2026-12-07T13:00:00Z', direction: 'outbound' };
   const attempts = [];
   const finalize = ({ scope, scanComplete, rows }) => {
     attempts.push({ scope, scanComplete, rows });
@@ -66,8 +67,9 @@ test('enumeration and durable current-binding receipt are distinct', async () =>
     assert.equal(attempts.length,0);
     assert.equal(await visibleCount(artist),0);
     assert.deepEqual(await project(), verifying);
-    assert.equal(handoff.acceptPage(page('page-2',{ messages: [{ id: 'msg2' }] },[
-      { ...obs, requestedId:'msg2',returnedId:'msg2',disposition:'verified_excluded' }])).status,'enumerated');
+    assert.equal(handoff.acceptPage(page('page-2',{ messages: [{ id: 'msg2' },{ id: 'msg3' }] },[
+      { ...obs, requestedId:'msg2',returnedId:'msg2' },
+      { ...obs, requestedId:'msg3',returnedId:'msg3',disposition:'verified_excluded' }])).status,'enumerated');
     assert.equal((await handoff.commit()).status,'incomplete');
     assert.equal(attempts.length,0);
     assert.deepEqual(await project(), verifying);
@@ -76,8 +78,8 @@ test('enumeration and durable current-binding receipt are distinct', async () =>
     proof = { ...scope, receipts: [{id:'msg1',disposition:'included',row:reply}] };
     assert.equal((await handoff.commit()).status,'incomplete');
     assert.equal(attempts.length,0);
-    proof = { ...scope, receipts: [{id:'msg1',disposition:'included',row:reply},
-      {id:'msg2',disposition:'verified_excluded'}] };
+    proof = { ...scope, receipts: [{id:'msg2',disposition:'included',row:newest},
+      {id:'msg1',disposition:'included',row:reply}, {id:'msg3',disposition:'verified_excluded'}] };
     await db.exec('begin');
     assert.equal((await handoff.commit()).status,'finalizer_accepted');
     await db.exec('rollback');
@@ -90,7 +92,7 @@ test('enumeration and durable current-binding receipt are distinct', async () =>
     assert.equal((await handoff.commit()).status,'rejected');
     assert.equal(await visibleCount(artist),1);
     assert.equal(attempts.length,3);
-    assert.deepEqual(attempts[1],{scope,scanComplete:true,rows:[reply]});
+    assert.deepEqual(attempts[1],{scope,scanComplete:true,rows:[newest]});
     assert.deepEqual(await project('action_required'),actionRequired);
     assert.deepEqual(await project('connected',{ requiresInboxReconciliation:undefined }),{ health:'unknown',coverage:'incomplete' });
     const current = await begin(generation);

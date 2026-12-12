@@ -23,7 +23,8 @@ export function createRecoveryHandoff({ scope, readCurrentScope, readReconciledW
     if (observations.size + page.observations.length > 500 || page.observations.some(o => observations.has(o.requestedId))) {
       return incomplete('unresolved_or_overbound_window');
     }
-    for (const o of page.observations) observations.set(o.requestedId, o.disposition);
+    const dispositions = new Map(page.observations.map(o => [o.requestedId, o.disposition]));
+    for (const { id } of page.listing.messages ?? []) observations.set(id, dispositions.get(id));
     if (result.status === 'more_pages') state = result.nextState;
     else enumerated = true;
     return { status: result.status };
@@ -39,8 +40,7 @@ export function createRecoveryHandoff({ scope, readCurrentScope, readReconciledW
       return incomplete('reconciliation_pending');
     }
     const remaining = new Map(observations);
-    const rows = [];
-    const clients = new Set();
+    const verifiedRows = new Map();
     for (const receipt of proof.receipts) {
       if (!receipt || !remaining.has(receipt.id) || remaining.get(receipt.id) !== receipt.disposition) return incomplete('reconciliation_mismatch');
       remaining.delete(receipt.id);
@@ -49,13 +49,22 @@ export function createRecoveryHandoff({ scope, readCurrentScope, readReconciledW
         continue;
       }
       const row = receipt.row;
-      if (!row || typeof row.client_id !== 'string' || !row.client_id || clients.has(row.client_id)
+      if (!row || typeof row.client_id !== 'string' || !row.client_id
           || typeof row.last_message_at !== 'string' || !Number.isFinite(Date.parse(row.last_message_at))
           || !['inbound', 'outbound'].includes(row.direction)) return incomplete('reconciliation_mismatch');
-      clients.add(row.client_id);
-      rows.push({ client_id: row.client_id, last_message_at: row.last_message_at, direction: row.direction });
+      verifiedRows.set(receipt.id, { client_id: row.client_id, last_message_at: row.last_message_at, direction: row.direction });
     }
     if (remaining.size || !sameScope(await readCurrentScope(), target)) return incomplete('scope_or_reconciliation_changed');
+    // Mirror the Gmail snapshot: newest time wins; on equal times keep
+    // the first message in listing order, never the resolver's receipt order.
+    const latest = new Map();
+    for (const id of observations.keys()) {
+      const row = verifiedRows.get(id);
+      if (!row) continue;
+      const previous = latest.get(row.client_id);
+      if (!previous || Date.parse(row.last_message_at) > Date.parse(previous.last_message_at)) latest.set(row.client_id, row);
+    }
+    const rows = [...latest.values()];
     // The SQL finalizer still fences races and atomically commits the receipt
     // with the rows. Do not cache success here: an outer transaction may roll back.
     return { status: await finalize({ scope: target, scanComplete: true, rows }) === true ? 'finalizer_accepted' : 'rejected' };
