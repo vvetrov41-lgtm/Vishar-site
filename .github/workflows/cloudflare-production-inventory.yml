@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - 'release/private-crm-rc*-inventory-*'
+      - '!release/private-crm-rc*-inventory-mcp-first-reply'
   workflow_dispatch:
     inputs:
       approved_sha:
