@@ -95,3 +95,23 @@ revoke all on function crm_private.reference_transfer_state(uuid),
  crm_private.reference_transfer_object(uuid,uuid),
  crm_private.reference_transfer_finish(uuid,uuid,text,integer,text,uuid,text)
  from public,anon,authenticated,service_role;
+
+-- Ready-only authorization for a trusted actor-bound read adapter. This does
+-- not grant Storage access directly or introduce any public RPC. The exact
+-- object identity must still match; source retirement does not affect copies.
+create function crm_private.reference_transfer_ready(a uuid,c uuid,g uuid)
+returns jsonb language sql stable security invoker
+set search_path=pg_catalog,public,crm_private as $$
+ select jsonb_build_object('generation',r.generation,'attempt',r.attempt_id,
+ 'targetPath',r.target_path,'digest',r.admitted_digest,'size',r.admitted_size,
+ 'mime',r.admitted_mime,'object',jsonb_build_object('id',o.id,'version',o.version))
+ from crm_private.reference_byte_probe_manifest r
+ join storage.objects o on o.bucket_id='crm-files' and o.name=r.target_path
+  and o.id=r.verified_object_id and o.version=r.verified_object_version
+ where r.generation=g and r.artist_id=a and r.client_id=c and r.state='ready'
+ and r.attempt_id is not null and r.digest=r.admitted_digest
+ and auth.uid() is not null and public.can_access_artist(a)
+ and crm_private.client_in_artist_scope(c,a)
+$$;
+revoke all on function crm_private.reference_transfer_ready(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;

@@ -65,8 +65,9 @@ export async function transferClientReference(req, {db,storage}) {
   try {
     row = await db.prepare(req);
     if (!row) return result('denied');
-    if (row.state === 'ready' || row.state === 'cancelled') return result(row.state);
     const ext = paths(row,req);
+    if (row.state === 'ready') return ext ? {state:'ready',referenceId:row.generation} : result('pending');
+    if (row.state === 'cancelled') return result('cancelled');
     if (row.state !== 'pending' || !ext) return result('pending');
     if (!row.attempt) {
       const source = await readImage(await storage.read(SOURCE,row.sourcePath),ext);
@@ -91,9 +92,31 @@ export async function transferClientReference(req, {db,storage}) {
     const after = await db.objectIdentity(row.generation,row.attempt);
     if (!sameIdentity(before,after)) return result('pending');
     const state = await db.finish(row.generation,row.attempt,{digest:copy.digest,size:copy.size,mime:copy.mime,objectId:after.id,objectVersion:after.version});
-    return result(['ready','cancelled','denied'].includes(state)?state:'pending');
+    return state==='ready' ? {state:'ready',referenceId:row.generation} : result(['cancelled','denied'].includes(state)?state:'pending');
   } catch {
     // Avoid leaking internal paths, credentials or ambiguous delivery outcome.
     return result('pending');
   }
+}
+
+// Read through the same trusted, actor-bound DB port; a ready manifest alone
+// is insufficient. No source visibility dependency, reusable URL or cache.
+export async function readClientReference(req,{db,storage}) {
+  if (!req || !['artistId','clientId','referenceId'].every(k=>UUID.test(req[k]??'')) ||
+      Object.keys(req).some(k=>!['artistId','clientId','referenceId'].includes(k))) return null;
+  try {
+    const row=await db.readyReference(req);
+    if (!row || row.generation!==req.referenceId || !admitted(row)) return null;
+    const ext=EXT[row.mime];
+    if (row.targetPath!=='artists/'+req.artistId+'/clients/'+req.clientId+'/references/'+req.referenceId+'.'+ext ||
+        !sameIdentity(row.object,row.object)) return null;
+    const image=await readImage(await storage.read(TARGET,row.targetPath),ext);
+    if (!image || image.digest!==row.digest || image.size!==row.size || image.mime!==row.mime) return null;
+    // Recheck current scope, manifest and exact object identity after read.
+    const after=await db.readyReference(req);
+    if (!after || after.generation!==row.generation || after.attempt!==row.attempt ||
+        after.targetPath!==row.targetPath || after.digest!==row.digest ||
+        after.size!==row.size || after.mime!==row.mime || !sameIdentity(row.object,after.object)) return null;
+    return {bytes:image.bytes,mime:image.mime};
+  } catch { return null; }
 }
