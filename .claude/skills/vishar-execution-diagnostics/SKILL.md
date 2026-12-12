@@ -5,7 +5,7 @@ description: Use when a Vishar run repeats a check, a fix fails again, CI or rev
 
 # Execution diagnostics
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-execution-diagnostics/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-execution-diagnostics/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 Use only available authorized evidence: PR handoff and existing evidence, current Git revision, CI run IDs, sanitized tool results and timestamps. Never access unavailable transcripts or private credentials, export sessions, or send diagnostic material externally. Cite each observation by source and revision or event ID; distinguish confirmed evidence from inference. No new authority is granted.
 
@@ -15,4 +15,4 @@ A fix cycle is one distinct attempted repair plus its covering verification and,
 
 On unavailable tools, try one justified authorized alternative, otherwise record the blocker. On unknown external-write outcome, stop retries until reconciled. Authentication, security, scope, budget and approval blockers cannot be worked around. Continue only independent authorized work. Report once per materially changed blocker, with evidence, impact, required action and next step. If no safe work remains, end the run.
 
-For pilot measurements, use the [existing evidence sources](../../audits/superpowers-expansion-pilot/LEDGER.md). Measure elapsed time, distinct completed tasks, repeated checks, conflicts, repair cycles and token usage only when observable. Missing measurements remain unknown. Never claim independent review, parallelism, success or production verification without evidence.
+For pilot measurements, use the [existing evidence sources](https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/main/audits/superpowers-expansion-pilot/LEDGER.md). Measure elapsed time, distinct completed tasks, repeated checks, conflicts, repair cycles and token usage only when observable. Missing measurements remain unknown. Never claim independent review, parallelism, success or production verification without evidence.

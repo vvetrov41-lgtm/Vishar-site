@@ -995,6 +995,12 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Inbound history queue: only the verified Gmail backend can lease,
+  -- commit a page or record a gap. Browser roles must never execute these.
+  ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
+  ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
+  ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+
   -- M08 Muse admission and read-only reconciliation are CRM Worker only.
   ('crm_private.muse_m08_transaction(text,text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
