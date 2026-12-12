@@ -220,7 +220,7 @@ export function verifyTodayLineage(source) {
     ['20261206230935', '20261212212806'],
     // PR #1573: recovery inventory and provisional review only, no enrollment or capture.
     ['20261212212806', '20261212213006'],
-    // PR #1573: private delivery ledger only, no Gmail enrollment or activation.
+    // PR #1573: private delivery and Gmail enrollment schema, no accounts enrolled or activated.
     ['20261212213006', '20261212213008'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
