@@ -1146,3 +1146,28 @@ for (const invalid of [
   assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
   assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
 }
+
+// PR #1573: admit suggestions only after the paging prefix.
+{
+  const pending = '20261212213011';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 457);
+  assert.equal(predecessor.at(-1), '20261212213009');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    '543fb3175aa4bb19d46f20038afa1db1');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213013']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
