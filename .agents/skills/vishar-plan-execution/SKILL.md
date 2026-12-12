@@ -5,7 +5,7 @@ description: Use when executing or resuming a multi-step Vishar engineering task
 
 # Plan execution
 
-Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/4471c15e4d218832132e7df169527a496b1db32c/skills/vishar-plan-execution/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
+Pinned Vishar source: https://github.com/vvetrov41-lgtm/Vishar-Engineering/blob/805f6b8a78c82dc8f94456c3408e9931e20a1665/skills/vishar-plan-execution/SKILL.md. Upstream attribution/license: `docs/third-party/superpowers-LICENSE.txt`.
 
 Repository-local instructions and the workflow, security and release standards take precedence. This skill grants no permission: deployment, external writes, agent dispatch and spend stay under existing approvals. Work only inside the approved scope; do not reopen stopped work.
 
