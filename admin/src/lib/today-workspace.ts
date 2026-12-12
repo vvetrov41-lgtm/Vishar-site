@@ -157,15 +157,16 @@ function time(value: string | null | undefined): number {
   return Number.isNaN(parsed) ? Number.NaN : parsed;
 }
 
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+function startOfDay(date: Date, dayOffset = 0): number {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset).getTime();
 }
 
 export function summariseToday(input: TodayInput): TodaySnapshot {
   const nowMs = input.now.getTime();
   const dayStart = startOfDay(input.now);
-  const dayEnd = dayStart + 86400000;
-  const aheadEnd = dayEnd + 7 * 86400000;
+  // Use civil midnights: a local day may be 23 or 25 hours.
+  const dayEnd = startOfDay(input.now, 1);
+  const aheadEnd = startOfDay(input.now, 8);
 
   const live = input.appointments.filter(
     (appointment) => appointment.cancelled_at === null && LIVE_STATUSES.has(appointment.status)
