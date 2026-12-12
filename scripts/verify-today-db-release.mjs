@@ -222,6 +222,8 @@ export function verifyTodayLineage(source) {
     ['20261212212806', '20261212213006'],
     // PR #1573: private delivery and Gmail enrollment schema, no accounts enrolled or activated.
     ['20261212213006', '20261212213008'],
+    // PR #1573: channel-scoped review pagination, retain the legacy snapshot.
+    ['20261212213008', '20261212213009'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
