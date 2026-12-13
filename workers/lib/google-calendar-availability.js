@@ -12,6 +12,9 @@ function bytesToHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// Bound on empty continuation pages when proving a studio copy is absent.
+const ABSENCE_MAX_PAGES = 10;
+
 export async function stableGoogleAvailabilityEventId(artistId, blockId) {
   if (!artistId || !blockId) {
     throw new CalendarConnectorError('calendar_job_invalid');
@@ -200,28 +203,45 @@ export function createGoogleAvailabilityProvider({
   // List the same studio calendar with the same credential and a narrow CRM
   // identity filter. Only a complete, empty result with private-event access
   // proves absence; do not acknowledge a hidden or still-existing projection.
+  //
+  // Google may return a page with no items but a nextPageToken for filtered
+  // queries; such a page is incomplete, not evidence of a remaining event.
+  // Follow tokens up to a fixed bound; every page must be empty and writable.
+  // Any item, an unbounded/repeated token or malformed page stays fail-closed.
   async function confirmStudioProjectionAbsent(job) {
-    const query = new URLSearchParams({
-      privateExtendedProperty: 'visharAvailabilityBlockId=' + job.availability_block_id,
-      showDeleted: 'false',
-      maxResults: '1',
-      fields: 'kind,accessRole,nextPageToken,items(id,status)',
-    });
-    const response = await fetchImpl(calendarPath + '?' + query, { method: 'GET', headers });
-    const body = await readProviderJson(response);
-    if (response.status === 404 || response.status === 410) {
-      throw new CalendarConnectorError('calendar_provider_rejected');
+    const seen = new Set();
+    let pageToken = null;
+    for (let page = 0; page < ABSENCE_MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        privateExtendedProperty: 'visharAvailabilityBlockId=' + job.availability_block_id,
+        showDeleted: 'false',
+        maxResults: '1',
+        fields: 'kind,accessRole,nextPageToken,items(id,status)',
+      });
+      if (pageToken) query.set('pageToken', pageToken);
+      const response = await fetchImpl(calendarPath + '?' + query, { method: 'GET', headers });
+      const body = await readProviderJson(response);
+      if (response.status === 404 || response.status === 410) {
+        throw new CalendarConnectorError('calendar_provider_rejected');
+      }
+      if (!response.ok) throw providerError(response.status, body);
+      if (body.kind !== 'calendar#events' || !Array.isArray(body.items)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      if (body.accessRole !== 'writer' && body.accessRole !== 'owner') {
+        throw new CalendarConnectorError('calendar_provider_rejected');
+      }
+      if (body.items.length !== 0) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      if (body.nextPageToken === undefined || body.nextPageToken === null || body.nextPageToken === '') return;
+      if (typeof body.nextPageToken !== 'string' || body.nextPageToken.length > 1024 || seen.has(body.nextPageToken)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      seen.add(body.nextPageToken);
+      pageToken = body.nextPageToken;
     }
-    if (!response.ok) throw providerError(response.status, body);
-    if (body.kind !== 'calendar#events' || !Array.isArray(body.items)) {
-      throw new CalendarConnectorError('calendar_provider_unavailable');
-    }
-    if (body.accessRole !== 'writer' && body.accessRole !== 'owner') {
-      throw new CalendarConnectorError('calendar_provider_rejected');
-    }
-    if (body.nextPageToken || body.items.length !== 0) {
-      throw new CalendarConnectorError('calendar_provider_unavailable');
-    }
+    throw new CalendarConnectorError('calendar_provider_unavailable');
   }
 
   return {

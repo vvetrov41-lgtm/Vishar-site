@@ -465,7 +465,6 @@ await test('404 and 410 cleanup require writable complete empty studio result af
       [() => Response.json({ ...empty, accessRole: 'reader' }), 'calendar_provider_rejected'],
       [() => Response.json({ ...empty, accessRole: 'writerWithoutPrivateAccess' }), 'calendar_provider_rejected'],
       [() => Response.json({ ...empty, items: [original] }), 'calendar_provider_unavailable'],
-      [() => Response.json({ ...empty, nextPageToken: 'more' }), 'calendar_provider_unavailable'],
       [() => Response.json({ accessRole: 'writer' }), 'calendar_provider_unavailable'],
       [() => new Response(null, { status: 503 }), 'calendar_provider_unavailable'],
       [() => new Response(null, { status: 401 }), 'calendar_oauth_expired'],
@@ -493,6 +492,46 @@ await test('404 and 410 cleanup require writable complete empty studio result af
         if (afterDelete) assert.equal(calls[1].headers['If-Match'], '"old"');
       }
     }
+  }
+});
+
+await test('absence proof follows empty continuation pages and stays fail-closed', async () => {
+  const personal = job({ block_kind: 'personal' });
+  const empty = { kind: 'calendar#events', accessRole: 'writer', items: [] };
+  const cases = [
+    // Google can return an empty filtered page that still has a token.
+    { pages: [{ ...empty, nextPageToken: 't1' }, empty], code: null, tokens: [null, 't1'] },
+    { pages: [{ ...empty, nextPageToken: 't1' }, { ...empty, nextPageToken: 't2' }, { ...empty, nextPageToken: '' }], code: null, tokens: [null, 't1', 't2'] },
+    { pages: [{ ...empty, nextPageToken: 't1' }, { ...empty, items: [{ id: 'x', status: 'confirmed' }] }], code: 'calendar_provider_unavailable' },
+    { pages: [{ ...empty, nextPageToken: 't1' }, { ...empty, nextPageToken: 't1' }], code: 'calendar_provider_unavailable' },
+    { pages: [{ ...empty, nextPageToken: 't1' }, { ...empty, accessRole: 'reader' }], code: 'calendar_provider_rejected' },
+    { pages: [{ ...empty, nextPageToken: 't1' }, { kind: 'calendar#events', accessRole: 'writer' }], code: 'calendar_provider_unavailable' },
+    { pages: [{ ...empty, nextPageToken: 7 }], code: 'calendar_provider_unavailable' },
+    { pages: [{ ...empty, nextPageToken: 'x'.repeat(1025) }], code: 'calendar_provider_unavailable' },
+    { pages: Array.from({ length: 10 }, (_, i) => ({ ...empty, nextPageToken: 'p' + i })), code: 'calendar_provider_unavailable', calls: 10 },
+    { pages: [{ ...empty, nextPageToken: 't1' }, 503], code: 'calendar_provider_unavailable' },
+  ];
+  for (const c of cases) {
+    const lists = [];
+    let index = 0;
+    const provider = createGoogleAvailabilityProvider({
+      accessToken: 'access', calendarId: sharedCalendarId,
+      fetchImpl: async (url, init) => {
+        const value = new URL(url);
+        assert.equal(init.method, 'GET', 'absence proof never mutates');
+        if (!value.pathname.endsWith('/events')) return new Response(null, { status: 404 });
+        lists.push(value.searchParams.get('pageToken'));
+        assert.equal(value.searchParams.get('privateExtendedProperty'), 'visharAvailabilityBlockId=' + personal.availability_block_id);
+        assert.equal(value.searchParams.get('showDeleted'), 'false');
+        const page = c.pages[index++];
+        assert.ok(page !== undefined, 'no request past the bound');
+        return page === 503 ? new Response(null, { status: 503 }) : Response.json(page);
+      },
+    });
+    if (c.code) await assert.rejects(provider.removeOwnedStudioProjection(personal), error => error.code === c.code);
+    else await provider.removeOwnedStudioProjection(personal);
+    if (c.tokens) assert.deepEqual(lists, c.tokens);
+    if (c.calls) assert.equal(lists.length, c.calls);
   }
 });
 
