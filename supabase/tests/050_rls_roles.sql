@@ -1022,6 +1022,11 @@ insert into expected_function_acl values
   ('public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamp with time zone,timestamp with time zone)', false, false, true),
   ('public.register_google_contacts_oauth_generation(uuid,text,text,timestamp with time zone,uuid,uuid)', false, false, true),
 
+  -- M08 Muse admission and read-only reconciliation are CRM Worker only.
+  ('crm_private.muse_m08_transaction(text,text,jsonb,jsonb,jsonb)', false, false, true),
+  ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
+  ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
