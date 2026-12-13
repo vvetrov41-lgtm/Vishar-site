@@ -3,7 +3,7 @@ const api=window.TattooPricing,geo=window.TattooBodyGeometry,$=id=>document.getE
 const body=$("calc-body"),next=$("calc-next"),p={areas:[],styles:["black_grey"]};
 const embedded=!!body.closest("dialog");
 let view="front",mode="project",hours=7,budget=2000,started=false,combine=false,activeRegion="";
-const assetBase=new URL("calculator3d/",document.currentScript.src);
+const assetRoot=new URL("calculator3d/",document.currentScript.src);
 const HAS_3D=true; // Static checks may run without downloaded model assets.
 let modelMode=HAS_3D?"3d":"2d",modelHost=null,modelViewer=null,modelLoad=null,modelFailed=false;
 const node=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
@@ -111,8 +111,13 @@ function load3D(){
  if(modelLoad)return modelLoad;
  modelHost??=node("div","calc-model-host");
  modelHost.textContent="Loading 3D model…";
- const script=document.createElement("script");script.src=new URL("viewer.js",assetBase).href;
- modelLoad=new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error("3D viewer unavailable"));document.head.append(script);}).then(()=>window.VisharCalculator3D(modelHost,{base:assetBase,isSelected:selectedArea,coverage:(area,side)=>coverageAt(area,side,true),onPick:pickZone,onError(){modelViewer=null;modelLoad=null;modelFailed=true;modelMode="2d";render();}})).then(v=>{modelViewer=v;v.view(view);v.update();return v;}).catch(err=>{console.warn("Tattoo calculator 3D:",err);modelViewer=null;modelLoad=null;script.remove();modelFailed=true;modelMode="2d";render();});
+ let script;
+ modelLoad=fetch(new URL("revision.json",assetRoot),{cache:"no-store"}).then(r=>{if(!r.ok)throw Error("3D bundle unavailable");return r.json();}).then(({revision})=>{
+ if(typeof revision!=="string"||!/^v4-[a-f0-9]{64}$/.test(revision))throw Error("Invalid 3D bundle revision");
+ const assetBase=new URL(revision+"/",assetRoot);
+ script=document.createElement("script");script.src=new URL("viewer.js",assetBase).href;
+ return new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error("3D viewer unavailable"));document.head.append(script);}).then(()=>window.VisharCalculator3D(modelHost,{base:assetBase,isSelected:selectedArea,coverage:(area,side)=>coverageAt(area,side,true),onPick:pickZone,onError(){modelViewer=null;modelLoad=null;modelFailed=true;modelMode="2d";render();}}));
+ }).then(v=>{modelViewer=v;v.view(view);v.update();return v;}).catch(err=>{console.warn("Tattoo calculator 3D:",err);modelViewer=null;modelLoad=null;script?.remove();modelFailed=true;modelMode="2d";render();});
  return modelLoad;
 }
 function atlas(parent,interactive=true){
