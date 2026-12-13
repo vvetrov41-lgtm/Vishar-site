@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync,writeFileSync,rmSync,readFileSync,existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { admit,publish,r2Store } from './publish.mjs';
+import { admit,publish as publishCandidate,r2Store } from './publish.mjs';
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
 const key=publicKey.export({format:'pem',type:'spki'});
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -20,6 +20,9 @@ function input(overrides={}) {
     archiveSha256:hash(archive),archiveBytes:archive.length,issuedAt:now-1,expiresAt:now+1000,...overrides};
   const permitBytes=Buffer.from(JSON.stringify(p));return {permitBytes,signature:sign(null,permitBytes,privateKey),archive};
 }
+// Only test fixtures supply this observation; no real authority port is enrolled.
+function policy(t,change={}) {return async ({permitDigest,phase,nonce})=>({permitDigest,phase,nonce,epoch:1,observedAt:now,context:t,...change});}
+function publish(i,t,store,c=clock,reader=policy(t)){return publishCandidate(i,t,store,c,reader);}
 // All publication tests exercise the same registered immutable R2 adapter.
 // The executable is a local file-backed fixture and never performs networking.
 const fixtures=[];
@@ -185,4 +188,52 @@ test('invalid or unavailable initial clock never reserves a claim',async()=>{
     assert.equal((await publish(input(),trusted,m.store,bad)).reason,'clock_invalid_before_claim');
     assert.equal(m.calls,0);
   }
+});
+
+test('route revoked after claim must not write archive',async()=>{
+ const m=storageFixture();
+ const reader=async req=>policy({...trusted,routeActive:req.phase==='before_claim'})(req);
+ const result=await publish(input(),trusted,m.store,clock,reader);
+ assert.equal(result.status,'hold');assert.equal(m.writes,1);assert.equal(m.data.size,1);
+});
+
+test('authority reader is mandatory; no legacy fallback',async()=>{
+ const m=storageFixture();assert.equal((await publishCandidate(input(),trusted,m.store,clock)).reason,'authority_reader_required');assert.equal(m.calls,0);
+});
+test('stale, foreign permit or future observation stops before reserve',async()=>{
+ for(const change of [{observedAt:now-5001},{observedAt:now+1},{permitDigest:'f'.repeat(64)},{epoch:0}]){
+  const m=storageFixture();assert.equal((await publish(input(),trusted,m.store,clock,policy(trusted,change))).reason,'authority_invalid_before_claim');assert.equal(m.calls,0);
+ }
+});
+test('changed epoch after claim blocks archive and retains reservation',async()=>{
+ const m=storageFixture(),reader=async req=>policy(trusted,{epoch:req.phase==='before_claim'?1:2})(req);
+ assert.equal((await publish(input(),trusted,m.store,clock,reader)).reason,'authority_invalid_after_claim');assert.equal(m.data.size,1);
+ assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_not_acquired');
+});
+test('unavailable authority after claim retains reservation',async()=>{
+ const m=storageFixture(),reader=async req=>{if(req.phase==='before_archive')throw Error('lost');return policy(trusted)(req)};
+ assert.equal((await publish(input(),trusted,m.store,clock,reader)).reason,'authority_unavailable_after_claim');assert.equal(m.calls,1);
+ assert.equal((await publish(input(),trusted,m.store,clock)).reason,'claim_not_acquired');
+});
+test('authority read unavailable before claim prevents storage access',async()=>{
+ const m=storageFixture();assert.equal((await publish(input(),trusted,m.store,clock,async()=>{throw Error('lost')})).reason,'authority_unavailable_before_claim');assert.equal(m.calls,0);
+});
+
+test('previous phase observation replay after claim is not authority',async()=>{
+ const m=storageFixture();let first;
+ const reader=async req=>{if(!first)first=await policy(trusted)(req);return first};
+ assert.equal((await publish(input(),trusted,m.store,clock,reader)).reason,'authority_invalid_after_claim');
+ assert.equal(m.calls,1);assert.equal(m.data.size,1);
+});
+test('wrong challenge or phase refuses before reserve',async()=>{
+ for(const change of [{nonce:'a'.repeat(64)},{phase:'before_archive'}]){
+  const m=storageFixture();
+  assert.equal((await publish(input(),trusted,m.store,clock,policy(trusted,change))).reason,'authority_invalid_before_claim');
+  assert.equal(m.calls,0);
+ }
+});
+test('regressing authority observation after claim refuses archive',async()=>{
+ const m=storageFixture(),reader=req=>policy(trusted,{observedAt:req.phase==='before_claim'?now:now-1})(req);
+ assert.equal((await publish(input(),trusted,m.store,clock,reader)).reason,'authority_invalid_after_claim');
+ assert.equal(m.calls,1);
 });

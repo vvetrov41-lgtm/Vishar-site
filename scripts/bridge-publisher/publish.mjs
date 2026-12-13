@@ -1,5 +1,5 @@
 // R2 publication only. This module never deploys, executes, or extracts a candidate.
-import { createHash, createPublicKey, verify } from 'node:crypto';
+import { createHash, createPublicKey, verify, randomBytes } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,18 +60,36 @@ export function admit({permitBytes, signature, archive}, trusted, now = Date.now
 
 // Both writes MUST be atomic create-only at the storage service. An ambiguous claim
 // is terminal for this invocation: do not retry, even if a read currently says missing.
-export async function publish(input,trusted,store,clock=Date.now) {
+// Candidate contract only: the caller must supply a separately authenticated
+// current ARM observation. This does not make a remote R2 write atomic with revocation.
+export async function publish(input,trusted,store,clock=Date.now,readAuthority) {
   // Copy bounded input before verification, including shared backing buffers.
   if (!input || !Buffer.isBuffer(input.permitBytes) || input.permitBytes.length>8192 ||
       !Buffer.isBuffer(input.signature) || input.signature.length!==64 ||
       !Buffer.isBuffer(input.archive) || input.archive.length>LIMIT) return hold('invalid_input');
   const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
+  if (typeof readAuthority !== 'function') return hold('authority_reader_required');
+  const permitDigest = sha(snapshot.permitBytes);
+  const observe = async phase => {
+    const request = Object.freeze({permitDigest,phase,nonce:randomBytes(32).toString('hex')});
+    return {request,record:structuredClone(await readAuthority(request))};
+  };
+  const current = ({request,record},now) => fields(record,['permitDigest','phase','nonce','epoch','observedAt','context']) &&
+    record.permitDigest === permitDigest && record.phase === request.phase && record.nonce === request.nonce &&
+    Number.isSafeInteger(record.epoch) && record.epoch>0 &&
+    Number.isSafeInteger(record.observedAt) && record.observedAt<=now && now-record.observedAt<=5000 &&
+    record.context?.issuerKeySha256 === trusted?.issuerKeySha256 &&
+    admit(snapshot,record.context,now).status==='eligible';
+  let initial;
+  try { initial=await observe('before_claim'); }
+  catch { return hold('authority_unavailable_before_claim'); }
   let admittedAt;
   try { admittedAt = clock(); }
   catch { return hold('clock_invalid_before_claim'); }
   if (!Number.isSafeInteger(admittedAt)) return hold('clock_invalid_before_claim');
   const gate = admit(snapshot,trusted,admittedAt);
   if (gate.status !== 'eligible') return gate;
+  if (!current(initial,admittedAt)) return hold('authority_invalid_before_claim');
   const destination = storeDestinations.get(store);
   if (!destination || destination.accountId !== gate.accountId || destination.bucket !== gate.bucket)
     return hold('storage_destination_mismatch');
@@ -82,12 +100,17 @@ export async function publish(input,trusted,store,clock=Date.now) {
   try { if (await store.createOnly(claimKey,marker) !== 'created') return hold('claim_not_acquired'); }
   catch { return hold('claim_uncertain_no_retry'); }
   // A spent permit stays spent even if expiry or a failure prevents publishing.
+  let refreshed;
+  try { refreshed=await observe('before_archive'); }
+  catch { return hold('authority_unavailable_after_claim'); }
   let afterClaim;
   try { afterClaim = clock(); }
   catch { return hold('clock_invalid_after_claim'); }
   if (!Number.isSafeInteger(afterClaim) || afterClaim < admittedAt)
     return hold('clock_invalid_after_claim');
   if (afterClaim >= gate.expiresAt) return hold('expired_after_claim');
+  if (!current(refreshed,afterClaim) || refreshed.record.epoch!==initial.record.epoch || refreshed.record.observedAt<initial.record.observedAt)
+    return hold('authority_invalid_after_claim');
   try { if (await store.createOnly(objectKey,archive) !== 'created') return hold('archive_not_created'); }
   catch { return hold('archive_uncertain_no_retry'); }
   try {
