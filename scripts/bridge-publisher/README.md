@@ -69,3 +69,20 @@ available for a separately admitted Node runner, not a second live route.
 Cloudflare Workers cannot execute the AWS CLI via child_process. This adapter
 is not an HTTP entrypoint, issuer, authenticated producer or Durable Object
 deployment. Existing hard locks remain; no public endpoint or resource created.
+
+### Durable owner writer host (not admitted)
+`authority-worker.mjs` and `authority-writer.mjs` compose the existing
+publication core with the native bucket binding and a single named SQLite DO.
+The host denies HTTP requests and refuses all writes unless the owner-controlled
+deployment, exact singleton, account, issuer key and epoch have been enrolled
+and the authenticated `ARM_EVIDENCE.observePublication` port is available.
+The latter is an integration prerequisite, NOT an implemented provider or a
+claim that an independent issuer exists. No candidate supplies its own trust
+flags. The ledger durably spends the exact source and permit before any R2
+write, then records verified storage only after exact readback. Unknown results
+and revocation after reservation remain spent across process restarts.
+The phase-specific current-authority check cannot cancel an already in-flight
+provider PUT. `authority-deployment-plan.json` is a disabled resource plan,
+not a deploy command. Do not deploy it or activate a public/agent-facing caller
+until the evidence port, owner-controlled singleton access, actual provider
+binding and first-registration route have been independently admitted.
