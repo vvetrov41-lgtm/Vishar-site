@@ -23,15 +23,16 @@ const {Miniflare,convertV4MiniflareOptions}=await import(pathToFileURL(require.r
 const state=mkdtempSync(join(tmpdir(),"arm-owner-host-"));
 let mf;
 const modulesRoot=new URL("../",import.meta.url).pathname;
-const files=["authority-worker.mjs","authority-writer.mjs","authority-evidence.mjs","publish.mjs","observe-source.mjs","github-evidence.mjs","review-attestation.mjs"];
+const files=["authority-worker.mjs","authority-writer.mjs","authority-evidence.mjs","publish.mjs","observe-source.mjs","github-evidence.mjs","review-attestation.mjs","authority-key.mjs"];
 const options={name:"arm-owner-host",modulesRoot,modules:files.map(path=>({type:"ESModule",path:join(modulesRoot,path)})),
  compatibilityDate:"2026-12-01",compatibilityFlags:["nodejs_compat"],
  durableObjects:{ARM_AUTHORITY:{className:"ArmAuthority",useSQLite:true}},
  r2Buckets:{ARM_ARCHIVE:"vishar-release-artifacts"},
  bindings:{ARM_ROUTE_ACTIVE:"false"},
  host:"127.0.0.1",port:0,cf:false};
+const start=(bootstrap,fixtureWrap="a".repeat(64))=>new Miniflare({...convertV4MiniflareOptions({...options,bindings:{...options.bindings,ARM_KEY_BOOTSTRAP:bootstrap?"true":"false",ARM_ISSUER_WRAP_KEY:fixtureWrap}}),resourcePersistencePath:state,telemetry:{enabled:false},enableDevRegistry:false});
 try{
- mf=new Miniflare({...convertV4MiniflareOptions(options),resourcePersistencePath:state,telemetry:{enabled:false},enableDevRegistry:false});
+ mf=start(false);
  for(const path of ["/","/publish","/internal/issue"]){
    const r=await mf.dispatchFetch("http://localhost"+path,{method:"POST"});
    assert.equal(r.status,404);
@@ -46,4 +47,25 @@ try{
  const bucket=await mf.getR2Bucket("ARM_ARCHIVE");
  assert.equal((await bucket.list()).objects.length,0);
  console.log("PASS exact dormant Worker boots in workerd; HTTP closed; both DO instances hold; bound local R2 remains empty");
+ const getIdentity=async name=>{
+  const n=await mf.getDurableObjectNamespace("ARM_AUTHORITY");
+  const v=await n.get(n.idFromName(name)).issuerPublicIdentity();
+  return {status:await v.status,reason:await v.reason,issuerKeySha256:await v.issuerKeySha256,publicKey:await v.publicKey};
+ };
+ const name="bridge-artifact-publisher-v1";
+ assert.equal((await getIdentity(name)).reason,"issuer_key_unavailable");
+ await mf.dispose();mf=start(true);
+ assert.equal((await getIdentity("unrelated-instance")).reason,"wrong_authority_instance");
+ const [first,second]=await Promise.all([getIdentity(name),getIdentity(name)]);
+ assert.equal(first.status,"key_present");
+ assert.match(first.issuerKeySha256,/^[a-f0-9]{64}$/);
+ assert.equal(first.issuerKeySha256,second.issuerKeySha256);
+ assert.equal(first.publicKey,second.publicKey);
+ await mf.dispose();mf=start(false);
+ const restored=await getIdentity(name);
+ assert.equal(restored.issuerKeySha256,first.issuerKeySha256);
+ assert.equal(restored.publicKey,first.publicKey);
+ await mf.dispose();mf=start(false,"b".repeat(64));
+ assert.equal((await getIdentity(name)).reason,"issuer_key_unavailable");
+ console.log("PASS local-only wrapped Ed25519 issuer key: explicit bootstrap, concurrent initialization and restart preserve identity, wrong wrap secret fails closed; no key material printed");
 }finally{try{if(mf)await mf.dispose();}finally{rmSync(state,{recursive:true,force:true});}}

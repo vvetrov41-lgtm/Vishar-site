@@ -5,15 +5,17 @@ import {DurableObject} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {createAuthorityWriter} from './authority-writer.mjs';
 import {createVerifiedAuthorityReader} from './authority-evidence.mjs';
+import {initializeIssuerKey} from './authority-key.mjs';
 
 export class ArmAuthority extends DurableObject {
  #writer=null;
+ #canonical=false;
  constructor(ctx,env){
   super(ctx,env);
+  this.#canonical=!!env.ARM_AUTHORITY&&ctx.id.toString()===env.ARM_AUTHORITY.idFromName('bridge-artifact-publisher-v1').toString();
   // Do not allow an unconfigured or partially configured deployment to write.
   // The actual authenticated evidence/issuer binding is not yet enrolled.
-  if(env.ARM_ROUTE_ACTIVE==='true'&&env.ARM_AUTHORITY&&
-     ctx.id.toString()===env.ARM_AUTHORITY.idFromName('bridge-artifact-publisher-v1').toString()&&
+  if(env.ARM_ROUTE_ACTIVE==='true'&&this.#canonical&&
      env.ARM_EVIDENCE&&
      typeof env.ARM_EVIDENCE.observePublication==='function'&&
      env.ARM_ARCHIVE){
@@ -28,6 +30,17 @@ export class ArmAuthority extends DurableObject {
       storage:ctx.storage,readAuthority});
    }catch{this.#writer=null;}
   }
+ }
+ // Internal owner-only bootstrap. No public HTTP entrypoint or arbitrary
+ // sign method. The deployment operator must restrict the DO binding itself.
+ async issuerPublicIdentity(){
+  if(!this.#canonical)return {status:'hold',reason:'wrong_authority_instance'};
+  try{
+   return await initializeIssuerKey(this.ctx.storage,{
+    bootstrap:this.env.ARM_KEY_BOOTSTRAP==='true'&&this.env.ARM_ROUTE_ACTIVE!=='true',
+    secret:this.env.ARM_ISSUER_WRAP_KEY
+   });
+  }catch{return {status:'hold',reason:'issuer_key_unavailable'};}
  }
  // No exported HTTP or public RPC proxy. Deployment composition must pin
  // exactly one DO instance and verify the caller's internal service identity.

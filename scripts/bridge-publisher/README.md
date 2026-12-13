@@ -115,3 +115,25 @@ DO instances return route_not_enrolled; the bucket remains empty.
 The runner uses a temporary persistence directory and disposes it. This is
 local runtime compatibility evidence only: no hosted resources, live issuer,
 actual provider authorization, signing, release or credential enrollment.
+
+### Owner issuer key custody
+The canonical ArmAuthority DO now has an internal issuerPublicIdentity RPC.
+It does not sign release permits or reviewer attestations and is not an HTTP
+endpoint. The inactive, explicitly bootstrapped owner deployment may generate
+one Ed25519 identity, wrap the temporary PKCS#8 key with AES-256-GCM using
+the owner-managed ARM_ISSUER_WRAP_KEY Worker secret, and store only ciphertext,
+IV and public SPKI in its SQLite-backed KV. All subsequent imports are
+non-extractable and verify a fresh challenge against the stored public half.
+No private key or wrapping secret is returned or logged. Only the public
+identity and fingerprint leave the custody function. Concurrent bootstrap
+or restart cannot rotate an existing identity. Wrong secret fails closed.
+Disable ARM_KEY_BOOTSTRAP immediately after confirmed enrollment.
+The original non-extractable CryptoKey storage attempt was rejected by
+actual workerd with DataCloneError; the wrapped format is verified in the
+pinned local runtime, including restart and a wrong secret. Local fixtures
+are disposable and never constitute the real ARM issuer identity.
+The actual owner secret must be generated and retained on the independently
+controlled owner side. No working-agent Mac/GitHub runner custody.
+The authenticated native reviewer observer, independent review-signing
+registry, private producer evidence and permit-issuance integration still
+gate activation. No owner key or Cloudflare resource has been created here.

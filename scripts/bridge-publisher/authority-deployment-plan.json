@@ -10,7 +10,8 @@
   "previewUrls": false,
   "triggers": [],
   "variables": {
-    "ARM_ROUTE_ACTIVE": "false"
+    "ARM_ROUTE_ACTIVE": "false",
+    "ARM_KEY_BOOTSTRAP": "false"
   },
   "durableObject": {
     "binding": "ARM_AUTHORITY",
@@ -38,5 +39,18 @@
     "commit": "655194ec80dc73a84ea0481da92a723567f88c1f",
     "blob": "3382e0091619dbe6fc418fc0aee183a942918162",
     "status": "draft_not_admitted"
+  },
+  "issuerKeyCustody": {
+    "slot": "arm/issuer-key/v1",
+    "algorithm": "Ed25519",
+    "privateKeyExtractable": false,
+    "initialize": "canonical owner DO, internal RPC only, inactive route and one-time bootstrap deployment",
+    "outputs": [
+      "issuerKeySha256",
+      "publicKey"
+    ],
+    "status": "not_enrolled",
+    "persistedMaterial": "AES-256-GCM wrapped PKCS#8 and public SPKI; temporary extractable generation key exists only during bootstrap; all operational imports non-extractable",
+    "requiredUnenrolledOwnerSecret": "ARM_ISSUER_WRAP_KEY (32 random bytes encoded as 64 lowercase hex, owner device only)"
   }
 }
