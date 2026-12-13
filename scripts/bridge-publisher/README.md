@@ -34,3 +34,24 @@ The bounded `verify-proof-zip.mjs` verifies an independently pinned GitHub artif
 The publication entrypoint requires the frozen adapter returned by its own module's `r2Store` factory. The module-private destination registration must match the account and bucket taken from the verified signed permit before any claim PUT, archive PUT or readback. Arbitrary adapter objects, clones and proxies are refused. This binds configured endpoint/bucket and immutable adapter methods; it does not independently authenticate the AWS executable, credential issuance or actual provider destination, which remain runner enrollment prerequisites. Publication tests use a local file-backed synthetic CLI executable; mismatched destination and unregistered adapters make zero subprocess calls. No live workflow is enabled.
 
 Publication checks the clock before admission and again after a confirmed create-only claim. An unavailable, non-integer or regressing clock fails closed; a spent claim is not retried. This checks the local observed time before the next write, not an independent time service or provider-side enforcement of expiry during transport.
+
+### Owner-controlled writer composition (dormant)
+The temporary-session module is a trusted-process dependency, not an issuer or
+an HTTP service. Once the separate authority has independently admitted the
+exact source, producer, review and durable one-use reservation, the trusted
+writer can invoke `publishWithSession` with its enrolled bucket-scoped parent,
+pinned AWS CLI and authenticated current-authority reader. Only the two exact
+artifact keys receive PutObject/GetObject session credentials (no list/delete);
+the lease is at most 180 seconds and ends no later than the signed permit. The
+parent stays in the independently controlled process; the S3 subprocess sees
+only the derived session. The existing create-only claim and archive readback
+remain unchanged. The wrapper refuses absent authority, invalid configuration
+and expired or regressing clocks. It never returns credentials. Neither the
+wrapper nor the offline fixture establishes a live authority, enrollment,
+provider-side lock or deployment admission. No new release workflow is enabled.
+
+The new independently owned R2 account uses a different recipient from historical
+provider experiments. Use only its enrolled configuration and current lock
+evidence. Do not infer protection or successful temporary sessions from an
+ordinary read-only probe. No permanent parent credential belongs on the shared
+Mac, in GitHub variables or in agent conversations.

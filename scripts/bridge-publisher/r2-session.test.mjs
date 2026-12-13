@@ -1,7 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,createHmac,generateKeyPairSync,sign} from 'node:crypto';
-import {derivePublicationSession} from './r2-session.mjs';
+import {derivePublicationSession,publishWithSession} from './r2-session.mjs';
+import {mkdtempSync,writeFileSync,readFileSync,existsSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const now=1700000000123;
 const {privateKey,publicKey}=generateKeyPairSync('ed25519');
@@ -40,4 +43,41 @@ test('derived session permits only exact artifact pair, no list/delete, bounded 
  const bad=input();bad.signature[0]^=1;
  assert.equal(derivePublicationSession({input:bad,trusted,parent,now}).status,'hold');
  assert.equal(derivePublicationSession({input:input(now+1),trusted,parent,now}).status,'hold');
+});
+
+test('trusted composition uses derived credentials and honors current authority before writes',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'arm-session-composition-'));
+ try{
+  const awsPath=join(dir,'aws');
+  const i=input();
+  const derived=derivePublicationSession({input:i,trusted,parent,now});
+  // Synthetic executable never accesses a provider; only sees the derived session.
+  const code=`#!${process.execPath}
+const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2),arg=k=>a[a.indexOf(k)+1];
+if(process.env.AWS_ACCESS_KEY_ID!==${JSON.stringify(derived.credentials.accessKeyId)}||
+process.env.AWS_SECRET_ACCESS_KEY!==${JSON.stringify(derived.credentials.secretAccessKey)}||
+process.env.AWS_SESSION_TOKEN!==${JSON.stringify(derived.credentials.sessionToken)}||
+process.env.AWS_MAX_ATTEMPTS!=='1')process.exit(9);
+const file=p.join(__dirname,p.basename(arg('--key')));
+fs.appendFileSync(p.join(__dirname,'calls'),a.includes('put-object')?'P':'G');
+if(a.includes('put-object')){
+ if(arg('--if-none-match')!=='*')process.exit(9);
+ fs.writeFileSync(file,fs.readFileSync(arg('--body')),{flag:'wx'});
+}else if(a.includes('get-object'))fs.copyFileSync(file,a.at(-1));
+else process.exit(9);
+`;
+  writeFileSync(awsPath,code,{mode:0o700});
+  const observe=async ({permitDigest,phase,nonce})=>({permitDigest,phase,nonce,epoch:1,observedAt:now,context:trusted});
+  const common={input:i,trusted,parent,awsPath,clock:()=>now};
+  assert.equal((await publishWithSession({...common,readAuthority:async()=>null})).status,'hold');
+  assert.equal(existsSync(join(dir,'calls')),false);
+  let ticks=0;
+  assert.equal((await publishWithSession({...common,readAuthority:observe,clock:()=>ticks++===0?now:now+181000})).status,'hold');
+  assert.equal(existsSync(join(dir,'calls')),false);
+  const out=await publishWithSession({...common,readAuthority:observe});
+  assert.equal(out.status,'stored_verified');
+  assert.equal(readFileSync(join(dir,'calls'),'utf8'),'PPG');
+  assert.deepEqual(readFileSync(join(dir,'archive.tar.gz')),archive);
+  assert.equal(Object.hasOwn(out,'credentials'),false);
+ }finally{rmSync(dir,{recursive:true,force:true});}
 });

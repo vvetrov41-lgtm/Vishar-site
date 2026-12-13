@@ -3,7 +3,7 @@
 // Never place the parent in an agent runner, repository, workflow log, or client.
 // A derived credential is a bearer credential until expiry, not a revocable permit.
 import { createHash, createHmac } from 'node:crypto';
-import { admit } from './publish.mjs';
+import { admit, publish, r2Store } from './publish.mjs';
 
 const hex = (s,n) => typeof s==='string' && s.length===n && /^[a-f0-9]+$/.test(s);
 const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -43,4 +43,33 @@ export function derivePublicationSession({input,trusted,parent,now}) {
       sessionToken:Buffer.from('jwt/'+jwt).toString('base64')
     })
   });
+}
+
+// Composition for the independently admitted writer process. No credentials are
+// returned to its caller. Authentication, replay fencing and configuration
+// custody remain the responsibility of that trusted process, not this helper.
+export async function publishWithSession({input,trusted,parent,awsPath,readAuthority,clock=Date.now}) {
+  const hold=reason=>({status:'hold',reason});
+  if (typeof readAuthority!=='function' || typeof clock!=='function' ||
+      !input || !Buffer.isBuffer(input.permitBytes) || input.permitBytes.length>8192 ||
+      !Buffer.isBuffer(input.signature) || input.signature.length!==64 ||
+      !Buffer.isBuffer(input.archive) || input.archive.length<1 || input.archive.length>256*1024)
+    return hold('runtime_input_invalid');
+  const snapshot={permitBytes:Buffer.from(input.permitBytes),signature:Buffer.from(input.signature),archive:Buffer.from(input.archive)};
+  let context,session,store,startedAt;
+  try {
+    context=structuredClone(trusted);
+    startedAt=clock();
+    session=derivePublicationSession({input:snapshot,trusted:context,parent,now:startedAt});
+    if(session.status!=='session_derived') return session;
+    store=r2Store({accountId:session.accountId,...session.credentials,awsPath});
+  } catch {return hold('runtime_configuration_invalid');}
+  let previous=startedAt;
+  const boundedClock=()=>{
+    const value=clock();
+    if(!Number.isSafeInteger(value)||value<previous||value>=session.expiresAt) return NaN;
+    previous=value;
+    return value;
+  };
+  return publish(snapshot,context,store,boundedClock,readAuthority);
 }
