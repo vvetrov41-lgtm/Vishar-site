@@ -216,7 +216,7 @@ test('producer reader pins GET paths and separate upload receipt',async t=>{
    [base+'/artifacts?per_page=100',r.artifacts]]);
  f.ports.read=producerReader(f.pins,async path=>{reads++;return routes.get(path)},
   async (...ids)=>{assert.deepEqual(ids,['51','1','53','54']);return r.output});
- assert.equal((await f.check()).status,'producer_records_match');assert.equal(reads,6);
+ assert.equal((await f.check()).status,'producer_records_match');assert.equal(reads,9);
 });
 test('offline build adapter only hands opaque bytes to packaging',async()=>{
  const f=setup();let requests=0;
@@ -255,4 +255,27 @@ test('JWT rejects duplicate member and noncanonical compact encoding',async t=>{
   [fields[0],Buffer.from('{"iss":"other",'+JSON.stringify(f.claims).slice(1)).toString('base64url'),fields[2]]]){
   assert.equal((await inspectProducer(f.pins,{bytes:f.bytes,token:bad.join('.')},f.ports)).reason,'signature');
  }
+});
+
+test('artifact expiry after reservation burns it without certifying producer',async t=>{
+ synthetic(t);const f=setup(),reserve=f.ports.reserve;
+ f.ports.reserve=async keys=>{const ok=await reserve(keys);f.records.artifacts.artifacts[0].expired=true;return ok};
+ assert.equal((await f.check()).reason,'spent_producer');
+ assert.equal(f.spent.size,3);
+ f.records.artifacts.artifacts[0].expired=false;f.ports.reserve=reserve;
+ assert.equal((await f.check()).reason,'replay');
+});
+test('changed producer attempt after reservation burns it',async t=>{
+ synthetic(t);const f=setup(),reserve=f.ports.reserve;
+ f.ports.reserve=async keys=>{const ok=await reserve(keys);f.records.run.run_attempt=2;return ok};
+ assert.equal((await f.check()).reason,'spent_producer');
+ assert.equal(f.spent.size,3);
+});
+test('producer read error after reservation is spent not eligible',async t=>{
+ synthetic(t);const f=setup(),reserve=f.ports.reserve,read=f.ports.read;
+ f.ports.reserve=async keys=>{const ok=await reserve(keys);f.ports.read=async()=>{throw Error('unavailable')};return ok};
+ assert.equal((await f.check()).reason,'spent_producer');
+ assert.equal(f.spent.size,3);
+ f.ports.reserve=reserve;f.ports.read=read;
+ assert.equal((await f.check()).reason,'replay');
 });

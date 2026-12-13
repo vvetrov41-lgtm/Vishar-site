@@ -171,7 +171,11 @@ export async function inspectProducer(pins,input,ports){
    'artifact/'+c.repository_id+'/'+p.artifactId];
   const result=await ports.reserve(keys);
   if(result!==true)return hold(result===false?'replay':stage);
-  // The reservation remains spent if this final check detects source drift.
+  // The reservation remains spent on any uncertainty after acceptance.
+  stage='spent_producer';
+  if(!recordsMatch(p,await read(),c))return hold(stage);
+  // Read source after producer records, never the other way around.
+  stage='spent_source';
   const settledSource=await observeSource(p.ci,ports.get);
   if(settledSource.status!=='source_records_match'||!equal(settledSource.source,p.expected.proof.source)||
      settledSource.expectedWorkerSha256!==p.expected.proof.workerSha256)return hold('spent_source');
