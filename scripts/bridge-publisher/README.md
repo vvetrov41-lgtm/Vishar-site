@@ -86,3 +86,21 @@ provider PUT. `authority-deployment-plan.json` is a disabled resource plan,
 not a deploy command. Do not deploy it or activate a public/agent-facing caller
 until the evidence port, owner-controlled singleton access, actual provider
 binding and first-registration route have been independently admitted.
+
+### Independent review gate in the owner writer
+`authority-evidence.mjs` wires the exact verification-only Engineering #53
+attestation implementation (commit 655194ec80dc73a84ea0481da92a723567f88c1f,
+blob 3382e0091619dbe6fc418fc0aee183a942918162) into the dormant Worker.
+It requires a separately enrolled registry digest and exact repository,
+validates the independent signed review against the trusted session snapshot,
+and directly refreshes exact GitHub source/CI/review metadata using the
+owner-controlled App installation read token. It refuses changed source,
+invalid signature, self-review, revoked/stale registry and missing upstream
+issuer or producer evidence. The token and review contents are not returned.
+This is a draft dependency, not evidence of an enrolled review signer.
+The upstream owner evidence port still must independently establish producer
+provenance, signed permit issuance, current grant, privacy and budget.
+No external service, signer, secret, or public caller is provisioned by
+this change. Retain ARM_ROUTE_ACTIVE=false until actual enrollment and
+independent approval. Coordinate verifier changes with the #53 owner;
+do not fork its attestation protocol.

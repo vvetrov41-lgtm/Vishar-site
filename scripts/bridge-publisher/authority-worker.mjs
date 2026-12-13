@@ -4,6 +4,7 @@
 import {DurableObject} from 'cloudflare:workers';
 import {Buffer} from 'node:buffer';
 import {createAuthorityWriter} from './authority-writer.mjs';
+import {createVerifiedAuthorityReader} from './authority-evidence.mjs';
 
 export class ArmAuthority extends DurableObject {
  #writer=null;
@@ -16,12 +17,16 @@ export class ArmAuthority extends DurableObject {
      env.ARM_EVIDENCE&&
      typeof env.ARM_EVIDENCE.observePublication==='function'&&
      env.ARM_ARCHIVE){
-   this.#writer=createAuthorityWriter({
-    enrollment:{active:true,route:'bridge-artifact-publisher-v1',bucket:'vishar-release-artifacts',
-      accountId:env.ARM_ACCOUNT_ID,issuerKeySha256:env.ARM_ISSUER_KEY_SHA256,epoch:Number(env.ARM_EPOCH)},
-    binding:env.ARM_ARCHIVE,storage:ctx.storage,
-    readAuthority:req=>env.ARM_EVIDENCE.observePublication(req)
-   });
+   try {
+    const enrollment={active:true,route:'bridge-artifact-publisher-v1',bucket:'vishar-release-artifacts',
+      accountId:env.ARM_ACCOUNT_ID,issuerKeySha256:env.ARM_ISSUER_KEY_SHA256,
+      reviewPolicySha256:env.ARM_REVIEW_POLICY_SHA256,sourceRepository:env.ARM_SOURCE_REPOSITORY,
+      sourceRepositoryId:env.ARM_SOURCE_REPOSITORY_ID,epoch:Number(env.ARM_EPOCH)};
+    const readAuthority=createVerifiedAuthorityReader({enrollment,
+      readEvidence:req=>env.ARM_EVIDENCE.observePublication(req)});
+    this.#writer=createAuthorityWriter({enrollment,binding:env.ARM_ARCHIVE,
+      storage:ctx.storage,readAuthority});
+   }catch{this.#writer=null;}
   }
  }
  // No exported HTTP or public RPC proxy. Deployment composition must pin
