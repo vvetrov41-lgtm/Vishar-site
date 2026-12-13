@@ -26,6 +26,9 @@ const RELEASE = 'private-production-release.yml';
 const OBSERVER = 'private-production-release-observer.yml';
 const INVENTORY = 'cloudflare-production-inventory.yml';
 const MCP_FIRST_REPLY = 'mcp-production-first-reply.yml';
+const MCP_CATALOGUE = 'mcp-production-catalogue-rollout.yml';
+// Dedicated MCP routes that live under the inventory namespace.
+const MCP_INVENTORY_ROUTES = [MCP_FIRST_REPLY, MCP_CATALOGUE];
 const INVENTORY_SAMPLE = 'release/private-crm-rc903-inventory-preflight';
 const RELEASE_PREFIX = 'release/private-crm-rc';
 
@@ -135,19 +138,27 @@ export function check(workflows) {
   }
 
   const inventory = workflows.get(INVENTORY);
-  const firstReply = workflows.get(MCP_FIRST_REPLY);
-  if (inventory && firstReply) {
+  const routes = MCP_INVENTORY_ROUTES.filter((name) => workflows.has(name));
+  if (inventory) {
     const inventoryFilter = pushBranches(inventory);
-    const firstReplyFilter = pushBranches(firstReply);
-    if (!filterMatches(inventoryFilter, INVENTORY_SAMPLE) || filterMatches(firstReplyFilter, INVENTORY_SAMPLE)) {
-      errors.push('The ordinary inventory ref must start only the inventory workflow of this pair');
+    if (!filterMatches(inventoryFilter, INVENTORY_SAMPLE)) {
+      errors.push('The ordinary inventory ref must start the inventory workflow');
     }
-    const replyPatterns = firstReplyFilter.filter((pattern) => !pattern.startsWith('!'));
-    if (replyPatterns.length === 0) errors.push(`${MCP_FIRST_REPLY} lacks its dedicated push route`);
-    for (const pattern of replyPatterns) {
-      for (const ref of samplesFor(pattern)) {
-        if (!filterMatches(firstReplyFilter, ref)) continue;
-        if (filterMatches(inventoryFilter, ref)) errors.push(`${INVENTORY} must not start for MCP first-reply ref ${ref}`);
+    for (const name of routes) {
+      const routeFilter = pushBranches(workflows.get(name));
+      if (filterMatches(routeFilter, INVENTORY_SAMPLE)) {
+        errors.push(`The ordinary inventory ref must start only the inventory workflow, not ${name}`);
+      }
+      const routePatterns = routeFilter.filter((pattern) => !pattern.startsWith('!'));
+      if (routePatterns.length === 0) errors.push(`${name} lacks its dedicated push route`);
+      for (const pattern of routePatterns) {
+        for (const ref of samplesFor(pattern)) {
+          if (!filterMatches(routeFilter, ref)) continue;
+          if (filterMatches(inventoryFilter, ref)) errors.push(`${INVENTORY} must not start for MCP route ref ${ref} (${name})`);
+          for (const other of routes) {
+            if (other !== name && filterMatches(pushBranches(workflows.get(other)), ref)) errors.push(`${other} must not start for ${name} ref ${ref}`);
+          }
+        }
       }
     }
   }
@@ -202,11 +213,19 @@ function selfTest() {
     [RELEASE, wf(sole, inventoryGuard)], [OBSERVER, wf(sole, inventoryGuard)],
     [INVENTORY, wf([inventory])], [MCP_FIRST_REPLY, wf([reply])],
   ]);
-  assert.ok(check(overlap).some((error) => /must not start for MCP first-reply ref/.test(error)));
+  assert.ok(check(overlap).some((error) => /must not start for MCP route ref/.test(error)));
   overlap.set(INVENTORY, wf([inventory, `!${reply}`]));
   assert.deepEqual(check(overlap), []);
   overlap.set(INVENTORY, wf([inventory, `!${inventory}`]));
   assert.ok(check(overlap).some((error) => /ordinary inventory ref/.test(error)));
+  const catalogue = 'release/private-crm-rc*-inventory-mcp-catalogue-rollout';
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`]));
+  overlap.set(MCP_CATALOGUE, wf([catalogue]));
+  assert.ok(check(overlap).some((error) => /must not start for MCP route ref .*catalogue/.test(error)));
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`, `!${catalogue}`]));
+  assert.deepEqual(check(overlap), []);
+  overlap.set(MCP_CATALOGUE, wf([catalogue, reply]));
+  assert.ok(check(overlap).some((error) => /must not start for mcp-production-first-reply\.yml ref/.test(error)));
   console.log('Release ref routing guard self-test passed.');
 }
 
