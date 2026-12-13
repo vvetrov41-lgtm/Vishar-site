@@ -104,3 +104,14 @@ No external service, signer, secret, or public caller is provisioned by
 this change. Retain ARM_ROUTE_ACTIVE=false until actual enrollment and
 independent approval. Coordinate verifier changes with the #53 owner;
 do not fork its attestation protocol.
+
+### Exact dormant host boot in local workerd
+Run `node scripts/bridge-publisher/manual/run-owner-host-workerd.mjs <isolated-pinned-runtime-deps>`.
+The script verifies the existing pinned Miniflare/workerd lock entries and
+loads the seven explicit production modules as ESM (no bundler guessing).
+It binds a local empty R2 bucket and SQLite DO, with route activation false.
+The actual Worker returns 404 on HTTP, and both the canonical and unrelated
+DO instances return route_not_enrolled; the bucket remains empty.
+The runner uses a temporary persistence directory and disposes it. This is
+local runtime compatibility evidence only: no hosted resources, live issuer,
+actual provider authorization, signing, release or credential enrollment.
