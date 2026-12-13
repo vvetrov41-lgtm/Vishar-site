@@ -782,7 +782,7 @@ console.log('WhatsApp production onboarding boundary tests passed.');
   try {
     const response = await onRequestPost({ request: request(foreign), env: env() });
     assert.equal(response.status, 409);
-    assert.deepEqual(await response.json(), { ok: false, error: 'meta_selection_not_artist_number' });
+    assert.deepEqual(await response.json(), { ok: false, error: 'meta_selection_not_artist_waba' });
     assert.equal(calls.some((call) => call.target.includes('/workers/scripts/')), false,
       'no Worker binding is written for a number that is not the artist\'s');
     assert.equal(calls.some((call) => call.target.includes('/subscribed_apps')), false);
@@ -1009,7 +1009,7 @@ function exchanges(calls) {
   try {
     const response = await onRequestPost({ request: request(redirectBody()), env: env() });
     assert.equal(response.status, 409);
-    assert.deepEqual(await response.json(), { ok: false, error: 'meta_phone_not_in_waba' });
+    assert.deepEqual(await response.json(), { ok: false, error: 'meta_selection_not_artist_waba' });
     assert.equal(calls.some((call) => call.target.includes('/workers/scripts/')), false);
     assert.equal(calls.some((call) => call.target.includes('/subscribed_apps')), false);
   } finally {
