@@ -1,6 +1,7 @@
 import { refreshAccessToken, getProfile, mailboxAddresses } from './lib/google-gmail.js';
 import { captureKnownGmailReplies } from './gmail-client-ai-background.js';
 import { pollReviewEmailReplies } from './lib/review-email-reply.js';
+import { runScheduledGmailInboundCapture } from './lib/gmail-inbound-store.js';
 
 const GMAIL_API_ORIGIN = 'https://gmail.googleapis.com';
 const CRM_ORIGIN = 'https://crm.vishartattoo.com';
@@ -602,6 +603,17 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
       await backfillClientHistory(
         env, mailbox.artist_id, accessToken, mailbox.external_account_label, budgeted,
       );
+    }
+    // Opt-in, DB-first capture. Existing metadata and reply evidence retain
+    // priority and the same request budget. No classifier or external transfer.
+    const inboundCapture = await runScheduledGmailInboundCapture({
+      env, mailbox, stored, profile, accessToken, fetchImpl: budgeted,
+      rpc: (name, args) => serviceRpc(env, name, args, budgeted),
+      remaining: SUBREQUEST_BUDGET - budgeted.used(),
+    });
+    if (inboundCapture.state !== 'disabled') {
+      console.log('gmail inbound capture', JSON.stringify(inboundCapture));
+      return { skipped: false, artists: 1, refreshed: 1, failed: 0, inbound_capture: inboundCapture };
     }
     return { skipped: false, artists: 1, refreshed: 1, failed: 0 };
   } catch (error) {

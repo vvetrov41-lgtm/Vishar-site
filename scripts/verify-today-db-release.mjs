@@ -232,6 +232,8 @@ export function verifyTodayLineage(source) {
     ['20261212213013', '20261212213014'],
     // PR #1539: M08 Muse receipt transaction schema only; MUSE_M08_RECEIVE_ENABLED stays false.
     ['20261212213014', '20261212213016'],
+    // PR #1573: Muse inbound history continuation schema only; no enrollment or flag change.
+    ['20261212213016', '20261212213017'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
