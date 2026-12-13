@@ -111,7 +111,7 @@ function load3D(){
  if(modelLoad)return modelLoad;
  modelHost??=node("div","calc-model-host");
  modelHost.textContent="Loading 3D model…";
- const script=document.createElement("script");script.src=new URL("viewer.js",assetBase).href;
+ const script=document.createElement("script");script.src=new URL("viewer.js?v=4",assetBase).href;
  modelLoad=new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error("3D viewer unavailable"));document.head.append(script);}).then(()=>window.VisharCalculator3D(modelHost,{base:assetBase,isSelected:selectedArea,coverage:(area,side)=>coverageAt(area,side,true),onPick:pickZone,onError(){modelViewer=null;modelLoad=null;modelFailed=true;modelMode="2d";render();}})).then(v=>{modelViewer=v;v.view(view);v.update();return v;}).catch(err=>{console.warn("Tattoo calculator 3D:",err);modelViewer=null;modelLoad=null;script.remove();modelFailed=true;modelMode="2d";render();});
  return modelLoad;
 }
