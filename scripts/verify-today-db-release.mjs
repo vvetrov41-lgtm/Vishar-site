@@ -226,6 +226,10 @@ export function verifyTodayLineage(source) {
     ['20261212213008', '20261212213009'],
     // PR #1573: project stored suggestions without activating classification.
     ['20261212213009', '20261212213011'],
+    // PR #1588: protected DB-only step after verified TattooAI rollout, legacy replay off.
+    ['20261212213011', '20261212213013'],
+    // PR #1595: durable Google Contacts recovery schema only; processing stays disabled.
+    ['20261212213013', '20261212213014'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
