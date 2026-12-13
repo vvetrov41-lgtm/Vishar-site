@@ -380,6 +380,37 @@ jobs:
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/booking-card-fast-path/candidate-test.sql
 
+      - name: Exercise previous CRM against the migrated disposable database
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1588
+        shell: bash
+        env:
+          CRM_ROLLBACK_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
+          if ! git cat-file -e "$previous^{commit}"; then
+            git fetch --no-tags origin "$previous"
+          fi
+          test "$(git rev-parse "$previous^{commit}")" = "$previous"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy-crm.XXXXXX")
+          git archive "$previous" -- admin config | tar -x -C "$legacy"
+          cp specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx "$legacy/admin/src/test/"
+          cd "$legacy/admin"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/vitest/vitest.mjs run src/test/legacy-crm-migrated-db.test.jsx
+
+      - name: Rehearse prior receipts and public routes across the exact SQL migration
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1588
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          supabase db reset --local --no-seed --version 20261206190040
+          test "$(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -c 'select max(version) from supabase_migrations.schema_migrations')" = 20261206190040
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 \
+            -f specs/1587-optional-email-intake/native-receipt-and-public-gate.sql | tee "$RUNNER_TEMP/1588-native-sql.log"
+          grep -Fqx 'VISHAR_1588_NATIVE_SQL_PASS: manual,GPT trusted,hosted, no write' "$RUNNER_TEMP/1588-native-sql.log"
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup

@@ -69,12 +69,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     if (!ledgerFile || extra.length || (mode !== undefined && mode !== '--generic-release')) {
       throw new Error('Usage: node scripts/check-production-migration-ledger.mjs <supabase-migration-list-file> [--generic-release]');
     }
+    const files = readdirSync('supabase/migrations');
     const result = compareProductionMigrationLedger(
       readFileSync(ledgerFile, 'utf8'),
-      readdirSync('supabase/migrations')
+      files
     );
-    if (mode === '--generic-release' && result.pending.includes('20261209220000')) {
-      throw new Error('Pending migration 20261209220000 requires a protected Worker-first rollout; generic production push blocked.');
+    // Preserve the original pin and protect the same intake SQL if reissued after #1610.
+    const workerFirst = result.pending.find(version =>
+      version === '20261209220000' || files.includes(version + '_optional_email_operator_intake.sql'));
+    if (mode === '--generic-release' && workerFirst) {
+      throw new Error('Pending migration ' + workerFirst + ' requires a protected Worker-first rollout; generic production push blocked.');
     }
     console.log('Production migration ledger aligned: '
       + result.productionApplied + ' applied, '
