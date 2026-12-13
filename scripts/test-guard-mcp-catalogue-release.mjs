@@ -1,0 +1,172 @@
+// Offline tests for the reusable MCP catalogue rollout route. No credentials,
+// Cloudflare API or production network: fetch is replaced in every child.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
+import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
+import { readManifest } from './mcp-catalogue-delta.mjs';
+
+const manifest = readManifest(fileURLToPath(new URL('..', import.meta.url)));
+const previous = manifest.previous_version;
+const candidate = '22222222-2222-4222-8222-222222222222';
+const foreign = '33333333-3333-4333-8333-333333333333';
+const oldDeployment = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const newDeployment = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const rollbackDeployment = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const otherDeployment = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const source = '1'.repeat(40);
+const message = MESSAGE_PREFIX + source + ' run 123/1';
+const state = (id, version) => ({ id, versions: [{ version_id: version, percentage: 100 }] });
+
+function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
+  let active = state(oldDeployment, previous);
+  let deployed = false;
+  const restored = [];
+  const hooks = {
+    source, message, previousVersion: previous, previousSource: manifest.previous_source,
+    readActive: async () => structuredClone(active),
+    readVersion: async id => ({ id, annotations: {
+      'workers/tag': id === previous ? (staleTag ? '0'.repeat(40) : manifest.previous_source) : source,
+      'workers/message': id === candidate ? message : 'previous',
+    } }),
+    deploy: async () => { deployed = true; active = state(newDeployment, candidate); return JSON.stringify({ type: 'deploy', worker_name: WORKER, version_id: candidate }) + '\n'; },
+    verifyCandidate: async () => {
+      if (foreignDuring) active = state(otherDeployment, foreign);
+      if (fail || foreignDuring) throw Error('catalogue probe failed');
+    },
+    restore: async id => { restored.push(id); active = state(rollbackDeployment, id); return { id: rollbackDeployment }; },
+    verifyPrevious: async () => {},
+  };
+  return { hooks, status: () => ({ active, restored, deployed }) };
+}
+
+test('manifest predecessor is the live MCP v41 source, not a first-reply pin', () => {
+  assert.equal(manifest.worker, WORKER);
+  assert.notEqual(previous, FIRST_REPLY_VERSION);
+  assert.equal(manifest.delta, 'scoped-optional-email-intake');
+});
+test('success with manifest predecessor', async () => {
+  const f = fixture();
+  assert.deepEqual(await guardedRelease(f.hooks), { candidate });
+  assert.deepEqual(f.status().restored, []);
+});
+test('failed acceptance restores only the manifest predecessor', async () => {
+  const f = fixture({ fail: true });
+  await assert.rejects(guardedRelease(f.hooks), /previous_version_restored/);
+  assert.deepEqual(f.status().restored, [previous]);
+});
+test('conflict during acceptance never restores', async () => {
+  const f = fixture({ foreignDuring: true });
+  await assert.rejects(guardedRelease(f.hooks), /rollback_unconfirmed/);
+  assert.deepEqual(f.status().restored, []);
+});
+test('predecessor with a different source tag refuses to deploy', async () => {
+  const f = fixture({ staleTag: true });
+  await assert.rejects(guardedRelease(f.hooks), /version_identity_conflict/);
+  assert.equal(f.status().deployed, false);
+});
+test('active version other than the manifest predecessor refuses to deploy', async () => {
+  const f = fixture();
+  f.hooks.previousVersion = FIRST_REPLY_VERSION;
+  await assert.rejects(guardedRelease(f.hooks), /deployment_conflict/);
+  assert.equal(f.status().deployed, false);
+});
+test('malformed injected predecessor is refused before any read', async () => {
+  for (const override of [{ previousVersion: 'x' }, { previousSource: 'abc' }]) {
+    const f = fixture();
+    f.hooks.readActive = () => assert.fail('must not read');
+    await assert.rejects(guardedRelease({ ...f.hooks, ...override }), /invalid_previous_identity/);
+  }
+});
+
+test('release identity must equal the reviewed manifest and message', () => {
+  const env = { WORKER_NAME: WORKER, BEFORE_VERSION: previous, REVIEWED_RUNTIME: manifest.previous_source,
+    APPROVED_SHA: source, GITHUB_RUN_ID: '9', GITHUB_RUN_ATTEMPT: '1', MCP_RELEASE_MESSAGE: MESSAGE_PREFIX + source + ' run 9/1' };
+  assert.deepEqual(releaseIdentity(env, manifest), { previousVersion: previous, previousSource: manifest.previous_source });
+  for (const change of [{ BEFORE_VERSION: FIRST_REPLY_VERSION }, { REVIEWED_RUNTIME: '2'.repeat(40) }, { WORKER_NAME: 'other' },
+    { APPROVED_SHA: manifest.previous_source }, { MCP_RELEASE_MESSAGE: 'MCP first reply ' + source + ' run 9/1' }, { GITHUB_RUN_ID: 'x' }]) {
+    assert.throws(() => releaseIdentity({ ...env, ...change }, manifest));
+  }
+});
+
+function extractChecker(file) {
+  const workflow = readFileSync(new URL('../.github/workflows/' + file, import.meta.url), 'utf8');
+  const matches = [...workflow.matchAll(/^          cat > "\$RUNNER_TEMP\/check-worker\.mjs" <<'JS'\n([\s\S]*?)^          JS$/gm)];
+  assert.equal(matches.length, 1);
+  return matches[0][1];
+}
+test('identity checker is byte-identical to the reviewed first-reply checker', () => {
+  assert.equal(extractChecker('mcp-production-catalogue-rollout.yml'), extractChecker('mcp-production-first-reply.yml'));
+});
+test('workflow takes predecessor only from the manifest helper', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/mcp-production-catalogue-rollout.yml', import.meta.url), 'utf8');
+  assert.doesNotMatch(workflow, /BEFORE_VERSION:|REVIEWED_RUNTIME:/);
+  assert.match(workflow, /node scripts\/mcp-catalogue-delta\.mjs --manifest-env/);
+  assert.match(workflow, /group: mcp-plugin-production-activation/);
+  assert.match(workflow, /environment: crm-production/);
+  assert.doesNotMatch(workflow, /force=true|--force/);
+});
+
+// Run the actual production probe offline with a synthetic predecessor root.
+test('probe classifies only the exact manifest predecessor catalogue as stale', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-catalogue-probe-'));
+  const root = new URL('..', import.meta.url);
+  const tools = new URL('workers/lib/generated/mcp-plugin-tools.js', root).href;
+  const marketing = new URL('workers/lib/mcp-marketing.js', root).href;
+  const server = new URL('workers/lib/mcp-plugin-server.js', root).href;
+  try {
+    // Synthetic previous root: candidate catalogue with one changed description.
+    const prev = join(dir, 'prev');
+    for (const sub of ['workers/lib/generated']) execFileSync('mkdir', ['-p', join(prev, sub)]);
+    writeFileSync(join(prev, 'workers/lib/generated/mcp-plugin-tools.js'),
+      `import {PLUGIN_MCP_TOOLS as T} from ${JSON.stringify(tools)};\nexport const PLUGIN_MCP_TOOLS=T.map((t,i)=>i===0?{...t,definition:{...t.definition,description:'previous'}}:t);\n`);
+    writeFileSync(join(prev, 'workers/lib/mcp-marketing.js'), `export {marketingMcpTools} from ${JSON.stringify(marketing)};\n`);
+    writeFileSync(join(prev, 'workers/lib/mcp-plugin-server.js'), `export {READ_TIMING_TOOL} from ${JSON.stringify(server)};\n`);
+    const preload = join(dir, 'mock.mjs');
+    writeFileSync(preload, `
+      import assert from 'node:assert/strict';
+      import {PLUGIN_MCP_TOOLS} from ${JSON.stringify(tools)};
+      import {marketingMcpTools} from ${JSON.stringify(marketing)};
+      import {READ_TIMING_TOOL} from ${JSON.stringify(server)};
+      const mode=process.env.FIXTURE_MODE;
+      const origin='https://mcp.vishartattoo.com';
+      const issuer='https://vfjexhfdbrjmuxfdvbdx.supabase.co/auth/v1';
+      const expected=[...PLUGIN_MCP_TOOLS.map(t=>t.definition),...marketingMcpTools({MCP_MARKETING_READS_ENABLED:'true'}).map(t=>t.definition),READ_TIMING_TOOL];
+      const old=expected.map((t,i)=>i===0?{...t,description:'previous'}:t);
+      globalThis.fetch=async(url,opts)=>{
+        if(url===origin+'/.well-known/oauth-protected-resource')return Response.json({resource:origin+'/mcp',authorization_servers:[issuer],scopes_supported:['email']});
+        if(url==='https://vfjexhfdbrjmuxfdvbdx.supabase.co/.well-known/oauth-authorization-server/auth/v1')return Response.json({issuer,code_challenge_methods_supported:['S256'],grant_types_supported:['refresh_token']});
+        assert.equal(url,origin+'/mcp');
+        const req=JSON.parse(opts.body);
+        if(req.method==='server/discover')return Response.json({result:{supportedVersions:['2026-07-28']}});
+        if(req.method==='tools/list'){
+          const other=structuredClone(old); other[1].description='other';
+          return Response.json({result:{tools:mode==='old'?old:mode==='other'?other:mode==='missing'?old.slice(1):expected}});
+        }
+        if(req.method==='tools/call')return Response.json({result:{isError:true,content:[{text:JSON.stringify({error:'authentication_required'})}],_meta:{'mcp/www_authenticate':['Bearer resource_metadata="'+origin+'/.well-known/oauth-protected-resource"']}}});
+        throw Error('Unexpected offline request');
+      };
+    `);
+    const probe = fileURLToPath(new URL('probe-mcp-plugin-production.mjs', import.meta.url));
+    const status = (mode, args) => {
+      try {
+        execFileSync(process.execPath, [probe, ...args], { timeout: 10000, stdio: 'pipe', env: { ...process.env,
+          NODE_OPTIONS: '--import=' + pathToFileURL(preload).href, FIXTURE_MODE: mode,
+          MCP_EXPECT_MARKETING_TOOLS: 'true', MCP_EXPECT_TIMING_TOOL: 'true' } });
+        return 0;
+      } catch (error) { return error.status; }
+    };
+    assert.equal(status('exact', ['--classify-predecessor', prev]), 0);
+    assert.equal(status('old', ['--classify-predecessor', prev]), 43);
+    assert.equal(status('old', []), 1);
+    for (const mode of ['other', 'missing']) assert.equal(status(mode, ['--classify-predecessor', prev]), 1, mode);
+    // A predecessor identical to the candidate must never be classified.
+    assert.equal(status('exact', ['--classify-predecessor', fileURLToPath(root)]), 1);
+    assert.equal(status('exact', ['--classify-predecessor']), 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

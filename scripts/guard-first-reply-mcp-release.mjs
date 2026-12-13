@@ -43,8 +43,8 @@ export function runCandidateChecker(script, candidate, deploymentId, options = {
 // always stays terminal, including a return to the pinned previous version.
 export const RECOVERY_RESERVE_MS = 300000;
 export const CONVERGENCE_MS = 180000;
-const IDENTITY_RESERVE_MS = 15000;
-const CHILD_MAX_MS = 60000;
+export const IDENTITY_RESERVE_MS = 15000;
+export const CHILD_MAX_MS = 60000;
 export function remainingTimeout(deadline, now = Date.now, cap = CHILD_MAX_MS, reserve = 0) {
   const remaining = Math.floor(deadline - now() - reserve);
   if (remaining <= 0) throw new Error('release_deadline_exhausted');
@@ -94,15 +94,18 @@ function requireAnnotation(version, id, tag, message) {
 
 // Dependencies are injected so tests exercise exactly the production control
 // flow without credentials, network, CLI or a live deployment.
-export async function guardedRelease({ deploy, readActive, readVersion, restore, verifyCandidate, verifyPrevious, source, message, report = () => {}, beforeMutation = () => {}, beginRecovery = () => {} }) {
+// previousVersion/previousSource default to this route's pins; the reusable
+// catalogue route passes its reviewed manifest values instead.
+export async function guardedRelease({ deploy, readActive, readVersion, restore, verifyCandidate, verifyPrevious, source, message, report = () => {}, beforeMutation = () => {}, beginRecovery = () => {}, previousVersion = PREVIOUS_VERSION, previousSource = PREVIOUS_SOURCE }) {
+  if (!UUID.test(previousVersion) || !/^[0-9a-f]{40}$/.test(previousSource)) throw new Error('invalid_previous_identity');
   // Recheck the pinned rollback target immediately before initiating deployment.
-  const previousDeployment = soleDeployment(await readActive(), PREVIOUS_VERSION);
-  requireAnnotation(await readVersion(PREVIOUS_VERSION), PREVIOUS_VERSION, PREVIOUS_SOURCE);
-  if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== previousDeployment) throw new DeploymentConflict('deployment_conflict: pre-deploy state changed');
+  const previousDeployment = soleDeployment(await readActive(), previousVersion);
+  requireAnnotation(await readVersion(previousVersion), previousVersion, previousSource);
+  if (soleDeployment(await readActive(), previousVersion) !== previousDeployment) throw new DeploymentConflict('deployment_conflict: pre-deploy state changed');
   await beforeMutation();
   let candidate;
   try {
-    candidate = candidateFromReceipt(await deploy());
+    candidate = candidateFromReceipt(await deploy(), previousVersion);
   } catch {
     // The provider may have applied a deployment before a failing CLI returned.
     // Without a trustworthy receipt never guess its identity or roll back.
@@ -128,21 +131,21 @@ export async function guardedRelease({ deploy, readActive, readVersion, restore,
       const current = soleDeployment(await readActive(), candidate);
       if (observed !== undefined && current !== observed) throw new DeploymentConflict('deployment_conflict: candidate deployment changed');
       requireAnnotation(await readVersion(candidate), candidate, source, message);
-      requireAnnotation(await readVersion(PREVIOUS_VERSION), PREVIOUS_VERSION, PREVIOUS_SOURCE);
+      requireAnnotation(await readVersion(previousVersion), previousVersion, previousSource);
       // Final read immediately before the only mutation. The Cloudflare
       // deployments API has no documented atomic compare-and-swap condition.
       // All cooperating releases are serialized by the existing workflow group.
       if (soleDeployment(await readActive(), candidate) !== current) throw new DeploymentConflict('deployment_conflict: state changed before rollback');
-      const restored = await restore(PREVIOUS_VERSION);
+      const restored = await restore(previousVersion);
       // Cloudflare POST /deployments returns a receipt with only an ID.
       // The receipt does not establish the active version. Read the complete
       // active deployment independently and require the exact receipt ID.
       if (!restored || !UUID.test(restored.id)) throw new Error('rollback_receipt_unconfirmed');
       const restoredId = restored.id;
-      if (Object.hasOwn(restored, 'versions')) soleDeployment(restored, PREVIOUS_VERSION);
-      if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_readback_conflict');
+      if (Object.hasOwn(restored, 'versions')) soleDeployment(restored, previousVersion);
+      if (soleDeployment(await readActive(), previousVersion) !== restoredId) throw new Error('rollback_readback_conflict');
       await verifyPrevious();
-      if (soleDeployment(await readActive(), PREVIOUS_VERSION) !== restoredId) throw new Error('rollback_acceptance_conflict');
+      if (soleDeployment(await readActive(), previousVersion) !== restoredId) throw new Error('rollback_acceptance_conflict');
       report('previous version and previous catalogue verified after rollback');
     } catch (failure) {
       report(failure instanceof DeploymentConflict ? 'deployment conflict; automatic recovery stopped' : 'rollback refused or unconfirmed; inspect deployment readback; no retry or force');
