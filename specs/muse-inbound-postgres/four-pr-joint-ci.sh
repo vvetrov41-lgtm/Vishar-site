@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # Immutable local-only joint acceptance. No hosted database or provider credentials.
 set -euo pipefail
-base=435c8ac15b93b1556559ff65e7172f7a8a0e91da
+# Canonical already contains #1588 (intake), #1595 (contacts) and #1539 (marketing).
+base=a544ecb96f3cd3a2c80be4922ea96165e95bfe39
+# Inbox payload was built on this prefix; its delta is applied onto base.
+prefix=435c8ac15b93b1556559ff65e7172f7a8a0e91da
 inbox=598f1b25ba93d7b0328c42586b2e929dca01478f
 intake=ff44fbb50df0a81ace65fdc99566d2152b1ed6e6
 contacts=fa12ad57966f880bb215019eb2412b7da8385c3e
 marketing=12410a6e9653851c71a95714829416b7563d7773
-expected_tree=3a8a0f83bc06ca922748925a49fca7d71273500e
+expected_tree=10e6075f5ccaa633188e7074cd08f7a72e682a4d
 root=$(git rev-parse --show-toplevel)
 mode=${1:-ci}
 [[ $# -le 1 && ( "$mode" == ci || "$mode" == --compose-only ) ]]
@@ -14,13 +17,13 @@ if [[ "$mode" == ci ]]; then
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == pull_request ]]
   [[ ${GITHUB_REF:-} == refs/pull/1573/merge && ${GITHUB_BASE_REF:-} == agent/platform-telegram-self-service ]]
   [[ ${EXPECTED_BASE:-} == "$base" && $(git rev-parse HEAD) == "${EXPECTED_HEAD:-}" ]]
-  # The new Inbox pin already includes the rollback-only fixtures.
-  # Only this composition script may differ from the reviewed payload.
+  # The PR head is the immutable Inbox payload merged with base; the composed
+  # tree is compared with it below (only allowed_drift may differ).
   git merge-base --is-ancestor "$inbox" HEAD
-  [[ $(git diff --name-only "$inbox" HEAD) == specs/muse-inbound-postgres/four-pr-joint-ci.sh ]]
+  git merge-base --is-ancestor "$base" HEAD
   [[ $(supabase --version) == 2.110.0 ]]
 fi
-for ref in "$base" "$inbox" "$intake" "$contacts" "$marketing"; do
+for ref in "$base" "$prefix" "$inbox" "$intake" "$contacts" "$marketing"; do
   [[ $(git rev-parse "$ref^{commit}") == "$ref" ]]
 done
 [[ ! -e "$root/supabase/.temp/project-ref" ]]
@@ -42,38 +45,19 @@ commit_local() {
 }
 apply_clean() {
   # Apply only the source delta from the common ancestor, preserving the prefix.
-  git diff --binary "$base...$1" > "$tmp/delta.patch"
+  git diff --binary "$prefix" "$1" > "$tmp/delta.patch"
   git apply --index --3way "$tmp/delta.patch"
   commit_local "$2"
 }
-apply_clean "$intake" 'Pinned intake'
-apply_clean "$contacts" 'Pinned Contacts'
-resolve_union() {
-  python3 - "$@" <<'PY'
-from pathlib import Path
-import sys
-for name in sys.argv[1:]:
-    p = Path(name)
-    s = p.read_text()
-    assert s.count('<<<<<<< ours\n') == s.count('=======\n') == s.count('>>>>>>> theirs\n') == 1, name
-    a, r = s.split('<<<<<<< ours\n')
-    b, r = r.split('=======\n')
-    c, d = r.split('>>>>>>> theirs\n')
-    p.write_text(a + b + '\n' + c + d)
-PY
-  git add -- "$@"
-}
+for ref in "$prefix" "$intake" "$contacts" "$marketing"; do
+  git merge-base --is-ancestor "$ref" "$base"
+done
 workflow=.github/workflows/crm-booking-validation.yml
 acl=supabase/tests/050_rls_roles.sql
 manifest=supabase/function-manifest.tsv
-git diff --binary "$base" "$marketing" > "$tmp/delta.patch"
-if git apply --index --3way "$tmp/delta.patch"; then echo 'Expected conflict absent; re-pin'; exit 1; fi
-[[ $(git diff --name-only --diff-filter=U) == $(printf '%s\n' "$workflow" "$acl") ]]
-resolve_union "$workflow" "$acl"
-commit_local 'Pinned Marketing, preserve both validation blocks'
-# The shared Inbox ACLs and hashes now live on the base.
+# The shared Inbox ACLs and hashes already live on the prefix and base.
 for path in "$manifest" "$acl"; do
-  [[ $(git rev-parse "$base:$path") == $(git rev-parse "$inbox:$path") ]]
+  [[ $(git rev-parse "$prefix:$path") == $(git rev-parse "$inbox:$path") ]]
 done
 [[ $(git hash-object "$manifest") == eff5b743334bb1ba00e218c22b49495dc7d2ff91 ]]
 [[ $(wc -l < "$manifest") -eq 1195 ]]
@@ -85,6 +69,10 @@ if [[ "$actual_tree" != "$expected_tree" ]]; then
   exit 1
 fi
 [[ -z $(git status --porcelain) ]] || exit 1
+if [[ "$mode" == ci ]]; then
+  allowed_drift=$(printf '%s\n' scripts/verify-today-db-release.mjs specs/muse-inbound-postgres/four-pr-joint-ci.sh supabase/release-transitions/20261212213016.json)
+  [[ $(git diff --name-only "$actual_tree" "$EXPECTED_HEAD" | sort) == "$allowed_drift" ]]
+fi
 [[ ! -e supabase/.temp/project-ref ]]
 printf 'VISHAR_FOUR_PR_TREE_PASS: %s\n' "$expected_tree"
 [[ "$mode" == ci ]] || exit 0
