@@ -234,6 +234,8 @@ export function verifyTodayLineage(source) {
     ['20261212213014', '20261212213016'],
     // PR #1573: Muse inbound history continuation schema only; no enrollment or flag change.
     ['20261212213016', '20261212213017'],
+    // PR #1606: personal availability local-only schema; studio projection suppression needs the matching Calendar Worker.
+    ['20261212213017', '20261212213019'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.

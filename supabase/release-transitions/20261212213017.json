@@ -1,0 +1,6 @@
+{
+  "from": "20261212213017",
+  "to": "20261212213019",
+  "reason": "PR #1606: personal availability local-only schema; studio projection suppression needs the matching Calendar Worker.",
+  "pr": 1606
+}
