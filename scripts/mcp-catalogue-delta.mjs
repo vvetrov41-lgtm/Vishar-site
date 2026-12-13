@@ -97,6 +97,18 @@ export function readManifest(root = '.') {
   return manifest;
 }
 
+// Read-only production readiness query: true only when every migration the
+// delta depends on is recorded. Versions are 14-digit literals, never input.
+export function readinessSql(id) {
+  const delta = DELTAS.get(id);
+  assert.ok(delta, 'unknown catalogue delta ' + id);
+  const versions = [...new Set(delta.requiredMigrations)];
+  assert.ok(versions.length > 0 && versions.every(v => /^[0-9]{14}$/.test(v)), 'invalid required migrations');
+  return 'select count(distinct version) = ' + versions.length
+    + ' as available from supabase_migrations.schema_migrations where version in ('
+    + versions.map(v => "'" + v + "'").join(', ') + ')';
+}
+
 export async function loadCatalogue(root) {
   const [tools, marketing, server] = await Promise.all([
     'workers/lib/generated/mcp-plugin-tools.js',
@@ -145,6 +157,8 @@ function selfTest() {
   assert.throws(() => verifyCatalogueDelta('unknown', before, good));
   assert.throws(() => verifyCatalogueDelta(id, before.slice(0, 50), good.slice(0, 50)));
   readManifest();
+  assert.equal(readinessSql(id), "select count(distinct version) = 1 as available from supabase_migrations.schema_migrations where version in ('20261212213013')");
+  assert.throws(() => readinessSql('unknown'));
   console.log('MCP catalogue delta self-test passed (' + (invalid.length + 2) + ' rejected candidates)');
 }
 
@@ -155,6 +169,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const m = readManifest();
     const delta = DELTAS.get(m.delta);
     process.stdout.write(`BEFORE_VERSION=${m.previous_version}\nREVIEWED_RUNTIME=${m.previous_source}\nCATALOGUE_DELTA=${m.delta}\nREQUIRED_MIGRATIONS=${delta.requiredMigrations.join(',')}\n`);
+  } else if (process.argv[2] === '--readiness-sql') {
+    process.stdout.write(readinessSql(readManifest().delta));
   } else {
     assert.ok(process.argv[2] && process.argv[3], 'usage: <previous-root> <candidate-root>');
     const { delta } = readManifest(process.argv[3]);

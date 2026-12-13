@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
 import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
-import { readManifest } from './mcp-catalogue-delta.mjs';
+import { readManifest, readinessSql, DELTAS } from './mcp-catalogue-delta.mjs';
 
 const manifest = readManifest(fileURLToPath(new URL('..', import.meta.url)));
 const previous = manifest.previous_version;
@@ -110,6 +110,18 @@ test('workflow takes predecessor only from the manifest helper', () => {
   assert.match(workflow, /group: mcp-plugin-production-activation/);
   assert.match(workflow, /environment: crm-production/);
   assert.doesNotMatch(workflow, /force=true|--force/);
+});
+
+test('readiness query requires every delta migration (review F1)', () => {
+  for (const [id, delta] of DELTAS) {
+    const sql = readinessSql(id);
+    const versions = [...new Set(delta.requiredMigrations)];
+    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + ' as available '));
+    for (const v of versions) assert.ok(sql.includes("'" + v + "'"));
+  }
+  const workflow = readFileSync(new URL('../.github/workflows/mcp-production-catalogue-rollout.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /sql="\$\(node scripts\/mcp-catalogue-delta\.mjs --readiness-sql\)"/);
+  assert.doesNotMatch(workflow, /wc -l\)"$/m);
 });
 
 // Run the actual production probe offline with a synthetic predecessor root.

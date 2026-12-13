@@ -63,10 +63,12 @@ jobs:
           # Predecessor and delta come only from the reviewed manifest in the
           # approved tree; the helper validates every value before export.
           node scripts/mcp-catalogue-delta.mjs --manifest-env > "$RUNNER_TEMP/manifest.env"
-          grep -Eq '^BEFORE_VERSION=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' "$RUNNER_TEMP/manifest.env"
-          grep -Eq '^REVIEWED_RUNTIME=[0-9a-f]{40}$' "$RUNNER_TEMP/manifest.env"
-          grep -Eq '^REQUIRED_MIGRATIONS=[0-9]{14}(,[0-9]{14})*$' "$RUNNER_TEMP/manifest.env"
+          # Exactly these four lines, each strictly formatted, in this order.
           [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 4 ]
+          sed -n 1p "$RUNNER_TEMP/manifest.env" | grep -Exq 'BEFORE_VERSION=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+          sed -n 2p "$RUNNER_TEMP/manifest.env" | grep -Exq 'REVIEWED_RUNTIME=[0-9a-f]{40}'
+          sed -n 3p "$RUNNER_TEMP/manifest.env" | grep -Exq 'CATALOGUE_DELTA=[a-z0-9-]+'
+          sed -n 4p "$RUNNER_TEMP/manifest.env" | grep -Exq 'REQUIRED_MIGRATIONS=[0-9]{14}(,[0-9]{14})*'
           cat "$RUNNER_TEMP/manifest.env" >> "$GITHUB_ENV"
           . "$RUNNER_TEMP/manifest.env"
           [ "$REVIEWED_RUNTIME" != "$APPROVED_SHA" ]
@@ -175,9 +177,8 @@ jobs:
           JS
           node "$RUNNER_TEMP/check-worker.mjs" before
           # Read-only: every production migration the reviewed delta depends on is applied.
-          migrations="'$(printf '%s' "$REQUIRED_MIGRATIONS" | sed "s/,/','/g")'"
-          count="$(printf '%s' "$REQUIRED_MIGRATIONS" | tr ',' '\n' | wc -l)"
-          jq -n --arg sql "select count(*) = $count as available from supabase_migrations.schema_migrations where version in ($migrations)" '{query:$sql,read_only:true}' \
+          sql="$(node scripts/mcp-catalogue-delta.mjs --readiness-sql)"
+          jq -n --arg sql "$sql" '{query:$sql,read_only:true}' \
             | curl -fsS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H 'Content-Type: application/json' --data-binary @- \
               'https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query' \
             | jq -e '.[0].available == true' >/dev/null
