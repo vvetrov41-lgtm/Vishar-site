@@ -150,10 +150,18 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
 }) {
   const api = useApi();
   const [selectedCampaign, setSelectedCampaign] = useState(campaign && /^[1-9][0-9]{1,24}$/.test(campaign) ? campaign : '');
-  const { data, loading, error, reload } = useAsync(
-    () => api.loadMarketingSpend(artistId, start || null, end || null, selectedCampaign || null),
-    [api, artistId, start, end, selectedCampaign],
+  const [reportRefreshEpoch, setReportRefreshEpoch] = useState(0);
+  const reportKey = JSON.stringify([artistId, start, end, selectedCampaign, reportRefreshEpoch]);
+  const { data: observation, loading, error, reload } = useAsync(
+    async () => ({api, reportKey, report: await api.loadMarketingSpend(
+      artistId, start || null, end || null, selectedCampaign || null,
+    )}),
+    [api, reportKey],
   );
+  // useAsync retains its last result while loading. Do not let that result
+  // authorize a new breakdown request after a filter change or refresh.
+  const data = observation?.api === api && observation.reportKey === reportKey
+    ? observation.report : null;
   const [campaignInput, setCampaignInput] = useState(selectedCampaign);
   const [selectedAccount, setSelectedAccount] = useState('');
   const accounts = (data?.accounts ?? []).filter(account => !artistId || account.artist_id === artistId);
@@ -167,8 +175,7 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
     : needsChoice ? [] : accounts;
   const scopes = new Map(visibleAccounts.map(account => [account.account_id, account.artist_id]));
   const [showAdBreakdown, setShowAdBreakdown] = useState(false);
-  const [adRefreshEpoch, setAdRefreshEpoch] = useState(0);
-  const refreshSpend = () => { reload(); setAdRefreshEpoch(value => value + 1); };
+  const refreshSpend = () => { reload(); setReportRefreshEpoch(value => value + 1); };
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
   return <div className="marketing-spend-panel">
     <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
@@ -233,8 +240,8 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
     <button type="button" aria-expanded={showAdBreakdown} onClick={() => setShowAdBreakdown(value => !value)}>
       {showAdBreakdown ? label('Скрыть объявления', 'Hide ads') : label('Показать расходы по объявлениям', 'Show spend by ad')}
     </button>
-    {showAdBreakdown && !error && visibleAccounts.length > 0 && <AdSpendBreakdown
-      key={JSON.stringify([artistId, start, end, selectedCampaign, [...scopes], adRefreshEpoch])}
+    {showAdBreakdown && !loading && !error && visibleAccounts.length > 0 && <AdSpendBreakdown
+      key={JSON.stringify([reportKey, [...scopes]])}
       artistId={artistId} start={start} end={end} campaign={selectedCampaign || null}
       label={label} locale={locale} scopes={scopes} />}
   </div>;

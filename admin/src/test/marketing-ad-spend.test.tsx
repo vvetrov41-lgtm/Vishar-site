@@ -78,7 +78,7 @@ describe('ad spend detail', () => {
     api.loadMarketingAdSpend.mockResolvedValue({ ...ads, accounts: [{ ...account, spend_minor: 6315, grain: 'ad',
       ads: [{ ...ads.accounts[0].ads[0], spend_minor: 5601 }, ads.accounts[0].ads[1]] }] });
     fireEvent.click(screen.getByRole('button', { name: 'Refresh spend' }));
-    const region = screen.getByRole('region', { name: 'Spend by ad' });
+    const region = await screen.findByRole('region', { name: 'Spend by ad' });
     expect(await within(region).findByText('£56.01')).toBeInTheDocument();
     expect(within(region).queryByText('£55.01')).not.toBeInTheDocument();
     expect(api.loadMarketingSpend).toHaveBeenCalledTimes(2);
@@ -140,6 +140,27 @@ describe('ad account selection', () => {
     expect(screen.getByText('Account-level linked receipts are not yet verified.')).toBeInTheDocument();
     expect(screen.queryByText('£900.00')).not.toBeInTheDocument();
     expect(screen.getByText('£62.15')).toBeInTheDocument();
+  });
+
+  it('waits for the refreshed account list before loading ads again', async () => {
+    api.loadMarketingSpend.mockResolvedValue(spendReport());
+    render(<MarketingSpendPanel {...props} />);
+    const select = await screen.findByRole('combobox', {name: 'Meta ad account'});
+    fireEvent.change(select, {target: {value: 'act_1001'}});
+    fireEvent.click(screen.getByRole('button', {name: 'Show spend by ad'}));
+    expect(await screen.findByText('Ad 1002')).toBeInTheDocument();
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledTimes(1);
+
+    let completeRefresh!: (report: ReturnType<typeof spendReport>) => void;
+    api.loadMarketingSpend.mockReturnValueOnce(new Promise(resolve => {completeRefresh = resolve;}));
+    fireEvent.click(screen.getByRole('button', {name: 'Refresh spend'}));
+    expect(api.loadMarketingSpend).toHaveBeenCalledTimes(2);
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Ad 1002')).not.toBeInTheDocument();
+
+    completeRefresh(spendReport([newAccount]));
+    expect(await screen.findByText('The selected account is no longer available.')).toBeInTheDocument();
+    expect(api.loadMarketingAdSpend).toHaveBeenCalledTimes(1);
   });
 
   it('keeps ad breakdown scoped and does not fall back if a selected account disappears on refresh', async () => {
