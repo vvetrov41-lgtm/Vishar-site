@@ -109,6 +109,40 @@ async function capture(request, upstreamBody = {}) {
   assert.equal(captured.payload.p_idempotency_key, V);
 }
 
+// Manual enquiry allows absent email when phone or instagram is supplied, without privacy prompt.
+{
+  const { result, captured } = await capture(new Request('https://gpt.example/v1/enquiries/manual', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      request_id: V,
+      client: { full_name: 'Synthetic Phone Client', phone: '+447700900321', preferred_contact: 'WhatsApp' },
+      enquiry: { project_type: 'Portrait', idea: 'Synthetic phone-only test' },
+    }),
+  }), { enquiry_id: E });
+  assert.equal(result.status, 200);
+  assert.equal(captured.url, 'https://exampleproject.supabase.co/rest/v1/rpc/gpt_create_manual_enquiry');
+  assert.equal(captured.payload.p_privacy_acknowledged, false);
+  assert.equal(captured.payload.p_client.email, undefined);
+}
+
+{
+  let called = false;
+  const response = await handleGptActionsRequest(new Request('https://gpt.example/v1/enquiries/manual', {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      request_id: V,
+      client: { full_name: 'No Contact Client', email: '   ' },
+      enquiry: { project_type: 'Portrait' },
+    }),
+  }), env, async () => { called = true; throw new Error('unexpected'); });
+  const result = await parsed(response);
+  assert.equal(result.status, 400);
+  assert.equal(result.body.error, 'required_field');
+  assert.equal(called, false);
+}
+
 {
   let called = false;
   const response = await handleGptActionsRequest(new Request('https://gpt.example/v1/enquiries/manual', {
@@ -438,7 +472,31 @@ for (const forbidden of [
   });
 }
 
-// Intake from a conversation keeps the manual-intake privacy gate.
+// Intake from a conversation allows absent email and omits separate privacy prompt.
+{
+  const { result, captured } = await capture(new Request(
+    `https://gpt.example/v1/communications/conversations/${A}/enquiry`,
+    {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({
+        request_id: V,
+        client: { full_name: 'Synthetic Linked Client', email: '   ' },
+        enquiry: { project_type: 'Black and grey' },
+      }),
+    },
+  ));
+  assert.equal(result.status, 200);
+  assert.equal(captured.url, 'https://exampleproject.supabase.co/rest/v1/rpc/gpt_create_enquiry_from_communication');
+  assert.deepEqual(captured.payload, {
+    p_conversation_id: A,
+    p_idempotency_key: V,
+    p_client: { full_name: 'Synthetic Linked Client', email: null },
+    p_enquiry: { project_type: 'Black and grey' },
+    p_privacy_acknowledged: false,
+  });
+}
+
 {
   let called = false;
   const response = await handleGptActionsRequest(new Request(
@@ -448,8 +506,8 @@ for (const forbidden of [
       headers: jsonHeaders,
       body: JSON.stringify({
         request_id: V,
-        privacy_acknowledged: false,
-        client: { full_name: 'Inbox Client', email: 'inbox@example.test' },
+        privacy_acknowledged: 'yes',
+        client: { full_name: 'Inbox Client' },
         enquiry: {},
       }),
     },

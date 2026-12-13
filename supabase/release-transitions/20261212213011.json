@@ -1,0 +1,6 @@
+{
+  "from": "20261212213011",
+  "to": "20261212213013",
+  "reason": "PR #1588: protected DB-only step after verified TattooAI rollout, legacy replay off.",
+  "pr": 1588
+}

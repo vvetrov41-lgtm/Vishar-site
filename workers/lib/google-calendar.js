@@ -291,6 +291,11 @@ export async function loadArtistTokenRecord(env, job, route) {
   }
 
   const record = await decryptTokenRecord(rawEnvelope, env.CALENDAR_TOKEN_ENCRYPTION_KEY);
+  return validateCalendarTokenRecord(record, artist);
+}
+
+// Shared validation for the legacy and immutable generation credentials.
+export function validateCalendarTokenRecord(record, artist) {
   if (normalizeEmail(record.accountEmail) !== artist.expectedEmail) {
     throw new CalendarConnectorError('google_account_mismatch');
   }

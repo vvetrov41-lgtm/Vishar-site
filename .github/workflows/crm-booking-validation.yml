@@ -252,6 +252,25 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Verify exact #1595 pgTAP checkout parents
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1595
+        shell: bash
+        env:
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ && "$PR_HEAD" != 0000000000000000000000000000000000000000 ]]
+          [[ "$BASE_REF" == agent/platform-telegram-self-service ]]
+          checkout_sha="$(git rev-parse --verify HEAD)"
+          base_tip="$(git rev-parse --verify "refs/remotes/origin/$BASE_REF^{commit}")"
+          mapfile -t parents < <(git cat-file -p "$checkout_sha" | sed -n '/^$/q; s/^parent //p')
+          if [[ ${#parents[@]} != 2 || "${parents[0]}" != "$base_tip" || "${parents[1]}" != "$PR_HEAD" ]]; then
+            echo "::error::#1595 SQL checkout is not the exact merge of the fetched target and PR head."
+            exit 1
+          fi
+          printf 'CRM Contacts CI checkout proof: checkout=%s base=%s head=%s\n' "$checkout_sha" "$base_tip" "$PR_HEAD"
+
       - name: Verify migration order, production DB release paths and release ref routing
         shell: bash
         env:
@@ -319,6 +338,9 @@ jobs:
       # GHCR/Public ECR throttle shared runners. Pre-cache the exact amd64
       # image by digest, then tag for the Supabase CLI's configured registry.
       # This does not skip or weaken any pgTAP assertions.
+      - name: Exercise dormant M08 Worker against installed local SQL
+        run: node specs/marketing-hub/muse-crm-installed-integration.mjs
+
       - name: Pre-cache verified pgTAP test runner
         shell: bash
         run: |
@@ -379,6 +401,42 @@ jobs:
           set -euo pipefail
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -X -v ON_ERROR_STOP=1 -f specs/booking-card-fast-path/candidate-test.sql
+
+      - name: Exercise previous CRM against the migrated disposable database
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1588
+        shell: bash
+        env:
+          CRM_ROLLBACK_DISPOSABLE: '1'
+        run: |
+          set -euo pipefail
+          previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
+          if ! git cat-file -e "$previous^{commit}"; then
+            git fetch --no-tags origin "$previous"
+          fi
+          test "$(git rev-parse "$previous^{commit}")" = "$previous"
+          legacy=$(mktemp -d "$RUNNER_TEMP/legacy-crm.XXXXXX")
+          git archive "$previous" -- admin config | tar -x -C "$legacy"
+          cp specs/1587-optional-email-intake/legacy-crm-migrated-db.test.jsx "$legacy/admin/src/test/"
+          cd "$legacy/admin"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/vitest/vitest.mjs run src/test/legacy-crm-migrated-db.test.jsx
+
+      - name: Rehearse prior receipts and public routes across the exact SQL migration
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1588
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PGPASSWORD=postgres
+          supabase db reset --local --no-seed --version 20261206190040
+          test "$(psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 -c 'select max(version) from supabase_migrations.schema_migrations')" = 20261206190040
+          psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -qAt -v ON_ERROR_STOP=1 \
+            -f specs/1587-optional-email-intake/native-receipt-and-public-gate.sql | tee "$RUNNER_TEMP/1588-native-sql.log"
+          grep -Fqx 'VISHAR_1588_NATIVE_SQL_PASS: manual,GPT trusted,hosted, no write' "$RUNNER_TEMP/1588-native-sql.log"
+
+      - name: Validate pinned ordered M08 joint migration composition
+        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1539 && github.base_ref == 'agent/platform-telegram-self-service'
+        shell: bash
+        run: bash specs/marketing-hub/muse-joint-migration-ci.sh
 
       - name: Stop local Supabase stack
         if: always()
