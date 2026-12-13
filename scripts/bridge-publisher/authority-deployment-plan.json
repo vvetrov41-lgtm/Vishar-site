@@ -1,0 +1,16 @@
+{
+  "status": "not_admitted",
+  "worker": "vishar-arm-authority",
+  "entry": "authority-worker.mjs",
+  "compatibilityFlags": ["nodejs_compat"],
+  "publicRoutes": [],
+  "workersDev": false,
+  "previewUrls": false,
+  "triggers": [],
+  "variables": {"ARM_ROUTE_ACTIVE": "false"},
+  "durableObject": {"binding": "ARM_AUTHORITY", "class": "ArmAuthority", "sqlite": true, "singletonName": "bridge-artifact-publisher-v1"},
+  "r2Binding": {"binding": "ARM_ARCHIVE", "bucket": "vishar-release-artifacts"},
+  "requiredUnenrolledEvidencePort": "ARM_EVIDENCE.observePublication",
+  "requiredUnenrolledPins": ["ARM_ACCOUNT_ID", "ARM_ISSUER_KEY_SHA256", "ARM_EPOCH"],
+  "notes": "Plan only, not CLI deployment configuration. No credentials. Owner-controlled resource and route admission required. Evidence port and authenticated singleton caller must be implemented and independently reviewed before activation."
+}
