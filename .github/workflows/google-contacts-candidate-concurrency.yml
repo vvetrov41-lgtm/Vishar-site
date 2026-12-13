@@ -1,0 +1,55 @@
+name: Google Contacts candidate concurrency
+on:
+  pull_request:
+    paths:
+      - 'specs/whatsapp-google-contact-sync/**'
+      - '.github/workflows/google-contacts-candidate-concurrency.yml'
+      - 'supabase/migrations/*google_contacts*.sql'
+permissions:
+  contents: read
+concurrency:
+  group: contacts-candidate-concurrency-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  concurrent-candidate:
+    if: github.event.pull_request.number == 1595
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify exact candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Start disposable local Supabase
+        shell: bash
+        run: |
+          set -uo pipefail
+          for registry in docker.io ghcr.io public.ecr.aws; do
+            export SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry"
+            if supabase start -x studio,edge-runtime,imgproxy,logflare,vector,mailpit,supavisor; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            supabase stop --no-backup || true
+          done
+          exit 1
+      - name: Reset local canonical database
+        run: supabase db reset --local --no-seed
+      - name: Execute two independent PostgreSQL sessions
+        env:
+          CONTACTS_DISPOSABLE_CONCURRENCY: 'true'
+          CONTACTS_SCHEMA_MODE: 'installed'
+        run: node specs/whatsapp-google-contact-sync/concurrent-send-proof.mjs
+      - name: Stop disposable local stack
+        if: always()
+        run: supabase stop --no-backup

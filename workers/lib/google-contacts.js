@@ -71,6 +71,9 @@ function providerDiagnosticCode(status, apiStatus = '') {
 function peopleError(status, reason = '', apiStatus = '') {
   if (status === 401) return new CalendarConnectorError('calendar_oauth_expired');
   if (status === 403) {
+    if (reason === 'RATE_LIMIT_EXCEEDED' || reason === 'USER_RATE_LIMIT_EXCEEDED') {
+      return new CalendarConnectorError('google_contacts_provider_unavailable');
+    }
     if (reason === 'SERVICE_DISABLED') {
       return new CalendarConnectorError('google_contacts_provider_rejected');
     }
@@ -79,7 +82,7 @@ function peopleError(status, reason = '', apiStatus = '') {
     }
     return new CalendarConnectorError('google_contacts_permission_denied');
   }
-  if (status === 429 || status >= 500) {
+  if (status === 408 || status === 429 || status >= 500) {
     return new CalendarConnectorError('google_contacts_provider_unavailable');
   }
   return new CalendarConnectorError(providerDiagnosticCode(status, apiStatus));
@@ -217,7 +220,7 @@ export function createGoogleContactsProvider({
     });
   }
 
-  async function createContact(job) {
+  async function createContact(job, { allowMinimalFallback = true } = {}) {
     const primary = buildGoogleContact(job);
 
     async function sendCreate(body, personFields) {
@@ -247,22 +250,27 @@ export function createGoogleContactsProvider({
       primary.body,
       'metadata,names,phoneNumbers,emailAddresses',
     );
-    if (response.status >= 500) {
+    if (response.status === 408 || response.status >= 500) {
       throw new CalendarConnectorError('google_contacts_create_result_unknown');
     }
 
-    if (response.status === 400) {
+    if (response.status === 400 && allowMinimalFallback) {
       // A 400 create response is an explicit rejection, so no contact was
       // committed. Retry once with Google's minimal documented create shape:
       // exact CRM display name plus canonical phone, with no optional fields.
       const fallback = buildMinimalGoogleContact(job);
       response = await sendCreate(fallback.body, 'names,phoneNumbers');
-      if (response.status >= 500) {
+      if (response.status === 408 || response.status >= 500) {
         throw new CalendarConnectorError('google_contacts_create_result_unknown');
       }
     }
 
-    if (!response.ok) throw await peopleResponseError(response);
+    if (!response.ok) {
+      const error = await peopleResponseError(response);
+      // Explicit final provider refusal, not an ambiguous POST or redirect.
+      error.definitiveContactRejection = [400, 401, 403, 429].includes(response.status);
+      throw error;
+    }
     return { phone: primary.phone };
   }
 

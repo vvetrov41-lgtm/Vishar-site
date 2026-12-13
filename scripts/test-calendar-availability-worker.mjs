@@ -223,20 +223,28 @@ await test('Kristina Time Off route remains exact with no Vladimir fallback', as
   );
 });
 
-await test('availability drain retires stale versions and sends only the current Kristina block', async () => {
+for (const mode of ['rotated', 'retargeted', 'versioned', 'legacy']) await test('availability drain retires stale versions and sends only the current Kristina block' + ' (' + mode + ')', async () => {
+  const fenced = mode !== 'legacy';
+  let refreshed = false;
+  const generation='d3333333-3333-4333-8333-333333333333';
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-kristina',
-    scope: 'https://www.googleapis.com/auth/calendar.events',
+    scope: 'https://www.googleapis.com/auth/calendar.events' + (fenced?' https://www.googleapis.com/auth/contacts':''),
+    oauthGeneration: fenced?generation:undefined,
     accountEmail: 'kristina@example.test',
   }, encryptionKey);
   const rpcCalls = [];
   const googleCalls = [];
   const drainEnv = {
     ...env,
+    GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:fenced?'true':'false',
     SUPABASE_URL: 'https://example.supabase.co',
     SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
     CALENDAR_OAUTH_TOKENS: {
-      get: async (key) => key === `artist:${kristinaId}` ? tokenEnvelope : null,
+      get: async (key) => {
+        assert.equal(key,`artist:${kristinaId}`+(fenced?':contacts:'+generation:''));
+        return tokenEnvelope;
+      },
     },
   };
 
@@ -262,7 +270,17 @@ await test('availability drain retires stale versions and sends only the current
         ]);
       }
       if (name === 'resolve_outbox_route') {
-        return Response.json([routeFor(kristinaId, args.p_outbox_id)]);
+        const destination = routeFor(kristinaId, args.p_outbox_id);
+        if (refreshed && mode === 'retargeted') destination.configuration.calendar_id = 'other@example.test';
+        return Response.json([destination]);
+      }
+      if (fenced && ['inspect_google_contacts_oauth_connection','read_google_contacts_oauth_binding'].includes(name)) {
+        const route=routeFor(kristinaId);
+        return Response.json({artistId:kristinaId,integrationKey:route.integration_key,
+          accountEmail:route.external_account_label,
+          generation: refreshed && mode === 'rotated' ? 'd4444444-4444-4444-8444-444444444444' : generation,
+          integrationId:'d6666666-6666-4666-8666-666666666666',enabled:true,
+          bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
       }
       if (name === 'record_calendar_availability_outbox_result') {
         return Response.json({ status: 'succeeded' });
@@ -270,6 +288,7 @@ await test('availability drain retires stale versions and sends only the current
       throw new Error(`unexpected RPC ${name}`);
     }
     if (value === 'https://oauth2.googleapis.com/token') {
+      refreshed = true;
       return Response.json({ access_token: 'access-token' });
     }
     if (value.startsWith('https://www.googleapis.com/calendar/v3/')) {
@@ -284,6 +303,15 @@ await test('availability drain retires stale versions and sends only the current
     fetchImpl,
     workerId: 'calendar-availability-worker-test',
   });
+  assert.equal(refreshed, true);
+  if (mode === 'rotated' || mode === 'retargeted') {
+    assert.equal(googleCalls.length, 0, 'changed binding must stop the Calendar request');
+    assert.equal(result.failed, 1);
+    assert.equal(rpcCalls.at(-1).args.p_succeeded, false);
+    return;
+  }
+  assert.equal(rpcCalls.filter(x=>x.name==='read_google_contacts_oauth_binding').length,fenced?3:0);
+  assert.equal(rpcCalls.filter(x=>x.name==='resolve_outbox_route').length,fenced?2:1);
   assert.equal(result.claimed, 2);
   assert.equal(result.obsolete, 1);
   assert.equal(result.succeeded, 1);
