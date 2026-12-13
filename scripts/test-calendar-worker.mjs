@@ -409,7 +409,7 @@ await test('fenced Calendar credentials reject stale, missing and mismatched gen
         '2026-12-09T10:00:02.000Z':binding.bindingUpdatedAt});
     };
     if(mode==='current'){
-      const record=await loadCalendarConnectionCredential(tokenEnv,job(),route,fetchImpl);
+      const { credential: record } = await loadCalendarConnectionCredential(tokenEnv,job(),route,fetchImpl);
       assert.equal(record.refreshToken,'versioned-refresh');
       assert.equal(record.eventLabelId,wisteriaLabelId);
       assert.equal(reads,2);
@@ -571,7 +571,9 @@ await test('delete is idempotent when Google reports an already missing event', 
   );
 });
 
-for (const fenced of [false,true]) await test('drain skips stale versions and creates only the current styled artist event' + (fenced?' (versioned)':' (legacy)'), async () => {
+for (const mode of ['rotated', 'retargeted', 'versioned', 'legacy']) await test('drain skips stale versions and creates only the current styled artist event' + ' (' + mode + ')', async () => {
+  const fenced = mode !== 'legacy';
+  let refreshed = false;
   const generation='d3333333-3333-4333-8333-333333333333';
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-vladimir',
@@ -607,12 +609,15 @@ for (const fenced of [false,true]) await test('drain skips stale versions and cr
         ]);
       }
       if (name === 'resolve_outbox_route') {
-        return Response.json([routeFor(vladimirId, args.p_outbox_id)]);
+        const destination = routeFor(vladimirId, args.p_outbox_id);
+        if (refreshed && mode === 'retargeted') destination.configuration.calendar_id = 'other@example.test';
+        return Response.json([destination]);
       }
       if (fenced && ['inspect_google_contacts_oauth_connection','read_google_contacts_oauth_binding'].includes(name)) {
         const route=routeFor(vladimirId);
         return Response.json({artistId:vladimirId,integrationKey:route.integration_key,
-          accountEmail:route.external_account_label,generation,
+          accountEmail:route.external_account_label,
+          generation: refreshed && mode === 'rotated' ? 'd4444444-4444-4444-8444-444444444444' : generation,
           integrationId:'d6666666-6666-4666-8666-666666666666',enabled:true,
           bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
       }
@@ -622,6 +627,7 @@ for (const fenced of [false,true]) await test('drain skips stale versions and cr
       throw new Error(`unexpected RPC ${name}`);
     }
     if (value === 'https://oauth2.googleapis.com/token') {
+      refreshed = true;
       return Response.json({ access_token: 'access-token' });
     }
     if (value.startsWith('https://www.googleapis.com/calendar/v3/')) {
@@ -636,7 +642,15 @@ for (const fenced of [false,true]) await test('drain skips stale versions and cr
     fetchImpl,
     workerId: 'calendar-worker-test',
   });
-  assert.equal(rpcCalls.filter(x=>x.name==='read_google_contacts_oauth_binding').length,fenced?2:0);
+  assert.equal(refreshed, true);
+  if (mode === 'rotated' || mode === 'retargeted') {
+    assert.equal(googleCalls.length, 0, 'changed binding must stop the Calendar request');
+    assert.equal(result.failed, 1);
+    assert.equal(rpcCalls.at(-1).args.p_succeeded, false);
+    return;
+  }
+  assert.equal(rpcCalls.filter(x=>x.name==='read_google_contacts_oauth_binding').length,fenced?3:0);
+  assert.equal(rpcCalls.filter(x=>x.name==='resolve_outbox_route').length,fenced?2:1);
   assert.equal(result.claimed, 2);
   assert.equal(result.obsolete, 1);
   assert.equal(result.succeeded, 1);

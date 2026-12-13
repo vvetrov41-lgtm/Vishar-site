@@ -113,7 +113,7 @@ export async function loadVersionedContactsCredential(env,expected) {
 // This is a read-side guard, not a transaction spanning provider side effects.
 export async function loadCalendarConnectionCredential(env, job, route, fetchImpl = fetch) {
   if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED !== 'true') {
-    return loadArtistTokenRecord(env, job, route);
+    return { credential: await loadArtistTokenRecord(env, job, route), verifyAfterRefresh: null };
   }
   const {artist}=validateCalendarRoute(route,job);
   const backend=createContactsConnectionBackend(env,fetchImpl);
@@ -128,5 +128,13 @@ export async function loadCalendarConnectionCredential(env, job, route, fetchImp
   const validated=validateCalendarTokenRecord(credential,artist);
   const after=await backend.readBinding(expected);
   if(after.bindingUpdatedAt!==before.bindingUpdatedAt) throw changed();
-  return validated;
+  // Refresh can race a reconnect or a Calendar destination change.
+  // Compare the original binding, never adopt a newer one for this job.
+  async function verifyAfterRefresh(currentRoute) {
+    const current = validateCalendarRoute(currentRoute, job).artist;
+    if (Object.keys(artist).some(key => artist[key] !== current[key])) throw changed();
+    const binding = await backend.readBinding(expected);
+    if (binding.bindingUpdatedAt !== before.bindingUpdatedAt) throw changed();
+  }
+  return { credential: validated, verifyAfterRefresh };
 }

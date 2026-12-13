@@ -131,7 +131,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
   const resolved = await resolveCalendarRoute(supabase, claimed);
   const route = firstRow(resolved);
   const validatedRoute = validateCalendarRoute(route, claimed);
-  const tokenRecord = await loadCalendarConnectionCredential(env, claimed, route, fetchImpl);
+  const { credential: tokenRecord, verifyAfterRefresh } = await loadCalendarConnectionCredential(env, claimed, route, fetchImpl);
   const {
     calendarId,
     eventLabelId,
@@ -140,6 +140,10 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     eventColorId,
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
   const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
+  if (verifyAfterRefresh) {
+    const latest = await resolveCalendarRoute(supabase, claimed);
+    await verifyAfterRefresh(firstRow(latest));
+  }
   const provider = createGoogleCalendarProvider({
     accessToken,
     calendarId,
