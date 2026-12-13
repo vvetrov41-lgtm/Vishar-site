@@ -43,3 +43,6 @@
   Content-Disposition: inline; filename="The-Art-of-Tattoo-Cover-Ups.pdf"
   X-Robots-Tag: noindex, noarchive
   Cache-Control: public, max-age=86400
+
+/assets/js/calculator3d/revision.json
+  Cache-Control: no-cache, must-revalidate

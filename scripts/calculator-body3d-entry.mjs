@@ -16,8 +16,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  const canvas=renderer.domElement;canvas.setAttribute("aria-hidden","true");canvas.className="calc-webgl";host.replaceChildren(canvas);
  camera.position.set(0,.85,3.65);controls=new OrbitControls(camera,canvas);controls.target.set(0,.84,0);controls.enablePan=false;controls.enableDamping=false;controls.minDistance=.75;controls.maxDistance=4.8;controls.minPolarAngle=.35;controls.maxPolarAngle=Math.PI-.35;controls.update();controls.addEventListener("change",invalidate);
  scene.add(new THREE.HemisphereLight(0xffffff,0x454545,2.1));const key=new THREE.DirectionalLight(0xffffff,3);key.position.set(2,3,3);scene.add(key);const rim=new THREE.DirectionalLight(0xffffff,1.9);rim.position.set(-2,2,-2);scene.add(rim);
- const assetUrl=file=>{const url=new URL(file,base);url.searchParams.set("v","4");return url.href;};
- const manifest=await fetch(assetUrl("male.regions.json")).then(r=>{if(!r.ok)throw Error("Region manifest unavailable");return r.json();});
+ const manifest=await fetch(new URL("male.regions.json",base)).then(r=>{if(!r.ok)throw Error("Region manifest unavailable");return r.json();});
  const groups=new Map(manifest.groups.map(g=>[g.id,g]));
  const regions=new Map(manifest.regions.map(v=>{const g=groups.get(v.group),def=BASES[g.base];if(!def)throw Error("Unmapped model region: "+v.key);const area=typeof def.area==="string"?def.area:(def.area[v.facet]||def.area["*"]);if(!area)throw Error("Unmapped model facet: "+v.key);return [v.id,{...v,area,base:g.base,side:g.side==="l"?"left":g.side==="r"?"right":null}];}));
  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
@@ -126,7 +125,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  }
  canvas.dataset.shoulderTrimmed=String(shoulderTrimmed);canvas.dataset.highlightedRegions=JSON.stringify(highlighted);canvas.dataset.selectedVertices=String(count);canvas.dataset.vertexCount=String(ids.count);color.needsUpdate=true;invalidate();
  }
- async function load(file){const gltf=await loader.loadAsync(assetUrl(file));if(dead){gltf.scene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});return;}
+ async function load(file){const gltf=await loader.loadAsync(new URL(file,base).href);if(dead){gltf.scene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});return;}
  let src;gltf.scene.traverse(o=>{if(o.isMesh&&!src)src=o;});if(!src||!src.geometry.attributes._data)throw Error("Missing region-labelled mesh");src.updateWorldMatrix(true,false);const next=src.geometry,nextIds=next.attributes._data;
  for(let i=0;i<nextIds.count;i++)if(!regions.has(Math.round(nextIds.getX(i))))throw Error("Invalid GLB region id");
  if(mesh){scene.remove(mesh);geometry.dispose();}
