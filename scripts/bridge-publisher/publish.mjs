@@ -25,6 +25,7 @@ const publisherOK = p => fields(p,publisherFields) && id(p.repoId) &&
   p.ref === 'refs/heads/release/bridge-publisher' && hex(p.workflowSha,40) &&
   id(p.runId) && id(p.jobId) && p.attempt === '1';
 const keyFor = s => 'bridge/releases/' + s.repoId + '/' + s.sha + '/' + s.runId + '/' + s.attempt;
+const validKey = k => typeof k==='string' && /^bridge\/releases\/[1-9][0-9]{0,19}\/[a-f0-9]{40}\/[1-9][0-9]{0,19}\/[1-9][0-9]{0,19}\/(claim\.json|archive\.tar\.gz)$/.test(k);
 
 // trusted is supplied by a separate authority/runtime, never from permit JSON or the archive.
 // The issuer must independently establish current CI/review, canonical source, route and identity.
@@ -130,7 +131,6 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsP
       (sessionToken!==undefined && !credential(sessionToken)) ||
       typeof awsPath !== 'string' || !awsPath.startsWith('/')) throw Error('invalid storage configuration');
   const endpoint = 'https://' + accountId + '.r2.cloudflarestorage.com';
-  const validKey = k => /^bridge\/releases\/[1-9][0-9]{0,19}\/[a-f0-9]{40}\/[1-9][0-9]{0,19}\/[1-9][0-9]{0,19}\/(claim\.json|archive\.tar\.gz)$/.test(k);
   function operation(args,dir) {
     const result = spawnSync(awsPath,['--endpoint-url',endpoint,'--region','auto','--no-cli-pager','s3api',...args],{
       cwd:dir,env:{PATH:'/usr/bin:/bin',HOME:dir,AWS_ACCESS_KEY_ID:accessKeyId,AWS_SECRET_ACCESS_KEY:secretAccessKey,
@@ -175,3 +175,45 @@ export function r2Store({accountId,accessKeyId,secretAccessKey,sessionToken,awsP
   return store;
 }
 
+
+// Alternate transport for the SAME admitted publisher inside the owner-controlled
+// Cloudflare runtime. A binding is an ambient bucket capability: the enrollment
+// must verify its actual resource/account and restrict code updates independently.
+// No raw S3 keys or shell process; no list/delete methods are exposed by this port.
+// https://developers.cloudflare.com/r2/api/workers/workers-api-reference/
+export function r2BindingStore({accountId,bucket,binding}) {
+  if(!hex(accountId,32)||bucket!==BUCKET||!binding||
+     typeof binding.put!=='function'||typeof binding.get!=='function')
+    throw Error('invalid binding configuration');
+  const put=binding.put.bind(binding),get=binding.get.bind(binding);
+  const store=Object.freeze({
+    async createOnly(k,bytes){
+      if(!validKey(k)||!Buffer.isBuffer(bytes)||bytes.length>LIMIT)throw Error('invalid object');
+      const obj=await put(k,Uint8Array.from(bytes),{onlyIf:new Headers({'If-None-Match':'*'}),httpMetadata:{contentType:'application/octet-stream'}});
+      if(obj===null)return 'exists';
+      if(!obj||obj.key!==k||obj.size!==bytes.length)throw Error('storage outcome not confirmed');
+      return 'created';
+    },
+    async read(k){
+      if(!validKey(k))throw Error('invalid object');
+      const obj=await get(k);
+      if(!obj||obj.key!==k||!Number.isSafeInteger(obj.size)||obj.size<0||obj.size>LIMIT||!obj.body||typeof obj.body.getReader!=='function')
+        throw Error('storage read not confirmed');
+      const reader=obj.body.getReader(),chunks=[];
+      let n=0;
+      try{
+        for(;;){
+          const next=await reader.read();
+          if(next.done)break;
+          if(!(next.value instanceof Uint8Array)||next.value.length>LIMIT-n)throw Error('oversized object');
+          chunks.push(Buffer.from(next.value));n+=next.value.length;
+        }
+        if(n!==obj.size)throw Error('storage size mismatch');
+        return Buffer.concat(chunks,n);
+      }catch(e){try{await reader.cancel();}catch{}throw e;}
+      finally{reader.releaseLock();}
+    }
+  });
+  storeDestinations.set(store,Object.freeze({accountId,bucket}));
+  return store;
+}

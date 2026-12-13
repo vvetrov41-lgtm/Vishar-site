@@ -55,3 +55,17 @@ provider experiments. Use only its enrolled configuration and current lock
 evidence. Do not infer protection or successful temporary sessions from an
 ordinary read-only probe. No permanent parent credential belongs on the shared
 Mac, in GitHub variables or in agent conversations.
+
+### Native R2 binding transport for the owner-managed Worker
+An owner-managed Cloudflare Worker with a SQLite Durable Object can host the
+same authority and writer without any S3 parent or temporary keys. The
+`r2BindingStore` adapter reuses the existing signed-permit/current-authority
+publication core, enforces the same object-name bounds and uses the binding's
+conditional PutObject and bounded readback. It does not expose delete/list.
+Cloudflare injects a bucket-wide capability, so code deployment and the actual
+binding/account must be independently controlled and verified before use; a
+binding is not an object-scoped credential. The previous S3 transport remains
+available for a separately admitted Node runner, not a second live route.
+Cloudflare Workers cannot execute the AWS CLI via child_process. This adapter
+is not an HTTP entrypoint, issuer, authenticated producer or Durable Object
+deployment. Existing hard locks remain; no public endpoint or resource created.

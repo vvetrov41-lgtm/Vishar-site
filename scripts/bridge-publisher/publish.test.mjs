@@ -4,7 +4,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { mkdtempSync,writeFileSync,rmSync,readFileSync,existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { admit,publish as publishCandidate,r2Store } from './publish.mjs';
+import { admit,publish as publishCandidate,r2Store,r2BindingStore } from './publish.mjs';
 const {publicKey,privateKey}=generateKeyPairSync('ed25519');
 const key=publicKey.export({format:'pem',type:'spki'});
 const hash=b=>createHash('sha256').update(b).digest('hex');
@@ -236,4 +236,35 @@ test('regressing authority observation after claim refuses archive',async()=>{
  const m=storageFixture(),reader=req=>policy(trusted,{observedAt:req.phase==='before_claim'?now:now-1})(req);
  assert.equal((await publish(input(),trusted,m.store,clock,reader)).reason,'authority_invalid_after_claim');
  assert.equal(m.calls,1);
+});
+
+test('owner runtime binding uses same permit fence and atomic create-only transport',async()=>{
+ const objects=new Map(),calls=[];
+ const binding={
+  async put(k,bytes,opts){
+   calls.push('P');
+   assert.equal(opts.onlyIf.get('If-None-Match'),'*');
+   if(objects.has(k))return null;
+   objects.set(k,Buffer.from(bytes));
+   return {key:k,size:bytes.length};
+  },
+  async get(k){
+   calls.push('G');
+   const bytes=objects.get(k);
+   return bytes?{key:k,size:bytes.length,body:new Response(bytes).body}:null;
+  }
+ };
+ const store=r2BindingStore({accountId:trusted.accountId,bucket:trusted.bucket,binding});
+ assert.equal(Object.hasOwn(store,'delete'),false);
+ assert.equal(Object.hasOwn(store,'list'),false);
+ const wrong=r2BindingStore({accountId:'f'.repeat(32),bucket:trusted.bucket,binding});
+ assert.equal((await publish(input(),trusted,wrong)).reason,'storage_destination_mismatch');
+ assert.equal((await publish(input(),trusted,store,clock,async()=>null)).status,'hold');
+ assert.deepEqual(calls,[]);
+ const results=await Promise.all([publish(input(),trusted,store),publish(input(),trusted,store)]);
+ assert.equal(results.filter(x=>x.status==='stored_verified').length,1);
+ assert.equal(objects.size,2);
+ assert.equal(calls.filter(x=>x==='P').length,3);
+ assert.equal(calls.filter(x=>x==='G').length,1);
+ assert.deepEqual([...objects.values()][1],archive);
 });
