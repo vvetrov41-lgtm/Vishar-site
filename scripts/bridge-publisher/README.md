@@ -137,3 +137,30 @@ controlled owner side. No working-agent Mac/GitHub runner custody.
 The authenticated native reviewer observer, independent review-signing
 registry, private producer evidence and permit-issuance integration still
 gate activation. No owner key or Cloudflare resource has been created here.
+
+### Deployment-review follow-up (Antigravity, disabled first install)
+The Worker now imports publish-core.mjs without the Node-only CLI module.
+The legacy Node publish.mjs facade retains the CLI adapter and a separate
+private registry. A store registered in one composition cannot impersonate
+a store in another. The owner-only publishOwner entrypoint gets its initial
+trusted context from the authenticated evidence reader, then durably reserves
+before the claim; it rechecks that same phase observation's freshness and
+re-admits after the reservation. The next fresh challenge is before_archive.
+This removes the redundant initial read; the exact source fixture makes
+14 GitHub GETs per observation (28 per successful write, formerly 42).
+This is not a guarantee of hosted Free-plan CPU or total invocation budget.
+Empty permit input is rejected before reads, route and bucket are pinned
+in the evidence reader. The vendored #53 verifier remains byte-identical,
+using nodejs_compat Buffer in the tested runtime.
+
+The manual package-owner-host.py script creates a deterministic review-only
+ZIP from an exact full public source commit, with eight explicit Worker
+modules, upload metadata, disabled flags, owner checklist and file hashes.
+No CLI dependencies, credentials, or remote upload action included.
+The prior 403eb6bf package is superseded. Do not upload or activate without
+fresh independent exact-source/package review and explicit owner admission.
+Public URLs require provider-side disable/readback; same-account RPC access
+requires independent owner-only account custody and an admitted caller.
+Wrapping-secret backup and reviewed recovery/rotation are required before
+bootstrap; no rotation implementation or provider enforcement is claimed.
+Do not delete/recreate the durable journal or key identity for rollback.

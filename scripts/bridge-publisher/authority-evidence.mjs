@@ -17,7 +17,8 @@ const hex=(v,n)=>typeof v==='string'&&v.length===n&&/^[a-f0-9]+$/.test(v);
 // A GitHub review record alone, or an unsigned 'approved' flag, cannot pass.
 export function createVerifiedAuthorityReader({enrollment,readEvidence,fetchImpl=fetch,clock=Date.now}){
  const cfg=structuredClone(enrollment);
- if(!cfg||cfg.active!==true||!hex(cfg.reviewPolicySha256,64)||
+ if(!cfg||cfg.active!==true||cfg.route!=='bridge-artifact-publisher-v1'||
+    cfg.bucket!=='vishar-release-artifacts'||!hex(cfg.reviewPolicySha256,64)||
     !hex(cfg.issuerKeySha256,64)||!hex(cfg.accountId,32)||
     typeof cfg.sourceRepository!=='string'||!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(cfg.sourceRepository)||
     typeof cfg.sourceRepositoryId!=='string'||!/^[1-9][0-9]{0,15}$/.test(cfg.sourceRepositoryId)||

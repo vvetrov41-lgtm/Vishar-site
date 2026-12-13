@@ -23,7 +23,7 @@ const {Miniflare,convertV4MiniflareOptions}=await import(pathToFileURL(require.r
 const state=mkdtempSync(join(tmpdir(),"arm-owner-host-"));
 let mf;
 const modulesRoot=new URL("../",import.meta.url).pathname;
-const files=["authority-worker.mjs","authority-writer.mjs","authority-evidence.mjs","publish.mjs","observe-source.mjs","github-evidence.mjs","review-attestation.mjs","authority-key.mjs"];
+const files=["authority-worker.mjs","authority-writer.mjs","authority-evidence.mjs","publish-core.mjs","observe-source.mjs","github-evidence.mjs","review-attestation.mjs","authority-key.mjs"];
 const options={name:"arm-owner-host",modulesRoot,modules:files.map(path=>({type:"ESModule",path:join(modulesRoot,path)})),
  compatibilityDate:"2026-12-01",compatibilityFlags:["nodejs_compat"],
  durableObjects:{ARM_AUTHORITY:{className:"ArmAuthority",useSQLite:true}},

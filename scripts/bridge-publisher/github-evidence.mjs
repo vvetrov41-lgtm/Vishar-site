@@ -1,3 +1,4 @@
+import {Buffer} from 'node:buffer';
 // Read only the GitHub records needed by observeSource. This does not mint
 // credentials, download archives, establish independence, or authorize publication.
 const ORIGIN = 'https://api.github.com';

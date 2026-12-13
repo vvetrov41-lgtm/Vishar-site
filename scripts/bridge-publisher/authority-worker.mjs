@@ -46,7 +46,7 @@ export class ArmAuthority extends DurableObject {
  // exactly one DO instance and verify the caller's internal service identity.
  async write(input){
   if(!this.#writer)return {status:'hold',reason:'route_not_enrolled'};
-  if(!(input?.permitBytes instanceof Uint8Array)||input.permitBytes.byteLength>8192||
+  if(!(input?.permitBytes instanceof Uint8Array)||input.permitBytes.byteLength<2||input.permitBytes.byteLength>8192||
      !(input.signature instanceof Uint8Array)||input.signature.byteLength!==64||
      !(input.archive instanceof Uint8Array)||input.archive.byteLength<1||input.archive.byteLength>262144)
    return {status:'hold',reason:'invalid_input'};

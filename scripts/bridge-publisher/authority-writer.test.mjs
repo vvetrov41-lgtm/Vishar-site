@@ -28,7 +28,7 @@ function open(path){
 }
 test('owner writer: durable spend, concurrent replay, restart and revoked in-flight permit',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'arm-writer-')),path=join(dir,'state.sqlite');
- const objects=new Map(),calls=[];
+ const objects=new Map(),calls=[],phases=[];
  let database=open(path),revoked=false,loseClaim=false;
  let context=trusted;
  const binding={
@@ -41,16 +41,20 @@ test('owner writer: durable spend, concurrent replay, restart and revoked in-fli
   },
   async get(k){calls.push('G');const b=objects.get(k);return b?{key:k,size:b.length,body:new Response(b).body}:null}
  };
- const readAuthority=async ({permitDigest,phase,nonce})=>({permitDigest,phase,nonce,epoch:revoked&&phase==='before_archive'?2:1,observedAt:now,context});
+ const readAuthority=async ({permitDigest,phase,nonce})=>{phases.push(phase);return {permitDigest,phase,nonce,epoch:revoked&&phase==='before_archive'?2:1,observedAt:now,context};};
  const make=(extra={})=>createAuthorityWriter({enrollment,binding,storage:database.storage,readAuthority,clock:()=>now,...extra});
  try{
   assert.equal((await make({enrollment:{...enrollment,active:false}}).write(input())).reason,'route_not_enrolled');
   assert.equal((await make({readAuthority:async()=>null}).write(input())).status,'hold');
   assert.equal(calls.length,0);
   const a=make(),b=make();
+  assert.equal((await a.write({...input(),permitBytes:Buffer.alloc(0)})).reason,'invalid_input');
+  assert.deepEqual(phases,[]);
   const results=await Promise.all([a.write(input()),b.write(input())]);
   assert.equal(results.filter(r=>r.status==='stored_verified').length,1);
   assert.equal(calls.join(''),'PPG');
+  assert.equal(phases.filter(p=>p==='before_claim').length,2);
+  assert.equal(phases.filter(p=>p==='before_archive').length,1);
   database.db.close();database=open(path);
   assert.equal((await make().write(input())).reason,'source_already_spent');
   assert.equal(calls.join(''),'PPG');

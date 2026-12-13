@@ -1,8 +1,9 @@
 // Owner-runtime composition. Not an issuer, review verifier, or public API.
 // All provider evidence must come from the separately authenticated authority
 // port, never a request body's context, flags, resource name or clock.
-import {createHash,randomBytes} from 'node:crypto';
-import {admit,publish,r2BindingStore} from './publish.mjs';
+import {createHash} from 'node:crypto';
+import {Buffer} from 'node:buffer';
+import {admit,publishOwner,r2BindingStore} from './publish-core.mjs';
 
 const hold=reason=>({status:'hold',reason});
 const hex=(x,n)=>typeof x==='string'&&x.length===n&&/^[a-f0-9]+$/.test(x);
@@ -40,7 +41,7 @@ export function createAuthorityWriter({enrollment,binding,storage,readAuthority,
  const store=r2BindingStore({accountId:cfg.accountId,bucket:cfg.bucket,binding});
  return Object.freeze({
   async write(input){
-   if(!input||!Buffer.isBuffer(input.permitBytes)||input.permitBytes.length>8192||
+   if(!input||!Buffer.isBuffer(input.permitBytes)||input.permitBytes.length<2||input.permitBytes.length>8192||
       !Buffer.isBuffer(input.signature)||input.signature.length!==64||
       !Buffer.isBuffer(input.archive)||input.archive.length<1||input.archive.length>262144)
     return hold('invalid_input');
@@ -64,20 +65,16 @@ export function createAuthorityWriter({enrollment,binding,storage,readAuthority,
        admit(bytes,o.context,n).status!=='eligible')throw Error('current authority unavailable');
     observed=o.observedAt;return o;
    };
-   let gate,context;
+   let gate;
    try{
-    const first=await observe(Object.freeze({permitDigest,phase:'before_claim',nonce:randomBytes(32).toString('hex')}));
-    context=first.context;
-    gate=admit(bytes,context,time());
-    if(gate.status!=='eligible')return gate;
-    // Durable spend precedes any external operation. A lost acknowledgement,
-    // stale authority, failed write or lost readback NEVER reopens the source.
-    if(!ledger.reserve(gate,cfg.epoch))return hold('source_already_spent');
-   }catch{return hold('admission_or_reservation_uncertain');}
-   try{
-    const result=await publish(bytes,context,store,time,observe);
+    // publish owns both phase challenges. Its initial authenticated read
+    // establishes context; the synchronous durable reservation follows
+    // verification and precedes the first provider write.
+    const result=await publishOwner(bytes,store,time,observe,(g,epoch)=>{
+     gate=g;return ledger.reserve(g,epoch);
+    });
     if(result.status!=='stored_verified')return result;
-    if(!ledger.settle(gate,result))return hold('settlement_uncertain_spent');
+    if(!gate||!ledger.settle(gate,result))return hold('settlement_uncertain_spent');
     return result;
    }catch{return hold('publication_uncertain_spent');}
   }
