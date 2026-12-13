@@ -6,11 +6,11 @@ set -euo pipefail
 [[ "${GITHUB_REF:-}" == refs/pull/1539/merge ]]
 [[ ! -e supabase/.temp/project-ref ]]
 [[ "$(supabase --version)" == 2.110.0 ]]
-base=435c8ac15b93b1556559ff65e7172f7a8a0e91da
+base=0f8f4ccfe3d1dc57cfdf9832427866c5472f2ad6
 intake=ff44fbb50df0a81ace65fdc99566d2152b1ed6e6
 contacts=fa12ad57966f880bb215019eb2412b7da8385c3e
 muse=12410a6e9653851c71a95714829416b7563d7773
-expected_tree=01bc42259003781cb597b2f221d9b58e4c746127
+expected_tree=7bf5e88aae0c4f62a6b7bb95a05d864c98b625b5
 previous=e0336a7377aedc83c35ba19287240fc0ad7aa150
 # Only the tested inputs are accepted. No branch-tip substitution.
 git merge-base --is-ancestor "$base" HEAD
@@ -33,8 +33,9 @@ cd "$work"
 merge() {
   git -c user.name='Vishar CI' -c user.email='ci@example.invalid' -c core.hooksPath=/dev/null merge --no-edit --no-ff "$1"
 }
-merge "$intake"
-merge "$contacts"
+# #1588 (intake) and #1595 (contacts) are already merged into base 0f8f4ccf.
+git merge-base --is-ancestor "$intake" HEAD
+git merge-base --is-ancestor "$contacts" HEAD
 # Dot's exact rehearsal identified shared ACL entries. Preserve both PR-specific validation steps too.
 if merge "$muse"; then
   echo 'Expected ACL conflict absent: re-pin the joint composition' >&2

@@ -230,6 +230,8 @@ export function verifyTodayLineage(source) {
     ['20261212213011', '20261212213013'],
     // PR #1595: durable Google Contacts recovery schema only; processing stays disabled.
     ['20261212213013', '20261212213014'],
+    // PR #1539: M08 Muse receipt transaction schema only; MUSE_M08_RECEIVE_ENABLED stays false.
+    ['20261212213014', '20261212213016'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.

@@ -1,0 +1,6 @@
+{
+  "from": "20261212213014",
+  "to": "20261212213016",
+  "reason": "PR #1539: M08 Muse receipt transaction schema only; MUSE_M08_RECEIVE_ENABLED stays false.",
+  "pr": 1539
+}
