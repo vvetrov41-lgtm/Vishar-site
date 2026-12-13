@@ -165,6 +165,10 @@ export function verifySnapshot(snapshot, tracked, {
   if(historyBinding&&historyBinding.type!=='plain_text')throw Error('invalid live history flag type');
   const historySecret=bindings.find(item=>item.name===HISTORY_KEY);
   if(historySecret&&historySecret.type!=='secret_text')throw Error('invalid live history secret type');
+  const replayFlag = bindings.find(item => item.name === 'BOOKING_GUARDED_LEGACY_EMAIL_REPLAY');
+  if (replayFlag && replayFlag.type !== 'plain_text') {
+    throw new Error('Unsafe booking legacy replay binding type');
+  }
   const remote = new Map(bindings.filter(item => item.type === 'plain_text')
     .map(item => [item.name, item.text]));
   for (const [name, value] of tracked) {
@@ -291,6 +295,23 @@ function selfTest() {
   const extra = structuredClone(base);
   extra.result.bindings.push({ name: 'NOT_TRACKED', type: 'plain_text', text: 'unexpected' });
   assert.throws(() => verifySnapshot(extra, vars, { allowLegacyDeepseek: true }), /Unexpected Cloudflare/);
+  const replayFlag = 'BOOKING_GUARDED_LEGACY_EMAIL_REPLAY';
+  for (const type of ['secret_text', 'json']) {
+    const sameName = structuredClone(base);
+    sameName.result.bindings.push({ name: replayFlag, type });
+    assert.throws(() => verifySnapshot(sameName, vars), /Unsafe booking legacy replay binding type/);
+    assert.throws(() => verifySnapshot(sameName, vars, { before: sameName }), /Unsafe booking legacy replay binding type/);
+  }
+  const replayOff = structuredClone(base);
+  replayOff.result.bindings.push({ name: replayFlag, type: 'plain_text', text: 'false' });
+  assert.throws(() => verifySnapshot(replayOff, vars), /Unexpected Cloudflare/);
+  const pinnedOff = new Map([...vars, [replayFlag, 'false']]);
+  assert.equal(verifySnapshot(replayOff, pinnedOff).trackedVariables, pinnedOff.size);
+  const replayOn = structuredClone(replayOff);
+  replayOn.result.bindings.find(item => item.name === replayFlag).text = 'true';
+  assert.throws(() => verifySnapshot(replayOn, pinnedOff), /Tracked Cloudflare variable drift/);
+  assert.throws(() => verifySnapshot(base, pinnedOff), /Tracked Cloudflare variable missing/);
+
   const secretLoss = structuredClone(base);
   secretLoss.result.bindings = secretLoss.result.bindings.filter(item => item.name !== 'SERVICE_KEY');
   assert.throws(() => verifySnapshot(secretLoss, vars, { before: base }), /Non-plaintext bindings/);
