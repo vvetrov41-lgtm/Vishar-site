@@ -601,6 +601,34 @@ function instagramDeliver(env, db, fetchImpl) {
     }
 
     const card = message.extras?.bookingCard ?? null;
+    const guard = message.extras?.bookingCardGuard;
+    // Preparing text and recording an intent does not authorize a later POST.
+    // Check the same leased card again after token retrieval/refresh. No
+    // provider call has occurred on this path, so a denial is definitive.
+    if (guard) {
+      let rows;
+      try {
+        rows = await db.rpc('service_resolve_instagram_booking_card_payload', {
+          p_outbox_id: guard.outboxId, p_worker_id: guard.workerId,
+        });
+      } catch {
+        return { delivered: false, errorCode: 'instagram_booking_card_resolution_invalid' };
+      }
+      const list = Array.isArray(rows) ? rows : rows == null ? [] : [rows];
+      const current = list.length === 1 ? list[0] : null;
+      if (!current || current.is_booking_card !== true
+          || current.booking_card_id !== guard.cardId
+          || current.communication_message_id !== guard.messageId
+          || current.artist_id !== route.artist_id
+          || current.message_text !== card?.text
+          || current.confirm_payload !== guard.confirmPayload
+          || current.reschedule_payload !== guard.reschedulePayload) {
+        return { delivered: false, errorCode: 'instagram_booking_card_resolution_invalid' };
+      }
+      if (current.delivery_allowed !== true) {
+        return { delivered: false, errorCode: 'instagram_booking_card_obsolete' };
+      }
+    }
     return sendInstagramMessage({
       accessToken: token.access_token,
       instagramUserId: routeAccount,
@@ -786,6 +814,11 @@ function instagramPrepare(db) {
     return {
       extras: {
         bookingCard: { text: row.message_text, quickReplies },
+        bookingCardGuard: {
+          outboxId: job.outbox_id, workerId, cardId: row.booking_card_id,
+          messageId: job.communication_message_id,
+          confirmPayload: row.confirm_payload, reschedulePayload: row.reschedule_payload,
+        },
       },
     };
   };

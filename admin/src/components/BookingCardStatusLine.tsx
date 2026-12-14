@@ -56,7 +56,11 @@ export function BookingCardStatusLine({
     ? (ru
       ? ` · депозит ${formatSessionMoney(status.deposit_paid, status.currency, locale)}, остаток ${formatSessionMoney(status.remaining_balance, status.currency, locale)}`
       : ` · deposit ${formatSessionMoney(status.deposit_paid, status.currency, locale)}, balance ${formatSessionMoney(status.remaining_balance, status.currency, locale)}`)
-    : '';
+    : status.card_kind === 'tattoo_manual_confirmed' && status.currency && status.session_price != null
+      ? (ru
+        ? ` · без депозита, стоимость ${formatSessionMoney(status.session_price, status.currency, locale)}`
+        : ` · no deposit recorded, session price ${formatSessionMoney(status.session_price, status.currency, locale)}`)
+      : '';
 
   const channelBlock = status.channels_enabled && status.in_rollout_window
     ? bookingCardChannelLabel(status.channel_outcome, status.channel, language)
@@ -82,7 +86,7 @@ export function BookingCardStatusLine({
       : `sending starts with appointments from ${status.rollout_starts_at ? formatDateTime(status.rollout_starts_at, language) : '—'}`;
   } else if (status.deliveries.length) {
     delivery = status.deliveries
-      .map((item) => `${bookingCardChannelName(item.channel)}: ${deliveryLabel(item.status, ru)}`)
+      .map((item) => `${bookingCardChannelName(item.channel)}: ${deliveryLabel(item.status, ru, item.skip_reason)}`)
       .join(', ');
   } else {
     delivery = ru ? 'будет отправлена' : 'will be sent';
@@ -95,7 +99,13 @@ export function BookingCardStatusLine({
   );
 }
 
-function deliveryLabel(status: string, ru: boolean): string {
+function deliveryLabel(status: string, ru: boolean, reason: string | null): string {
+  if (status === 'skipped' && reason === 'prior_manual_confirmation_sent') {
+    return ru ? 'подтверждение уже отправлено' : 'confirmation already sent';
+  }
+  if (status === 'skipped' && reason === 'prior_manual_confirmation_uncertain') {
+    return ru ? 'результат прежней отправки требует проверки' : 'previous delivery needs checking';
+  }
   const labels: Record<string, [string, string]> = {
     pending: ['pending', 'ожидает'],
     queued: ['queued', 'в очереди'],
