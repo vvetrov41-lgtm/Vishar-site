@@ -29,7 +29,10 @@ for (const [name, overrides, expected] of [
   ['missing lifecycle is not healthy', { lifecycle: undefined }, { health: 'unknown', coverage: 'unknown' }],
   ['authenticated source may still be stale', { freshness: 'stale' }, { health: 'connected', coverage: 'stale' }],
   ['missing freshness remains unknown', { freshness: undefined }, { health: 'connected', coverage: 'unknown' }],
-  ['non-inbox provider needs no inbox event', { requiresInboxReconciliation: false, inboxReconciled: undefined }, { health: 'connected', coverage: 'not_applicable' }],
+  ['non-inbox provider needs no inbox event', { requiresInboxReconciliation: false, inboxReconciled: undefined }, { health: 'connected', coverage: 'fresh' }],
+  ['non-inbox provider preserves stale coverage after a confirmed read', { requiresInboxReconciliation: false, inboxReconciled: undefined, freshness: 'stale' }, { health: 'connected', coverage: 'stale' }],
+  ['non-inbox provider preserves unknown coverage', { requiresInboxReconciliation: false, inboxReconciled: undefined, freshness: 'unknown' }, { health: 'connected', coverage: 'unknown' }],
+  ['non-inbox provider with missing freshness does not report healthy coverage', { requiresInboxReconciliation: false, inboxReconciled: undefined, freshness: undefined }, { health: 'connected', coverage: 'unknown' }],
 ]) {
   test(name, () => assert.deepEqual(projectHealth({ ...gmail, ...overrides }), expected));
 }
@@ -92,7 +95,7 @@ test('absent policy and expectation remain distinct from explicit false', () => 
   assert.deepEqual(projectHealth({ ...withoutPolicy, inboxReconciled: undefined }), unknownIncomplete);
   assert.deepEqual(projectHealth(withoutExpectation), unknownIncomplete);
   assert.deepEqual(projectHealth(undefined), unknownIncomplete);
-  assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: false, inboxReconciled: undefined }), { health: 'connected', coverage: 'not_applicable' });
+  assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: false, inboxReconciled: undefined }), { health: 'connected', coverage: 'fresh' });
   assert.deepEqual(projectHealth({ ...gmail, requiresInboxReconciliation: false, providerRead: undefined }), verifying);
 });
 

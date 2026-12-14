@@ -41,8 +41,7 @@ export function projectHealth(source) {
     return { health: 'verifying', coverage: 'incomplete' };
   }
 
-  const coverage = source.requiresInboxReconciliation
-    ? (source.freshness === 'fresh' ? 'fresh' : source.freshness === 'stale' ? 'stale' : 'unknown')
-    : 'not_applicable';
+  // Reconciliation controls recovery, not whether provider data can be stale.
+  const coverage = source.freshness === 'fresh' ? 'fresh' : source.freshness === 'stale' ? 'stale' : 'unknown';
   return { health: 'connected', coverage };
 }

@@ -26,8 +26,9 @@ malformed text, and stale bindings do not clear a warning. Use the recovery chec
 ordinary read should not reopen a resolved incident. Production
 implementation must derive them from authoritative server-side evidence and
 must not count unrelated client-history activity or a previous generation as
-recovery. Where no inbox exists, no inbox reconciliation applies; freshness
-must follow the relevant provider contract.
+recovery. Where no inbox exists, a current-generation provider read still
+applies, but inbox reconciliation does not. Coverage preserves the provider's
+fresh/stale status, with missing or unrecognized freshness reported as unknown.
 
 **Next implementation.** Authorize the requested artist on the server before
 projection. Do not widen Integrations permissions or reuse a full provider
