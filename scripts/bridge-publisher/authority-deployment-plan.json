@@ -1,0 +1,56 @@
+{
+  "status": "not_admitted",
+  "worker": "vishar-arm-authority",
+  "entry": "authority-worker.mjs",
+  "compatibilityFlags": [
+    "nodejs_compat"
+  ],
+  "publicRoutes": [],
+  "workersDev": false,
+  "previewUrls": false,
+  "triggers": [],
+  "variables": {
+    "ARM_ROUTE_ACTIVE": "false",
+    "ARM_KEY_BOOTSTRAP": "false"
+  },
+  "durableObject": {
+    "binding": "ARM_AUTHORITY",
+    "class": "ArmAuthority",
+    "sqlite": true,
+    "singletonName": "bridge-artifact-publisher-v1"
+  },
+  "r2Binding": {
+    "binding": "ARM_ARCHIVE",
+    "bucket": "vishar-release-artifacts"
+  },
+  "requiredUnenrolledEvidencePort": "ARM_EVIDENCE.observePublication (current owner context, exact source plan, scoped read token, signed independent review and trusted review-session snapshot)",
+  "requiredUnenrolledPins": [
+    "ARM_ACCOUNT_ID",
+    "ARM_ISSUER_KEY_SHA256",
+    "ARM_EPOCH",
+    "ARM_REVIEW_POLICY_SHA256",
+    "ARM_SOURCE_REPOSITORY",
+    "ARM_SOURCE_REPOSITORY_ID"
+  ],
+  "notes": "Plan only, not CLI deployment configuration. No credentials. Owner-controlled resource and route admission required. Evidence port and authenticated singleton caller must be implemented and independently reviewed before activation.",
+  "reviewVerifierDependency": {
+    "repository": "vvetrov41-lgtm/Vishar-Engineering",
+    "pr": 53,
+    "commit": "655194ec80dc73a84ea0481da92a723567f88c1f",
+    "blob": "3382e0091619dbe6fc418fc0aee183a942918162",
+    "status": "draft_not_admitted"
+  },
+  "issuerKeyCustody": {
+    "slot": "arm/issuer-key/v1",
+    "algorithm": "Ed25519",
+    "privateKeyExtractable": false,
+    "initialize": "canonical owner DO, internal RPC only, inactive route and one-time bootstrap deployment",
+    "outputs": [
+      "issuerKeySha256",
+      "publicKey"
+    ],
+    "status": "not_enrolled",
+    "persistedMaterial": "AES-256-GCM wrapped PKCS#8 and public SPKI; temporary extractable generation key exists only during bootstrap; all operational imports non-extractable",
+    "requiredUnenrolledOwnerSecret": "ARM_ISSUER_WRAP_KEY (32 random bytes encoded as 64 lowercase hex, owner device only)"
+  }
+}
