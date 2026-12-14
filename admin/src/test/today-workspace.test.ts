@@ -10,6 +10,7 @@ import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { Enquiry, FollowUp, Project } from '../lib/types';
+import type { IntegrationStatus } from '../lib/platform-api';
 
 const ARTIST_ID = 'a1111111-1111-4111-8111-111111111111';
 const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -456,5 +457,81 @@ describe('needs you now', () => {
       acknowledgements,
     }));
     expect(reopened.needsYou.map((item) => item.kind)).toEqual(['reply']);
+  });
+});
+
+describe('Today integration attention', () => {
+  const OTHER_ARTIST = 'b2222222-2222-4222-8222-222222222222';
+  function integration(overrides: Partial<IntegrationStatus> = {}): IntegrationStatus {
+    return {
+      integration_id: 'int-gmail-1',
+      owner_kind: 'artist',
+      owner_id: ARTIST_ID,
+      owner_label: 'Vladimir',
+      integration_type: 'email',
+      provider: 'google',
+      display_label: 'studio@example.test',
+      is_enabled: true,
+      connected_at: '2026-08-01T10:00:00Z',
+      last_success_at: '2026-08-30T11:00:00Z',
+      last_error_at: null,
+      last_error_category: 'none',
+      assigned_artist_ids: [ARTIST_ID],
+      is_selected_route: true,
+      ...overrides,
+    };
+  }
+  const attentionRows = (snapshot: ReturnType<typeof summariseToday>) =>
+    snapshot.needsYou.filter((item) => item.key.startsWith('integration-attention-'));
+
+  it('shows a revoked grant even when the last successful sync is recent', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({
+        is_enabled: false,
+        last_error_category: 'permission_revoked',
+        last_error_at: '2026-08-30T11:30:00Z',
+        last_success_at: '2026-08-30T11:45:00Z',
+      })],
+    }));
+    const rows = attentionRows(snapshot);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].href).toBe('/integrations');
+    expect(rows[0].subject).toBe('studio@example.test');
+  });
+
+  it('keeps a deliberately disabled integration silent', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ is_enabled: false, last_error_category: 'none' })],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(0);
+  });
+
+  it('flags an enabled credential that has expired', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ last_error_category: 'credential_expired', last_error_at: '2026-08-30T10:00:00Z' })],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(1);
+  });
+
+  it('shows only the artist own integrations when scoped to an artist', () => {
+    const snapshot = summariseToday(input({
+      artistId: ARTIST_ID,
+      integrationStatuses: [
+        integration({ integration_id: 'mine', is_enabled: false, last_error_category: 'permission_revoked' }),
+        integration({ integration_id: 'theirs', owner_id: OTHER_ARTIST, is_enabled: false, last_error_category: 'permission_revoked' }),
+      ],
+    }));
+    const keys = attentionRows(snapshot).map((item) => item.key);
+    expect(keys).toEqual(['integration-attention-mine']);
+  });
+
+  it('emits one row per integration and keeps it distinct from failed deliveries', () => {
+    const revoked = integration({ is_enabled: false, last_error_category: 'permission_revoked' });
+    const snapshot = summariseToday(input({
+      failedJobCount: 2,
+      integrationStatuses: [revoked, revoked],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(1);
+    expect(snapshot.needsYou.some((item) => item.key === 'integration-failures')).toBe(true);
   });
 });
