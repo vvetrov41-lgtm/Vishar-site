@@ -22,11 +22,16 @@ function choose(region,part,side,surface="unsure",other=""){
 }
 function pickZone(area,side,facet){
  const key=map[area];if(!key)return;
- const [region,part]=key,existing=areaFor(region),surface=["forearm","upper_arm","thigh"].includes(part)&&["front","back","inner","outer"].includes(facet)?facet:area==="inner_forearm"||area==="inner_thigh"?"inner":area==="hamstring"?"back":area==="outer_thigh"?"front":area==="outer_forearm"?(view==="front"?"front":"back"):"unsure",other=area==="armpit"?"Armpit":area==="glutes"?"Glutes":"";
- if(!combine||!existing){choose(region,part,side,surface,other);render();return;}
+ const [region,part]=key,surface=["forearm","upper_arm","thigh"].includes(part)&&["front","back","inner","outer"].includes(facet)?facet:area==="inner_forearm"||area==="inner_thigh"?"inner":area==="hamstring"?"back":area==="outer_thigh"?"front":area==="outer_forearm"?(view==="front"?"front":"back"):"unsure",other=area==="armpit"?"Armpit":area==="glutes"?"Glutes":"";
+ pickPlacement(region,part,side,surface,other);
+}
+function pickPlacement(region,part,side,surface="unsure",other=""){
+ const existing=areaFor(region);
+ if(!combine||!existing||api.large(api.regionByKey(region),part)){choose(region,part,side,surface,other);render();return;}
  activeRegion=region;
- const isPaired=api.paired(region)||api.sidedPlacement(part)||api.sided(existing);
- // The enquiry schema has one side per region. Never silently merge different placements on opposite sides.
+ const isPaired=api.paired(region)||api.sidedPlacement(part);
+ if(isPaired&&side&&!api.sided(existing))existing.side=side;
+ // One side per region in the enquiry schema.
  if(isPaired&&side&&existing.side!==side&&existing.side!=="both"){
   if(existing.placements.length===1&&existing.placements[0]===part){existing.side="both";render();return;}
   modelMessage="Choose the same side or start a separate calculation for the opposite limb.";render();return;
@@ -41,7 +46,7 @@ function pickZone(area,side,facet){
   existing.placements=old.filter(k=>k!==part);
  }else existing.placements=[...old,part];
  if(!existing.placements.length){p.areas=p.areas.filter(x=>x!==existing);activeRegion=p.areas.at(-1)?.region||"";}
- else if(existing.placements.length>1){existing.scale="area";existing.coverage="unsure";existing.surface="unsure";if(api.manualArm?.(existing)){const order=api.regionByKey("arm").placements.map(x=>x[0]);existing.placements.sort((a,b)=>order.indexOf(a)-order.indexOf(b));existing.half="";}}
+ else if(existing.placements.length>1){existing.scale="area";existing.coverage="unsure";existing.surface="unsure";if(api.manual?.(existing)){const order=api.regionByKey(region).placements.map(x=>x[0]);existing.placements.sort((a,b)=>order.indexOf(a)-order.indexOf(b));existing.half="";}}
  else if(existing.coverage==="unsure"){existing.coverage="panel";existing.surface="unsure";}
  render();
 }
@@ -54,10 +59,10 @@ const presets=[["forearm","Forearm","arm","forearm"],["upper","Upper arm","arm",
 const styleKey=()=>p.styles.length===2?"mixed":p.styles[0];
 function setStyle(k){p.styles=k==="mixed"?["black_grey","colour"]:[k];}
 const map={head:["neck_head","head"],throat:["neck_head","front_neck"],nape:["neck_head","back_neck"],collarbone:["chest_ribs","collarbone"],ribs:["chest_ribs","ribs"],chest:["chest_ribs","one_side_chest"],sternum:["chest_ribs","sternum"],areola:["chest_ribs","one_side_chest"],stomach:["stomach_sides","stomach"],pelvis:["stomach_sides","hip"],hip:["stomach_sides","hip"],armpit:["arm","other"],shoulder:["arm","shoulder"],outer_upper_arm:["arm","upper_arm"],inner_bicep:["arm","inner_bicep"],triceps:["arm","upper_arm"],inner_forearm:["arm","forearm"],outer_forearm:["arm","forearm"],elbow:["arm","elbow"],wrist:["arm","wrist"],hand:["hand","back_of_hand"],fingers:["hand","fingers"],outer_thigh:["leg","thigh"],inner_thigh:["leg","thigh"],hamstring:["leg","thigh"],knee:["leg","knee"],shin:["leg","shin"],inner_lower_leg:["leg","shin"],calf:["leg","calf"],ankle:["leg","ankle"],foot:["foot","top_of_foot"],shoulder_blade:["back","shoulder_blade"],spine:["back","spine"],lower_back:["back","lower_back"],glutes:["other","other"]};
-function selectedArea(area,side){
- const key=map[area],a=key&&(areaFor(key[0])||(area==="ribs"&&areaFor("stomach_sides")));if(!a)return false;
+function selectedArea(area,side,a=areaFor(map[area]?.[0])||(area==="ribs"&&areaFor("stomach_sides"))){
+ const key=map[area];if(!a)return false;
  if(api.sided(a)&&side&&a.side!==side&&a.side!=="both")return false;
- if(api.manualArm?.(a))return a.placements.includes(key[1]);
+ if(api.manual?.(a))return a.placements.includes(key[1]);
  const part=a.placements[0];
  if(part==="full_sleeve")return key[0]==="arm"&&key[1]!=="other";
  if(part==="full_leg_sleeve")return key[0]==="leg";
@@ -85,11 +90,12 @@ function selectedArea(area,side){
  }
  return a.placements.includes(key[1])||(key[0]==="other"&&a.other==="Glutes");
 }
-function coverageAt(area,side,model=false){
- const key=map[area],a=key&&(areaFor(key[0])||(area==="ribs"&&areaFor("stomach_sides")));if(!a)return null;
+function coverageAt(area,side,model=false,a=areaFor(map[area]?.[0])||(area==="ribs"&&areaFor("stomach_sides"))){
+ const key=map[area];if(!a)return null;
+ if(api.manual?.(a)&&!api.limb(a.region)){const union=a.placements.map(part=>coverageAt(area,side,model,{...a,placements:[part]})).filter(Boolean);return union.length?{...union[0],union}:null;}
  const panel=model&&a.placements.length===1&&["panel","wrap"].includes(a.coverage)&&a.scale==="area"&&(!side||a.side===side||a.side==="both")&&((a.placements[0]==="forearm"&&["elbow","forearm","wrist"].includes(key[1]))||(a.placements[0]==="upper_arm"&&["shoulder","upper_arm","inner_bicep","elbow"].includes(key[1])));
- if(!panel&&!selectedArea(area,side))return null;
- if(api.manualArm?.(a))return {region:a.region,part:"manual_arm",side:a.side,scale:"area",coverage:"wrap",surface:"unsure",single:false};
+ if(!panel&&!selectedArea(area,side,a))return null;
+ if(api.manual?.(a))return {region:a.region,part:"manual_limb",side:a.side,scale:"area",coverage:"wrap",surface:"unsure",single:false};
  if(model&&a.placements[0]==="hip"&&area==="pelvis")return null;
  if(model&&a.placements[0]==="inner_bicep"&&a.scale==="area")return {region:a.region,part:"inner_bicep",side:a.side,coverage:"panel",surface:"inner",scale:"area",single:true};
  if(!model&&a.placements.length===1&&a.coverage==="panel"&&["forearm","upper_arm","thigh"].includes(a.placements[0])&&["front","back"].includes(a.surface)&&a.surface!==view)return null;
@@ -162,7 +168,7 @@ function placementPicker(controls){
  select.append(group);
  }
  const a=activeArea();if(a?.placements.length===1&&a.placements[0]!=="other")select.value=a.region+"|"+a.placements[0];
- select.onchange=()=>{if(!select.value)return;const [region,part]=select.value.split("|");choose(region,part,null);if(region==="back"||["calf","back_neck","behind_ear","back_of_hand","fingers","side_of_hand"].includes(part)){view="back";modelViewer?.view(view);}else if(["chest_ribs","stomach_sides","neck_head","foot"].includes(region)||["shin","thigh","knee","ankle"].includes(part)){view="front";modelViewer?.view(view);}render();const el=$("calc-placement-list");if(el){el.closest("details").open=true;el.focus({preventScroll:true});}};
+ select.onchange=()=>{if(!select.value)return;const [region,part]=select.value.split("|");pickPlacement(region,part,null);if(region==="back"||["calf","back_neck","behind_ear","back_of_hand","fingers","side_of_hand"].includes(part)){view="back";modelViewer?.view(view);}else if(["chest_ribs","stomach_sides","neck_head","foot"].includes(region)||["shin","thigh","knee","ankle"].includes(part)){view="front";modelViewer?.view(view);}render();const el=$("calc-placement-list");if(el){el.closest("details").open=true;el.focus({preventScroll:true});}};
  wrap.append(label,select);controls.append(wrap);
 }
 function description(a){
@@ -186,7 +192,7 @@ function updateResult(){
  metrics=[[hours+" h","Tattooing time"],[String(sessions),"Visits if full days"]];
  help="Based on the time you enter, not an assessment of your tattoo. Final duration may differ.";
  }else if(r?.numeric){
- price=r.price;caption=r.combined?"Combined planning estimate":r.provisional?"Approximate cost":"Estimated project cost";metrics=[[r.time,"Tattooing time"],[r.visits,"Sessions"]];help=r.combined||r.manualArm?r.reason:"Final cost may vary depending on design complexity, size and placement.";if(r.coverUp&&!r.manualArm)help+=" A touch-up may be needed after full healing. Its time and cost are not included. Photos are needed to confirm the estimate.";
+ price=r.price;caption=r.combined?"Combined planning estimate":r.provisional?"Approximate cost":"Estimated project cost";metrics=[[r.time,"Tattooing time"],[r.visits,"Sessions"]];help=r.combined||r.manual?r.reason:"Final cost may vary depending on design complexity, size and placement.";if(r.coverUp&&!r.manual)help+=" A touch-up may be needed after full healing. Its time and cost are not included. Photos are needed to confirm the estimate.";
  }else if(r){
  price="By assessment";caption="Project needs a personal estimate";metrics=[[money(api.rules.hourly)+"/h","Hourly rate"],[money(api.rules.hourly*api.rules.day),"Full day"]];
  help=r.coverUp?"Photos of the existing tattoo are needed to confirm the estimate. A touch-up may be needed after full healing.":r.combined?"Separate area estimates are not a combined total.":r.reason;if(r.combined&&p.areas.some(a=>a.work.includes("cover_up")))help+=" A cover-up may need a touch-up after full healing; this is not included.";

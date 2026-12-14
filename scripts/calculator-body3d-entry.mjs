@@ -55,7 +55,8 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  }
  function recolor(){
  if(!geometry||!ids||!worldPoints)return;
- const patches=new Map(),candidates=new Map(),panels=new Map();
+ const patches=new Map(),candidates=new Map(),panels=new Map(),coverageCache=new Map();
+ const cached=(area,side)=>{const k=area+"|"+side;if(!coverageCache.has(k))coverageCache.set(k,coverage(area,side));return coverageCache.get(k);};
  const keyFor=(info,side)=>info.region+"|"+(side||"centre");
  const broadPanel=info=>info?.scale==="area"&&info.single&&info.coverage==="panel"&&["forearm","upper_arm","inner_bicep","thigh"].includes(info.part);
  const onePanel=info=>info?.scale==="area"&&info.single&&info.coverage==="panel"&&["calf","shin"].includes(info.part);
@@ -67,7 +68,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  }
  // Choose one anatomical surface for a small design, preferring the last tapped surface.
  for(let i=0;i<ids.count;i++){
- const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side);
+ const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side);
  if(info?.scale!=="small"&&!onePanel(info))continue;
  const k=keyFor(info,side),score=(lastPick?.id===region.id&&lastPick.side===side?100:0)+(info.part==="forearm"&&info.surface===region.facet?10:0)+(currentView==="front"?region.normal[2]:-region.normal[2]);
  const before=candidates.get(k);if(!before||score>before.score)candidates.set(k,{region,side,score,info});
@@ -79,7 +80,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  patches.set(k,{id:region.id,center,radius,min:Infinity});
  }
  for(let i=0;i<ids.count;i++){
- const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side);
+ const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side);
  if(info?.scale!=="small")continue;
  const patch=patches.get(keyFor(info,side));if(!patch||patch.id!==region.id)continue;
  const d=Math.hypot(worldPoints[i*3]-patch.center[0],worldPoints[i*3+1]-patch.center[1],worldPoints[i*3+2]-patch.center[2]);
@@ -91,13 +92,15 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  // distance in world units, not black/white values interpolated at vertices.
  for(let i=0;i<ids.count;i++){
  const region=regions.get(Math.round(ids.getX(i))),j=i*3,px=worldPoints[j],x=Math.abs(px),y=worldPoints[j+1],z=worldPoints[j+2],g=groups.get(region.group);
- let side=sideFor(region,i),info=coverage(region.area,side),sideCut=1;
- if(!region.side&&side){
- const other=side==="left"?"right":"left",otherInfo=coverage(region.area,other);
- if(!info&&otherInfo){side=other;info=otherInfo;}
- if(info&&(!otherInfo||!coverage(region.area,sideFor(region,i))))sideCut=side==="left"?px:-px;
- }
- let field=info?sideCut:-1;
+ const natural=sideFor(region,i),local=cached(region.area,natural),other=natural&&!region.side?(natural==="left"?"right":"left"):null,remote=other?cached(region.area,other):null;
+ let side=local?natural:other,field=-1,bestField=-1;
+ // Evaluate each placement independently before taking the signed union.
+ // One-sided cuts remain clipped even when a different placement spans both sides.
+ const items=info=>info?.union||(info?[info]:[]);
+ for(const [sidedInfo,chosenSide,opposite] of [[local,natural,remote],[remote,other,local]]){
+ for(const info of items(sidedInfo)){
+ const side=chosenSide,sideCut=other&&!items(opposite).some(r=>r.region===info.region&&r.part===info.part)?(side==="left"?px:-px):1;
+  let field=sideCut;
  const cut=d=>{field=Math.min(field,d);};
  if(info&&info.scale==="area"){
  switch(info.part){
@@ -133,6 +136,10 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  const patch=patches.get(keyFor(info,side));
  cut(patch&&patch.id===region.id?Math.max(patch.radius,patch.min+.008)-Math.hypot(px-patch.center[0],y-patch.center[1],z-patch.center[2]):-1);
  }
+ if(field>bestField)bestField=field;
+ }
+ }
+ field=bestField;
  const active=field>=0;selectedMask[i]=active?1:0;if(active){count++;const key=region.base+"|"+(side||"centre");highlighted[key]=(highlighted[key]||0)+1;}
  selectionField.setX(i,field);const c=active?light:dark;color.setXYZ(i,c.r,c.g,c.b);
  }

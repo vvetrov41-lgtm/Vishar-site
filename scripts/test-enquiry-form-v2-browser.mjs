@@ -512,6 +512,50 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
   await context.close();
 });
 
+await test('Manual body combinations preserve numeric prices and model masks', async () => {
+ const {page,context,log}=await openPage();
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ const three=process.env.TEST_CALCULATOR_3D==='1';
+ if(!three)await page.getByRole('button',{name:'2D',exact:true}).click();
+ const model=page.locator('.calc-webgl[data-ready="true"][data-detail="high"]');
+ if(three)await model.waitFor({timeout:30000});
+ const pick=async(region,part)=>{
+  const select=page.locator('#calc-placement-list');
+  await select.evaluate(el=>el.closest('details').open=true);
+  await select.selectOption(region+'|'+part);
+ };
+ const reset=()=>page.getByRole('button',{name:'Reset calculator',exact:true}).click();
+ const snapshot=async()=>({price:await page.locator('.calc-result').innerText(),vertices:three?Number(await model.getAttribute('data-selected-vertices')):0,groups:three?JSON.parse(await model.getAttribute('data-highlighted-regions')):{}});
+ for(const [region,parts,preset] of [
+  ['leg',['thigh','knee','calf','shin','ankle'],'full_leg_sleeve'],
+  ['back',['upper_back','shoulder_blade','spine','lower_back'],'full_back'],
+  ['chest_ribs',['sternum','one_side_chest','collarbone','ribs']],
+  ['stomach_sides',['stomach','side','hip']],
+  ['neck_head',['front_neck','side_neck','back_neck','behind_ear','head']],
+  ['hand',['back_of_hand','fingers','side_of_hand']],
+  ['foot',['top_of_foot','side_of_foot','toes']]
+ ]){
+  let single=[];
+  for(const part of parts){await reset();await pick(region,part);single.push(await snapshot());}
+  let previous;
+  for(const order of [parts,parts.slice().reverse()]){
+   await reset();await page.getByRole('button',{name:'Add another area',exact:true}).click();
+   for(const part of order)await pick(region,part);
+   const result=await snapshot();assert.match(result.price,/£/,region);
+   assert.match(await page.locator('.calc-selection').innerText(),/\+/);
+   if(three){
+    assert.ok(result.vertices>0,region);
+    if(region!=='leg')assert.ok(result.vertices>=Math.max(...single.map(r=>r.vertices)),JSON.stringify({region,result,single}));
+   }
+   if(previous)assert.deepEqual(result,previous,region+' selection order');previous=result;
+  }
+  if(preset){await reset();await pick(region,preset);const expected=await snapshot();assert.equal(previous.price,expected.price,region+' preset price');if(three)assert.equal(previous.vertices,expected.vertices,region+' preset mask');}
+ }
+ assert.deepEqual(log.errors,[]);
+ await context.close();
+});
+
 await test('Manual arm selection survives enquiry intake', async () => {
  const {page,context,log}=await openPage();
  await page.goto(BASE+'/tattoo-price-calculator/');

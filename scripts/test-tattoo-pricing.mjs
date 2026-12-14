@@ -75,8 +75,44 @@ assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"both"})).numeric
 assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"unsure"})).numeric,false);
 assert.equal(api.estimate(manual(armZones,["black_grey"],{work:["rework"]})).numeric,false);
 assert.equal(api.estimate(manual(["full_sleeve","forearm"])).numeric,false);
-assert.equal(api.estimate(make("forearm",["black_grey"],{region:"leg",placements:["calf","shin"]})).numeric,false);
+assert.equal(api.estimate(make("forearm",["black_grey"],{region:"leg",placements:["calf","shin"]})).numeric,true);
 console.log(manualCases+" manual arm selection cases passed (order, style, side, booking round-trip).");
+let bodyCases=0;
+for(const r of api.REGIONS.filter(r=>r.key!=="arm"&&r.key!=="other")){
+ const keys=r.placements.filter(x=>x[0]!=="other"&&!x[3]).map(x=>x[0]);
+ for(const styles of [["black_grey"],["colour"],["black_grey","colour"],["not_sure"]])for(const side of ["left","right"]){
+  const project=placements=>manual(placements,styles,{region:r.key,side});
+  for(let m=1;m<(1<<keys.length);m++){
+   const zones=keys.filter((_,i)=>m&(1<<i));if(zones.length<2)continue;
+   const p=project(zones),e=api.estimate(p);
+   assert.ok(e?.numeric&&e.hours[0]>0&&e.hours[1]>=e.hours[0],JSON.stringify({r:r.key,zones,styles,e}));
+   assert.deepEqual(e,api.estimate(project(zones.slice().reverse())));
+   assert.doesNotMatch(e.reason,/undefined/);
+   for(const k of keys.filter(k=>!zones.includes(k))){
+    const next=api.estimate(project([...zones,k]));
+    assert.ok(next.hours.every((h,i)=>h>=e.hours[i]),JSON.stringify({r:r.key,zones,k,styles,e:e.hours,next:next.hours}));
+   }
+   for(const k of zones){
+    const single=api.estimate(make(k,styles,{region:r.key,side}));
+    assert.ok(e.hours.every((h,i)=>h>=single.hours[i]),JSON.stringify({r:r.key,zones,k,styles,e:e.hours,single:single.hours}));
+   }
+   const cover=api.estimate({...p,areas:[{...p.areas[0],work:["cover_up"]}]});
+   assert.equal(cover.coverUp,true);assert.equal(cover.provisional,true);assert.match(cover.reason,/touch-up may be needed/);
+   assert.deepEqual(cover.hours,api.estimate({...p,styles:["colour"]}).hours);
+   assert.deepEqual(api.fromHash("#"+new URLSearchParams({estimate:"2",project:JSON.stringify(p)})).project,p);
+   bodyCases++;
+  }
+  if(r.key==="leg"||r.key==="back"){
+   const preset=r.key==="leg"?"full_leg_sleeve":"full_back";
+   assert.deepEqual(api.estimate(project(keys)).hours,api.estimate(make(preset,styles,{region:r.key,side})).hours);
+  }
+  if(r.key==="leg")for(const [zones,half] of [[keys.slice(0,2),"upper"],[keys.slice(1),"lower"]]){
+   assert.deepEqual(api.estimate(project(zones)).hours,api.estimate(make("half_leg_sleeve",styles,{region:r.key,side,half})).hours);
+  }
+ }
+}
+console.log(bodyCases+" other manual body cases passed.");
+
 let combinations=31;
 // Mutate all bands together to catch stale visible FAQ answers and JSON-LD.
 const change = {
