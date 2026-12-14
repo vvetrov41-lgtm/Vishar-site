@@ -438,6 +438,45 @@ export function bookingCardReplyThread(threads) {
     .sort((a, b) => (Date.parse(b.messages.at(-1).timestamp) || 0) - (Date.parse(a.messages.at(-1).timestamp) || 0))[0] ?? null;
 }
 
+// Error code for delivery_allowed=false. The first check and the pre-POST
+// re-check share it so a state flip is reported identically on both.
+function deliveryObsoleteCode(configuration) {
+  if (configuration?.review_email === true) return 'gmail_email_job_invalid';
+  return configuration?.lifecycle_email === true ? 'gmail_lifecycle_email_obsolete' : 'gmail_deposit_email_obsolete';
+}
+
+// service_resolve_gmail_outbox_target returns a constant true only for ordinary
+// enquiry/GPT mail (an enquiry is required by service_resolve_gmail_target and
+// no review/lifecycle/booking-card flag is set). Booking card, review and
+// lifecycle (automation job) targets carry a configuration flag. Every other
+// shape, i.e. the enquiry-less deposit branch, computes delivery_allowed from
+// live state (crm_private.gmail_deposit_email_obsolete). When in doubt this
+// returns true: an extra resolve is safe, a missed one is not.
+function deliveryAllowedIsStateDependent(target) {
+  const c = target.configuration;
+  return c?.booking_card_reply_in_existing_thread === true || c?.review_email === true
+    || c?.lifecycle_email === true || target.enquiry_id === null;
+}
+
+async function recheckDeliveryBeforePost(db, job, id, auth, target) {
+  const rows = await db.backendRpc('service_resolve_gmail_outbox_target', {
+    p_outbox_id: job.outbox_id, p_worker_id: id,
+  });
+  const current = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  const kind = (c) => [c?.booking_card_reply_in_existing_thread === true, c?.review_email === true, c?.lifecycle_email === true];
+  if (!current || current.outbox_id !== job.outbox_id || current.email_message_id !== job.email_message_id
+      || current.artist_id !== auth.artist_id || current.client_id !== auth.client_id
+      || current.enquiry_id !== auth.enquiry_id || typeof current.delivery_allowed !== 'boolean'
+      || kind(current.configuration).join() !== kind(target.configuration).join()) {
+    throw new Error('gmail_target_scope_invalid');
+  }
+  if (!current.delivery_allowed) throw new Error(deliveryObsoleteCode(current.configuration));
+  if (current.integration_key !== target.integration_key || current.mailbox_email !== target.mailbox_email
+      || current.client_email !== target.client_email) {
+    throw new Error('gmail_email_route_changed');
+  }
+}
+
 async function processEmailJob(job, env, db, id, fetchImpl) {
   if (!uuid(job?.outbox_id) || !uuid(job.artist_id) || !uuid(job.email_message_id) || !uuid(job.client_id)
       || (job.enquiry_id !== null && !uuid(job.enquiry_id)) || job.job_valid !== true) {
@@ -452,11 +491,7 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
       || target.enquiry_id !== auth.enquiry_id || typeof target.delivery_allowed !== 'boolean') {
     throw new Error('gmail_target_scope_invalid');
   }
-  if (!target.delivery_allowed) {
-    throw new Error(target.configuration?.review_email === true ? 'gmail_email_job_invalid'
-      : target.configuration?.lifecycle_email === true
-        ? 'gmail_lifecycle_email_obsolete' : 'gmail_deposit_email_obsolete');
-  }
+  if (!target.delivery_allowed) throw new Error(deliveryObsoleteCode(target.configuration));
   if (target.integration_key !== job.integration_key || target.mailbox_email !== job.mailbox_email || target.client_email !== String(job.to_email || '').trim().toLowerCase()) {
     throw new Error('gmail_email_route_changed');
   }
@@ -521,28 +556,17 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
     }
   }
 
-  // Booking-card preparation may have outlived the activation epoch. Recheck
-  // after the last provider READ, without blocking acknowledgement of an
-  // already-existing deterministic RFC822 message. This cannot retract an
-  // authorization response already in flight or an external POST.
-  const beforePost = target.configuration?.booking_card_reply_in_existing_thread === true
-    ? async () => {
-        const rows = await db.backendRpc('service_resolve_gmail_outbox_target', {
-          p_outbox_id: job.outbox_id, p_worker_id: id,
-        });
-        const current = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
-        if (!current || current.outbox_id !== job.outbox_id || current.email_message_id !== job.email_message_id
-            || current.artist_id !== auth.artist_id || current.client_id !== auth.client_id
-            || current.enquiry_id !== auth.enquiry_id || typeof current.delivery_allowed !== 'boolean'
-            || current.configuration?.booking_card_reply_in_existing_thread !== true) {
-          throw new Error('gmail_target_scope_invalid');
-        }
-        if (!current.delivery_allowed) throw new Error('gmail_deposit_email_obsolete');
-        if (current.integration_key !== target.integration_key || current.mailbox_email !== target.mailbox_email
-            || current.client_email !== target.client_email) {
-          throw new Error('gmail_email_route_changed');
-        }
-      }
+  // Provider READs above (thread context, booking-card search, the RFC822
+  // dedupe lookup) can outlive the first resolve. For jobs whose
+  // delivery_allowed is state-dependent (booking card, deposit, lifecycle,
+  // review) resolve again after the last READ and immediately before the POST,
+  // without blocking acknowledgement of an already-existing deterministic
+  // RFC822 message. Ordinary enquiry/GPT mail resolves to a constant true and
+  // gets no extra RPC. An RPC failure fails closed. This narrows the window but
+  // cannot retract an authorization response already in flight or a POST that
+  // has already been sent.
+  const beforePost = deliveryAllowedIsStateDependent(target)
+    ? () => recheckDeliveryBeforePost(db, job, id, auth, target)
     : null;
   const sent = await sendMessage(accessToken, {
     beforePost,
