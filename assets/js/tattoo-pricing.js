@@ -97,34 +97,36 @@ const armParts=["shoulder","upper_arm","inner_bicep","elbow","forearm","wrist"];
 const manualArm=a=>a.region==="arm"&&a.scale==="area"&&a.placements.length>1&&a.placements.every(k=>armParts.includes(k));
 function estimateManualArm(a,styles){
  if(!["left","right"].includes(a.side))return review("Choose one arm for a planning estimate.");
- const selected=new Set(a.placements),has=k=>selected.has(k),all=keys=>keys.every(has);
+ const [S,U,I,E,F,W]=armParts.map((_,i)=>1<<i);
+ const top=S|U|I|E,bottom=E|F|W,whole=top|bottom;
+ const mask=armParts.reduce((m,k,i)=>m|(a.placements.includes(k)?1<<i:0),0);
  const guide=(part,extra={})=>estimateSingle({areas:[{...a,placements:[part],scale:"area",coverage:"panel",surface:"unsure",...extra}],styles});
- const annotate=(r,reason)=>({...r,manualArm:true,reason});
- if(all(armParts))return annotate(guide("full_sleeve"),"All six selected arm zones use the same full-sleeve guide as the Full sleeve button. Detailed designs may take longer.");
- if(selected.size===4&&all(["shoulder","upper_arm","inner_bicep","elbow"]))return annotate(guide("half_sleeve",{half:"upper",coverage:"wrap"}),"The selected zones form an upper half sleeve. This is a provisional planning range.");
- if(selected.size===3&&all(["elbow","forearm","wrist"]))return annotate(guide("half_sleeve",{half:"lower",coverage:"wrap"}),"The selected zones form a lower half sleeve. Actual time depends on composition.");
- // Group overlapping guides before adding them. A forearm guide includes the
- // wrist and the lower elbow; an upper-arm guide includes the shoulder and
- // upper elbow. Do not charge those as separate projects again.
- const parts=[];
- if(has("upper_arm")&&has("inner_bicep"))parts.push(guide("half_sleeve",{half:"upper",coverage:"wrap"}));
- else{
-  if(has("upper_arm")||has("shoulder"))parts.push(guide(has("upper_arm")?"upper_arm":"shoulder"));
-  if(has("inner_bicep"))parts.push(guide("inner_bicep"));
+ const full=guide("full_sleeve"),upper=guide("half_sleeve",{half:"upper"}),lower=guide("half_sleeve",{half:"lower"});
+ const exact=mask===whole?full:mask===top?upper:mask===bottom?lower:null;
+ if(exact)return {...exact,manualArm:true,reason:"Manual selection matches the sleeve guide. "+exact.reason};
+ const [shoulder,arm,bicep,elbow,forearm,wrist]=armParts.map(k=>guide(k));
+ const hours=[0,0];let open=false;
+ // Bound overlapping guides for each subset, then take the largest bounds.
+ // This prevents price drops when adding a zone while preserving preset bands.
+ for(let m=mask;m;m=(m-1)&mask){
+  const parts=[];
+  if((m&(U|I))===(U|I))parts.push(upper);
+  else{
+   if(m&(S|U))parts.push(m&U?arm:shoulder);
+   if(m&I)parts.push(bicep);
+  }
+  if(m&F)parts.push(m===F?forearm:lower);else if(m&W)parts.push(wrist);
+  if((m&E)&&!(m&(U|F)))parts.push(elbow);
+  for(let i=0;i<2;i++){
+   const cap=Math.min(full.hours[i],(m&top)===m?upper.hours[i]:Infinity,(m&bottom)===m?lower.hours[i]:Infinity);
+   hours[i]=Math.max(hours[i],Math.min(cap,parts.reduce((n,r)=>n+r.hours[i],0)));
+  }
+  open||=parts.some(r=>r.open);
  }
- if(has("forearm"))parts.push(guide("forearm",{coverage:"wrap"}));
- else if(has("wrist"))parts.push(guide("wrist"));
- if(has("elbow")&&!has("upper_arm")&&!has("forearm"))parts.push(guide("elbow"));
- if(!parts.length||parts.some(r=>!r?.numeric))return review("This arm combination needs a personal estimate.");
- const hours=[0,0];
- for(const r of parts)for(let i=0;i<2;i++)hours[i]+=r.hours[i];
- // An incomplete selection uses a planning guide, not a sum of six full
- // tattoos. Cap at the existing whole-sleeve guide for the same style.
- const full=guide("full_sleeve");
- for(let i=0;i<2;i++)hours[i]=Math.min(hours[i],full.hours[i]);
- const sessions=hours.map(h=>Math.ceil(h/rules.day)),open=parts.some(r=>r.open)||hours[1]===full.hours[1];
+ open||=hours[1]===full.hours[1];
+ const sessions=hours.map(h=>Math.ceil(h/rules.day));
  const range=(arr,fmt=String)=>fmt(arr[0])+(arr[0]===arr[1]?"":"–"+fmt(arr[1]))+(open?"+":"");
- return {price:range(hours.map(h=>h*rules.hourly),gbp),time:range(hours)+" hours",visits:range(sessions)+(sessions[1]===1?" session":" sessions"),numeric:true,hours,sessions,open,provisional:true,manualArm:true,reason:"Approximate planning range for the selected arm zones. Overlapping guides are counted once and the range is limited to the full-sleeve guide. Final composition, coverage and detail may change the time."};
+ return {price:range(hours.map(n=>n*rules.hourly),gbp),time:range(hours)+" hours",visits:range(sessions)+" sessions",numeric:true,hours,sessions,open,provisional:true,manualArm:true,reason:"Approximate planning guide. Upper-arm and forearm allowances include adjoining shoulder, elbow or wrist work; overlapping allowances count once. The highlighted zones remain your selection. Detailed work may cost more."};
 }
 function estimateSingle(p){
  if(!valid(p))return null;
@@ -134,7 +136,7 @@ function estimateSingle(p){
   const base=estimateSingle({areas:[{...p.areas[0],work:["new"]}],styles:["colour"]});
   const advice="Cover-ups usually take a similar amount of time to colour realism, even in black and grey. A touch-up may be needed after full healing; its time and cost are not included. Photos of the existing tattoo are needed to confirm suitability and the estimate.";
   if(!base?.numeric)return {...review(advice),coverUp:true};
-  return {...base,provisional:true,coverUp:true,reason:advice+(base.provisional?" The underlying area range is also provisional.":"")};
+  return {...base,provisional:true,coverUp:true,reason:advice+(base.provisional?" The underlying area range is also provisional.":"")+(base.manualArm?" "+base.reason:"")};
  }
  if(existing.some(w=>w!=="new"))return review("Existing ink needs individual assessment. Send photos of the tattoo and surrounding skin.");
  const a=p.areas[0],r=regionByKey(a.region),part=a.placements.find(k=>r.placements.find(x=>x[0]===k)?.[2])||a.placements[0];

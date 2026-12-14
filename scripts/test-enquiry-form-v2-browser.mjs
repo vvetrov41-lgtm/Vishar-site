@@ -434,7 +434,7 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
     assert.equal(await page.locator('.calc-result').innerText(),'£7,840–£9,800+');
     await page.getByRole('button',{name:'Black & Grey',exact:true}).click();
     await page.locator('.calc-figure .hit[data-area="wrist"][data-side="left"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
-    assert.match(await page.locator('.calc-result').innerText(),/£/);
+    assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
   }
   await page.getByRole('button',{name:'Reset calculator',exact:true}).click();
   await page.getByRole('button',{name:'Add another area',exact:true}).click();
@@ -510,6 +510,49 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
   assert.match(submission.idea,/Placement and coverage: Full sleeve/);
   console.log('Calculator assets, decoded bytes:',bytes);
   await context.close();
+});
+
+await test('Manual arm selection survives enquiry intake', async () => {
+ const {page,context,log}=await openPage();
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ await page.getByRole('button',{name:'2D',exact:true}).click();
+ await page.getByRole('button',{name:'Add another area',exact:true}).click();
+ for(const area of ['wrist','inner_forearm','elbow','inner_bicep','outer_upper_arm','shoulder']){
+  await page.locator('.calc-figure .hit[data-area="'+area+'"][data-side="left"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ }
+ assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+ await page.locator('.calc-figure .hit[data-area="shoulder"][data-side="right"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ assert.match(await page.locator('.calc-map-hint[role="status"]').innerText(),/same side/);
+ assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+ await page.getByRole('button',{name:/Existing tattoo \/ cover-up/}).click();
+ assert.equal(await page.locator('.calc-result').innerText(),'£7,840–£9,800+');
+ assert.match(await page.locator('#calc-estimate').innerText(),/touch-up may be needed after full healing/);
+ assert.match(await page.locator('#calc-estimate').innerText(),/Photos of the existing tattoo/);
+ await page.getByRole('button',{name:/Cover-up · photos needed/}).click();
+ await page.getByRole('button',{name:'Colour',exact:true}).click();
+ await page.getByRole('button',{name:'Use this selection in an enquiry (optional)',exact:true}).click();
+ await expectSection(page,'Design');
+ await page.locator('#enquiry-v2').getByLabel(/^Your tattoo idea/).fill('Synthetic manual colour wildlife sleeve');
+ await upload(page,'design',[fixture('design.jpg')]);
+ await next(page);await pick(page,'Instagram');await next(page);
+ await contactEmail(page,{});await next(page);await send(page);
+ const submission=finalSubmission(log).fields,details=JSON.parse(submission.projectDetails);
+ const placements=['shoulder','upper_arm','inner_bicep','elbow','forearm','wrist'];
+ assert.deepEqual(details.areas,[{region:'arm',placements,work:['new']}]);
+ assert.deepEqual(details.styles,['colour']);
+ const saved=details.calculator_estimate;
+ assert.equal(saved.schema,'tattoo-estimate-v1');
+ assert.equal(saved.rules_version,'2026-12-14.1');
+ assert.deepEqual(saved.project.areas[0].placements,placements);
+ assert.equal(saved.project.areas[0].side,'left');
+ assert.equal(saved.project.areas[0].coverage,'unsure');
+ assert.equal(saved.project.areas[0].surface,'unsure');
+ assert.deepEqual(saved.project.styles,['colour']);
+ assert.match(submission.idea,/£7,840–£9,800/);
+ assert.deepEqual(log.errors,[]);
+ if(crmDir){assert.ok(intake(log),'local CRM Worker produced a trusted-intake RPC');}
+ await context.close();
 });
 
 await test('Calculator mobile optional booking dialog and live transfer', async () => {

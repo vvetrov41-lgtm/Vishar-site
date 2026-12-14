@@ -41,7 +41,7 @@ function pickZone(area,side,facet){
   existing.placements=old.filter(k=>k!==part);
  }else existing.placements=[...old,part];
  if(!existing.placements.length){p.areas=p.areas.filter(x=>x!==existing);activeRegion=p.areas.at(-1)?.region||"";}
- else if(existing.placements.length>1){existing.scale="area";existing.coverage="unsure";existing.surface="unsure";}
+ else if(existing.placements.length>1){existing.scale="area";existing.coverage="unsure";existing.surface="unsure";if(api.manualArm?.(existing)){const order=api.regionByKey("arm").placements.map(x=>x[0]);existing.placements.sort((a,b)=>order.indexOf(a)-order.indexOf(b));existing.half="";}}
  else if(existing.coverage==="unsure"){existing.coverage="panel";existing.surface="unsure";}
  render();
 }

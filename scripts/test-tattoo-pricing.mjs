@@ -48,7 +48,19 @@ for(const styles of [["black_grey"],["colour"],["black_grey","colour"],["not_sur
   const p=manual(zones,styles,{side}),r=api.estimate(p),reverse=api.estimate(manual(zones.slice().reverse(),styles,{side}));
   assert.ok(r.numeric&&r.hours[0]>0&&r.hours[1]>=r.hours[0]);
   assert.deepEqual(r,reverse,"selection order must not change estimate");
-  assert.ok(r.hours[1]<=api.estimate(make("full_sleeve",styles)).hours[1]);
+  assert.ok(r.hours.every((h,i)=>h<=api.estimate(make("full_sleeve",styles)).hours[i]));
+  for(const zone of armZones.filter(k=>!zones.includes(k))){
+   const larger=api.estimate(manual([...zones,zone],styles,{side}));
+   assert.ok(larger.hours.every((h,i)=>h>=r.hours[i]),JSON.stringify({styles,zones,zone,smaller:r.hours,larger:larger.hours}));
+  }
+  for(const zone of zones){
+   const single=api.estimate(make(zone,styles,{side}));
+   assert.ok(r.hours.every((h,i)=>h>=single.hours[i]),"single panel floor: "+zone);
+  }
+  const cover=api.estimate(manual(zones,styles,{side,work:["cover_up"]}));
+  assert.equal(cover.coverUp,true);assert.equal(cover.provisional,true);
+  assert.match(cover.reason,/touch-up may be needed after full healing/);assert.match(cover.reason,/Photos of the existing tattoo/);
+  assert.deepEqual(cover.hours,api.estimate(manual(zones,["colour"],{side})).hours);
   assert.deepEqual(api.fromHash("#"+new URLSearchParams({estimate:"2",project:JSON.stringify(p)})).project,p);
   manualCases++;
  }
@@ -57,7 +69,7 @@ for(const styles of [["black_grey"],["colour"],["black_grey","colour"],["not_sur
  assert.equal(api.estimate(manual(armZones.slice(0,4),styles,{side})).price,api.estimate(make("half_sleeve",styles,{side,half:"upper"})).price);
  assert.equal(api.estimate(manual(armZones.slice(3),styles,{side})).price,api.estimate(make("half_sleeve",styles,{side,half:"lower"})).price);
 }
-assert.equal(api.estimate(manual(["upper_arm","forearm"])).price,api.estimate(manual(["shoulder","upper_arm","elbow","forearm","wrist"])).price,"overlapping guides counted once");
+assert.deepEqual(api.estimate(manual(["upper_arm","forearm"])).hours,api.estimate(manual(["shoulder","upper_arm","elbow","forearm","wrist"])).hours,"overlapping guides counted once");
 assert.equal(api.estimate(manual(armZones,["black_grey"],{work:["cover_up"]})).price,api.estimate(make("full_sleeve",["colour"])).price);
 assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"both"})).numeric,false);
 assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"unsure"})).numeric,false);
