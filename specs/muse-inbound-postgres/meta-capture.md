@@ -1,0 +1,8 @@
+# Meta capture extension
+This candidate extends P2b with an internal PostgreSQL reference capture for committed WhatsApp and Instagram rows. The source is public.communication_messages, not a second webhook or a provider API call. It does not touch booking-card processing, annual welcome, archived/not_crm conversation state, existing replies or outbound automation. It includes text and media-only inbound rows; no inference that provider-level events not persisted by the existing webhooks are covered.
+
+Canonical reference is the existing CRM message UUID. The artist/channel are derived from the source row. Never infer event-time provider account from the current conversation integration key; keep account provenance unverified and pending. No model payload or client identifiers are copied or sent. The backend must later implement trusted scope and event-time binding checks before any external data-plane dispatch.
+
+Anti-join plus unique reference prevents duplicate inserts and avoids skipping older timestamps. Future runtime must verify transaction/concurrency under actual grants, explicit activation baseline, provider completeness, source deletion/retention, performance, and edits/new versions; the candidate is not a coverage claim. No UI or authorized read RPC exists yet. An authorized UI should project canonical pending refs, preserve manual actionability/acknowledgement semantics, and never treat an unverified account as a classified lead. Existing conversations remain visible.
+
+CI runs rollback-only synthetic inserts on disposable local Supabase. No hosted database calls or secrets. Exact-head SQL results pending.

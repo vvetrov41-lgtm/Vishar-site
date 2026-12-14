@@ -72,11 +72,16 @@ export const ALLOWED_RPCS = new Set([
 export const META_FUNNEL_RPCS = new Set(['service_meta_crm_funnel']);
 
 /** Authenticated server-to-server marketing spend cache, never public intake. */
+// Separate capability: never add the M08 pair to the shared client union.
+const MUSE_M08_RPCS = new Set(['service_muse_m08_admit', 'service_muse_m08_reconcile']);
 export const MARKETING_CREATIVE_OBSERVATION_RPCS = new Set(['service_marketing_creative_observation_identity','service_store_marketing_creative_observations']);
 export const MARKETING_SPEND_RPCS = new Set(['service_marketing_spend_identity', 'service_store_marketing_spend_snapshot', 'service_notify_marketing_spend_outage']);
 
 /** Consent-gated attribution stays outside the pinned intake allow-list. */
 export const TOUCH_ATTRIBUTION_RPCS = new Set(['service_record_enquiry_touch_attribution']);
+
+/** Inbound review capture only; no payload reads or classifier dispatch. */
+export const MUSE_META_CAPTURE_RPCS = new Set(['service_capture_muse_meta_refs']);
 
 /** Meta Ads is deliberately separate from the legacy intake RPC surface. */
 export const META_ADS_RPCS = new Set([
@@ -274,13 +279,20 @@ export function readSupabaseConfig(env) {
 }
 
 export function createSupabaseClient(env, fetchImpl = fetch) {
+  return createScopedSupabaseClient(env, fetchImpl, false);
+}
+export function createMuseM08SupabaseClient(env, fetchImpl = fetch) {
+  return createScopedSupabaseClient(env, fetchImpl, true);
+}
+function createScopedSupabaseClient(env, fetchImpl, museOnly) {
   const { url, authHeaders, keyKind } = readSupabaseConfig(env);
   const observe = createBackendResponseObserver('shared_backend', keyKind);
 
   async function rpc(name, args) {
     if (
-      !ALLOWED_RPCS.has(name)
+      museOnly ? !MUSE_M08_RPCS.has(name) : !ALLOWED_RPCS.has(name)
       && !META_ADS_RPCS.has(name)
+      && !MUSE_META_CAPTURE_RPCS.has(name)
       && !META_DIAGNOSTIC_RPCS.has(name)
       && !META_FUNNEL_RPCS.has(name)
       && !MARKETING_SPEND_RPCS.has(name)
@@ -336,7 +348,7 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
 
     let response = await request(1);
 
-    if (!response.ok && response.status === 401 && keyKind === 'secret') {
+    if (!museOnly && !response.ok && response.status === 401 && keyKind === 'secret') {
       response = await request(2);
     }
 
@@ -351,6 +363,10 @@ export function createSupabaseClient(env, fetchImpl = fetch) {
         && ![401, 403, 408, 429].includes(response.status);
       const error = new SupabaseError(rejected ? 'database_rejected' : 'database_unavailable', response.status);
       error.supabaseCode = diagnostics.supabase_code;
+      if (rejected && diagnostics.rejection_reason === 'invalid_client_email'
+          && (name === 'create_trusted_enquiry_intake' || name === 'create_hosted_enquiry_intake')) {
+        error.rejectionReason = diagnostics.rejection_reason;
+      }
       throw error;
     }
 

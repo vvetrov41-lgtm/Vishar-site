@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { compareProductionMigrationLedger } from './check-production-migration-ledger.mjs';
-import { verifyTodayLineage, deferredTodayMigration } from './verify-today-db-release.mjs';
+import { verifyTodayLineage, deferredTodayMigration, verifyTodayReleaseLineage } from './verify-today-db-release.mjs';
 const valid = ' Local | Remote | Time\n 20261010080000 | 20261010080000 | t\n 20261010170000 | | t';
 assert.equal(verifyTodayLineage(valid), '20261010170000');
 // Captured format from the pinned CLI 2.110.0 in the production runner.
@@ -1070,4 +1070,170 @@ for (const invalid of [
   }
   assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
   assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1573: admit recovery only after the complete WhatsApp prefix.
+{
+  const pending = '20261212213006';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 454);
+  assert.equal(predecessor.at(-1), '20261212212806');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    'b7c5ca160f1d65772736f92a63b62f29');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213008']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1573: admit delivery only after the recovery prefix.
+{
+  const pending = '20261212213008';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 455);
+  assert.equal(predecessor.at(-1), '20261212213006');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    '09cb5449659c148b1f362646f5a975bd');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213009']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1573: admit paging only after the private delivery prefix.
+{
+  const pending = '20261212213009';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 456);
+  assert.equal(predecessor.at(-1), '20261212213008');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    '4b00112b7c0c1e18aaabb758f80536b6');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213011']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1573: admit suggestions only after the paging prefix.
+{
+  const pending = '20261212213011';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 457);
+  assert.equal(predecessor.at(-1), '20261212213009');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    '543fb3175aa4bb19d46f20038afa1db1');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213013']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1588: only optional operator email after the full suggestions prefix.
+{
+  const pending = '20261212213013';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 458);
+  assert.equal(predecessor.at(-1), '20261212213011');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    'f9e05a87463f39d3bc4b3436fb0e9365');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213014']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+
+// #1629: exact checked-in pair; preserve legacy one-pending behavior.
+{
+  const first = '20261214021117', second = '20261214090117';
+  const files = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= second);
+  const versions = files.map(file => file.split('_', 1)[0]).sort();
+  const prefix = versions.slice(0,-2);
+  assert.equal(prefix.length,463);
+  assert.equal(createHash('sha256').update(prefix.join('\n')).digest('hex'),
+    '4e76e3a66d188b7ad50bf51974126ec9230d729b872d1383ba0e1615dc5f50de');
+  const ledger = prefix.map(v => v+' | '+v+' | t').join('\n');
+  const pair = ledger+'\n'+first+' | | t\n'+second+' | | t';
+  const partial = pair.replace(first+' | |',first+' | '+first+' |');
+  assert.deepEqual(verifyTodayReleaseLineage(pair),[first,second]);
+  assert.deepEqual(verifyTodayReleaseLineage(partial),[second]);
+  assert.deepEqual(compareProductionMigrationLedger(pair,files).pending,[first,second]);
+  assert.equal(deferredTodayMigration(pair),null);
+  assert.equal(deferredTodayMigration(partial),null);
+  assert.throws(()=>verifyTodayLineage(pair));
+  assert.throws(()=>verifyTodayLineage(partial));
+  for (const invalid of [
+    pair+'\n20261214090118 | | t',
+    pair.replace(first+' | |', '20261214021118 | |'),
+    pair.replace(second+' | |', '20261214090118 | |'),
+    pair.replace('0001 | 0001 |','0001 | |'),
+    pair.replace('0001 | 0001 |','0001 | 0002 |'),
+    pair.replace(first+' | | t\n'+second+' | | t',second+' | | t\n'+first+' | | t'),
+    pair.replace(second+' | |',second+' | '+second+' |'),
+    pair.replace('0001 | 0001 | t\n',''),
+    pair+'\n'+second+' | | t',
+    ledger+'\n'+first+' | | t',
+    ledger+'\n'+second+' | | t',
+  ]) {
+    assert.throws(()=>verifyTodayReleaseLineage(invalid));
+    assert.throws(()=>deferredTodayMigration(invalid));
+  }
+  assert.deepEqual(verifyTodayReleaseLineage(valid), ['20261010170000']);
+  console.log('Manual confirmation exact ordered pair and partial readback: PASS; 11 rejected variants; legacy unchanged');
 }

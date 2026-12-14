@@ -91,9 +91,11 @@ try {
   const versions = ['0001', '20261209215959', '20261209220000', '20261209220001'];
   const sha = 'a'.repeat(40);
   for (const version of versions) fs.writeFileSync(join(migrations, version + '_fixture.sql'), '');
-  for (const [label, applied, checkout, dirty, status, diagnostic, remote = sha] of [
+  for (const [label, applied, checkout, dirty, status, diagnostic, remote = sha, reissued = false] of [
     ['protected migration in middle of pending list', 1, sha, '', 1, /20261209220000.*Worker-first/],
     ['protected migration first pending', 2, sha, '', 1, /20261209220000.*Worker-first/],
+    ['reissued intake requires Worker first', 3, sha, '', 1, /20261209220001.*Worker-first/, sha, true],
+    ['reissued intake already live', 4, sha, '', 0, undefined, sha, true],
     ['unrelated pending', 3, sha, '', 0],
     ['no pending', 4, sha, '', 0],
     ['wrong checkout', 4, 'b'.repeat(40), '', 1],
@@ -102,6 +104,9 @@ try {
     ['unreadable source status', 4, sha, null, 99],
     ['unknown ledger', 0, sha, '', 1, /Empty production/],
   ]) {
+    const original = join(migrations, versions[3] + '_fixture.sql');
+    const moved = join(migrations, versions[3] + '_optional_email_operator_intake.sql');
+    if (reissued) fs.renameSync(original, moved);
     const result = spawnSync('bash', ['-e', '-c', `
       git() {
         case "$*" in
@@ -131,6 +136,7 @@ try {
         LEDGER: versions.map((version, i) => `${version} | ${i < applied ? version : ''} | t`).join('\n'),
       },
     });
+    if (reissued) fs.renameSync(moved, original);
     assert.equal(result.status, status, label + ': ' + result.stderr);
     assert.equal(result.stdout.includes('PUSH_REACHED'), status === 0, label);
     if (diagnostic) assert.match(result.stderr, diagnostic, label);

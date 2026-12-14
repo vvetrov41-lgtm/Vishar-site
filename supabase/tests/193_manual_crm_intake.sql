@@ -240,16 +240,22 @@ select throws_ok(
   'a booking manager cannot create a manual enquiry for an artist outside their membership'
 );
 
-select throws_ok(
-  $$select public.create_manual_enquiry(
+select is(
+  (select public.create_manual_enquiry(
     'd8233333-3333-4233-8233-333333333333',
     'a1111111-1111-4111-8111-111111111111',
-    '{"full_name":"Privacy Missing","email":"privacy-missing@example.test"}'::jsonb,
+    '{"full_name":"No Consent Prompt","email":"no-consent-prompt@example.test"}'::jsonb,
     '{}'::jsonb,
     false
-  )$$,
-  '22023', null,
-  'manual intake cannot fabricate a privacy acknowledgement'
+  ) ->> 'intake_state'),
+  'complete',
+  'manual intake succeeds without prompting for separate privacy consent'
+);
+select ok(
+  (select privacy_notice_version is null and privacy_acknowledged_at is null
+   from public.enquiries
+   where idempotency_key = 'd8233333-3333-4233-8233-333333333333'),
+  'manual intake without privacy confirmation leaves enquiry privacy columns null rather than fabricating consent'
 );
 
 select pg_temp.manual_claims(

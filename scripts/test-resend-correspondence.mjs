@@ -178,6 +178,45 @@ await test('denied or repeated reservation cannot trigger any network send',asyn
  }
 });
 
+// Deterministic interleaving: stop/restart commits while the reservation
+// response is in flight, or while the simulated provider request is in flight.
+for (const mode of ['disabled-before-post','restart-before-post','accepted-after-post','unknown-after-post']) {
+ await test('manual booking Resend race: '+mode,async()=>{
+  let epoch=1,posts=0,reserved=false;
+  const records=[];
+  const target={...resendTestTarget,outbox_id:queueJob.outbox_id,client_id:'f3333333-3333-4333-8333-333333333333',
+    enquiry_id:null,configuration:{booking_card_reply_in_existing_thread:true}};
+  const db={async backendRpc(name,args){
+    if(name==='service_reserve_resend_correspondence'){
+      assert.equal(reserved,false);reserved=true;
+      if(mode==='disabled-before-post')epoch=0;
+      if(mode==='restart-before-post')epoch=2;
+      return {routed:true,reserved:true,email_message_id:resendTestId,prepared_at:new Date().toISOString()};
+    }
+    if(name==='service_resolve_gmail_outbox_target'){
+      assert.equal(args.p_outbox_id,queueJob.outbox_id);
+      assert.equal(args.p_worker_id,'test-worker');
+      return [{...target,delivery_allowed:epoch===1}];
+    }
+    if(name==='service_record_resend_correspondence'){
+      records.push(args);return {state:args.p_state};
+    }
+    throw Error('unexpected RPC '+name);
+  }};
+  const result=await dispatchResendCorrespondence({...dispatchArgs(db,async()=>{
+    posts++;epoch=2; // request has already crossed the simulated provider boundary
+    if(mode==='unknown-after-post')throw Error('connection lost after POST');
+    return Response.json({id:resendTestId});
+  }),target});
+  const before=mode.endsWith('before-post');
+  assert.equal(posts,before?0:1);
+  assert.equal(records.length,1);
+  assert.equal(records[0].p_state,before?'rejected':mode==='unknown-after-post'?'uncertain':'accepted');
+  assert.equal(result.outcome,before?'rejected':mode==='unknown-after-post'?'uncertain':'sent');
+  if(before)assert.equal(result.error_code,'resend_correspondence_booking_card_obsolete');
+ });
+}
+
 function copyMessage(id,{emailId=resendTestId,from='Vladimir Vishar <info@vishartattoo.com>',to='client@example.test',rfc='<copy@resend.dev>'}={}){
  return {id,threadId:'thread_'+id,payload:{headers:[{name:'From',value:from},{name:'To',value:to},{name:'Message-ID',value:rfc},{name:'X-Vishar-Email-ID',value:emailId}]}};
 }
