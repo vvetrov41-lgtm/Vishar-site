@@ -99,7 +99,7 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
    when x.kind='paid_cash_card' and x.message_type='image' and nullif(btrim(x.body),'') is null
      and lower(x.human_body)~'\mscreenshot\M' and lower(x.human_body)~'\mpayment confirmation\M'
      and crm_private.inbound_message_handled_by_booking(x.id) is not null
-     and (select count(*) from prior_turns y where y.event_id=x.event_id and y.message_type='image')=1 then true
+     and (select count(*) from prior_turns y where y.label=x.label and y.event_id=x.event_id and y.message_type='image')=1 then true
    when x.kind in ('consultation_card','paid_cash_card') and x.message_type='text' and x.attachments='[]'::jsonb
      and x.body !~ '[?¿؟]' and x.norm !~ '\m((can|could|would|will|do|did|may) you|please|need|want|cancel|change|move|reschedule|refund|address|cost|price|deposit|payment|problem)\M'
      and x.norm~'\m(thank|thanks|appreciate|look forward|looking forward|excellent|now sending)\M'
@@ -117,7 +117,7 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
       when h.kind='paid_cash_card' and h.body~'^(hi (mate )?)?(no problem |okay |ok |yes )?(i )?(will |i''ll )(sort|bring|pay) (the )?cash( for (the )?(final payment|balance))?( thanks| thank you)?$' then true
       when h.kind='post_session_checkin' and h.body~'^(hi (mate )?)?(everything is |i (am|was) |all )?(fine|okay|ok|good)( yesterday| today)? (thank you|thanks)( mate)?$' then true
       else false end as current_closes,
-  not exists(select 1 from prior_resolved x where x.event_id=h.event_id and x.resolved is distinct from true) as prior_covered
+  not exists(select 1 from prior_resolved x where x.label=h.label and x.event_id=h.event_id and x.resolved is distinct from true) as prior_covered
  from human h
 )
 select p.label,r.kind,r.current_closes,r.prior_covered,
