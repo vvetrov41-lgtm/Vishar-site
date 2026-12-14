@@ -18,7 +18,7 @@ latest="$(find supabase/migrations -maxdepth 1 -type f -name '*.sql' -printf '%f
 echo "CLI_GENERATED_MIGRATION $name"
 dir=specs/1636-direct-image-read
 {
-  printf 'begin;\n'
+  printf 'begin;\ncreate extension if not exists pgtap with schema extensions;\nset local search_path = public, extensions;\n'
   cat "$dir/source-locator-candidate.sql"
   sed -e '/^begin;$/d' -e '/^commit;$/d' -e 's/:image_size/70/g' "$dir/local-storage-fixtures.sql"
   cat "$dir/canonical-sql-probe.sql"
