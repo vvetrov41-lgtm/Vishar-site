@@ -18,7 +18,7 @@ import { conversationNeedsReply, type ConversationSummary } from './communicatio
 import { clientEmailThreadKey, emailThreadRouteKey, threadNeedsOperator, type EmailThread } from './email-threads';
 import { isActionableConversation } from './inbox-items';
 import type { MonzoReconciliationCandidate } from './payment-api';
-import { integrationHealth, type IntegrationStatus } from './platform-api';
+import { integrationHealth, type IntegrationStatus } from './integration-health';
 import { enquiryHeadline } from './enquiry-summary';
 import type { Enquiry, FollowUp, Project } from './types';
 
@@ -33,6 +33,7 @@ export type TodayItemKind =
   | 'new_enquiry'
   | 'overdue_follow_up'
   | 'integration_failure'
+  | 'integration_attention'
   // Only the server pulse produces these (Phase 4): they need the
   // deterministic attention layer, which the browser cannot compute.
   | 'conflict'
@@ -64,6 +65,7 @@ const KIND_ORDER: TodayItemKind[] = [
   'new_enquiry',
   'overdue_follow_up',
   'integration_failure',
+  'integration_attention',
 ];
 
 export interface TodayItem {
@@ -423,7 +425,7 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
     if (integrationHealth(status) !== 'needs_attention') continue;
     items.push({
       key: `integration-attention-${status.integration_id}`,
-      kind: 'integration_failure',
+      kind: 'integration_attention',
       href: '/integrations',
       subject: status.display_label ?? status.provider,
       at: status.last_error_at,

@@ -10,7 +10,7 @@ import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { Enquiry, FollowUp, Project } from '../lib/types';
-import type { IntegrationStatus } from '../lib/platform-api';
+import type { IntegrationStatus } from '../lib/integration-health';
 
 const ARTIST_ID = 'a1111111-1111-4111-8111-111111111111';
 const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -523,6 +523,37 @@ describe('Today integration attention', () => {
     }));
     const keys = attentionRows(snapshot).map((item) => item.key);
     expect(keys).toEqual(['integration-attention-mine']);
+  });
+
+  it('does not turn transient provider errors into an attention row', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [
+        integration({ integration_id: 'rl', last_error_category: 'rate_limited', last_error_at: '2026-08-30T10:00:00Z', last_success_at: null }),
+        integration({ integration_id: 'pu', last_error_category: 'provider_unavailable', last_error_at: '2026-08-30T10:00:00Z', last_success_at: null }),
+      ],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(0);
+  });
+
+  it('passes workspace-owned integrations through an artist filter', () => {
+    const snapshot = summariseToday(input({
+      artistId: ARTIST_ID,
+      integrationStatuses: [integration({
+        integration_id: 'shared',
+        owner_kind: 'workspace',
+        owner_id: 'workspace-1',
+        is_enabled: false,
+        last_error_category: 'permission_revoked',
+      })],
+    }));
+    expect(attentionRows(snapshot).map((item) => item.key)).toEqual(['integration-attention-shared']);
+  });
+
+  it('uses its own kind so attention rows are not labelled as failed jobs', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ is_enabled: false, last_error_category: 'permission_revoked' })],
+    }));
+    expect(attentionRows(snapshot)[0].kind).toBe('integration_attention');
   });
 
   it('emits one row per integration and keeps it distinct from failed deliveries', () => {
