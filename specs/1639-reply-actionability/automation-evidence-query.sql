@@ -79,7 +79,7 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
  where t.kind is not null
 ), prior_turns as (
  select h.label,h.event_id,x.id,x.message_type,x.body,coalesce(x.provider_timestamp,x.created_at) event_at,
-  h.kind,h.human_body,h.artist_id,h.client_id,h.conversation_id,
+  h.kind,h.human_body,h.artist_id,h.client_id,h.conversation_id,h.automation_at,
   btrim(regexp_replace(lower(coalesce(x.body,'')),'[[:space:],.!👍🏻🏼🏽🏾🏿🙏]+',' ','g')) norm,
   coalesce(x.attachments,'[]'::jsonb) attachments
  from human h join public.communication_messages x on x.conversation_id=h.conversation_id and x.artist_id=h.artist_id
@@ -91,7 +91,8 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
    when exists(select 1 from crm_private.client_reply_marks k where k.artist_id=x.artist_id and k.client_id=x.client_id
      and k.message_at=x.event_at and k.source='operator' and k.reply_state='reply_required') then false
    when exists(select 1 from public.attention_acknowledgements k where k.artist_id=x.artist_id
-     and k.entity_id=x.conversation_id and k.item_kind='conversation_reply' and k.observed_at>=x.event_at) then true
+     and k.entity_id=x.conversation_id and k.item_kind='conversation_reply' and k.observed_at>=x.event_at
+     and k.acknowledged_at<=x.automation_at) then true
    when x.kind='consultation_card' and x.message_type='text' and x.attachments='[]'::jsonb
      and x.norm~'^(oh )?((could|can) (i|you) (have|send me|give me) (your|the) (studio )?address( please)?|what is (your|the) (studio )?address( please)?)[?]?$'
      and crm_private.inbound_message_handled_by_booking(x.id) is not null then true
