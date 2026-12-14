@@ -7,21 +7,23 @@ create function pg_temp.reply_actionability(
   mark_state text, scope_current boolean, context_complete boolean,
   handled_exact boolean, first_contact boolean, explicit_request boolean,
   prior_unresolved boolean, unseen_attachment boolean,
-  prior_studio_exchange boolean, strong_closure boolean
+  prior_studio_exchange boolean, strong_closure boolean, mark_source text
 ) returns text language sql immutable as $$
   select case
-    when event_key is null or revision_key is null or scope_current is distinct from true then 'needs_review'
+    when nullif(btrim(event_key),'') is null or nullif(btrim(revision_key),'') is null or scope_current is distinct from true then 'needs_review'
     when handled_exact is true then 'no_reply_needed'
+    when mark_event = event_key and mark_revision = revision_key and mark_source = 'operator'
+      and mark_state in ('reply_required','no_reply_needed') then mark_state
     when first_contact is true or explicit_request is true or prior_unresolved is true then 'reply_required'
-    when context_complete is distinct from true
+    when handled_exact is distinct from false or context_complete is distinct from true
       or first_contact is distinct from false or explicit_request is distinct from false
       or prior_unresolved is distinct from false or unseen_attachment is distinct from false
       then 'needs_review'
     when prior_studio_exchange is true and strong_closure is true then 'no_reply_needed'
     when mark_event = event_key and mark_revision = revision_key
-      and mark_state = 'no_reply_needed' and prior_studio_exchange is true then 'no_reply_needed'
+      and mark_source = 'classifier' and mark_state = 'no_reply_needed' and prior_studio_exchange is true then 'no_reply_needed'
     when mark_event = event_key and mark_revision = revision_key
-      and mark_state = 'reply_required' then 'reply_required'
+      and mark_source = 'classifier' and mark_state = 'reply_required' then 'reply_required'
     else 'needs_review'
   end
 $$;
@@ -47,9 +49,9 @@ create temp table cases (
  mark_state text, scope_current boolean, context_complete boolean,
  handled_exact boolean, first_contact boolean, explicit_request boolean,
  prior_unresolved boolean, unseen_attachment boolean,
- prior_studio_exchange boolean, strong_closure boolean, expected text
+ prior_studio_exchange boolean, strong_closure boolean, expected text, mark_source text default 'classifier'
 );
-insert into cases values
+insert into cases (label,event_key,revision_key,mark_event,mark_revision,mark_state,scope_current,context_complete,handled_exact,first_contact,explicit_request,prior_unresolved,unseen_attachment,prior_studio_exchange,strong_closure,expected) values
 ('wellbeing exact closure after days','wa:1','v2','wa:1','v2','no_reply_needed',true,true,false,false,false,false,false,true,false,'no_reply_needed'),
 ('polite close wrong classifier','wa:2','v1','wa:2','v1','reply_required',true,true,false,false,false,false,false,true,true,'no_reply_needed'),
 ('cash confirmation contextual close','wa:3','v1','wa:3','v1','reply_required',true,true,false,false,false,false,false,true,true,'no_reply_needed'),
@@ -75,14 +77,22 @@ insert into cases values
 ('unknown scope cannot close','wa:20','v1','wa:20','v1','no_reply_needed',null,true,false,false,false,false,false,true,true,'needs_review'),
 ('no studio exchange no semantic close','wa:21','v1','wa:21','v1','no_reply_needed',true,true,false,false,false,false,false,false,true,'needs_review'),
 ('missing event identity','',null,null,null,null,true,true,false,false,false,false,false,true,true,'needs_review');
-do $$
+insert into cases values
+('blank event cannot close','  ','v1','  ','v1','no_reply_needed',true,true,false,false,false,false,false,true,true,'needs_review','classifier'),
+('blank revision cannot close','wa:22','','wa:22','','no_reply_needed',true,true,false,false,false,false,false,true,true,'needs_review','classifier'),
+('operator explicit reply overrides close','wa:23','v1','wa:23','v1','reply_required',true,true,false,false,false,false,false,true,true,'reply_required','operator'),
+('operator explicitly resolves current event','wa:24','v1','wa:24','v1','no_reply_needed',true,true,false,false,true,false,false,true,false,'no_reply_needed','operator'),
+('old operator decision cannot close new request','wa:25','v2','wa:24','v1','no_reply_needed',true,true,false,false,true,false,false,true,false,'reply_required','operator'),
+('untrusted source cannot close','wa:26','v1','wa:26','v1','no_reply_needed',true,true,false,false,false,false,false,true,false,'needs_review','unknown'),
+('unknown handled evidence cannot close','wa:27','v1','wa:27','v1','no_reply_needed',true,true,null,false,false,false,false,true,true,'needs_review','classifier');
+do $
 declare failures text; n int;
 begin
   select string_agg(label, ', ' order by label) into failures
-  from cases where pg_temp.reply_actionability(event_key,revision_key,mark_event,mark_revision,mark_state,scope_current,context_complete,handled_exact,first_contact,explicit_request,prior_unresolved,unseen_attachment,prior_studio_exchange,strong_closure) is distinct from expected;
+  from cases where pg_temp.reply_actionability(event_key,revision_key,mark_event,mark_revision,mark_state,scope_current,context_complete,handled_exact,first_contact,explicit_request,prior_unresolved,unseen_attachment,prior_studio_exchange,strong_closure,mark_source) is distinct from expected;
   if failures is not null then raise exception 'failed: %', failures; end if;
   select count(*) into n from cases;
-  if n <> 25 then raise exception 'unexpected fixture count: %', n; end if;
+  if n <> 32 then raise exception 'unexpected fixture count: %', n; end if;
   raise notice 'PASS: % synthetic decision cases; legacy counterexample branch reproduced', n;
 end $$;
 rollback;
