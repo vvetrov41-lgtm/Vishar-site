@@ -81,6 +81,8 @@ When implementation is authorized, prefer a separate bounded branch or the expli
 
 ## Production database changes
 
+Owner decision, 2026-12-14, [#1629](https://github.com/vvetrov41-lgtm/Vishar-site/issues/1629#issuecomment-7696534171): protected release custody is agent-neutral, not reserved to Opus or any model. An authorized operator may execute the specific owner-admitted release through the existing owner-identity workflow. Only one operator may hold an active release window; verify current custody and no competing execution before dispatch. Existing exact-head review, CI, migration ordering, kill switches, immutable release refs and readback remain mandatory. This is not standing authorization for unrelated production changes or activation.
+
 Production schema changes reach Supabase through exactly one path: the private
 production release (`private-production-release.yml`) or its database-only
 twin (`deploy-private-production-database.yml`), from an exact immutable SHA.
