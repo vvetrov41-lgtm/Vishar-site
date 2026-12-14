@@ -345,6 +345,44 @@ select ok((select m.subject not ilike '%three days%' and m.body not ilike '%thre
  and j.message_purpose='session_reminder_72h'),
  'short notice email is truthful across plain and HTML, conditional deposit policy and controls preserved');
 
+
+-- Emergency stop must deny a queued/leased manual email without affecting paid cards.
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+insert into manual_booking_result
+select 'stop_email',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '110 days 11 hours',
+ date_trunc('day',now())+interval '110 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+create temporary table stop_email as
+ select b.id card_id,b.session_id,o.id outbox_id from crm_private.booking_cards b
+ join public.integration_outbox o on o.dedupe_key='email:booking_card:'||b.id::text
+ where b.session_id=(select (payload->>'appointment_id')::uuid from manual_booking_result where label='stop_email');
+select is((select count(*)::int from stop_email),1,'stop fixture has a queued manual email');
+update public.integration_outbox set next_attempt_at=now()-interval '1 day' where id=(select outbox_id from stop_email);
+select is((select count(*)::int from public.claim_email_outbox('fixture-stop-email',1,120)
+ where outbox_id=(select f.outbox_id from stop_email f) and job_valid),1,'manual email initially leaseable');
+select ok((select delivery_allowed from public.service_resolve_gmail_outbox_target(
+ (select outbox_id from stop_email),'fixture-stop-email')),'manual email resolver initially permits delivery');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=null
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+select ok((select not delivery_allowed from public.service_resolve_gmail_outbox_target(
+ (select outbox_id from stop_email),'fixture-stop-email')),'emergency disable denies already leased manual email');
+update public.integration_outbox set status='pending',leased_by=null,leased_at=null,lease_expires_at=null
+ where id=(select outbox_id from stop_email);
+select is((select count(*)::int from public.claim_email_outbox('fixture-stop-reclaim',1,120)
+ where outbox_id=(select f.outbox_id from stop_email f) and job_valid),0,'disabled manual email cannot be validly reclaimed');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=clock_timestamp()
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+select ok((select not delivery_allowed from public.service_resolve_gmail_outbox_target(
+ (select outbox_id from stop_email),'fixture-stop-reclaim')),'reactivation cannot reauthorize the old epoch email');
+select is((select reason from crm_private.booking_card_eligibility(
+ (select session_id from stop_email))),'deposit_not_paid_for_session','old manual authority remains disabled');
+select is((select card_kind from crm_private.booking_card_eligibility(
+ (select session_id from late_payment_jobs where label='pending_payment'))),'tattoo_deposit_paid','paid path remains eligible');
 -- Genuine Instagram inbound evidence is newer than Gmail history.
 select public.service_set_instagram_integration(
  'a1111111-1111-4111-8111-111111111111','vladimir-instagram','17841400000000001',
@@ -450,6 +488,35 @@ select throws_ok($$select * from public.service_resolve_appointment_client_actio
  (select substring(reschedule_payload from 16) from ig_price_edit))$$,'42501',null,
  'later price edit permanently revokes old action even if price is restored');
 
+
+-- Instagram is also checked at the final leased provider resolver.
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+insert into manual_booking_result
+select 'stop_ig',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '122 days 11 hours',
+ date_trunc('day',now())+interval '122 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+create temporary table stop_ig as
+ select b.id card_id,b.session_id,o.id outbox_id from crm_private.booking_cards b
+ join public.integration_outbox o on o.dedupe_key='instagram:booking_card:'||b.id::text
+ where b.session_id=(select (payload->>'appointment_id')::uuid from manual_booking_result where label='stop_ig');
+select is((select count(*)::int from stop_ig),1,'new activation epoch allows a new manual Instagram card');
+update public.integration_outbox set status='leased',leased_by='fixture-stop-ig',leased_at=now(),lease_expires_at=now()+interval '2 minutes'
+ where id=(select outbox_id from stop_ig);
+select ok((select delivery_allowed from public.service_resolve_instagram_booking_card_payload(
+ (select outbox_id from stop_ig),'fixture-stop-ig')),'Instagram manual lease initially valid');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=null
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+select ok((select not delivery_allowed from public.service_resolve_instagram_booking_card_payload(
+ (select outbox_id from stop_ig),'fixture-stop-ig')),'disabled Instagram provider lease denied');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=clock_timestamp()
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+select ok((select not delivery_allowed from public.service_resolve_instagram_booking_card_payload(
+ (select outbox_id from stop_ig),'fixture-stop-ig')),'reactivation does not revive previous Instagram lease');
 -- Existing paid WhatsApp templates may never be used to falsely confirm payment.
 update public.clients set phone='+447700901629' where id='f7211111-1111-4111-8111-111111111111';
 update public.artist_integrations set is_enabled=false where artist_id='a1111111-1111-4111-8111-111111111111'

@@ -763,3 +763,95 @@ $$;
 REVOKE ALL ON FUNCTION crm_private.clear_manual_confirmation_on_scope_change() FROM PUBLIC,anon,authenticated,service_role;
 CREATE TRIGGER sessions_clear_manual_confirmation_on_scope_change BEFORE UPDATE ON public.sessions
 FOR EACH ROW EXECUTE FUNCTION crm_private.clear_manual_confirmation_on_scope_change();
+
+-- A new activation epoch authorizes only newly confirmed bookings. Existing
+-- paid and consultation cards retain their previous gates. This is an outbound
+-- send gate, deliberately not a revocation of client actions on delivered cards.
+CREATE FUNCTION crm_private.manual_booking_card_send_allowed(p_card_id uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,public,crm_private
+AS $$
+DECLARE v_card crm_private.booking_cards%rowtype;
+BEGIN
+ SELECT * INTO v_card FROM crm_private.booking_cards WHERE id=p_card_id;
+ IF NOT FOUND THEN RETURN false; END IF;
+ IF v_card.card_kind<>'tattoo_manual_confirmed' THEN RETURN true; END IF;
+ RETURN v_card.superseded_at IS NULL AND EXISTS (
+   SELECT 1 FROM crm_private.manual_tattoo_booking_confirmations m
+   JOIN crm_private.booking_card_artist_settings cfg ON cfg.artist_id=m.artist_id
+   JOIN public.sessions s ON s.id=m.session_id AND s.artist_id=m.artist_id
+   CROSS JOIN LATERAL crm_private.booking_card_eligibility(s.id) f
+   WHERE m.session_id=v_card.session_id AND m.artist_id=v_card.artist_id
+     AND cfg.manual_confirmation_enabled_from<=m.confirmed_at
+     AND s.client_id=v_card.client_id
+     AND s.calendar_version=v_card.calendar_version
+     AND s.start_at=v_card.start_at AND s.end_at=v_card.end_at
+     AND s.price=v_card.session_price AND s.currency=v_card.currency
+     AND f.eligible AND f.card_kind='tattoo_manual_confirmed'
+ );
+END;
+$$;
+REVOKE ALL ON FUNCTION crm_private.manual_booking_card_send_allowed(uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+
+-- Enforce the stop switch before preparing a new transport and at the existing
+-- lease and final provider-target gates. Resend reservation already requires
+-- a fresh successful Gmail target resolution.
+DO $patch$
+DECLARE
+ v_signature text;
+ v_before text;
+ v_after text;
+ v_source text;
+ v_entry record;
+BEGIN
+ FOR v_entry IN SELECT * FROM (VALUES
+ ('crm_private.dispatch_booking_card_once(uuid)',
+  '  -- Dispatch exactly the anchor when a complete paid multi-session group is ready.',
+  E'  IF NOT crm_private.manual_booking_card_send_allowed(v_card.id) THEN RETURN; END IF;\n\n  -- Dispatch exactly the anchor when a complete paid multi-session group is ready.'),
+ ('public.claim_email_outbox(text,integer,integer)',
+  'and crm_private.booking_group_card_valid(bc.id)',
+  'and crm_private.booking_group_card_valid(bc.id) and crm_private.manual_booking_card_send_allowed(bc.id)'),
+ ('public.service_resolve_gmail_outbox_target(uuid,text)',
+  'crm_private.booking_group_card_valid(b.id)) into v_card_current',
+  'crm_private.booking_group_card_valid(b.id) and crm_private.manual_booking_card_send_allowed(b.id)) into v_card_current'),
+ ('public.service_resolve_instagram_booking_card_payload(uuid,text)',
+  'and crm_private.booking_group_card_valid(b.id)',
+  'and crm_private.booking_group_card_valid(b.id) and crm_private.manual_booking_card_send_allowed(b.id)')
+ ) AS patches(signature,before_text,after_text)
+ LOOP
+  v_signature:=v_entry.signature;v_before:=v_entry.before_text;v_after:=v_entry.after_text;
+  v_source:=pg_get_functiondef(v_signature::regprocedure);
+  IF length(v_source)-length(replace(v_source,v_before,''))<>length(v_before) THEN
+   RAISE EXCEPTION 'manual confirmation stop gate drift: %',v_signature;
+  END IF;
+  EXECUTE replace(v_source,v_before,v_after);
+ END LOOP;
+END;
+$patch$;
+
+-- Unpaid WhatsApp transport is not supported until the separate approved
+-- provider template contract exists. Fail explicitly before action issuance.
+DO $patch$
+DECLARE
+ v_source text:=pg_get_functiondef('crm_private.dispatch_booking_card_once(uuid)'::regprocedure);
+ v_before text:=$old$  if v_choice.outcome <> 'selected' then
+    return;
+  end if;$old$;
+ v_after text:=$new$  if v_choice.outcome <> 'selected' then
+    return;
+  end if;
+
+  IF v_card.card_kind='tattoo_manual_confirmed' AND v_choice.channel='whatsapp' THEN
+    UPDATE crm_private.booking_card_channel_decisions
+    SET outcome='delivery_unavailable',decided_at=now()
+    WHERE booking_card_id=v_card.id;
+    RETURN;
+  END IF;$new$;
+BEGIN
+ IF length(v_source)-length(replace(v_source,v_before,''))<>length(v_before) THEN
+  RAISE EXCEPTION 'manual WhatsApp transport guard drift';
+ END IF;
+ EXECUTE replace(v_source,v_before,v_after);
+END;
+$patch$;
