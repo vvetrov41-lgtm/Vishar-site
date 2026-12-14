@@ -136,7 +136,9 @@ function atlas(parent){
  for(const v of ["front","back"]){const b=node("button","",v==="front"?"Front":"Back");b.type="button";b.setAttribute("aria-pressed",String(v===view));b.onclick=()=>{view=v;modelViewer?.view(v);render();};tabs.append(b);}toolbar.append(tabs);box.append(toolbar);
  if(modelMode==="3d"){
  modelHost??=node("div","calc-model-host");box.append(modelHost);
- const tools=node("div","calc-model-switch calc-camera-tools");for(const [label,f,symbol] of [["Zoom in",.8,"+"],["Zoom out",1.25,"−"]]){const b=node("button","",symbol);b.type="button";b.setAttribute("aria-label",label);b.title=label;b.onclick=()=>modelViewer?.zoom(f);tools.append(b);}const fit=node("button","","⌖");fit.setAttribute("aria-label","Focus area");fit.title="Focus area";fit.type="button";fit.disabled=!activeArea();fit.onclick=()=>{const a=activeArea();modelViewer?.focus(a?.region,a?.placements[0],a?.side,a?.half||a?.surface);};tools.append(fit);modelHost.after(tools);box.append(combineButton,node("p","calc-map-hint","Rotate · pinch to zoom · tap to select"));
+ const tools=node("div","calc-model-switch calc-camera-tools");for(const [label,f,symbol] of [["Zoom in",.8,"+"],["Zoom out",1.25,"−"]]){const b=node("button","",symbol);b.type="button";b.setAttribute("aria-label",label);b.title=label;b.onclick=()=>modelViewer?.zoom(f);tools.append(b);}const fit=node("button","","⌖");fit.setAttribute("aria-label","Focus area");fit.title="Focus area";fit.type="button";fit.disabled=!activeArea();fit.onclick=()=>{const a=activeArea();modelViewer?.focus(a?.region,a?.placements[0],a?.side,a?.half||a?.surface);};tools.append(fit);modelHost.after(tools);
+ const whole=node("button","calc-combine","Whole body");whole.type="button";whole.onclick=()=>modelViewer?.view(view);
+ const actions=node("div","calc-model-actions");actions.append(whole,combineButton);box.append(actions,node("p","calc-map-hint","Drag the model to rotate · pinch to zoom · tap to select"));
  parent.append(box);if(!embedded||body.closest("dialog").open)load3D();modelViewer?.update();return;
  }
  if(modelFailed)box.append(node("p","calc-map-hint","3D could not load. Tap 3D to retry, or use the 2D map."));

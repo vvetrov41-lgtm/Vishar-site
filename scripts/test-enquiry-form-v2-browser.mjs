@@ -333,8 +333,14 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
     await page.getByRole('button',{name:'Forearm',exact:true}).click();
     await page.getByRole('button',{name:'Focus area',exact:true}).click();
     assert.equal(await model.getAttribute('data-focused-area'),'arm');
-    await page.getByRole('button',{name:'Front',exact:true}).click();
+    const beforeOverview = await page.locator('.calc-result').innerText();
+    const overviewMask = await model.getAttribute('data-highlighted-regions');
+    await page.getByRole('button',{name:'Whole body',exact:true}).click();
     assert.equal(await model.getAttribute('data-focused-area'),null);
+    assert.equal(await page.locator('.calc-result').innerText(),beforeOverview);
+    assert.equal(await model.getAttribute('data-highlighted-regions'),overviewMask);
+    assert.equal(await page.locator('.calc-output').evaluate(el=>getComputedStyle(el).position),'static','mobile result must not cover the 3D canvas while scrolling');
+    assert.equal(await model.evaluate(el=>getComputedStyle(el).touchAction),'none','native scrolling stays outside the 3D canvas');
     await page.getByRole('button',{name:'Small piece',exact:true}).click();
     const small=await fraction();assert.ok(small>0&&small<large,'small piece should highlight less skin');
     assert.equal(await page.locator('.calc-result').innerText(),'£420–£560');
