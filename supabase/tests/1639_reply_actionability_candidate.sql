@@ -176,10 +176,10 @@ from reply_scope_cases s cross join lateral pg_temp.event_snapshot(s.artist,s.co
 where c.n=s.n and s.n=3;
 select ok(pg_temp.record_mark(artist,conversation,event_id,revision,'reply_required'),
   'new revision can be classified independently') from captured where n=3;
-update public.communication_conversations set state='closed'
+update public.communication_conversations set state='archived'
 where id=(select conversation from reply_scope_cases where n=3);
 select is(pg_temp.current_mark(artist,conversation),null::text,
-  'closed conversation is not a current candidate') from captured where n=3;
+  'archived conversation is not a current candidate') from captured where n=3;
 
 select * from finish(true);
 rollback;
