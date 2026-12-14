@@ -521,7 +521,7 @@ begin
   select integration_key into v_key from public.artist_integrations
   where artist_id=a and integration_type='whatsapp' order by is_enabled desc,id limit 1;
   if not found then
-    select slug||'-reply1639-test' into v_key from public.artists where id=a;
+    select slug||'-staging' into v_key from public.artists where id=a;
     insert into public.artist_integrations(artist_id,integration_type,provider,integration_key,is_enabled,configuration)
     values(a,'whatsapp','meta_cloud_api',v_key,true,'{}'::jsonb);
   else
