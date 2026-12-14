@@ -1,0 +1,11 @@
+# Source-read candidate evidence
+
+Target base b53fae6c0cee5ab4320e5088835ac6cbf97bf084. Read-only source trace:
+- Enquiry lists: 20261009230000_enquiry_file_body_areas.sql, project lists: 0054_gpt_full_crm_management.sql. Both pin the active artist and use require_gpt_operational_context('crm'). Effective operational context in 0084_unified_gpt_authorization.sql checks the client ceiling and human manage access.
+- Conversation messages: 0126_gpt_communication_message_serialized_budget.sql uses the artist-pinned conversation helper in 0125_gpt_communications_inbox.sql and the communications ceiling. Existing message IDs are already available; the response exposes counts but not media state.
+- Storage: 0008_storage.sql and the replacement helpers in 0019_artist_scoped_rls.sql require a canonical manifest and manage access for crm-files. 20261204160000_communication_media.sql pins stored message paths and uses can_access_artist. Searches for later definitions of these named helpers/policies found none at this base; the full installed authorization chain still requires database tests.
+- The candidate keeps both the operational scope and Storage policy, using the same actor bearer for both resolver calls and the authenticated Storage GET. It rejects unavailable, non-ready, wrong source, and unsupported metadata; no provider requests or signed URLs. It returns only native image content after rechecking object identity/updated_at/version, scope, MIME and size. It does not prove atomic object identity across the network, full decode, or connector size support.
+- The candidate SQL is under specs, not canonical migrations. It has not been executed against the installed schema. The adapter is unmounted; no real Storage calls, client data or production changes.
+- Node tests: 21/21 total (12 existing image encoding + 9 adapter groups), using synthetic bytes and mock fetch. The authorization refusals are mocked, not proof of RLS. Gmail/client reference support remains deliberately unavailable until source contracts are proved.
+
+Next: execute candidate against isolated migrated database and real Storage with synthetic actor/artist matrix; verify actual metadata and recheck behavior; then coordinate default-off MCP registration, media availability and CI integration.
