@@ -11,18 +11,15 @@ const rules = {
     colour: [8, 10],
     legExtra: 2,
     torso: [6, 12],
-    // Indicative, not a fixed quote. Colour may take longer because of layering and saturation.
     colourPlanningFactor: 1.25,
     chest: {black_grey:[3,5],colour:[4,6]},
-    // Artist-approved lower half sleeve; remaining partial sleeve bands are draft estimates.
     lowerHalf: {black_grey:[3,4],colour:[4,5]},
     draftPartial: {
  half_sleeve:{upper:{black_grey:[3,5],colour:[4,6]},outer:{black_grey:[3,5],colour:[4,6]},inner:{black_grey:[3,5],colour:[4,6]}},
  half_leg_sleeve:{upper:{black_grey:[4,6],colour:[5,7]},lower:{black_grey:[4,5],colour:[5,6]},outer:{black_grey:[4,6],colour:[5,7]},inner:{black_grey:[4,6],colour:[5,7]}},
  three_quarter_sleeve:{black_grey:[4,7],colour:[5,9]}
  },
- // Draft hours for one new area-sized realism project. No centimetre-based
- // pricing and no claim these are measured historical session averages.
+ // Draft hours, not measured session averages.
  draftHours:{
  inner_bicep:[7,14],elbow:[4,7],wrist:[3,6],thigh:[14,28],knee:[4,7],calf:[7,21],shin:[7,21],ankle:[3,7],
  sternum:[7,14],one_side_chest:[7,21],collarbone:[3,7],ribs:[14,28],upper_back:[21,42],shoulder_blade:[14,28],spine:[7,14],lower_back:[14,28],
@@ -92,6 +89,55 @@ function valid(p){
 }
 const gbp=n=>"£"+n.toLocaleString("en-GB");
 const review=reason=>({price:"Individual estimate",time:"To be confirmed",visits:"To be confirmed",reason,numeric:false});
+// Stable mask positions, independent of catalogue display order.
+const manualKeys={arm:"shoulder upper_arm inner_bicep elbow forearm wrist",leg:"thigh knee calf shin ankle",chest_ribs:"sternum one_side_chest collarbone ribs",back:"upper_back shoulder_blade spine lower_back",stomach_sides:"stomach side hip",neck_head:"front_neck side_neck back_neck behind_ear head",hand:"back_of_hand fingers side_of_hand",foot:"top_of_foot side_of_foot toes"};
+const manualParts=a=>manualKeys[a.region]?.split(" ")||[];
+const manual=a=>a.scale==="area"&&a.placements.length>1&&a.placements.every(k=>manualParts(a).includes(k));
+function estimateManual(a,styles){
+ if(sided(a)&&!["left","right"].includes(a.side))return review("Choose one side for a planning estimate.");
+ const keys=manualParts(a),mask=keys.reduce((m,k,i)=>m|(a.placements.includes(k)?1<<i:0),0);
+ const guide=(part,extra={})=>estimateSingle({areas:[{...a,placements:[part],side:sided(a)?a.side:"left",coverage:"panel",surface:"unsure",...extra}],styles});
+ const arm=a.region==="arm",leg=a.region==="leg",back=a.region==="back";
+ const top=arm?15:3,bottom=arm?56:30,whole=(1<<keys.length)-1;
+ const full=arm||leg||back?guide(arm?"full_sleeve":leg?"full_leg_sleeve":"full_back"):null;
+ const halfGuide=h=>guide(arm?"half_sleeve":"half_leg_sleeve",{half:h,coverage:"wrap"});
+ const upper=arm||leg?halfGuide("upper"):null,lower=arm||leg?halfGuide("lower"):null;
+ const exact=mask===whole?full:mask===top?upper:mask===bottom?lower:null;
+ if(exact?.numeric)return {...exact,manual:true,reason:"Manual selection matches the project guide. "+exact.reason};
+ const g=keys.map(k=>guide(k));
+ if(g.some(r=>!r?.numeric)||[full,upper,lower].some(r=>r&&!r.numeric))return review("This combination needs a personal estimate.");
+ const hours=[0,0];let open=false;
+ // Subset maxima preserve monotonic preset bounds.
+ for(let m=mask;m;m=(m-1)&mask){
+  const parts=[],add=(bits,r)=>{if(m&bits)parts.push(r);};
+  const group=bits=>{const rs=g.filter((_,i)=>m&bits&1<<i);if(rs.length)parts.push({hours:[0,1].map(i=>Math.max(...rs.map(r=>r.hours[i]))),open:rs.some(r=>r.open)});};
+  if(m===top&&upper)parts.push(upper);else if(m===bottom&&lower)parts.push(lower);else if(arm){
+   if((m&6)===6)parts.push(upper);else{add(3,m&2?g[1]:g[0]);add(4,g[2]);}
+   if(m&16)parts.push(m===16?g[4]:lower);else add(32,g[5]);
+   if(!(m&18))add(8,g[3]);
+  }else if(leg){
+   add(1,g[0]);if((m&12)===12)parts.push(lower);else{group(12);add(16,g[4]);}
+   if((m&12)!==12)add(2,g[1]);
+  }else{
+
+   const groups={chest_ribs:[1,6,8],back:[3,8],stomach_sides:[3,4],neck_head:[24],hand:[5,2],foot:[7]}[a.region];
+   if(!groups)return review("This combination needs a personal estimate.");
+   for(const bits of groups)group(bits);
+   if(back&&m&4){const h=[0,1].map(i=>Math.max(g[2].hours[i],parts.reduce((n,r)=>n+r.hours[i],0)));parts.splice(0,parts.length,{hours:h});}
+   if(a.region==="neck_head"&&m&7){parts.push({hours:[0,1].map(i=>Math.max(m&2?g[1].hours[i]:0,(m&1?g[0].hours[i]:0)+(m&4?g[2].hours[i]:0)))});}
+  }
+  for(let i=0;i<2;i++){
+   const cap=Math.min(full?.hours?.[i]??Infinity,(m&top)===m?upper?.hours?.[i]??Infinity:Infinity,(m&bottom)===m?lower?.hours?.[i]??Infinity:Infinity);
+   hours[i]=Math.max(hours[i],Math.min(cap,parts.reduce((n,r)=>n+r.hours[i],0)));
+  }
+  open||=parts.some(r=>r.open);
+ }
+ return priced(hours,hours.map(h=>Math.ceil(h/rules.day)),open||hours[1]===full?.hours?.[1],true,"Approximate guide. Overlapping allowances count once and may include adjoining work. Detailed work may cost more.",{manual:true});
+}
+function priced(hours,sessions,open,provisional,reason,extra={}){
+ const range=(arr,fmt=String)=>fmt(arr[0])+(arr[0]===arr[1]?"":"–"+fmt(arr[1]))+(open?"+":"");
+ return {price:range(hours.map(h=>h*rules.hourly),gbp),time:range(hours)+" hours",visits:range(sessions)+(sessions[1]===1?" session":" sessions"),numeric:true,hours,sessions,open,provisional,reason,...extra};
+}
 function estimateSingle(p){
  if(!valid(p))return null;
  if(p.areas.length!==1)return review("Multiple areas need an individual plan to avoid counting overlapping work twice.");
@@ -100,12 +146,12 @@ function estimateSingle(p){
   const base=estimateSingle({areas:[{...p.areas[0],work:["new"]}],styles:["colour"]});
   const advice="Cover-ups usually take a similar amount of time to colour realism, even in black and grey. A touch-up may be needed after full healing; its time and cost are not included. Photos of the existing tattoo are needed to confirm suitability and the estimate.";
   if(!base?.numeric)return {...review(advice),coverUp:true};
-  return {...base,provisional:true,coverUp:true,reason:advice+(base.provisional?" The underlying area range is also provisional.":"")};
+  return {...base,provisional:true,coverUp:true,reason:advice+(base.provisional?" The underlying area range is also provisional.":"")+(base.manual?" "+base.reason:"")};
  }
  if(existing.some(w=>w!=="new"))return review("Existing ink needs individual assessment. Send photos of the tattoo and surrounding skin.");
  const a=p.areas[0],r=regionByKey(a.region),part=a.placements.find(k=>r.placements.find(x=>x[0]===k)?.[2])||a.placements[0];
  if(sided(a)&&a.side==="both")return review("This range is for one side. Both sides need an individual plan.");
- if(a.placements.length!==1)return review("Combined placements need a personalised estimate.");
+ if(a.placements.length!==1)return manual(a)?estimateManual(a,p.styles):review("Combined placements need a personalised estimate.");
  let hours,sessions,open=false,reason,provisional=false;
  if(["full_sleeve","full_leg_sleeve"].includes(part)){
  const extra=part==="full_leg_sleeve"?rules.legExtra:0;
@@ -130,13 +176,11 @@ function estimateSingle(p){
  }else if(SHOW_DRAFT_RANGES&&rules.draftHours[part]){
  const band=a.coverage==="wrap"&&rules.draftWrap[part]?rules.draftWrap[part]:rules.draftHours[part];
  hours=band.slice();if(a.scale==="small")hours=[Math.min(3,band[0]),Math.min(4,band[1])];
- // A conservative preliminary allowance, rounded to whole hours rather than false minute precision.
  if(p.styles.includes("colour")||p.styles.includes("not_sure")){const longer=hours.map(h=>Math.ceil(h*rules.colourPlanningFactor));hours=p.styles.length===1&&p.styles[0]==="colour"?longer:[hours[0],longer[1]];}
  sessions=hours.map(h=>Math.ceil(h/rules.day));provisional=true;reason="Preliminary planning range, not a published FAQ or artist-confirmed quote. Suitability, colour, skin and detail can change the duration.";
  }else return review("The FAQ does not specify a reliable range for this exact placement and size.");
  const fullDays=!hours;hours ||= sessions.map(n=>n*rules.day);
- const range=(arr,fmt=String)=>fmt(arr[0])+(arr[0]===arr[1]?"":"–"+fmt(arr[1]))+(open?"+":"");
- return {price:range(hours.map(n=>n*rules.hourly),gbp),time:range(hours)+" hours",visits:range(sessions)+(sessions[1]===1?" session":" sessions"),numeric:true,hours,sessions,open,provisional,reason:reason+(fullDays?" Budget assumes up to "+rules.day+" hours per full day. You pay for tattooing time used.":"")};
+ return priced(hours,sessions,open,provisional,reason+(fullDays?" Budget assumes up to "+rules.day+" hours per full day. You pay for tattooing time used.":""));
 }
 // Only add independent arm/leg estimates with established pricing.
 function breakdown(p){
@@ -151,8 +195,7 @@ function estimate(p){
   const hours=[0,0],sessions=[0,0];
   for(const {result} of parts){for(let i=0;i<2;i++){hours[i]+=result.hours[i];sessions[i]+=result.sessions[i];}}
   const open=parts.some(x=>x.result.open);
-  const range=(arr,fmt=String)=>fmt(arr[0])+(arr[0]===arr[1]?"":"–"+fmt(arr[1]))+(open?"+":"");
-  return {price:range(hours.map(n=>n*rules.hourly),gbp),time:range(hours)+" hours",visits:range(sessions)+" sessions",numeric:true,hours,sessions,open,provisional:true,combined:true,reason:"Planning total for separate arm and leg projects, assuming they are tattooed independently. The actual design and scheduling may change the total."};
+  return priced(hours,sessions,open,true,"Planning total for separate arm and leg projects, assuming they are tattooed independently. The actual design and scheduling may change the total.",{combined:true});
  }
  return {...review("A combined project needs an individual assessment. The separate area guides below are not a total and should not be added together."),combined:true};
 }
@@ -167,6 +210,6 @@ function booking(p){
 }
 function fromHash(hash){const q=new URLSearchParams(hash.slice(1));if(q.get("estimate")!=="2")return null;try{const raw=q.get("project");return raw&&raw.length<=6000?booking(JSON.parse(raw)):null;}catch{return null;}}
 function budgetPlan(amount){if(!Number.isFinite(amount)||amount<0)return null;const hours=Math.floor(amount/rules.hourly*4)/4;return {hours,fullDays:Math.floor(hours/rules.day),remainderHours:hours%rules.day,unused:Math.round((amount-hours*rules.hourly)*100)/100};}
-const api={rulesVersion:'2026-11-25.1',rules,budgetPlan,breakdown,REGIONS,WORK,STYLES,sides,scales,coverage,regionByKey,large,limb,paired,sided,sidedPlacement,wraps,half,halves,longitudinal,surfaces,valid,estimate,booking,fromHash};
+const api={rulesVersion:'2026-12-14.2',rules,budgetPlan,breakdown,REGIONS,WORK,STYLES,sides,scales,coverage,regionByKey,large,limb,paired,sided,sidedPlacement,wraps,half,halves,longitudinal,surfaces,valid,manual,estimate,booking,fromHash};
 if(typeof module==="object"&&module.exports)module.exports=api;else root.TattooPricing=api;
 })(globalThis);

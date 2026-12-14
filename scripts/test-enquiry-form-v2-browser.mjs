@@ -410,6 +410,32 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
   await page.getByLabel('Body area',{exact:true}).selectOption('leg|calf');
   assert.match(await page.locator('.calc-selection').innerText(),/Calf/);
   assert.equal(await page.locator('.calc-result').innerText(),'£980–£2,940');
+  // Assemble one arm manually, rather than using the preset. Exercise actual
+  // map hit handlers; order must not change either selection or price.
+  for(const zones of [["shoulder","outer_upper_arm","inner_bicep","elbow","inner_forearm","wrist"],["wrist","inner_forearm","elbow","inner_bicep","outer_upper_arm","shoulder"]]){
+    await page.getByRole('button',{name:'Reset calculator',exact:true}).click();
+    await page.getByRole('button',{name:'Add another area',exact:true}).click();
+    for(const area of zones){
+      const hit=page.locator('.calc-figure .hit[data-area="'+area+'"][data-side="left"]');
+      assert.equal(await hit.count(),1,area+" is selectable");
+      await hit.evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+      assert.match(await page.locator('.calc-result').innerText(),/£/);
+    }
+    assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+    if(process.env.TEST_CALCULATOR_3D==="1"){
+      await page.getByRole('button',{name:'3D',exact:true}).click();
+      const manualModel=page.locator('.calc-webgl[data-ready="true"][data-detail="high"]');
+      await manualModel.waitFor({timeout:30000});
+      const manualGroups=JSON.parse(await manualModel.getAttribute('data-highlighted-regions'));
+      assert.deepEqual(Object.keys(manualGroups).sort(),["elbow|left","forearm|left","shoulder|left","upper_arm|left","wrist|left"]);
+      await page.getByRole('button',{name:'2D',exact:true}).click();
+    }
+    await page.getByRole('button',{name:'Colour',exact:true}).click();
+    assert.equal(await page.locator('.calc-result').innerText(),'£7,840–£9,800+');
+    await page.getByRole('button',{name:'Black & Grey',exact:true}).click();
+    await page.locator('.calc-figure .hit[data-area="wrist"][data-side="left"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+    assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+  }
   await page.getByRole('button',{name:'Reset calculator',exact:true}).click();
   await page.getByRole('button',{name:'Add another area',exact:true}).click();
   await page.getByRole('button',{name:'Forearm',exact:true}).click();
@@ -476,7 +502,7 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
   assert.deepEqual(details.areas,[{region:'arm',placements:['full_sleeve'],work:['new']}]);
   assert.deepEqual(details.styles,['colour']);
   assert.equal(details.calculator_estimate.schema,'tattoo-estimate-v1');
-  assert.equal(details.calculator_estimate.rules_version,'2026-11-25.1');
+  assert.equal(details.calculator_estimate.rules_version,'2026-12-14.2');
   assert.equal(details.calculator_estimate.project.areas[0].placements[0],'full_sleeve');
   assert.deepEqual(details.calculator_estimate.project.styles,['colour']);
   assert.doesNotMatch(details.sizeNotes,/£/);
@@ -484,6 +510,140 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
   assert.match(submission.idea,/Placement and coverage: Full sleeve/);
   console.log('Calculator assets, decoded bytes:',bytes);
   await context.close();
+});
+
+await test('Manual body combinations preserve numeric prices and model masks', async () => {
+ const {page,context,log}=await openPage({init:()=>{
+  let mount;
+  Object.defineProperty(window,'VisharCalculator3D',{configurable:true,get:()=>mount,set(fn){
+   mount=Object.assign(async(...args)=>{const viewer=await fn(...args);window.__testSelectionMask=()=>Array.from(viewer.selectionMask());return viewer;},fn);
+   Object.defineProperty(mount,'supportsUnion',{get:()=>fn.supportsUnion,set:v=>fn.supportsUnion=v});
+  }});
+ }});
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ const three=process.env.TEST_CALCULATOR_3D==='1';console.log('Manual masks: '+(three?'3D vertex-level':'2D only'));
+ if(!three)await page.getByRole('button',{name:'2D',exact:true}).click();
+ const model=page.locator('.calc-webgl[data-ready="true"][data-detail="high"]');
+ if(three)await model.waitFor({timeout:30000});
+ const pick=async(region,part)=>{
+  const select=page.locator('#calc-placement-list');
+  await select.evaluate(el=>el.closest('details').open=true);
+  await select.selectOption(region+'|'+part);
+ };
+ const reset=()=>page.getByRole('button',{name:'Reset calculator',exact:true}).click();
+ const snapshot=async()=>({price:await page.locator('.calc-result').innerText(),vertices:three?Number(await model.getAttribute('data-selected-vertices')):0,groups:three?JSON.parse(await model.getAttribute('data-highlighted-regions')):{},mask:three?await page.evaluate(()=>window.__testSelectionMask()):[]});
+ for(const [region,parts,preset] of [
+  ['leg',['thigh','knee','calf','shin','ankle'],'full_leg_sleeve'],
+  ['back',['upper_back','shoulder_blade','spine','lower_back'],'full_back'],
+  ['chest_ribs',['sternum','one_side_chest','collarbone','ribs']],
+  ['stomach_sides',['stomach','side','hip']],
+  ['neck_head',['front_neck','side_neck','back_neck','behind_ear','head']],
+  ['hand',['back_of_hand','fingers','side_of_hand']],
+  ['foot',['top_of_foot','side_of_foot','toes']]
+ ]){
+  let single=[];
+  for(const part of parts){await reset();await pick(region,part);single.push(await snapshot());}
+  let previous;
+  for(const order of [parts,parts.slice().reverse()]){
+   await reset();await page.getByRole('button',{name:'Add another area',exact:true}).click();
+   for(const part of order)await pick(region,part);
+   const result=await snapshot();assert.match(result.price,/£/,region);
+   assert.match(await page.locator('.calc-selection').innerText(),/\+/);
+   if(three){
+    assert.ok(result.vertices>0,region);
+    for(const [i,s] of single.entries()){assert.equal(s.mask.length,result.mask.length);assert.ok(s.mask.every((v,j)=>!v||result.mask[j]),region+' must contain '+parts[i]);}
+   }
+   if(previous)assert.deepEqual(result,previous,region+' selection order');previous=result;
+  }
+  if(preset){await reset();await pick(region,preset);const expected=await snapshot();assert.equal(previous.price,expected.price,region+' preset price');if(three)assert.deepEqual(previous.mask,expected.mask,region+' preset mask');}
+ }
+ assert.deepEqual(log.errors,[]);
+ await context.close();
+});
+
+await test('Manual calculator rejects stale viewer protocol', async () => {
+ if(process.env.TEST_CALCULATOR_3D!=='1')return;
+ const {page,context}=await openPage();
+ await page.route('**/viewer.js',r=>r.fulfill({contentType:'text/javascript',body:'window.VisharCalculator3D=()=>{throw Error("incompatible viewer mounted")};'}));
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ await page.locator('.calc-figure').waitFor({timeout:15000});
+ await page.getByRole('button',{name:'Full sleeve',exact:true}).click();
+ assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+ await context.close();
+});
+
+await test('Manual body side and centre selection guards', async () => {
+ const {page,context,log}=await openPage();
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ await page.getByRole('button',{name:'2D',exact:true}).click();
+ const reset=async()=>{await page.getByRole('button',{name:'Reset calculator',exact:true}).click();await page.getByRole('button',{name:'Add another area',exact:true}).click();};
+ const tap=async(area,side)=>{
+  const hit=page.locator('.calc-figure .hit[data-area="'+area+'"][data-side="'+side+'"]');
+  assert.equal(await hit.count(),1,area+' '+side);
+  await hit.evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ };
+ const reject=async()=>assert.match(await page.locator('.calc-map-hint[role="status"]').innerText(),/same side/);
+ await reset();await tap('shoulder','left');await tap('elbow','right');await reject();
+ await reset();await tap('outer_thigh','left');await tap('knee','right');await reject();
+ await reset();await tap('sternum','right');await tap('ribs','left');
+ assert.match(await page.locator('.calc-selection').innerText(),/Left/);
+ assert.match(await page.locator('.calc-result').innerText(),/£/);
+ await page.getByRole('button',{name:'Back',exact:true}).click();await tap('ribs','right');
+ // A second sided zone on the opposite side must not silently change side.
+ await reject();
+ await reset();await page.getByRole('button',{name:'Back',exact:true}).click();
+ await tap('shoulder_blade','left');await tap('spine','left');
+ assert.match(await page.locator('.calc-selection').innerText(),/Left/);
+ assert.match(await page.locator('.calc-result').innerText(),/£/);
+ await tap('shoulder_blade','right');await reject();
+ assert.deepEqual(log.errors,[]);
+ await context.close();
+});
+
+await test('Manual arm selection survives enquiry intake', async () => {
+ const {page,context,log}=await openPage();
+ await page.goto(BASE+'/tattoo-price-calculator/');
+ await page.getByRole('button',{name:'Decline',exact:true}).click();
+ await page.getByRole('button',{name:'2D',exact:true}).click();
+ await page.getByRole('button',{name:'Add another area',exact:true}).click();
+ for(const area of ['wrist','inner_forearm','elbow','inner_bicep','outer_upper_arm','shoulder']){
+  await page.locator('.calc-figure .hit[data-area="'+area+'"][data-side="left"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ }
+ assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+ await page.locator('.calc-figure .hit[data-area="shoulder"][data-side="right"]').evaluate(e=>e.dispatchEvent(new MouseEvent('click',{bubbles:true})));
+ assert.match(await page.locator('.calc-map-hint[role="status"]').innerText(),/same side/);
+ assert.equal(await page.locator('.calc-result').innerText(),'£5,880–£7,840+');
+ await page.getByRole('button',{name:/Existing tattoo \/ cover-up/}).click();
+ assert.equal(await page.locator('.calc-result').innerText(),'£7,840–£9,800+');
+ assert.match(await page.locator('#calc-estimate').innerText(),/touch-up may be needed after full healing/);
+ assert.match(await page.locator('#calc-estimate').innerText(),/Photos of the existing tattoo/);
+ await page.getByRole('button',{name:/Cover-up · photos needed/}).click();
+ await page.getByRole('button',{name:'Colour',exact:true}).click();
+ await page.getByRole('button',{name:'Use this selection in an enquiry (optional)',exact:true}).click();
+ await expectSection(page,'Design');
+ await page.locator('#enquiry-v2').getByLabel(/^Your tattoo idea/).fill('Synthetic manual colour wildlife sleeve');
+ await upload(page,'design',[fixture('design.jpg')]);
+ await next(page);await pick(page,'Instagram');await next(page);
+ await contactEmail(page,{});await next(page);await send(page);
+ const submission=finalSubmission(log).fields,details=JSON.parse(submission.projectDetails);
+ const placements=['shoulder','upper_arm','inner_bicep','elbow','forearm','wrist'];
+ assert.deepEqual(details.areas,[{region:'arm',placements,work:['new']}]);
+ assert.deepEqual(details.styles,['colour']);
+ const saved=details.calculator_estimate;
+ assert.equal(saved.schema,'tattoo-estimate-v1');
+ assert.equal(saved.rules_version,'2026-12-14.2');
+ assert.deepEqual(saved.project.areas[0].placements,placements);
+ assert.equal(saved.project.areas[0].side,'left');
+ assert.equal(saved.project.areas[0].coverage,'unsure');
+ assert.equal(saved.project.areas[0].surface,'unsure');
+ assert.deepEqual(saved.project.styles,['colour']);
+ assert.match(submission.idea,/£7,840–£9,800/);
+ assert.deepEqual(log.errors,[]);
+ if(crmDir){assert.ok(intake(log),'local CRM Worker produced a trusted-intake RPC');}
+ await context.close();
 });
 
 await test('Calculator mobile optional booking dialog and live transfer', async () => {
