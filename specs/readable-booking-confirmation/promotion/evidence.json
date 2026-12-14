@@ -1,41 +1,41 @@
 {
-  "source_head": "c398c411cfe2e7129c57d4c3324a9b4ab2de4346",
-  "canonical_base": "f48fd04b4e5ae5ba648397eb118335e21c552322",
-  "ordered_migrations": [
-    {
-      "pr": 1588,
-      "head": "030f1ca863f762fbdbf3595ed29740323a0eaae5",
-      "migration": "20261209220000_optional_email_operator_intake.sql"
-    },
-    {
-      "pr": 1595,
-      "head": "1ee4d439339f54af1f8e04596d5f13facabd638e",
-      "migration": "20261210111917_google_contacts_durable_recovery.sql"
-    },
-    {
-      "pr": 1539,
-      "head": "fb68da787e9f7d2a9834d0ca17e0ed8991fe35e9",
-      "migration": "20261210115112_muse_m08_receipt_transaction.sql"
-    },
-    {
-      "pr": 1606,
-      "head": "dda5e59a9517659135046a8487ee8d45c4d11084",
-      "migration": "20261211154700_personal_availability_local_only.sql"
-    }
-  ],
+  "source_head": "dde47bd8f329d70d66d43414eab5da6537c984d0",
+  "canonical_base": "eaa94d71c8e6a71aaf2feb4a5ca39e93affb7366",
+  "production_ledger_read_only": {
+    "count": 465,
+    "head": "20261214090117",
+    "sorted_versions_md5": "c820cada0f331376e47a136f50748121"
+  },
   "own_migrations": [
-    "20261212213020_readable_booking_authority_storage.sql",
-    "20261212213022_readable_booking_authority_integration.sql"
+    "20261214213612_readable_booking_authority_storage.sql",
+    "20261214213741_readable_booking_authority_integration.sql"
   ],
-  "composition": "exact source SQL migration files and 8 upstream pgTAP files; explicit ACL union, not full Worker/PR merge",
-  "function_count": 1200,
-  "pgtap_files": 312,
-  "pgtap_assertions": 7913,
-  "patch_sha256": "2d2583a238846cae12d17a197ad166be8bbb22adff012f4214736183a622d60b",
-  "manifest_sha256": "58a6b9ab1908686ecd5b7fab56b740152611b0d91bd2b5eef08bb94c9fa0d176",
-  "permanent_pgtap_assertions": 35,
-  "rollout_concurrency_checks": 8,
-  "rollout_fixture_setup_assertions": 17,
-  "prior_patch_sha256": "79344976e38487e94ec6c2d042575d0a2456f945d38cb96253a95766eabd2872",
-  "reissue_note": "Unpublished filenames reissued after #1610. Historical source heads, ordered dependencies, installed manifest and test counts describe the prior proof only. Regenerate on promotion."
+  "permanent_test": "411_readable_booking_permanent.sql",
+  "composition": "complete actual canonical SQL and Worker base merged locally; package only, no shared path edits in PR",
+  "base_function_count": 1200,
+  "function_count": 1213,
+  "added_functions": 13,
+  "changed_functions": 3,
+  "removed_functions": 0,
+  "base_manifest_sha256": "ec9cbb9b8e8f1656438afd270c9171c45fa3383dd42eca5c34ea5da973d5c96e",
+  "manifest_sha256": "b65e49b9bfb162da47ed154bec6bef60649d7ca51e9f9bf8194a943238b47eef",
+  "patch_sha256": "8c9cca4185e648c4da5768ce7bb89ddcd0822bc8621cbcb8c1438549e0aedfbf",
+  "installed_migrations": 467,
+  "pgtap_files": 315,
+  "pgtap_assertions": 8049,
+  "permanent_pgtap_assertions": 43,
+  "pgtap_note": "Full suite 8049 included 35 prior v5 tests; final focused 43 includes eight additional manual-confirmation controls. Same SQL and Worker definitions.",
+  "worker_modules": 81,
+  "drain": 41,
+  "readback": 21,
+  "webhook": 62,
+  "receipt_crypto": 33,
+  "manual_confirmation_control": "Fresh exact single-v5 evidence, approved and enrolled in rollback-only fixture, manual no-deposit card delivery_unavailable and zero WhatsApp payloads; legacy v4 and paid group v5 controls remain.",
+  "lint": "pass",
+  "post_test_manifest_identical": true,
+  "synthetic_clients_remaining": 0,
+  "stack_removed": true,
+  "prior_patch_sha256": "2d2583a238846cae12d17a197ad166be8bbb22adff012f4214736183a622d60b",
+  "prior_manifest_sha256": "58a6b9ab1908686ecd5b7fab56b740152611b0d91bd2b5eef08bb94c9fa0d176",
+  "reservation": "Pending operator/active #1637 manifest owner reconciliation; future actual base changes require forward-only slot and manifest recheck. Do not release or activate."
 }

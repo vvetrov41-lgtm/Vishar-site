@@ -121,3 +121,34 @@ stack and its volumes. Never use a hosted or shared database.
 The new package still requires actual shared-file reservation, ordered
 merge composition, exact-head CI, independent release review and authorized
 Meta registration/activation. The earlier review is not formal approval.
+
+## Current-base promotion candidate (14 December 2026)
+
+This supersedes the earlier **composition evidence**, not the earlier independent
+reviews of the historical patch. The protected integration base is
+`eaa94d71c8e6a71aaf2feb4a5ca39e93affb7366`. Production read-only migration
+ledger: 465 versions, head `20261214090117`. The two unpublished SQL files
+were regenerated forward-only using pinned CLI 2.110.0:
+`20261214213612` (storage) and `20261214213741` (integration).
+They remain proposed slots, not production authorization.
+
+The current base has 1,200 function definitions. Installing the entire current
+base plus the two candidate migrations in an isolated local Supabase stack
+generated 1,213 definitions: exactly 13 additions, exactly the three intended
+replacements (creator, resolver, send admission), no removals. All 1,197 other
+hashes matched. In particular the inbound long-text function, manual-confirmation
+dispatcher, group anchor, grouped receipt and project schedule/status RPCs
+retain their canonical hashes. The full 315-file suite passed 8,049 assertions.
+The final focused test, renamed to 411 to avoid #1637's pending 410 prefix,
+passed 43/43 (eight additional controls on an actually approved and enrolled
+synthetic single v5, no-deposit card rejected with zero WhatsApp payloads).
+SQL lint passed; manifest unchanged after testing; no clients remained.
+Combined Worker suites passed 81/41/21/62/33 and scheduler controls.
+The stack was removed. No provider request or hosted mutation.
+
+The new patch and manifest are for this exact base only. The shared canonical
+manifest/RPC/ACL paths remain untouched by the PR until serialized ownership is
+confirmed. #1637 is a live claim and its pending migration is earlier than both
+proposed slots. If it merges first, regenerate the actual installed manifest
+and reconcile the exact composition before promotion. Neither old timestamps,
+historical counts, nor the local proof authorize deployment or Meta enrollment.

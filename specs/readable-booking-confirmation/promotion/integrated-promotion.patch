@@ -1,7 +1,115 @@
-diff --git a/supabase/migrations/20261212213022_readable_booking_authority_integration.sql b/supabase/migrations/20261212213022_readable_booking_authority_integration.sql
+diff --git a/scripts/test-whatsapp-drain-worker.mjs b/scripts/test-whatsapp-drain-worker.mjs
+index 1737d683..ec6db4e3 100644
+--- a/scripts/test-whatsapp-drain-worker.mjs
++++ b/scripts/test-whatsapp-drain-worker.mjs
+@@ -52,6 +52,47 @@ assert.equal(typeof worker.scheduled, 'function');
+   assert.deepEqual(failed, { ok: false, errorCode: 'database_unavailable' }, 'failures return a safe code, never details');
+ }
+
++// Readback must never delay ordinary delivery, even with a pending provider.
++{
++  const {handleInternalDrain,runBoundedReadableReadback}=await import('../workers/whatsapp-drain-worker.js');
++  const env={VISHAR_ENVIRONMENT:'production',WHATSAPP_DRAIN_ENABLED:'true'};
++  let readbackCalls=0,drained=0;
++  let finish;
++  const pending=new Promise(resolve=>{finish=resolve;});
++  const continuations=[];
++  const readback=async(_env,options)=>{
++    readbackCalls++;
++    assert.equal(options.limit,1);
++    assert.equal(options.signal.aborted,false);
++    return pending;
++  };
++  const run=(value,withContext=true)=>handleInternalDrain({...env,WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:value},
++    async()=>{drained++;return {claimed:1,succeeded:1,failed:0,unrecorded:0};},
++    undefined,undefined,undefined,undefined,{readback,waitUntil:withContext?p=>continuations.push(p):undefined});
++  for(const value of [undefined,true,'false','TRUE']){
++    assert.equal((await (await run(value)).json()).succeeded,1);
++  }
++  await run('true',false);
++  assert.equal(readbackCalls,0);
++  const response=await run('true');
++  assert.equal((await response.json()).succeeded,1);
++  assert.equal(drained,6);
++  assert.equal(readbackCalls,1);
++  assert.equal(continuations.length,1);
++  finish({targets:1,checked:1,approved:1,failed:0,stale:0});
++  await continuations[0];
++  let aborted=false;
++  const slow=async(_env,{fetchImpl,signal})=>{
++    await fetchImpl('https://example.test/',{signal:AbortSignal.timeout(1000)});
++  };
++  await runBoundedReadableReadback(env,slow,{timeoutMs:15,fetchImpl:(_url,{signal})=>
++    new Promise((_resolve,reject)=>{
++      signal.addEventListener('abort',()=>{aborted=true;reject(new Error('slow provider'));},{once:true});
++    })});
++  assert.equal(aborted,true,'aggregate deadline aborts a pending readback fetch');
++  console.log('Readable readback: six nonblocking drain controls plus aggregate timeout passed.');
++}
++
+ const originalLog = console.log;
+ const originalError = console.error;
+ const originalFetch = globalThis.fetch;
+diff --git a/scripts/test-whatsapp-drain.mjs b/scripts/test-whatsapp-drain.mjs
+index d625f500..f8f7e272 100644
+--- a/scripts/test-whatsapp-drain.mjs
++++ b/scripts/test-whatsapp-drain.mjs
+@@ -141,6 +141,10 @@ function makeFetch({
+           purpose: null, body_parameters: null, delivery_allowed: false,
+         }]);
+       }
++      if (name === 'service_resolve_readable_booking_payload') {
++        const row=bookingPayloadsByOutbox[args.p_outbox_id]?.[0];
++        return Response.json(row??null);
++      }
+       if (name === 'service_resolve_whatsapp_booking_card_payload') {
+         if (Object.prototype.hasOwnProperty.call(bookingPayloadsByOutbox, args.p_outbox_id)) {
+           return Response.json(bookingPayloadsByOutbox[args.p_outbox_id]);
+@@ -972,7 +976,12 @@ await test('v5 cannot send with flag alone or stale/mismatched resolver evidence
+   for(const c of cases){
+     const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[c.payload]},sendIntent:c.intentDenied?{proceed:false,reason:'send_result_unknown'}:readableIntent(c.payload)});
+     const result=await drainWhatsappOutboxById(c.environment,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
+-    assert.equal(result.outcome,c.allowed?'succeeded':'failed',c.label);
++    const paused=c.environment.WHATSAPP_READABLE_BOOKING_V5_ENABLED!=='true';
++    assert.equal(result.outcome,c.allowed?'succeeded':paused?'unrecorded':'failed',c.label);
++    if(paused){
++      assert.equal(result.errorCode,'whatsapp_readable_transport_paused');
++      assert.equal(mock.rpcCalls.some(x=>x.name==='record_whatsapp_outbox_result'),false,c.label);
++    }
+     assert.equal(mock.graphCalls.length,c.allowed?1:0,c.label);
+     assert.equal(mock.rpcCalls.some(x=>x.name==='service_begin_communication_send'),!!(c.allowed||c.intentDenied),c.label);
+   }
+diff --git a/scripts/test-worker-modules.mjs b/scripts/test-worker-modules.mjs
+index f430be2e..94eecdb7 100644
+--- a/scripts/test-worker-modules.mjs
++++ b/scripts/test-worker-modules.mjs
+@@ -341,6 +341,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
+     // Photos and remaining voice notes (specs/messages-media), private leased queue.
+     'service_claim_communication_media',
+     'service_claim_lifecycle_whatsapp_template_targets',
++    'service_claim_readable_booking_evidence',
+     'service_claim_video_booking_template_targets',
+     'service_claim_whatsapp_audio_transcriptions',
+     // Read-only Meta Coexistence evidence.
+@@ -354,11 +355,13 @@ test('the RPC allow-list is exactly the intake surface', () => {
+     'service_record_booking_card_template_status',
+     'service_record_lifecycle_whatsapp_template_failure',
+     'service_record_lifecycle_whatsapp_template_status',
++    'service_record_readable_booking_evidence',
+     'service_record_video_booking_template_status',
+     'service_record_whatsapp_coexistence_state',
+     'service_record_whatsapp_template_proposal',
+     'service_record_whatsapp_template_smoke_result',
+     // Leased, backend-only structured payloads for booking and lifecycle Utility templates.
++    'service_resolve_readable_booking_payload',
+     'service_resolve_whatsapp_booking_card_payload',
+     'service_resolve_whatsapp_lifecycle_payload',
+   ]);
+diff --git a/supabase/migrations/20261214213741_readable_booking_authority_integration.sql b/supabase/migrations/20261214213741_readable_booking_authority_integration.sql
 new file mode 100644
+index 00000000..9acb492b
 --- /dev/null
-+++ b/supabase/migrations/20261212213022_readable_booking_authority_integration.sql
++++ b/supabase/migrations/20261214213741_readable_booking_authority_integration.sql
 @@ -0,0 +1,975 @@
 +-- Default-OFF readable booking authority integration. No seed/registration.
 +-- Enrollment is distinct from permission to deliver already queued v5 cards.
@@ -978,11 +1086,26 @@ new file mode 100644
 + public.service_claim_readable_booking_evidence(integer),
 + public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)
 + to service_role;
-diff --git a/supabase/tests/407_readable_booking_permanent.sql b/supabase/tests/407_readable_booking_permanent.sql
+diff --git a/supabase/tests/050_rls_roles.sql b/supabase/tests/050_rls_roles.sql
+index 7dd11ed4..f974caa0 100644
+--- a/supabase/tests/050_rls_roles.sql
++++ b/supabase/tests/050_rls_roles.sql
+@@ -919,6 +919,9 @@ insert into expected_function_acl values
+   ('public.service_claim_whatsapp_template_proposals(integer)', false, false, true),
+   ('public.service_record_whatsapp_template_proposal(uuid,text,text,text,text,text)', false, false, true),
+   ('public.service_resolve_whatsapp_booking_card_payload(uuid,text)', false, false, true),
++  ('public.service_resolve_readable_booking_payload(uuid,text)', false, false, true),
++  ('public.service_claim_readable_booking_evidence(integer)', false, false, true),
++  ('public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)', false, false, true),
+
+   -- Invoicing (20260920121000). Browser-callable and finance-gated: every one
+   -- of these re-derives the artist from the record it is given and requires
+diff --git a/supabase/tests/411_readable_booking_permanent.sql b/supabase/tests/411_readable_booking_permanent.sql
 new file mode 100644
+index 00000000..8bcd116f
 --- /dev/null
-+++ b/supabase/tests/407_readable_booking_permanent.sql
-@@ -0,0 +1,218 @@
++++ b/supabase/tests/411_readable_booking_permanent.sql
+@@ -0,0 +1,256 @@
 +-- Permanent readable booking integration. Synthetic rollback only.
 +begin;
 +select no_plan();
@@ -1115,6 +1238,44 @@ new file mode 100644
 +select pass('real receipt before enrollment uses legacy v4');
 +select ok((crm_private.readable_booking_rollout_private('a1111111-1111-4111-8111-111111111111',
 + '11111111-1111-4111-8111-111111111111',1,true)->>'enqueue_enabled')::boolean,'separate owner enrollment succeeds');
++-- #1631/#1638 composition: a genuinely enrolled single v5 must not
++-- misrepresent a manual no-deposit confirmation. Roll back the extra card,
++-- leaving the ordinary eligible grouped receipt and legacy v4 controls intact.
++savepoint manual_v5_block;
++insert into crm_private.readable_booking_template_authority
++ (artist_id,template_name,integration_key,waba_id,phone_number_id,credential_generation,authority_epoch)
++values('a1111111-1111-4111-8111-111111111111','booking_card_tattoo_cash_single_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111',1);
++create temp table manual_v5_claim as select public.service_claim_readable_booking_evidence(1)->0 as c;
++select is((select c->>'template_name' from manual_v5_claim),'booking_card_tattoo_cash_single_v5','manual control claims exact single template');
++select ok(public.service_record_readable_booking_evidence('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_single_v5','vladimir-production','10001','10002','11111111-1111-4111-8111-111111111111','1',
++(select (c->>'claim_id')::uuid from manual_v5_claim),'APPROVED','10004',null),'manual control has fresh single v5 provider evidence');
++select ok(crm_private.readable_booking_pin_enable_private('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_single_v5','11111111-1111-4111-8111-111111111111',1,
++(select (c->>'claim_id')::uuid from manual_v5_claim),'10004'),'single v5 pin valid in synthetic control');
++select ok(crm_private.readable_booking_approved('a1111111-1111-4111-8111-111111111111',
++'booking_card_tattoo_cash_single_v5','en_GB','vladimir-production')
++ and (select enqueue_enabled from crm_private.readable_booking_route_authority),'single v5 actually approved and enrolled');
++update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=now()-interval '1 minute'
++where artist_id='a1111111-1111-4111-8111-111111111111';
++create temp table manual_v5_result(payload jsonb);
++grant insert,select on manual_v5_result to authenticated;
++set local role authenticated;
++select set_config('request.jwt.claims','{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
++insert into manual_v5_result select public.schedule_appointment_with_price(
++'a1111111-1111-4111-8111-111111111111','c7121111-1111-4111-8111-111111111111',
++'tattoo_session',date_trunc('day',now())+interval '125 days 11 hours',
++date_trunc('day',now())+interval '125 days 18 hours','confirmed',
++'c7171111-1111-4111-8111-111111111111','c7131111-1111-4111-8111-111111111111',null,980);
++reset role;
++select set_config('request.jwt.claims','{"role":"service_role"}',true);
++select is((select card_kind from crm_private.booking_cards where session_id=(select (payload->>'appointment_id')::uuid from manual_v5_result) and superseded_at is null),'tattoo_manual_confirmed','actual no-deposit card is manual');
++select is((select x.outcome from crm_private.booking_card_channel_decisions x join crm_private.booking_cards b on b.id=x.booking_card_id
++where b.session_id=(select (payload->>'appointment_id')::uuid from manual_v5_result) and b.superseded_at is null),'delivery_unavailable','enrolled v5 cannot admit an unpaid manual WhatsApp card');
++select is((select count(*)::int from crm_private.booking_card_whatsapp_payloads p join crm_private.booking_cards b on b.id=p.booking_card_id
++where b.session_id=(select (payload->>'appointment_id')::uuid from manual_v5_result)),0,'no legacy or v5 WhatsApp payload for unpaid card');
++rollback to savepoint manual_v5_block;
++select pass('manual v5 control rolled back, original paid receipt fixture preserved');
 +select set_config('request.jwt.claims',
 + '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
 +-- Prove the fixture really selects the intended channel before recording money.
@@ -1202,9 +1363,10 @@ new file mode 100644
 +select * from finish(true);
 +rollback;
 diff --git a/workers/lib/supabase.js b/workers/lib/supabase.js
+index 98c27108..6319cd4e 100644
 --- a/workers/lib/supabase.js
 +++ b/workers/lib/supabase.js
-@@ -49,6 +49,9 @@
+@@ -49,6 +49,9 @@ export const ALLOWED_RPCS = new Set([
    'record_whatsapp_outbox_result',
    'service_begin_communication_send',
    'service_resolve_whatsapp_booking_card_payload',
@@ -1215,9 +1377,10 @@ diff --git a/workers/lib/supabase.js b/workers/lib/supabase.js
    'service_claim_whatsapp_template_smoke_test',
    'service_record_whatsapp_template_smoke_result',
 diff --git a/workers/lib/whatsapp-drain.js b/workers/lib/whatsapp-drain.js
+index 1997560b..1daf7160 100644
 --- a/workers/lib/whatsapp-drain.js
 +++ b/workers/lib/whatsapp-drain.js
-@@ -293,7 +293,30 @@
+@@ -293,7 +293,30 @@ export async function processClaimedWhatsappJob(env, {
        if (payloadList.length !== 1) {
          throw new WhatsappDrainError('whatsapp_booking_card_resolution_invalid');
        }
@@ -1249,10 +1412,42 @@ diff --git a/workers/lib/whatsapp-drain.js b/workers/lib/whatsapp-drain.js
        bookingTemplate = validateBookingTemplatePayload(payloadEnvelope, job);
        if (payloadEnvelope?.is_booking_card === true && !bookingTemplate) {
          throw new WhatsappDrainError('whatsapp_booking_card_payload_invalid');
+diff --git a/workers/lib/whatsapp-reviewed-proposals.js b/workers/lib/whatsapp-reviewed-proposals.js
+index 35f8bdeb..163b6aef 100644
+--- a/workers/lib/whatsapp-reviewed-proposals.js
++++ b/workers/lib/whatsapp-reviewed-proposals.js
+@@ -550,15 +550,17 @@ export async function maintainWhatsappTemplateProposals(env,{limit=6,fetchImpl=f
+ // No scheduler invokes this export. It is separately default-OFF; a readback
+ // cannot create a template or pin/enable delivery. Never retry an uncertain
+ // database write. A new claim must come from the authority transaction.
+-export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fetch,db=null}={}){
++export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fetch,db=null,signal=null}={}){
+   const result={targets:0,checked:0,approved:0,failed:0,stale:0};
+   if(env?.WHATSAPP_READABLE_BOOKING_READBACK_ENABLED!=='true')return result;
+   if(!Number.isInteger(limit)||limit<1||limit>20)throw new Error('Invalid readable batch');
++  signal?.throwIfAborted();
+   db??=createSupabaseClient(env,fetchImpl);
+   const targets=await db.rpc('service_claim_readable_booking_evidence',{p_limit:limit});
+   if(!Array.isArray(targets)||targets.length>limit)throw new Error('Invalid readable authority claims');
+   result.targets=targets.length;
+   for(const target of targets){
++    signal?.throwIfAborted();
+     // Reject malformed/unowned claims before any provider request or record.
+     if(target?.artist_id!==VLADIMIR_ID||!Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind)
+       ||target.template_name!==KINDS[target.kind]||target.template_language!=='en_GB'
+@@ -601,6 +603,7 @@ export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fet
+     }catch(error){args.p_failure_code=safeCode(error);}
+     // The DB checks the same claim, generation, epoch and expiry under lock.
+     // Exactly one record attempt, even if the response is lost.
++    signal?.throwIfAborted();
+     try{
+       const recorded=await db.rpc('service_record_readable_booking_evidence',args);
+       if(recorded!==true){result.stale++;continue;}
 diff --git a/workers/whatsapp-drain-worker.js b/workers/whatsapp-drain-worker.js
+index cd374f29..bf310add 100644
 --- a/workers/whatsapp-drain-worker.js
 +++ b/workers/whatsapp-drain-worker.js
-@@ -6,7 +6,7 @@
+@@ -6,7 +6,7 @@ import { drainCommunicationMedia } from './lib/communication-media.js';
  import { maintainWhatsappBookingTemplates } from './lib/whatsapp-booking-templates.js';
  import { maintainWhatsappLifecycleTemplates } from './lib/whatsapp-booking-templates.js';
  import { maintainWhatsappCoexistenceState } from './lib/whatsapp-booking-templates.js';
@@ -1261,7 +1456,7 @@ diff --git a/workers/whatsapp-drain-worker.js b/workers/whatsapp-drain-worker.js
 
  // Outbound WhatsApp drain. It has no public surface: workers_dev and preview
  // URLs are off and the Worker has no route. Production invokes it from the
-@@ -77,6 +77,7 @@
+@@ -77,6 +77,7 @@ export async function handleInternalDrain(
    maintainLifecycleTemplates = maintainWhatsappLifecycleTemplates,
    probeCoexistence = maintainWhatsappCoexistenceState,
    smokeTest = drainWhatsappTemplateSmokeTest,
@@ -1269,7 +1464,7 @@ diff --git a/workers/whatsapp-drain-worker.js b/workers/whatsapp-drain-worker.js
  ) {
    if (env?.VISHAR_ENVIRONMENT !== 'production' || env?.WHATSAPP_DRAIN_ENABLED !== 'true') {
      return json({ ok: true, skipped: true, claimed: 0, succeeded: 0, failed: 0, unrecorded: 0 });
-@@ -221,14 +222,34 @@
+@@ -221,14 +222,34 @@ export async function handleInternalDrain(
        }));
      }
    }
@@ -1306,150 +1501,3 @@ diff --git a/workers/whatsapp-drain-worker.js b/workers/whatsapp-drain-worker.js
    },
    scheduled(_controller, env, ctx) {
      if (env.WHATSAPP_DRAIN_ENABLED !== 'true') {
-diff --git a/scripts/test-whatsapp-drain.mjs b/scripts/test-whatsapp-drain.mjs
---- a/scripts/test-whatsapp-drain.mjs
-+++ b/scripts/test-whatsapp-drain.mjs
-@@ -141,6 +141,10 @@
-           purpose: null, body_parameters: null, delivery_allowed: false,
-         }]);
-       }
-+      if (name === 'service_resolve_readable_booking_payload') {
-+        const row=bookingPayloadsByOutbox[args.p_outbox_id]?.[0];
-+        return Response.json(row??null);
-+      }
-       if (name === 'service_resolve_whatsapp_booking_card_payload') {
-         if (Object.prototype.hasOwnProperty.call(bookingPayloadsByOutbox, args.p_outbox_id)) {
-           return Response.json(bookingPayloadsByOutbox[args.p_outbox_id]);
-@@ -972,7 +976,12 @@
-   for(const c of cases){
-     const mock=makeFetch({bookingPayloadsByOutbox:{[VLADIMIR_OUTBOX]:[c.payload]},sendIntent:c.intentDenied?{proceed:false,reason:'send_result_unknown'}:readableIntent(c.payload)});
-     const result=await drainWhatsappOutboxById(c.environment,{outboxId:VLADIMIR_OUTBOX,fetchImpl:mock.fetchImpl});
--    assert.equal(result.outcome,c.allowed?'succeeded':'failed',c.label);
-+    const paused=c.environment.WHATSAPP_READABLE_BOOKING_V5_ENABLED!=='true';
-+    assert.equal(result.outcome,c.allowed?'succeeded':paused?'unrecorded':'failed',c.label);
-+    if(paused){
-+      assert.equal(result.errorCode,'whatsapp_readable_transport_paused');
-+      assert.equal(mock.rpcCalls.some(x=>x.name==='record_whatsapp_outbox_result'),false,c.label);
-+    }
-     assert.equal(mock.graphCalls.length,c.allowed?1:0,c.label);
-     assert.equal(mock.rpcCalls.some(x=>x.name==='service_begin_communication_send'),!!(c.allowed||c.intentDenied),c.label);
-   }
-diff --git a/scripts/test-worker-modules.mjs b/scripts/test-worker-modules.mjs
---- a/scripts/test-worker-modules.mjs
-+++ b/scripts/test-worker-modules.mjs
-@@ -341,6 +341,7 @@
-     // Photos and remaining voice notes (specs/messages-media), private leased queue.
-     'service_claim_communication_media',
-     'service_claim_lifecycle_whatsapp_template_targets',
-+    'service_claim_readable_booking_evidence',
-     'service_claim_video_booking_template_targets',
-     'service_claim_whatsapp_audio_transcriptions',
-     // Read-only Meta Coexistence evidence.
-@@ -354,11 +355,13 @@
-     'service_record_booking_card_template_status',
-     'service_record_lifecycle_whatsapp_template_failure',
-     'service_record_lifecycle_whatsapp_template_status',
-+    'service_record_readable_booking_evidence',
-     'service_record_video_booking_template_status',
-     'service_record_whatsapp_coexistence_state',
-     'service_record_whatsapp_template_proposal',
-     'service_record_whatsapp_template_smoke_result',
-     // Leased, backend-only structured payloads for booking and lifecycle Utility templates.
-+    'service_resolve_readable_booking_payload',
-     'service_resolve_whatsapp_booking_card_payload',
-     'service_resolve_whatsapp_lifecycle_payload',
-   ]);
-diff --git a/supabase/tests/050_rls_roles.sql b/supabase/tests/050_rls_roles.sql
---- a/supabase/tests/050_rls_roles.sql
-+++ b/supabase/tests/050_rls_roles.sql
-@@ -919,6 +919,9 @@
-   ('public.service_claim_whatsapp_template_proposals(integer)', false, false, true),
-   ('public.service_record_whatsapp_template_proposal(uuid,text,text,text,text,text)', false, false, true),
-   ('public.service_resolve_whatsapp_booking_card_payload(uuid,text)', false, false, true),
-+  ('public.service_resolve_readable_booking_payload(uuid,text)', false, false, true),
-+  ('public.service_claim_readable_booking_evidence(integer)', false, false, true),
-+  ('public.service_record_readable_booking_evidence(uuid,text,text,text,text,uuid,text,uuid,text,text,text)', false, false, true),
-
-   -- Invoicing (20260920121000). Browser-callable and finance-gated: every one
-   -- of these re-derives the artist from the record it is given and requires
-diff --git a/workers/lib/whatsapp-reviewed-proposals.js b/workers/lib/whatsapp-reviewed-proposals.js
---- a/workers/lib/whatsapp-reviewed-proposals.js
-+++ b/workers/lib/whatsapp-reviewed-proposals.js
-@@ -550,15 +550,17 @@
- // No scheduler invokes this export. It is separately default-OFF; a readback
- // cannot create a template or pin/enable delivery. Never retry an uncertain
- // database write. A new claim must come from the authority transaction.
--export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fetch,db=null}={}){
-+export async function maintainReadableBookingEvidence(env,{limit=6,fetchImpl=fetch,db=null,signal=null}={}){
-   const result={targets:0,checked:0,approved:0,failed:0,stale:0};
-   if(env?.WHATSAPP_READABLE_BOOKING_READBACK_ENABLED!=='true')return result;
-   if(!Number.isInteger(limit)||limit<1||limit>20)throw new Error('Invalid readable batch');
-+  signal?.throwIfAborted();
-   db??=createSupabaseClient(env,fetchImpl);
-   const targets=await db.rpc('service_claim_readable_booking_evidence',{p_limit:limit});
-   if(!Array.isArray(targets)||targets.length>limit)throw new Error('Invalid readable authority claims');
-   result.targets=targets.length;
-   for(const target of targets){
-+    signal?.throwIfAborted();
-     // Reject malformed/unowned claims before any provider request or record.
-     if(target?.artist_id!==VLADIMIR_ID||!Object.hasOwn(READABLE_BOOKING_COUNTS,target.kind)
-       ||target.template_name!==KINDS[target.kind]||target.template_language!=='en_GB'
-@@ -601,6 +603,7 @@
-     }catch(error){args.p_failure_code=safeCode(error);}
-     // The DB checks the same claim, generation, epoch and expiry under lock.
-     // Exactly one record attempt, even if the response is lost.
-+    signal?.throwIfAborted();
-     try{
-       const recorded=await db.rpc('service_record_readable_booking_evidence',args);
-       if(recorded!==true){result.stale++;continue;}
-diff --git a/scripts/test-whatsapp-drain-worker.mjs b/scripts/test-whatsapp-drain-worker.mjs
---- a/scripts/test-whatsapp-drain-worker.mjs
-+++ b/scripts/test-whatsapp-drain-worker.mjs
-@@ -50,6 +50,47 @@
-   const failed = await (await handleInternalDrain(env, async () => { throw Object.assign(new Error('x'), { code: 'database_unavailable' }); })).json();
-   console.error = quiet;
-   assert.deepEqual(failed, { ok: false, errorCode: 'database_unavailable' }, 'failures return a safe code, never details');
-+}
-+
-+// Readback must never delay ordinary delivery, even with a pending provider.
-+{
-+  const {handleInternalDrain,runBoundedReadableReadback}=await import('../workers/whatsapp-drain-worker.js');
-+  const env={VISHAR_ENVIRONMENT:'production',WHATSAPP_DRAIN_ENABLED:'true'};
-+  let readbackCalls=0,drained=0;
-+  let finish;
-+  const pending=new Promise(resolve=>{finish=resolve;});
-+  const continuations=[];
-+  const readback=async(_env,options)=>{
-+    readbackCalls++;
-+    assert.equal(options.limit,1);
-+    assert.equal(options.signal.aborted,false);
-+    return pending;
-+  };
-+  const run=(value,withContext=true)=>handleInternalDrain({...env,WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:value},
-+    async()=>{drained++;return {claimed:1,succeeded:1,failed:0,unrecorded:0};},
-+    undefined,undefined,undefined,undefined,{readback,waitUntil:withContext?p=>continuations.push(p):undefined});
-+  for(const value of [undefined,true,'false','TRUE']){
-+    assert.equal((await (await run(value)).json()).succeeded,1);
-+  }
-+  await run('true',false);
-+  assert.equal(readbackCalls,0);
-+  const response=await run('true');
-+  assert.equal((await response.json()).succeeded,1);
-+  assert.equal(drained,6);
-+  assert.equal(readbackCalls,1);
-+  assert.equal(continuations.length,1);
-+  finish({targets:1,checked:1,approved:1,failed:0,stale:0});
-+  await continuations[0];
-+  let aborted=false;
-+  const slow=async(_env,{fetchImpl,signal})=>{
-+    await fetchImpl('https://example.test/',{signal:AbortSignal.timeout(1000)});
-+  };
-+  await runBoundedReadableReadback(env,slow,{timeoutMs:15,fetchImpl:(_url,{signal})=>
-+    new Promise((_resolve,reject)=>{
-+      signal.addEventListener('abort',()=>{aborted=true;reject(new Error('slow provider'));},{once:true});
-+    })});
-+  assert.equal(aborted,true,'aggregate deadline aborts a pending readback fetch');
-+  console.log('Readable readback: six nonblocking drain controls plus aggregate timeout passed.');
- }
-
- const originalLog = console.log;
