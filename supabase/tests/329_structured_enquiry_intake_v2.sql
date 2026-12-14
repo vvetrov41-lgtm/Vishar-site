@@ -117,42 +117,35 @@ select throws_ok(
 );
 
 -- ---------------------------------------------------------------------------
--- WhatsApp-first enquiries without email
+-- WhatsApp-first enquiries still require a valid email on public self-service
 -- ---------------------------------------------------------------------------
+
+select throws_ok(
+  $$select public.create_enquiry_intake(
+      'bbbbbbbb-0000-4000-8000-000000000002',
+      jsonb_build_object('full_name', 'Walt App', 'phone', '+447700900222',
+                         'preferred_contact', 'WhatsApp'),
+      pg_temp.v2_meta(),
+      pg_temp.v2_files(1, 1))$$,
+  '22023', null,
+  'public v2 WhatsApp enquiry without email is rejected'
+);
 
 create temporary table t_wa as
 select public.create_enquiry_intake(
-  'bbbbbbbb-0000-4000-8000-000000000002',
-  -- The Worker has already converted a UK 07 mobile to E.164.
-  jsonb_build_object('full_name', 'Walt App', 'phone', '+447700900222',
-                     'preferred_contact', 'WhatsApp'),
+  'bbbbbbbb-0000-4000-8000-000000000003',
+  jsonb_build_object('full_name', 'Walt App', 'email', 'walt@example.test',
+                     'phone', '+447700900222', 'preferred_contact', 'WhatsApp'),
   pg_temp.v2_meta(),
   pg_temp.v2_files(1, 1)
 ) as r;
 
 select is((select r ->> 'client_match_method' from t_wa), 'created',
-          'a WhatsApp-only client is created');
+          'a WhatsApp-preferred client with valid email is created');
 select ok(
-  (select submitted_email is null and submitted_phone = '+447700900222'
-   from public.enquiries where idempotency_key = 'bbbbbbbb-0000-4000-8000-000000000002'),
-  'the enquiry stores no email and the submitted phone'
-);
-select ok(
-  (select c.email is null and c.phone_normalized = '+447700900222'
-   from public.clients c join public.enquiries e on e.client_id = c.id
-   where e.idempotency_key = 'bbbbbbbb-0000-4000-8000-000000000002'),
-  'the client is matchable by normalised phone'
-);
-
--- The same phone later with an email reuses the client.
-select is(
-  (select public.create_enquiry_intake(
-     'bbbbbbbb-0000-4000-8000-000000000003',
-     jsonb_build_object('full_name', 'Walt App', 'email', 'walt@example.test',
-                        'phone', '+447700900222', 'preferred_contact', 'Email'),
-     pg_temp.v2_meta(), pg_temp.v2_files(1, 1)) ->> 'client_match_method'),
-  'phone',
-  'a later enquiry with the same phone matches the WhatsApp-only client'
+  (select submitted_email = 'walt@example.test' and submitted_phone = '+447700900222'
+   from public.enquiries where idempotency_key = 'bbbbbbbb-0000-4000-8000-000000000003'),
+  'the enquiry stores the submitted email and phone'
 );
 
 select throws_ok(
@@ -166,20 +159,11 @@ select throws_ok(
 
 select throws_ok(
   $$select public.create_enquiry_intake(gen_random_uuid(),
-      jsonb_build_object('full_name', 'Bad Number', 'phone', '12345',
-                         'preferred_contact', 'WhatsApp'),
-      pg_temp.v2_meta(), pg_temp.v2_files(1, 0))$$,
-  '22023', null,
-  'a WhatsApp-only enquiry needs a matchable phone'
-);
-
-select throws_ok(
-  $$select public.create_enquiry_intake(gen_random_uuid(),
       jsonb_build_object('full_name', 'Bad Mail', 'email', 'not-an-email',
                          'phone', '+447700900444', 'preferred_contact', 'WhatsApp'),
       pg_temp.v2_meta(), pg_temp.v2_files(1, 0))$$,
-  '23514', null,
-  'a malformed email is refused by the shape check rather than silently dropped'
+  '22023', null,
+  'a malformed email is refused rather than silently dropped'
 );
 
 -- ---------------------------------------------------------------------------

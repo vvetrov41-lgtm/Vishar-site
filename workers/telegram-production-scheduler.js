@@ -1,3 +1,5 @@
+import { createSupabaseClient } from './lib/supabase.js';
+import { metaCaptureScopes, runMetaInboundCapture } from './lib/muse-meta-capture.js';
 import { observedDeliveryOutages, MARKETING_SPEND_INCIDENT_URL } from './lib/marketing-spend-incident.mjs';
 import telegramWorker from './telegram-drain-worker.js';
 import { drainMetaConversionOutbox } from './lib/meta-ads.js';
@@ -269,12 +271,18 @@ async function readMarketingRefreshSummary(response) {
 }
 const MARKETING_FAILURE_STAGES=new Set(['configuration','quota','grant','collect','recheck','deliver']);
 const MARKETING_FAILURE_REASONS=new Set(['invalid_key_map','missing_account_key','invalid_receiver_url','unconfigured','rate_limited','failed']);
+const MARKETING_DELIVERY_FAILURE_REASONS=new Set([
+  'delivery_network','delivery_invalid_snapshot','delivery_access_denied','delivery_not_found',
+  'delivery_rate_limited','delivery_unavailable','delivery_redirect','delivery_upstream_error','delivery_rejected',
+]);
 export function marketingRefreshFailure(status,value) {
   const safe={http_status:Number.isInteger(status)&&status>=100&&status<=599?status:0,result:['disabled','unconfigured','partial_failure'].includes(value?.status)?value.status:'unrecognized',accounts:[]};
   if(Array.isArray(value?.accounts)&&value.accounts.length<=2){
     for(const row of value.accounts){
       if(MARKETING_ACCOUNTS.has(row?.account_id)&&row.status==='failed'&&MARKETING_FAILURE_STAGES.has(row.stage)){
-        safe.accounts.push({account_id:row.account_id,stage:row.stage,reason:MARKETING_FAILURE_REASONS.has(row.reason)?row.reason:'failed'});
+        const knownReason=MARKETING_FAILURE_REASONS.has(row.reason)
+          || (row.stage==='deliver'&&MARKETING_DELIVERY_FAILURE_REASONS.has(row.reason));
+        safe.accounts.push({account_id:row.account_id,stage:row.stage,reason:knownReason?row.reason:'failed'});
       }
     }
   }
@@ -384,6 +392,24 @@ export async function runSharedCreativeObservationRefresh(env, { scheduledTime, 
   }
 }
 
+// Default-off capture of committed communication references. No provider
+// access or classifier dispatch; existing shared cron owns the periodic work.
+export async function runSharedMuseMetaCapture(env) {
+  const plan = metaCaptureScopes(env);
+  if (plan.state === 'disabled') return plan;
+  try {
+    if (plan.state !== 'ready') throw Error('muse_meta_scope_invalid');
+    const client = createSupabaseClient(env);
+    const result = await runMetaInboundCapture(env, { rpc: client.rpc });
+    console.log('muse meta capture', JSON.stringify(result));
+    if (result.state !== 'completed') throw Error('muse_meta_capture_incomplete');
+    return result;
+  } catch {
+    console.error('muse meta capture failed');
+    throw failure('muse_meta_capture_failed', 'Muse Meta capture failed');
+  }
+}
+
 async function settle(tasks) {
   const results = await Promise.allSettled(tasks);
   const failed = results.find((result) => result.status === 'rejected');
@@ -436,6 +462,13 @@ export function createProductionScheduler(baseWorker = telegramWorker) {
       if (env?.VISHAR_ENVIRONMENT === 'production'
           && env?.WHATSAPP_SHARED_DRAIN_ENABLED === 'true') {
         tasks.push(runSharedWhatsappDrain(env));
+      }
+
+      // Capture references only, separately from provider maintenance.
+      // Explicit artist configuration plus database policy are both required.
+      if (env?.VISHAR_ENVIRONMENT === 'production'
+          && env?.MUSE_META_CAPTURE_ENABLED === 'true') {
+        tasks.push(runSharedMuseMetaCapture(env));
       }
 
       // Instagram webhook subscription and token renewal.

@@ -1,0 +1,6 @@
+{
+  "from": "20261212213008",
+  "to": "20261212213009",
+  "reason": "PR #1573: channel-scoped review pagination, retain the legacy snapshot.",
+  "pr": 1573
+}

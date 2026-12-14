@@ -1,10 +1,10 @@
 import { createSupabaseClient } from './supabase.js';
 import {
   CalendarConnectorError,
-  loadArtistRefreshToken,
   refreshGoogleAccessToken,
   validateCalendarRoute,
 } from './google-calendar.js';
+import { loadCalendarConnectionCredential } from './google-contacts-connection.js';
 import { createGoogleAvailabilityProvider } from './google-calendar-availability.js';
 
 const CALENDAR_AVAILABILITY_KINDS = new Set([
@@ -20,7 +20,7 @@ function randomWorkerId() {
   const bytes = new Uint8Array(12);
   crypto.getRandomValues(bytes);
   const suffix = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-  return `calendar-availability-worker-${suffix}`;
+  return `calendar-availability-private-${suffix}`;
 }
 
 function safeLimit(value) {
@@ -72,7 +72,7 @@ async function recordResult(supabase, job, workerId, result) {
     p_calendar_version: job.calendar_version,
     p_succeeded: result.succeeded,
     p_event_id: result.eventId || null,
-    p_error_code: result.succeeded ? null : result.errorCode,
+    p_error_code: result.suppressed ? 'calendar_projection_suppressed' : (result.succeeded ? null : result.errorCode),
   });
 }
 
@@ -92,14 +92,33 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     p_outbox_id: claimed.outbox_id,
   });
   const route = firstRow(resolved);
-  const { calendarId } = validateCalendarRoute(route, claimed);
-  const refreshToken = await loadArtistRefreshToken(env, claimed, route);
-  const accessToken = await refreshGoogleAccessToken(env, refreshToken, fetchImpl);
+  const { artist, calendarId } = validateCalendarRoute(route, claimed);
+  // The shared studio calendar is a work-booking projection. Vladimir's
+  // personal holds remain authoritative in CRM, never in a provider calendar.
+  // Old projections are removed only from the pinned studio destination.
+  const suppressPersonal = artist.alias === 'vladimir' && claimed.block_kind === 'personal';
+  if (suppressPersonal && calendarId !== 'info@labeltattooprivate.co.uk') {
+    // A changed destination cannot prove the absence of an old studio copy.
+    // Fail closed, rather than touching a native personal calendar event.
+    throw new CalendarConnectorError('provider_route_invalid');
+  }
+  const { credential: tokenRecord, verifyAfterRefresh } = await loadCalendarConnectionCredential(env, claimed, route, fetchImpl);
+  const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
+  if (verifyAfterRefresh) {
+    const latest = await supabase.rpc('resolve_outbox_route', { p_outbox_id: claimed.outbox_id });
+    await verifyAfterRefresh(firstRow(latest));
+  }
   const provider = createGoogleAvailabilityProvider({
     accessToken,
     calendarId,
     fetchImpl,
   });
+
+  if (suppressPersonal) {
+    await provider.removeOwnedStudioProjection(claimed);
+    await recordResult(supabase, claimed, workerId, { succeeded: true, suppressed: true });
+    return { outboxId: claimed.outbox_id, outcome: 'succeeded', projection: 'suppressed' };
+  }
 
   let result;
   if (claimed.kind === 'calendar_availability_create') {

@@ -90,6 +90,23 @@ describe('booking card status line', () => {
     })).toBe('Booking card · WhatsApp · WhatsApp: sent');
   });
 
+  it('distinguishes manual booking and prior uncertain delivery from success', async () => {
+    expect(await line({
+      card_kind: 'tattoo_manual_confirmed', currency: 'GBP', session_price: 980,
+      deposit_paid: 0, remaining_balance: 980, channel: 'email',
+    })).toMatch(/no deposit recorded, session price £980/);
+    expect(await line({
+      card_kind: 'tattoo_deposit_paid', channel: null, channel_outcome: null,
+      deliveries: [{channel:'email',status:'skipped',skip_reason:'prior_manual_confirmation_uncertain',
+        queued_at:null,sent_at:null,failed_at:null}],
+    })).toBe('Booking card · Email: previous delivery needs checking');
+    expect(await line({
+      card_kind: 'tattoo_deposit_paid', channel: null, channel_outcome: null,
+      deliveries: [{channel:'instagram',status:'skipped',skip_reason:'prior_manual_confirmation_sent',
+        queued_at:null,sent_at:null,failed_at:null}],
+    })).toBe('Booking card · Instagram: confirmation already sent');
+  });
+
   it('keeps eligibility reasons ahead of the channel', async () => {
     expect(await line({
       eligible: false,
