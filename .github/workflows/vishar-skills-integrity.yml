@@ -1,0 +1,34 @@
+name: Vishar skills integrity
+on:
+  pull_request:
+  push:
+    branches: [main, agent/platform-telegram-self-service]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  skills-integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify reviewed skill copies against .vishar-skills.sha256
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in .claude .agents .claude/skills .agents/skills; do test ! -L "$p"; done
+          sha256sum --strict -c .vishar-skills.sha256
+          listed=$(sed -E 's/^[0-9a-f]{64}  //' .vishar-skills.sha256 | sort)
+          names=$(printf '%s\n' "$listed" | grep -E '^\.(claude|agents)/skills/vishar-' | cut -d/ -f3 | sort -u)
+          test -n "$names"
+          test -z "$(printf '%s\n' "$names" | grep -Evx 'vishar-[a-z0-9]+(-[a-z0-9]+)*')"
+          pinned=$(grep -l '^Pinned Vishar source: ' .claude/skills/vishar-*/SKILL.md .agents/skills/vishar-*/SKILL.md 2>/dev/null | cut -d/ -f3 | sort -u || true)
+          test -z "$(comm -23 <(printf '%s\n' $pinned) <(printf '%s\n' $names) | grep .)"
+          dirs=$(for n in $names; do printf '.claude/skills/%s .agents/skills/%s ' "$n" "$n"; done)
+          test -z "$(find $dirs ! -type f ! -type d)"
+          actual=$( { find $dirs -type f; echo docs/third-party/superpowers-LICENSE.txt; } | sort)
+          test "$listed" = "$actual"
+          for n in $names; do cmp ".claude/skills/$n/SKILL.md" ".agents/skills/$n/SKILL.md"; done
+          for n in $names; do grep -Eq '^Pinned Vishar source: https:\/\/github\.com\/vvetrov41-lgtm\/Vishar-Engineering/blob/[0-9a-f]{40}/skills/'"$n"'/SKILL\.md' ".agents/skills/$n/SKILL.md"; done

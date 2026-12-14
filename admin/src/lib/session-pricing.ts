@@ -66,6 +66,7 @@ export type BookingCardReason =
   | 'artist_timezone_missing'
   | 'appointment_type_without_card'
   | 'session_price_missing'
+  | 'manual_confirmation_finance_needs_review'
   | 'deposit_not_paid_for_session'
   | 'deposit_currency_mismatch'
   | 'deposit_exceeds_price'
@@ -84,7 +85,7 @@ export interface BookingCardStatus {
   session_id: string;
   eligible: boolean;
   reason: BookingCardReason | string | null;
-  card_kind: 'tattoo_deposit_paid' | 'consultation_booked' | null;
+  card_kind: 'tattoo_deposit_paid' | 'tattoo_manual_confirmed' | 'consultation_booked' | null;
   currency: string | null;
   session_price: number | null;
   deposit_paid: number | null;
@@ -220,6 +221,7 @@ const REASON_COPY: Record<'en' | 'ru', Record<string, string>> = {
     artist_timezone_missing: 'The artist has no time zone set.',
     appointment_type_without_card: 'This appointment type has no booking card.',
     session_price_missing: 'No session price yet: set it in "Sessions without a price" above.',
+    manual_confirmation_finance_needs_review: 'Check the payment records before sending a booking confirmation.',
     deposit_not_paid_for_session: 'No paid deposit covers this session yet.',
     deposit_currency_mismatch: 'The deposit currency differs from the session currency.',
     deposit_exceeds_price: 'The deposit is larger than the session price. Check the price.',
@@ -235,6 +237,7 @@ const REASON_COPY: Record<'en' | 'ru', Record<string, string>> = {
     artist_timezone_missing: 'У артиста не указан часовой пояс.',
     appointment_type_without_card: 'Для этого типа записи карточка не отправляется.',
     session_price_missing: 'Нет цены сеанса: укажи её в блоке «Сеансы без цены» выше.',
+    manual_confirmation_finance_needs_review: 'Проверь платежи перед отправкой подтверждения записи.',
     deposit_not_paid_for_session: 'Оплаченный депозит пока не покрывает этот сеанс.',
     deposit_currency_mismatch: 'Валюта депозита не совпадает с валютой сеанса.',
     deposit_exceeds_price: 'Депозит больше стоимости сеанса. Проверь цену.',

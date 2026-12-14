@@ -24,6 +24,12 @@ import assert from 'node:assert/strict';
 const WORKFLOW_DIR = '.github/workflows';
 const RELEASE = 'private-production-release.yml';
 const OBSERVER = 'private-production-release-observer.yml';
+const INVENTORY = 'cloudflare-production-inventory.yml';
+const MCP_FIRST_REPLY = 'mcp-production-first-reply.yml';
+const MCP_CATALOGUE = 'mcp-production-catalogue-rollout.yml';
+// Dedicated MCP routes that live under the inventory namespace.
+const MCP_INVENTORY_ROUTES = [MCP_FIRST_REPLY, MCP_CATALOGUE];
+const INVENTORY_SAMPLE = 'release/private-crm-rc903-inventory-preflight';
 const RELEASE_PREFIX = 'release/private-crm-rc';
 
 // Full releases that must keep working, including names that merely contain a
@@ -131,6 +137,32 @@ export function check(workflows) {
     }
   }
 
+  const inventory = workflows.get(INVENTORY);
+  const routes = MCP_INVENTORY_ROUTES.filter((name) => workflows.has(name));
+  if (inventory) {
+    const inventoryFilter = pushBranches(inventory);
+    if (!filterMatches(inventoryFilter, INVENTORY_SAMPLE)) {
+      errors.push('The ordinary inventory ref must start the inventory workflow');
+    }
+    for (const name of routes) {
+      const routeFilter = pushBranches(workflows.get(name));
+      if (filterMatches(routeFilter, INVENTORY_SAMPLE)) {
+        errors.push(`The ordinary inventory ref must start only the inventory workflow, not ${name}`);
+      }
+      const routePatterns = routeFilter.filter((pattern) => !pattern.startsWith('!'));
+      if (routePatterns.length === 0) errors.push(`${name} lacks its dedicated push route`);
+      for (const pattern of routePatterns) {
+        for (const ref of samplesFor(pattern)) {
+          if (!filterMatches(routeFilter, ref)) continue;
+          if (filterMatches(inventoryFilter, ref)) errors.push(`${INVENTORY} must not start for MCP route ref ${ref} (${name})`);
+          for (const other of routes) {
+            if (other !== name && filterMatches(pushBranches(workflows.get(other)), ref)) errors.push(`${other} must not start for ${name} ref ${ref}`);
+          }
+        }
+      }
+    }
+  }
+
   for (const ref of FULL_RELEASE_REFS) {
     if (!filterMatches(releaseFilter, ref)) errors.push(`${RELEASE} no longer starts for full release ref ${ref}`);
     if (!filterMatches(observerFilter, ref)) errors.push(`${OBSERVER} no longer observes full release ref ${ref}`);
@@ -173,6 +205,27 @@ function selfTest() {
   const drift = new Map(good);
   drift.set(OBSERVER, wf(['release/private-crm-rc*']));
   assert.ok(check(drift).some((error) => /push filter must equal/.test(error)));
+  const reply = 'release/private-crm-rc*-inventory-mcp-first-reply';
+  const inventory = 'release/private-crm-rc*-inventory-*';
+  const sole = [filter[0], filter[1], `!${inventory}`];
+  const inventoryGuard = guard.replace('  release/private-crm-rc*)', `  ${inventory}) exit 1 ;;\n  release/private-crm-rc*)`);
+  const overlap = new Map([
+    [RELEASE, wf(sole, inventoryGuard)], [OBSERVER, wf(sole, inventoryGuard)],
+    [INVENTORY, wf([inventory])], [MCP_FIRST_REPLY, wf([reply])],
+  ]);
+  assert.ok(check(overlap).some((error) => /must not start for MCP route ref/.test(error)));
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`]));
+  assert.deepEqual(check(overlap), []);
+  overlap.set(INVENTORY, wf([inventory, `!${inventory}`]));
+  assert.ok(check(overlap).some((error) => /ordinary inventory ref/.test(error)));
+  const catalogue = 'release/private-crm-rc*-inventory-mcp-catalogue-rollout';
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`]));
+  overlap.set(MCP_CATALOGUE, wf([catalogue]));
+  assert.ok(check(overlap).some((error) => /must not start for MCP route ref .*catalogue/.test(error)));
+  overlap.set(INVENTORY, wf([inventory, `!${reply}`, `!${catalogue}`]));
+  assert.deepEqual(check(overlap), []);
+  overlap.set(MCP_CATALOGUE, wf([catalogue, reply]));
+  assert.ok(check(overlap).some((error) => /must not start for mcp-production-first-reply\.yml ref/.test(error)));
   console.log('Release ref routing guard self-test passed.');
 }
 

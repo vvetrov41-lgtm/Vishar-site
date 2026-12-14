@@ -1,0 +1,6 @@
+{
+  "from": "20261212213013",
+  "to": "20261212213014",
+  "reason": "PR #1595: durable Google Contacts recovery schema only; processing stays disabled.",
+  "pr": 1595
+}

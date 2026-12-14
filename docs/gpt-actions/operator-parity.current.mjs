@@ -305,6 +305,8 @@ export const OPERATOR_PARITY = Object.freeze([
   row('communications.enquiry.create', 'Communications', 'manage_enquiries', 'write', A, 'createEnquiryFromCommunication', ['public.gpt_create_enquiry_from_communication', 'public.create_enquiry_from_communication']),
 
   // ----------------------------------------------------------- Notifications
+  row('attention.inbound_review.snapshot', 'Notifications', 'view_crm', 'read', N, 'getMuseInboundReviewSnapshot', ['public.get_muse_inbound_review_snapshot'],
+    { note: 'Provisional inbound review counts and opaque references, scoped to the authorized artist. Notifications owns pending operator attention; no message content or mutation. GPT wrapper owed, not routed or exposed.' }),
   row('followups.list', 'Notifications', 'view_notifications', 'read', A, 'listFollowUps', ['public.gpt_list_follow_ups']),
   row('followups.create', 'Notifications', 'manage_notifications', 'write', A, 'createFollowUp', ['public.gpt_create_follow_up', 'public.create_follow_up']),
   row('followups.complete', 'Notifications', 'manage_notifications', 'write', A, 'completeFollowUp', ['public.gpt_complete_follow_up', 'public.complete_follow_up']),
