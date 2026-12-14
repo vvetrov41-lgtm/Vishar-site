@@ -85,7 +85,7 @@ insert into cases values
 ('old operator decision cannot close new request','wa:25','v2','wa:24','v1','no_reply_needed',true,true,false,false,true,false,false,true,false,'reply_required','operator'),
 ('untrusted source cannot close','wa:26','v1','wa:26','v1','no_reply_needed',true,true,false,false,false,false,false,true,false,'needs_review','unknown'),
 ('unknown handled evidence cannot close','wa:27','v1','wa:27','v1','no_reply_needed',true,true,null,false,false,false,false,true,true,'needs_review','classifier');
-do $
+do $$
 declare failures text; n int;
 begin
   select string_agg(label, ', ' order by label) into failures
