@@ -20,8 +20,14 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  const groups=new Map(manifest.groups.map(g=>[g.id,g]));
  const regions=new Map(manifest.regions.map(v=>{const g=groups.get(v.group),def=BASES[g.base];if(!def)throw Error("Unmapped model region: "+v.key);const area=typeof def.area==="string"?def.area:(def.area[v.facet]||def.area["*"]);if(!area)throw Error("Unmapped model facet: "+v.key);return [v.id,{...v,area,base:g.base,side:g.side==="l"?"left":g.side==="r"?"right":null}];}));
  const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
- let color,ids,positions,world,worldPoints,worldNormals,selectedMask,backBounds={},forearmBounds={},armSections={},legSections={};let currentView="front",lastPick=null;
- const dark=new THREE.Color("#303030"),light=new THREE.Color("#eeeeee"),vec=new THREE.Vector3();
+ let selectionField,color,ids,positions,world,worldPoints,worldNormals,selectedMask,backBounds={},forearmBounds={},armSections={},legSections={};let currentView="front",lastPick=null;
+ // Linear palette calibrated against the previously published calculator in the unified r186 renderer.
+ const dark=new THREE.Color().setRGB(.29,.29,.29),light=new THREE.Color().setRGB(238/255,238/255,238/255),vec=new THREE.Vector3();
+ // v4 uses the same region-cut geometry as TattooBodyMap. Legacy v2 still
+ // needs its historical deltoid trim until old cached entry scripts expire.
+ const originalBoundaries=/\/v4-[a-f0-9]{64}\/$/.test(new URL(base).pathname);
+ canvas.dataset.boundarySource=originalBoundaries?"model-v4":"legacy-v2";
+ const signedHalf=(face,x,z,outer)=>face==="inner"?-x*outer:face==="outer"?x*outer:face==="back"?-z:z;
  function sideFor(region,i){if(region.side)return region.side;if(["chest","upper_back","neck","head","abdomen","pelvis"].includes(region.base))return worldPoints[i*3]>0?"left":"right";return null;}
  function cacheGeometry(){
  worldPoints=new Float32Array(ids.count*3);worldNormals=new Float32Array(ids.count*3);selectedMask=new Uint8Array(ids.count);backBounds={};forearmBounds={};armSections={};legSections={};
@@ -57,7 +63,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  const face=info.half==="inner"||info.half==="outer"?info.half:info.surface==="unsure"?"front":info.surface||"front",s=(info.region==="leg"?legSections:armSections)[side],j=i*3,outer=side==="left"?1:-1;
  let x=worldNormals[j],z=worldNormals[j+2];
  if(s){const t=THREE.MathUtils.clamp((worldPoints[j+1]-s.minY)/s.step,0,s.centres.length-1),a=Math.floor(t),b=Math.min(a+1,s.centres.length-1),cx=THREE.MathUtils.lerp(s.centres[a][0],s.centres[b][0],t-a),cz=THREE.MathUtils.lerp(s.centres[a][1],s.centres[b][1],t-a);x=worldPoints[j]-cx;z=worldPoints[j+2]-cz;}
- return face==="inner"?x*outer<=0:face==="outer"?x*outer>=0:face==="back"?z<=0:z>=0;
+ return signedHalf(face,x,z,outer);
  }
  // Choose one anatomical surface for a small design, preferring the last tapped surface.
  for(let i=0;i<ids.count;i++){
@@ -80,58 +86,74 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  patch.min=Math.min(patch.min,d);
  }
  let count=0,shoulderTrimmed=0;const highlighted={};
+ // Region membership is categorical and exact: a cut triangle belongs to one
+ // region, as in TattooBodyMap. Extra calculator-only cuts use a signed
+ // distance in world units, not black/white values interpolated at vertices.
  for(let i=0;i<ids.count;i++){
- const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side);
- let active=!!info;
- if(active&&info.scale==="area"){
- const j=i*3,x=Math.abs(worldPoints[j]),y=worldPoints[j+1],z=worldPoints[j+2],g=groups.get(region.group);
+ const region=regions.get(Math.round(ids.getX(i))),j=i*3,px=worldPoints[j],x=Math.abs(px),y=worldPoints[j+1],z=worldPoints[j+2],g=groups.get(region.group);
+ let side=sideFor(region,i),info=coverage(region.area,side),sideCut=1;
+ if(!region.side&&side){
+ const other=side==="left"?"right":"left",otherInfo=coverage(region.area,other);
+ if(!info&&otherInfo){side=other;info=otherInfo;}
+ if(info&&(!otherInfo||!coverage(region.area,sideFor(region,i))))sideCut=side==="left"?px:-px;
+ }
+ let field=info?sideCut:-1;
+ const cut=d=>{field=Math.min(field,d);};
+ if(info&&info.scale==="area"){
  switch(info.part){
- case "upper_back": if(region.base==="spine")active=y>=(backBounds.upper_back?.[0]??1.14);break;
- case "lower_back": if(region.base==="spine")active=y<=(backBounds.lower_back?.[1]??1.12);break;
- case "shoulder_blade": if(region.base==="upper_back")active=x>=.055&&y>=1.18;break;
- case "side_neck": active=region.base==="neck"&&x>=.025;break;
- case "behind_ear": active=region.base==="head"&&x>=.055&&y>=1.51&&y<=1.62&&z<=.02;break;
- case "back_of_hand": active=region.base==="hand"&&region.facet==="back";break;
- case "side_of_hand": active=region.base==="hand"&&g&&x>=Math.abs(g.center[0])+.012;break;
- case "top_of_foot": active=region.base==="foot"&&region.facet==="top";break;
- case "side_of_foot": active=region.base==="foot"&&g&&x>=Math.abs(g.center[0])+.014&&y<g.center[1]+.045;break;
- case "toes": active=region.base==="foot"&&region.facet==="top"&&g&&z>g.center[2]+.055;break;
- case "side": if(region.base==="abdomen")active=x>=.09;break;
+ case "upper_back": if(region.base==="spine")cut(y-(backBounds.upper_back?.[0]??1.14));break;
+ case "lower_back": if(region.base==="spine")cut((backBounds.lower_back?.[1]??1.12)-y);break;
+ case "shoulder_blade": if(region.base==="upper_back")cut(Math.min(x-.055,y-1.18));break;
+ case "side_neck": cut(region.base==="neck"?x-.025:-1);break;
+ case "behind_ear": cut(region.base==="head"?Math.min(x-.055,y-1.51,1.62-y,.02-z):-1);break;
+ case "back_of_hand": cut(region.base==="hand"&&region.facet==="back"?1:-1);break;
+ case "side_of_hand": cut(region.base==="hand"&&g?x-Math.abs(g.center[0])-.012:-1);break;
+ case "top_of_foot": cut(region.base==="foot"&&region.facet==="top"?1:-1);break;
+ case "side_of_foot": cut(region.base==="foot"&&g?Math.min(x-Math.abs(g.center[0])-.014,g.center[1]+.045-y):-1);break;
+ case "toes": cut(region.base==="foot"&&region.facet==="top"&&g?z-g.center[2]-.055:-1);break;
+ case "side": if(region.base==="abdomen")cut(x-.09);break;
  }
  }
- if(active&&info.scale==="area"&&region.base==="elbow"){
- const upper=info.part==="upper_arm"||info.part==="half_sleeve"&&info.half==="upper",lower=info.part==="forearm"||info.part==="half_sleeve"&&info.half==="lower",cut=armSections[side]?.elbowY;
- if(Number.isFinite(cut)){if(upper)active=worldPoints[i*3+1]>=cut;else if(lower)active=worldPoints[i*3+1]<cut;}
+ if(info&&info.scale==="area"&&region.base==="elbow"){
+ const upper=info.part==="upper_arm"||info.part==="half_sleeve"&&info.half==="upper",lower=info.part==="forearm"||info.part==="half_sleeve"&&info.half==="lower",yCut=armSections[side]?.elbowY;
+ if(Number.isFinite(yCut)){if(upper)cut(y-yCut);else if(lower)cut(yCut-y);}
  }
- if(active&&(broadPanel(info)||["half_sleeve","half_leg_sleeve"].includes(info.part)&&["inner","outer"].includes(info.half)))active=panelFacing(info,side,i);
- if(active&&info.part==="half_leg_sleeve"&&region.base==="knee"){const cut=legSections[side]?.elbowY;if(Number.isFinite(cut)){if(info.half==="upper")active=worldPoints[i*3+1]>=cut;else if(info.half==="lower")active=worldPoints[i*3+1]<cut;}}
- // Arm projects stop at the deltoid cap. The source shoulder label also
- // contains medial/top vertices on the trapezius; keep those out of arm coverage.
- if(active&&info.scale==="area"&&region.base==="shoulder"&&["shoulder","upper_arm","half_sleeve","three_quarter_sleeve","full_sleeve"].includes(info.part)){
+ if(info&&(broadPanel(info)||["half_sleeve","half_leg_sleeve"].includes(info.part)&&["inner","outer"].includes(info.half)))cut(panelFacing(info,side,i));
+ if(info&&info.part==="half_leg_sleeve"&&region.base==="knee"){const yCut=legSections[side]?.elbowY;if(Number.isFinite(yCut)){if(info.half==="upper")cut(y-yCut);else if(info.half==="lower")cut(yCut-y);}}
+ // Do not cut the approved v4 shoulder a second time. Its boundary already
+ // excludes the neighbouring torso/armpit labels in the original map.
+ if(!originalBoundaries&&info&&info.scale==="area"&&region.base==="shoulder"&&["shoulder","upper_arm","half_sleeve","three_quarter_sleeve","full_sleeve"].includes(info.part)){
  const shoulder=armSections[side]?.shoulder;
- if(shoulder){const y=worldPoints[i*3+1],lateral=Math.abs(worldPoints[i*3]),rise=Math.max(0,y-shoulder.center[1]);
- const medialLimit=Math.abs(shoulder.center[0])-shoulder.radius*.30+.85*rise;
- const topLimit=shoulder.center[1]+shoulder.radius*.72;
- if(lateral<medialLimit||y>topLimit){active=false;shoulderTrimmed++;}}
+ if(shoulder){const rise=Math.max(0,y-shoulder.center[1]),medialLimit=Math.abs(shoulder.center[0])-shoulder.radius*.30+.85*rise,topLimit=shoulder.center[1]+shoulder.radius*.72;
+ const d=Math.min(x-medialLimit,topLimit-y);if(field>=0&&d<0)shoulderTrimmed++;cut(d);}
  }
- if(active&&onePanel(info))active=panels.get(keyFor(info,side))===region.id;
- if(active&&info.part==="three_quarter_sleeve"&&(region.area==="inner_forearm"||region.area==="outer_forearm")){const b=forearmBounds[region.side];active=!!b&&worldPoints[i*3+1]>=(b[0]+b[1])/2;}
- if(active&&info.scale==="small"){
+ if(info&&onePanel(info))cut(panels.get(keyFor(info,side))===region.id?1:-1);
+ if(info&&info.part==="three_quarter_sleeve"&&(region.area==="inner_forearm"||region.area==="outer_forearm")){const b=forearmBounds[region.side];cut(b?y-(b[0]+b[1])/2:-1);}
+ if(info&&info.scale==="small"){
  const patch=patches.get(keyFor(info,side));
- active=!!patch&&patch.id===region.id&&Math.hypot(worldPoints[i*3]-patch.center[0],worldPoints[i*3+1]-patch.center[1],worldPoints[i*3+2]-patch.center[2])<=Math.max(patch.radius,patch.min+.008);
+ cut(patch&&patch.id===region.id?Math.max(patch.radius,patch.min+.008)-Math.hypot(px-patch.center[0],y-patch.center[1],z-patch.center[2]):-1);
  }
- selectedMask[i]=active?1:0;if(active){count++;const key=region.base+"|"+(side||"centre");highlighted[key]=(highlighted[key]||0)+1;}
- const c=active?light:dark;color.setXYZ(i,c.r,c.g,c.b);
+ const active=field>=0;selectedMask[i]=active?1:0;if(active){count++;const key=region.base+"|"+(side||"centre");highlighted[key]=(highlighted[key]||0)+1;}
+ selectionField.setX(i,field);const c=active?light:dark;color.setXYZ(i,c.r,c.g,c.b);
  }
- canvas.dataset.shoulderTrimmed=String(shoulderTrimmed);canvas.dataset.highlightedRegions=JSON.stringify(highlighted);canvas.dataset.selectedVertices=String(count);canvas.dataset.vertexCount=String(ids.count);color.needsUpdate=true;invalidate();
+ canvas.dataset.shoulderTrimmed=String(shoulderTrimmed);canvas.dataset.highlightedRegions=JSON.stringify(highlighted);canvas.dataset.selectedVertices=String(count);canvas.dataset.vertexCount=String(ids.count);selectionField.needsUpdate=true;color.needsUpdate=true;invalidate();
  }
  async function load(file){const gltf=await loader.loadAsync(new URL(file,base).href);if(dead){gltf.scene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});return;}
  let src;gltf.scene.traverse(o=>{if(o.isMesh&&!src)src=o;});if(!src||!src.geometry.attributes._data)throw Error("Missing region-labelled mesh");src.updateWorldMatrix(true,false);const next=src.geometry,nextIds=next.attributes._data;
  for(let i=0;i<nextIds.count;i++)if(!regions.has(Math.round(nextIds.getX(i))))throw Error("Invalid GLB region id");
  if(mesh){scene.remove(mesh);geometry.dispose();}
  geometry=next;ids=nextIds;positions=geometry.attributes.position;world=src.matrixWorld.clone();src.material.dispose();
+ selectionField=new THREE.BufferAttribute(new Float32Array(ids.count),1);geometry.setAttribute("calculatorSelection",selectionField);
  color=new THREE.BufferAttribute(new Float32Array(ids.count*3),3);geometry.setAttribute("color",color);
- material??=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.78,metalness:0});
+ if(!material){
+ material=new THREE.MeshStandardMaterial({vertexColors:true,roughness:.78,metalness:0});
+ material.onBeforeCompile=shader=>{
+ shader.uniforms.calculatorDark={value:dark};shader.uniforms.calculatorLight={value:light};
+ shader.vertexShader=shader.vertexShader.replace("#include <common>","#include <common>\nattribute float calculatorSelection;\nvarying float vCalculatorSelection;").replace("#include <begin_vertex>","#include <begin_vertex>\nvCalculatorSelection=calculatorSelection;");
+ shader.fragmentShader=shader.fragmentShader.replace("#include <common>","#include <common>\nuniform vec3 calculatorDark;\nuniform vec3 calculatorLight;\nvarying float vCalculatorSelection;").replace("#include <color_fragment>","#include <color_fragment>\nfloat aa=max(fwidth(vCalculatorSelection)*0.5,0.000001);\nfloat selected=smoothstep(-aa,aa,vCalculatorSelection);\nvec3 corrected=mix(calculatorDark,calculatorLight,selected);\ndiffuseColor.rgb*=corrected/max(vColor.rgb,vec3(0.000001));");
+ };
+ material.customProgramCacheKey=()=>"calculator-original-boundaries-v1";
+ }
  mesh=new THREE.Mesh(geometry,material);mesh.matrixAutoUpdate=false;mesh.matrix.copy(world);scene.add(mesh);mesh.updateMatrixWorld(true);cacheGeometry();recolor();invalidate();
  }
  const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();let down=null,multi=false;
