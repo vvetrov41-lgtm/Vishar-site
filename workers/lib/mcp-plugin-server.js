@@ -1,4 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
+import { readPrivateMcpImage } from './mcp-private-image-read.js';
 import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
@@ -290,12 +291,42 @@ const SERVER_INSTRUCTIONS = [
   'One client and a known date for a consultation or tattoo session (prepare for it, what to discuss, reschedule, after it): the first CRM data call is crm_list_appointments for that calendar day in Europe/London; find the client among that day\'s rows, then crm_get_consultation_context for that appointment and answer from it. Its gaps are informational; a candidate enquiry is already included. Follow up only with crm_search_client_email_history when communications.email_history_incomplete is true, or, for an ambiguous link, with the record the user picks. Use crm_search_appointment_clients only if the client is not on that day or no date was given; crm_get_client only when contact details are needed.',
 ].join('\n');
 
-function discoverResult() {
+// Native image transport is dormant by default, with an explicit independently
+// verified response-size ceiling required before an operator may expose it.
+export const PRIVATE_IMAGE_TOOL = Object.freeze({
+  name: 'crm_view_original_image',
+  description: 'View one authorized original image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns the original image, not an AI description. If an image is unavailable or too large, explain that you could not view it. Does not support Gmail attachments or external URLs.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      source: { type: 'string', enum: ['enquiry', 'project', 'message'] },
+      parent_id: { type: 'string', format: 'uuid' },
+      image_id: { type: 'string', format: 'uuid' },
+    },
+    required: ['source', 'parent_id', 'image_id'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
+});
+
+function privateImageByteCap(env) {
+  const configuredCap = env?.MCP_PRIVATE_IMAGE_MAX_BYTES;
+  if (env?.MCP_PRIVATE_IMAGE_READ_ENABLED !== 'true'
+    || typeof configuredCap !== 'string'
+    || !/^[1-9][0-9]{0,6}$/.test(configuredCap)) return null;
+  const cap = Number(configuredCap);
+  return Number.isSafeInteger(cap) && cap <= 8 * 1024 * 1024 ? cap : null;
+}
+
+const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL.';
+
+function discoverResult(env) {
   return {
     resultType: 'complete',
     supportedVersions: [MCP_PROTOCOL_VERSION],
     capabilities: { tools: {} },
-    instructions: SERVER_INSTRUCTIONS,
+    instructions: privateImageByteCap(env) === null ? SERVER_INSTRUCTIONS : SERVER_INSTRUCTIONS + '\n' + PRIVATE_IMAGE_GUIDANCE,
     ttlMs: 300000,
     cacheScope: 'private',
     _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -383,7 +414,7 @@ async function measureReadLatency(request, env, args, metrics) {
 async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
   if (body.method === 'server/discover') {
     if (exactKeys(body.params, ['_meta']).length) return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
-    return rpcResult(body.id, discoverResult());
+    return rpcResult(body.id, discoverResult(env));
   }
   if (body.method === 'tools/list') {
     if (exactKeys(body.params, ['_meta', 'cursor']).length || (body.params.cursor != null && body.params.cursor !== '')) {
@@ -393,7 +424,8 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
       resultType: 'complete',
       tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
         ...marketingMcpTools(env).map(tool => tool.definition),
-        ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : [])],
+        ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : []),
+        ...(privateImageByteCap(env) !== null ? [PRIVATE_IMAGE_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
       _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -412,6 +444,38 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
         const code = ['permission_denied', 'authentication_required', 'rate_limited', 'invalid_argument', 'unexpected_argument', 'diagnostic_unavailable'].includes(safe.error)
           ? safe.error : 'diagnostic_failed';
         return rpcResult(body.id, toolResult({ error: code, message: 'The read latency probe could not complete.' }, true));
+      }
+    }
+    if (body.params.name === PRIVATE_IMAGE_TOOL.name) {
+      const maxBytes = privateImageByteCap(env);
+      if (maxBytes === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(PRIVATE_IMAGE_TOOL.inputSchema, args);
+        const image = await readPrivateMcpImage({
+          supabaseUrl: env.SUPABASE_URL,
+          publishableKey: env.SUPABASE_PUBLISHABLE_KEY,
+          accessToken: bearer(request),
+          source: args.source,
+          parentId: args.parent_id,
+          imageId: args.image_id,
+          maxBytes,
+        }, fetchImpl);
+        return rpcResult(body.id, {
+          resultType: 'complete',
+          content: [image],
+          isError: false,
+          _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
+        });
+      } catch (error) {
+        if (error instanceof McpPluginActionError) {
+          // Do not echo caller-supplied keys from image arguments.
+          return rpcResult(body.id, toolResult({ error: 'invalid_argument', message: 'Use a supported source, parent ID and image ID only.' }, true));
+        }
+        if (error?.code === 'image_too_large') {
+          return rpcResult(body.id, toolResult({ error: 'image_too_large', message: 'The original exceeds the configured image transport limit. It was not viewed.' }, true));
+        }
+        return rpcResult(body.id, toolResult({ error: 'image_unavailable', message: 'The original CRM image is unavailable or not permitted. It was not viewed.' }, true));
       }
     }
     const marketing = marketingMcpTools(env).find(tool => tool.definition.name === body.params.name);
