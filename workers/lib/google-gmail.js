@@ -548,6 +548,7 @@ function buildRawMessage({ toEmail, subject, body, htmlBody = null, rfc822Messag
 
 async function sendMessage(accessToken, {
   toEmail, subject, body, htmlBody = null, attachments = [], emailMessageId, threadId, inReplyTo, references, fetchImpl = fetch,
+  beforePost = null,
 }) {
   const rfc822MessageId = deterministicRfc822MessageId(emailMessageId);
   const existing = await findMessageByRfc822Id(accessToken, rfc822MessageId, fetchImpl);
@@ -559,6 +560,8 @@ async function sendMessage(accessToken, {
     if (!safeProviderId(threadId)) throw new Error('gmail_thread_id_invalid');
     payload.threadId = threadId;
   }
+  // The optional server guard runs after deduplication and immediately before POST.
+  if (beforePost) await beforePost();
   const sent = await gmailFetch('/gmail/v1/users/me/messages/send', accessToken, {
     method: 'POST', body: payload, fetchImpl,
   });
