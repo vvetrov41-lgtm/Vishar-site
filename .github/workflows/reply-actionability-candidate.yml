@@ -40,3 +40,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test specs/1639-reply-actionability/prompt-receipt.test.mjs
+      - run: node specs/1639-reply-actionability/worker-composition-probe.mjs
