@@ -1,5 +1,11 @@
 -- #1629: artist-scoped manual booking confirmation. No production backfill or provider approval changes.
 ALTER TABLE crm_private.booking_card_artist_settings ADD COLUMN manual_confirmation_enabled_from timestamptz;
+-- Evidence of possible Gmail handoff, not evidence that a message was sent.
+-- Only the canonical claim path sets this for manual booking email jobs.
+ALTER TABLE public.integration_outbox ADD COLUMN manual_confirmation_email_authorized_at timestamptz;
+COMMENT ON COLUMN public.integration_outbox.manual_confirmation_email_authorized_at IS
+ 'First positive manual booking email claim authorization; retains possible handoff across lease expiry, denial and supersession.';
+
 COMMENT ON COLUMN crm_private.booking_card_artist_settings.manual_confirmation_enabled_from IS 'Explicit activation; NULL disables manual no-deposit confirmations. No historical backfill.';
 CREATE TABLE crm_private.manual_tattoo_booking_confirmations (
   session_id uuid PRIMARY KEY REFERENCES public.sessions(id) ON DELETE RESTRICT,
@@ -518,20 +524,30 @@ BEGIN
 END;
 $patch$;
 
--- Existing manual receipt sync deliberately excludes all existing cards.
--- A current manual confirmation is the precise exception, so settled
--- actual ledger facts can supersede stale zero-deposit snapshots.
+-- Extend the original first-live-deposit rule only for matching manual
+-- history, including cards superseded while the mode was disabled.
+-- Keep every existing fresh-receipt, zero-payment, finance and paid-request
+-- guard. Do not reissue an existing paid card or revive an old manual card.
 DO $patch$
 DECLARE
   v_source text:=pg_get_functiondef('public.record_session_receipt(uuid,uuid,text,numeric,text,timestamptz)'::regprocedure);
-  v_before text:=$old$  if v_fresh_deposit_card
-     and v_request.policy_snapshot->>'origin' = 'manual_session_receipt'$old$;
-  v_after text:=$new$  if (v_fresh_deposit_card OR (
-       p_purpose='deposit' AND v_session.status='confirmed'
-       AND v_session.appointment_type='tattoo_session' AND v_session.start_at>clock_timestamp()
-       AND EXISTS (SELECT 1 FROM crm_private.booking_cards b
-         WHERE b.session_id=p_session_id AND b.card_kind='tattoo_manual_confirmed' AND b.superseded_at IS NULL)))
-     and v_request.policy_snapshot->>'origin' = 'manual_session_receipt'$new$;
+  v_before text:=$old$    and not exists (
+      select 1 from crm_private.booking_cards b where b.session_id = p_session_id
+    );$old$;
+  v_after text:=$new$    and not exists (
+      select 1 from crm_private.booking_cards b where b.session_id = p_session_id
+        and b.card_kind <> 'tattoo_manual_confirmed'
+    )
+    and (
+      not exists (select 1 from crm_private.booking_cards b where b.session_id = p_session_id)
+      or exists (
+        select 1 from crm_private.booking_cards b
+        where b.session_id=p_session_id and b.card_kind='tattoo_manual_confirmed'
+          and b.artist_id=v_session.artist_id and b.client_id=v_session.client_id
+          and b.project_id is not distinct from v_session.project_id
+          and b.enquiry_id is not distinct from v_session.enquiry_id
+      )
+    );$new$;
 BEGIN
   IF length(v_source)-length(replace(v_source,v_before,''))<>length(v_before) THEN
     RAISE EXCEPTION 'manual receipt sync patch drift';
@@ -651,7 +667,9 @@ AS $$
     AND b.session_price=p_session_price AND b.card_kind='tattoo_manual_confirmed'
     AND (d.status='sent' OR m.status='sent' OR o.status='succeeded'
       OR cm.status::text IN ('sent','delivered','read')
-      OR o.status='leased' OR o.attempt_count>0 OR EXISTS (
+      OR (d.channel='email' AND o.manual_confirmation_email_authorized_at IS NOT NULL)
+      OR (d.channel<>'email' AND (o.status='leased' OR o.attempt_count>0))
+      OR EXISTS (
         SELECT 1 FROM crm_private.resend_correspondence_attempts a WHERE a.outbox_id=o.id))
   ORDER BY (d.status='sent' OR m.status='sent' OR o.status='succeeded'
       OR cm.status::text IN ('sent','delivered','read')) DESC NULLS LAST,b.created_at DESC
@@ -851,6 +869,36 @@ DECLARE
 BEGIN
  IF length(v_source)-length(replace(v_source,v_before,''))<>length(v_before) THEN
   RAISE EXCEPTION 'manual WhatsApp transport guard drift';
+ END IF;
+ EXECUTE replace(v_source,v_before,v_after);
+END;
+$patch$;
+
+
+-- In the same UPDATE which grants the Gmail lease, remember whether a manual
+-- card was eligible at the claim boundary. An invalid first claim after stop
+-- must not be confused with a possible provider handoff; an earlier valid
+-- claim (even if its lease expired without acknowledgement) remains uncertain.
+-- The old Worker uses this unchanged RPC and needs no new response fields.
+DO $patch$
+DECLARE
+ v_source text:=pg_get_functiondef('public.claim_email_outbox(text,integer,integer)'::regprocedure);
+ v_before text:=$old$        leased_by = p_worker_id,
+        leased_at = now(),$old$;
+ v_after text:=$new$        manual_confirmation_email_authorized_at = CASE
+          WHEN o.manual_confirmation_email_authorized_at IS NULL AND EXISTS (
+            SELECT 1 FROM public.email_messages m
+            JOIN crm_private.booking_cards b ON b.id=m.booking_card_id
+            WHERE m.id=o.email_message_id AND m.artist_id=o.artist_id
+              AND b.artist_id=o.artist_id AND b.card_kind='tattoo_manual_confirmed'
+              AND crm_private.manual_booking_card_send_allowed(b.id)
+          ) THEN clock_timestamp()
+          ELSE o.manual_confirmation_email_authorized_at END,
+        leased_by = p_worker_id,
+        leased_at = now(),$new$;
+BEGIN
+ IF length(v_source)-length(replace(v_source,v_before,''))<>length(v_before) THEN
+  RAISE EXCEPTION 'manual email claim evidence patch drift';
  END IF;
  EXECUTE replace(v_source,v_before,v_after);
 END;

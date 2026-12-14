@@ -151,21 +151,40 @@ const [target]=rpc('service_resolve_gmail_outbox_target',{p_outbox_id:pe,p_worke
 const sent=await dispatchResendCorrespondence({job:pj,target,env:envResend,db,workerId,subject:pj.subject,fetchImpl:async()=>{posts++;return Response.json({id:'f7411111-1111-4111-8111-111111111197'});}});
 check('previous Resend paid card still works with migration',()=>{assert.equal(sent.outcome,'sent');assert.equal(state(pe),'succeeded:ok');assert.equal(posts,2);});
 console.log('Rollback previous Worker scenarios: '+passed+'/9; zero manual provider POSTs, two synthetic paid POSTs.');
-// Newly discovered rollback-readiness defect. A later project sync can
-// supersede stopped manual cards before the actual deposit is received.
-// The two receipts below must produce a paid card or a truthful suppression
-// decision; an eligible session with no current card/deliveries is not ready.
+// Regression: actual first deposit after the stop/supersession and code
+// rollback. The historical unpaid card stays dead. Only the provably
+// never-authorized email can get a new ordinary paid confirmation.
 pay(emailReserved,'f7411111-1111-4111-8111-111111111198');
 pay(emailPending,'f7411111-1111-4111-8111-111111111199');
 const lateUnknown=status(emailReserved),lateUnsent=status(emailPending);
+check('late unknown: paid snapshot exists, original uncertainty retained',()=>{
+ assert.equal(lateUnknown.card_kind,'tattoo_deposit_paid');
+ assert.equal(Number(lateUnknown.deposit_paid),250);assert.equal(Number(lateUnknown.remaining_balance),730);
+ assert.ok(lateUnknown.card);
+ assert.equal(lateUnknown.deliveries.length,1);
+ assert.equal(lateUnknown.deliveries[0].status,'skipped');
+ assert.equal(lateUnknown.deliveries[0].skip_reason,'prior_manual_confirmation_uncertain');
+ assert.equal(state(er),'dead:resend_correspondence_uncertain');
+});
+check('late known unsent: ordinary paid confirmation exactly once',()=>{
+ assert.equal(lateUnsent.card_kind,'tattoo_deposit_paid');
+ assert.equal(Number(lateUnsent.deposit_paid),250);assert.equal(Number(lateUnsent.remaining_balance),730);
+ assert.ok(lateUnsent.card);
+ assert.equal(lateUnsent.deliveries.length,1);assert.equal(lateUnsent.deliveries[0].status,'queued');
+ assert.equal(sql("select count(*) from crm_private.booking_cards b join public.integration_outbox o on o.dedupe_key='email:booking_card:'||b.id::text where b.session_id="+literal(emailPending)+" and b.card_kind='tattoo_deposit_paid' and b.superseded_at is null;"),'1');
+ assert.equal(sql("select count(*) from public.integration_outbox where id="+literal(ep)+" and status='dead' and manual_confirmation_email_authorized_at is null;"),'1');
+});
+check('all original manual cards remain obsolete and receipt replay is idempotent',()=>{
+ pay(emailReserved,'f7411111-1111-4111-8111-111111111198');
+ pay(emailPending,'f7411111-1111-4111-8111-111111111199');
+ assert.deepEqual(status(emailReserved),lateUnknown);
+ assert.deepEqual(status(emailPending),lateUnsent);
+ assert.equal(sql("select count(*) from crm_private.booking_cards where session_id in ("+[emailPending,emailReserved].map(literal).join(',')+") and card_kind='tattoo_manual_confirmed' and (superseded_at is null or crm_private.manual_booking_card_send_allowed(id));"),'0');
+ assert.equal(sql("select count(*) from public.payment_transactions where idempotency_key in ('f7411111-1111-4111-8111-111111111198','f7411111-1111-4111-8111-111111111199');"),'2');
+});
 writeFileSync(resolve(archived,'admin/src/test/rollback-status-fixtures.json'),JSON.stringify({active:activeUi,stopped:stoppedUi,paid:status(paidEmail),lateUnknown,lateUnsent},null,2));
-let blockers=0;
-for(const [name,result] of [['uncertain reservation',lateUnknown],['known unsent',lateUnsent]]){
- assert.equal(result.card_kind,'tattoo_deposit_paid');
- assert.equal(Number(result.deposit_paid),250);assert.equal(Number(result.remaining_balance),730);
- if(result.eligible&&result.card==null&&result.deliveries.length===0){
-   console.error('BLOCKER late deposit after stop/supersession: '+name+' => eligible=true, card=null, deliveries=[]');
-   blockers++;
- }
-}
-if(blockers){console.error('Rollback readiness FAILED: '+blockers+'/2 late-deposit cases missing current paid card.');process.exitCode=1;}
+const replacement=jobFor(emailPending,'email'),replacementJob=claimEmail(replacement);
+const [replacementTarget]=rpc('service_resolve_gmail_outbox_target',{p_outbox_id:replacement,p_worker_id:workerId});
+const replacementResult=await dispatchResendCorrespondence({job:replacementJob,target:replacementTarget,env:envResend,db,workerId,subject:replacementJob.subject,fetchImpl:async()=>{posts++;return Response.json({id:'f7411111-1111-4111-8111-111111111190'});}});
+check('previous Resend sends only new ordinary paid confirmation (mock)',()=>{assert.equal(replacementResult.outcome,'sent');assert.equal(state(replacement),'succeeded:ok');assert.equal(posts,3);});
+console.log('Rollback readiness: '+passed+'/13; zero original manual POSTs; three synthetic ordinary paid POSTs.');

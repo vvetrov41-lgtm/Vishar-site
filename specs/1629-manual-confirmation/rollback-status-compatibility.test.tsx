@@ -23,11 +23,16 @@ describe('exact previous UI with actual migrated DB responses',()=>{
  it('renders ordinary paid card with unchanged financial amounts',async()=>{
    expect(await line('paid')).toMatch(/deposit £250.*balance £730/);
  });
- it('demonstrates the missing-card blocker in both late-payment states',async()=>{
-   for(const name of ['lateUnknown','lateUnsent'] as const){
-     expect(fixtures[name].card).toBeNull();
-     expect(fixtures[name].deliveries).toHaveLength(0);
-     expect(await line(name)).toMatch(/will be sent$/);
-   }
+ it('shows one queued paid replacement for the known unsent case',async()=>{
+   expect(fixtures.lateUnsent.card).not.toBeNull();
+   expect(fixtures.lateUnsent.deliveries).toHaveLength(1);
+   expect(await line('lateUnsent')).toMatch(/deposit £250.*balance £730.*Email: queued/);
+ });
+ it('does not claim an uncertain historical delivery was sent or will send',async()=>{
+   expect(fixtures.lateUnknown.card).not.toBeNull();
+   expect(fixtures.lateUnknown.deliveries[0].skip_reason).toBe('prior_manual_confirmation_uncertain');
+   const text=await line('lateUnknown');
+   expect(text).toMatch(/Email: (skipped|previous delivery needs checking)$/);
+   expect(text).not.toMatch(/will be sent|Email: sent/);
  });
 });
