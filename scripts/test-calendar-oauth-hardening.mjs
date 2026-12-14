@@ -21,6 +21,7 @@ import {
 } from '../workers/lib/calendar-oauth-security.js';
 import { __testing as workerTesting } from '../workers/calendar-oauth.js';
 import { __testing as publicTesting } from '../workers/calendar-public-oauth.js';
+import { drainRetiredContactsCredentials } from '../workers/lib/google-contacts-connection.js';
 
 let passes = 0;
 let failures = 0;
@@ -820,6 +821,116 @@ for(const publicRoute of [false,true]){
     assert.deepEqual(record.contactsBinding,expected);
   });
 }
+
+await test('fenced disconnect binds confirmation and retires only the original generation',async()=>{
+  const generation='d1111111-1111-4111-8111-111111111111';
+  const prior={artistId:VLADIMIR_ID,integrationKey:'google_calendar_vladimir',
+    integrationId:'d6666666-6666-4666-8666-666666666666',
+    bindingUpdatedAt:'2026-12-08T10:00:00.000Z',generation,accountEmail:'vvetrov41@gmail.com'};
+  for(const mode of ['current','rotated','changed-timestamp','cas-rejected','lost-response','wrong-receipt','legacy-state','flag-off','no-generation','cross-artist']){
+    const {store,namespace}=stateStore();
+    let current={...prior},calls=[],kvCalls=0;
+    if(mode==='no-generation')current.generation=null;
+    const e={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:mode==='legacy-state'?'false':'true',
+      CALENDAR_OAUTH_STATE:namespace,CALENDAR_OAUTH_TOKENS:{
+        get:async()=>{kvCalls++;throw Error('unexpected token read');},
+        delete:async()=>{kvCalls++;throw Error('unexpected token delete');},
+      }};
+    const f=async(url,init)=>{
+      const name=String(url).split('/').pop();
+      if(name==='inspect_google_contacts_oauth_connection'){
+        calls.push(name);return Response.json(current);
+      }
+      if(name==='disconnect_google_contacts_oauth_generation'){
+        const args=JSON.parse(init.body);calls.push(name);
+        assert.deepEqual(args,{p_artist_id:VLADIMIR_ID,p_integration_key:prior.integrationKey,
+          p_expected_integration_id:prior.integrationId,p_expected_binding_updated_at:prior.bindingUpdatedAt,
+          p_expected_generation:generation});
+        if(mode==='cas-rejected')return Response.json({}, {status:409});
+        if(mode==='lost-response')throw Error('response lost after commit');
+        return Response.json({...prior,disconnected:true,
+          generation:mode==='wrong-receipt'?'d2222222-2222-4222-8222-222222222222':generation});
+      }
+      if(String(url).includes('oauth2.googleapis.com')||name==='set_calendar_connection_metadata'){
+        calls.push('unsafe-legacy-mutation');throw Error('unexpected legacy mutation');
+      }
+      return crmFetch(url,init);
+    };
+    const url='https://calendar-staging.vishartattoo.com/oauth/google/disconnect/vladimir?format=json';
+    const token=await accessToken();
+    const page=await workerTesting.disconnect(requestWithToken(token,'vvetrov41@gmail.com',url),'vladimir',e,f);
+    assert.equal(page.status,200);
+    if(e.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED==='true')assert.match(await page.text(),/not revoked automatically/);
+    const key=[...store.keys()][0],nonce=key.split(':')[1];
+    if(mode==='rotated')current={...prior,generation:'d2222222-2222-4222-8222-222222222222'};
+    if(mode==='changed-timestamp')current={...prior,bindingUpdatedAt:'2026-12-09T10:00:00.000Z'};
+    if(mode==='legacy-state')e.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED='true';
+    if(mode==='flag-off')e.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED='false';
+    if(mode==='cross-artist'){
+      const state=JSON.parse(store.get(key));state.contactsBinding.artistId=KRISTINA_ID;
+      store.set(key,JSON.stringify(state));
+    }
+    const post=()=>new Request(url,{method:'POST',
+      headers:{'Cf-Access-Jwt-Assertion':token,'Cf-Access-Authenticated-User-Email':'vvetrov41@gmail.com',
+        'Content-Type':'application/x-www-form-urlencoded'},
+      body:'confirm=disconnect&disconnect_token='+nonce});
+    if(mode==='current'){
+      const result=await workerTesting.disconnect(post(),'vladimir',e,f);
+      assert.deepEqual(await result.json(),{ok:true,artist:'vladimir',connected:false,revoked:false});
+    }else{
+      await assert.rejects(workerTesting.disconnect(post(),'vladimir',e,f));
+    }
+    assert.equal(calls.filter(x=>x==='disconnect_google_contacts_oauth_generation').length,
+      ['current','cas-rejected','lost-response','wrong-receipt'].includes(mode)?1:0);
+    assert.equal(kvCalls,0);
+    assert.ok(!calls.includes('unsafe-legacy-mutation'));
+    await assert.rejects(workerTesting.disconnect(post(),'vladimir',e,f),x=>x.code==='disconnect_confirmation_invalid_or_expired');
+  }
+});
+
+await test('retired credential cleanup selects only acknowledged immutable generation keys',async()=>{
+  const row={artistId:VLADIMIR_ID,generation:'d1111111-1111-4111-8111-111111111111'};
+  const retired='artist:'+row.artistId+':contacts:'+row.generation;
+  const active='artist:'+row.artistId+':contacts:d2222222-2222-4222-8222-222222222222';
+  const legacy='artist:'+row.artistId;
+  for(const mode of ['off','empty','valid','delete-failure','ack-failure','ack-denied','duplicate','malformed','extra-field','too-many']){
+    const keys=new Set([retired,active,legacy]),deletes=[],rpc=[];
+    const e={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:mode==='off'?'false':'true',
+      CALENDAR_OAUTH_TOKENS:{delete:async key=>{
+        deletes.push(key);if(mode==='delete-failure')throw Error('lost delete');
+        keys.delete(key);
+      }}};
+    const f=async(url,init)=>{
+      const name=String(url).split('/').pop();rpc.push(name);
+      if(name==='claim_retired_google_contacts_credentials'){
+        assert.deepEqual(JSON.parse(init.body),{p_limit:2});
+        const rows=mode==='empty'?[]:mode==='duplicate'?[row,row]:
+          mode==='malformed'?[{...row,generation:'bad'}]:
+          mode==='extra-field'?[{...row,accountEmail:'private@example.test'}]:
+          mode==='too-many'?[row,row,row]:[row];
+        return Response.json(rows);
+      }
+      assert.equal(name,'ack_retired_google_contacts_credential');
+      assert.deepEqual(JSON.parse(init.body),{p_artist_id:row.artistId,p_generation:row.generation});
+      if(mode==='ack-failure')throw Error('lost ack');
+      return Response.json(mode!=='ack-denied');
+    };
+    if(['duplicate','malformed','extra-field','too-many'].includes(mode)){
+      await assert.rejects(drainRetiredContactsCredentials(e,{fetchImpl:f}));
+      assert.deepEqual(deletes,[]);
+    }else{
+      const r=await drainRetiredContactsCredentials(e,{fetchImpl:f});
+      assert.equal(r.deleted,mode==='valid'?1:0);
+      assert.equal(r.failed,mode==='delete-failure'?1:0);
+      assert.equal(r.unrecorded,['ack-failure','ack-denied'].includes(mode)?1:0);
+      if(['off','empty'].includes(mode))assert.deepEqual(deletes,[]);
+      else assert.deepEqual(deletes,[retired]);
+      if(mode==='off')assert.deepEqual(rpc,[]);
+      if(mode==='delete-failure')assert.equal(rpc.length,1);
+    }
+    assert.ok(keys.has(active)&&keys.has(legacy));
+  }
+});
 
 if (failures) {
   console.error(`\n${failures} OAuth hardening test(s) failed, ${passes} passed.`);

@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   concurrent-candidate:
-    if: github.event.pull_request.number == 1595
+    if: github.event.pull_request.number == 1595 || github.event.pull_request.number == 1642
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -46,10 +46,18 @@ jobs:
       - name: Reset local canonical database
         run: supabase db reset --local --no-seed
       - name: Execute two independent PostgreSQL sessions
+        if: github.event.pull_request.number == 1595
         env:
           CONTACTS_DISPOSABLE_CONCURRENCY: 'true'
           CONTACTS_SCHEMA_MODE: 'installed'
         run: node specs/whatsapp-google-contact-sync/concurrent-send-proof.mjs
+      - name: Verify disconnect and retired credential lifecycle on installed schema
+        if: github.event.pull_request.number == 1642
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=postgres psql -X -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -f specs/whatsapp-google-contact-sync/disconnect-lifecycle-candidate-test.sql
       - name: Stop disposable local stack
         if: always()
         run: supabase stop --no-backup

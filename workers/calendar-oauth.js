@@ -2,7 +2,7 @@ import { drainCalendarOutbox } from './lib/calendar-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainCalendarAvailabilityOutbox } from './lib/calendar-availability-drain.js';
 import { drainGoogleContactsOutbox } from './lib/google-contacts-drain.js';
-import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend, storeVersionedContactsCredential } from './lib/google-contacts-connection.js';
+import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend, storeVersionedContactsCredential, drainRetiredContactsCredentials } from './lib/google-contacts-connection.js';
 import { recoverVerifiedGoogleContacts, drainGoogleContactsRecoveryChecks } from './lib/google-contacts-recovery.js';
 import {
   decryptTokenRecord,
@@ -483,11 +483,17 @@ async function disconnect(request, artistRef, env, fetchImpl = fetch) {
   const config = await resolveArtistRoute(artistRef, actorEmail, env, fetchImpl);
   await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
 
+  const fenced=env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED==='true';
+  const identity={artistId:config.artistId,integrationKey:config.integrationKey};
   if (request.method === 'GET') {
     const disconnectToken = randomToken();
+    const stateRecord={
+      ...buildDisconnectStateRecord(config.artistId,actorEmail),
+      ...await captureContactsConsentBinding(env,identity,fetchImpl),
+    };
     await env.CALENDAR_OAUTH_STATE.put(
       `disconnect:${disconnectToken}`,
-      JSON.stringify(buildDisconnectStateRecord(config.artistId, actorEmail)),
+      JSON.stringify(stateRecord),
       { expirationTtl: DISCONNECT_TTL_SECONDS },
     );
     const returnUrl = env.CRM_RETURN_URL
@@ -497,6 +503,7 @@ async function disconnect(request, artistRef, env, fetchImpl = fetch) {
       request.url,
       returnUrl,
       disconnectToken,
+      fenced,
     ));
   }
   if (request.method !== 'POST') return json({ ok: false, code: 'method_not_allowed' }, 405);
@@ -504,30 +511,40 @@ async function disconnect(request, artistRef, env, fetchImpl = fetch) {
   if (!disconnectToken) {
     return json({ ok: false, code: 'disconnect_confirmation_required' }, 400);
   }
-  await consumeDisconnectState(
+  const stored = await consumeDisconnectState(
     env.CALENDAR_OAUTH_STATE,
     config.artistId,
     disconnectToken,
     actorEmail,
   );
 
-  const tokenKey = `artist:${config.artistId}`;
-  const rawEnvelope = await env.CALENDAR_OAUTH_TOKENS.get(tokenKey);
+  const backend=fenced?createContactsConnectionBackend(env,fetchImpl):null;
+  const before=await verifyContactsConsentBinding(backend,identity,stored,'disconnect_confirmation_invalid_or_expired');
   let revoked = false;
-  if (rawEnvelope) {
-    try {
-      const record = await decryptTokenRecord(rawEnvelope, env.CALENDAR_TOKEN_ENCRYPTION_KEY);
-      revoked = await revokeGoogleRefreshToken(record.refreshToken, fetchImpl);
-    } catch {
+  if (fenced) {
+    // An ambiguous CAS response must never trigger KV deletion or revocation.
+    // Google may revoke the whole shared grant, including a newer reconnect.
+    // Local disable/retirement is atomic; provider revocation and key cleanup
+    // require separate positive evidence and are still activation prerequisites.
+    await backend.disconnect(identity,before);
+  } else {
+    const tokenKey = `artist:${config.artistId}`;
+    const rawEnvelope = await env.CALENDAR_OAUTH_TOKENS.get(tokenKey);
+    if (rawEnvelope) {
+      try {
+        const record = await decryptTokenRecord(rawEnvelope, env.CALENDAR_TOKEN_ENCRYPTION_KEY);
+        revoked = await revokeGoogleRefreshToken(record.refreshToken, fetchImpl);
+      } catch {
+      }
     }
-  }
 
-  await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
-  // With no account on record there is no metadata row to disable, and the
-  // upsert would reject the empty label. Clearing the envelope is the whole
-  // disconnect in that case.
-  if (config.expectedEmail) {
-    await updateIntegrationMetadata(config, config.expectedEmail, false, env, fetchImpl);
+    await env.CALENDAR_OAUTH_TOKENS.delete(tokenKey);
+    // With no account on record there is no metadata row to disable, and the
+    // upsert would reject the empty label. Clearing the envelope is the whole
+    // disconnect in that case.
+    if (config.expectedEmail) {
+      await updateIntegrationMetadata(config, config.expectedEmail, false, env, fetchImpl);
+    }
   }
 
   const responseUrl = new URL(request.url);
@@ -564,6 +581,7 @@ async function runScheduledDrain(env) {
   const availability = await isolatedDrain('availability', drainCalendarAvailabilityOutbox, env, failures);
   const recovery = await isolatedDrain('contacts_recovery', drainGoogleContactsRecoveryChecks, env, failures);
   const contacts = await isolatedDrain('contacts', drainGoogleContactsOutbox, env, failures);
+  const cleanup = await isolatedDrain('contacts_credential_cleanup', drainRetiredContactsCredentials, env, failures);
   console.log('calendar outbox drain', JSON.stringify({
     appointments: {
       claimed: appointments.claimed,
@@ -585,6 +603,10 @@ async function runScheduledDrain(env) {
       failed: recovery.failed,
       stale: recovery.stale || 0,
       unrecorded: recovery.unrecorded,
+    },
+    contactsCredentialCleanup: {
+      claimed: cleanup.claimed, deleted: cleanup.deleted || 0,
+      failed: cleanup.failed, unrecorded: cleanup.unrecorded,
     },
     contacts: {
       claimed: contacts.claimed,

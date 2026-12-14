@@ -123,3 +123,7 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [ ] Implement version-bound atomic disconnect; ensure reconnect cannot lose its credential to delayed revoke or cleanup.
 - [ ] Reconcile orphan/ambiguous KV writes using positive terminal evidence, including account deletion; define retention and erasure for pseudonymous send intents without removing a live duplicate fence.
 - [ ] Establish generation availability for every affected route, integrate distinct recovery/outbox health with #1572, and complete authorized rollout and real acceptance. No activation from this increment alone.
+
+- [x] Implement candidate generation-bound disconnect and registered-retired immutable-key cleanup; local synthetic Worker and PostgreSQL proof.
+- [ ] Verify candidate against exact full installed schema, add real overlapping connection/disconnect transaction proof, independently review; promote via new ordered migration and regenerate manifest/ACL in coordinated slot (not a rewrite of #1595).
+- [ ] Add durable staged-key ownership/terminal reconciliation, account-erasure tombstones, rollback-safe legacy credential strategy and explicit provider-revocation semantics. Do not activate from registered-retired cleanup alone.
