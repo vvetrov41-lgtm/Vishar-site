@@ -660,10 +660,25 @@ await test('Calculator mobile optional booking dialog and live transfer', async 
  await page.getByRole('link',{name:'Open calculator',exact:true}).click();
  const dialog=page.locator('#booking-calculator-dialog');
  assert.equal(await dialog.isVisible(),true);
+ const model=dialog.locator('.calc-webgl');
+ const has3D=process.env.TEST_CALCULATOR_3D==='1';
+ if(has3D){
+  await dialog.locator('.calc-webgl[data-ready="true"]').waitFor({timeout:30000});
+  await dialog.evaluate(el=>el.scrollTop=250);
+  assert.ok(await dialog.evaluate(el=>el.scrollTop)>0,'mobile 3D dialog can scroll outside the model');
+  assert.ok(await model.evaluate(el=>{
+   const price=el.closest('dialog').querySelector('.calc-output');
+   return getComputedStyle(price).position==='static'&&price.getBoundingClientRect().bottom<=el.getBoundingClientRect().top+1;
+  }),'mobile 3D price must not overlay the model in the scrolled dialog');
+  await dialog.getByRole('button',{name:'2D',exact:true}).click();
+ }
  await dialog.evaluate(el=>el.scrollTop=250);
  await page.waitForFunction(()=>{const d=document.querySelector('#booking-calculator-dialog'),p=d.querySelector('.calc-output').getBoundingClientRect(),h=d.querySelector('.booking-calculator-header').getBoundingClientRect();return Math.abs(p.top-h.bottom)<3&&p.height<260&&d.querySelector('.calc-output .calc-stat-row')!==null;});
  await dialog.evaluate(el=>el.scrollTop=0);
- if(process.env.TEST_CALCULATOR_3D==='1')await dialog.locator('.calc-webgl[data-ready="true"]').waitFor({timeout:30000});
+ if(has3D){
+  await dialog.getByRole('button',{name:'3D',exact:true}).click();
+  await dialog.locator('.calc-webgl[data-ready="true"]').waitFor({timeout:30000});
+ }
  await dialog.getByRole('button',{name:'Full sleeve',exact:true}).click();
  await dialog.getByRole('button',{name:'Right',exact:true}).click();
  await dialog.getByRole('button',{name:'Black & Grey',exact:true}).click();
