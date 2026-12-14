@@ -1,0 +1,182 @@
+// Reviewed MCP catalogue deltas for the reusable catalogue rollout route.
+// Offline only: no network, credentials or Cloudflare API on import or run.
+//
+// Every production catalogue change released through
+// .github/workflows/mcp-production-catalogue-rollout.yml must be an entry here,
+// named by the reviewed manifest .release/mcp-catalogue-rollout.json. An entry
+// states exactly which tool definitions may change and how; every other
+// definition, the tool count and the order must stay byte-identical.
+import assert from 'node:assert/strict';
+import { isDeepStrictEqual } from 'node:util';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { resolve } from 'node:path';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const SHA = /^[0-9a-f]{40}$/;
+export const MANIFEST = '.release/mcp-catalogue-rollout.json';
+export const WORKER = 'vishar-mcp-production';
+
+// PR #1588: email becomes optional for operator intake and privacy
+// acknowledgement stops being required. Description, top-level required and
+// client.required are the only fields that may change on these two tools.
+const SCOPED_OPTIONAL_EMAIL_CONTRACTS = new Map([
+  ['crm_create_manual_enquiry', {
+    description: 'Email is optional when phone or instagram is supplied; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.',
+    required: ['request_id', 'client', 'enquiry'],
+    clientRequired: ['full_name'],
+  }],
+  ['crm_create_enquiry_from_communication', {
+    description: 'Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.',
+    required: ['conversation_id', 'request_id', 'client', 'enquiry'],
+    clientRequired: ['full_name'],
+  }],
+]);
+
+function withoutScopedFields(tool) {
+  const schema = tool.inputSchema ?? {};
+  const properties = schema.properties ?? {};
+  const client = properties.client ?? {};
+  const { required: _clientRequired, ...clientRest } = client;
+  const { required: _required, ...schemaRest } = schema;
+  const { description: _description, inputSchema: _inputSchema, ...toolRest } = tool;
+  return { ...toolRest, inputSchema: { ...schemaRest, properties: { ...properties, client: clientRest } } };
+}
+
+function scopedOptionalEmail(before, after) {
+  const contract = SCOPED_OPTIONAL_EMAIL_CONTRACTS.get(before.name);
+  if (!contract) return false;
+  return before.name === after.name
+    && isDeepStrictEqual(withoutScopedFields(before), withoutScopedFields(after))
+    && after.description === contract.description
+    && isDeepStrictEqual(after.inputSchema?.required, contract.required)
+    && isDeepStrictEqual(after.inputSchema?.properties?.client?.required, contract.clientRequired)
+    // The previous definition must still be the stricter contract.
+    && before.inputSchema?.required?.includes('privacy_acknowledged')
+    && before.inputSchema?.properties?.client?.required?.includes('email');
+}
+
+export const DELTAS = new Map([
+  ['scoped-optional-email-intake', {
+    // Production migrations the candidate depends on; checked read-only.
+    requiredMigrations: ['20261212213013'],
+    changed: [...SCOPED_OPTIONAL_EMAIL_CONTRACTS.keys()],
+    verifyChanged: scopedOptionalEmail,
+  }],
+]);
+
+// Same names in the same order; only the delta's named tools may differ, each
+// change must satisfy the delta, and every named tool must actually change so
+// the exact previous catalogue can never be mistaken for the candidate.
+export function verifyCatalogueDelta(id, before, after) {
+  const delta = DELTAS.get(id);
+  assert.ok(delta, 'unknown catalogue delta ' + id);
+  for (const list of [before, after]) {
+    assert.ok(Array.isArray(list) && list.length > 100, 'catalogue must be the broad Plugin surface');
+    assert.equal(new Set(list.map(t => t.name)).size, list.length, 'duplicate tool names');
+  }
+  assert.deepEqual(after.map(t => t.name), before.map(t => t.name), 'tool names or order changed');
+  const changed = [];
+  for (let i = 0; i < before.length; i += 1) {
+    if (isDeepStrictEqual(before[i], after[i])) continue;
+    assert.ok(delta.changed.includes(before[i].name), 'unapproved change to ' + before[i].name);
+    assert.ok(delta.verifyChanged(before[i], after[i]), 'change outside reviewed delta for ' + before[i].name);
+    changed.push(before[i].name);
+  }
+  assert.deepEqual(changed.sort(), [...delta.changed].sort(), 'every reviewed tool change must be present');
+  return changed;
+}
+
+export function readManifest(root = '.') {
+  const manifest = JSON.parse(readFileSync(resolve(root, MANIFEST), 'utf8'));
+  assert.deepEqual(Object.keys(manifest).sort(), ['delta', 'previous_source', 'previous_version', 'worker']);
+  assert.equal(manifest.worker, WORKER);
+  assert.match(manifest.previous_version, UUID);
+  assert.match(manifest.previous_source, SHA);
+  assert.ok(DELTAS.has(manifest.delta), 'manifest names an unknown delta');
+  return manifest;
+}
+
+// Read-only production readiness query: true only when every migration the
+// delta depends on is recorded. Versions are 14-digit literals, never input.
+export function readinessSql(id) {
+  const delta = DELTAS.get(id);
+  assert.ok(delta, 'unknown catalogue delta ' + id);
+  const versions = [...new Set(delta.requiredMigrations)];
+  assert.ok(versions.length > 0 && versions.every(v => /^[0-9]{14}$/.test(v)), 'invalid required migrations');
+  return 'select count(distinct version) = ' + versions.length
+    + ' as available from supabase_migrations.schema_migrations where version in ('
+    + versions.map(v => "'" + v + "'").join(', ') + ')';
+}
+
+export async function loadCatalogue(root) {
+  const [tools, marketing, server] = await Promise.all([
+    'workers/lib/generated/mcp-plugin-tools.js',
+    'workers/lib/mcp-marketing.js',
+    'workers/lib/mcp-plugin-server.js',
+  ].map(p => import(pathToFileURL(resolve(root, p)).href)));
+  return [...tools.PLUGIN_MCP_TOOLS.map(t => t.definition),
+    ...marketing.marketingMcpTools({ MCP_MARKETING_READS_ENABLED: 'true' }).map(t => t.definition),
+    server.READ_TIMING_TOOL];
+}
+
+function selfTest() {
+  const filler = Array.from({ length: 101 }, (_, i) => ({ name: 'tool_' + i, inputSchema: { type: 'object' } }));
+  const strict = (name, required) => ({
+    name, description: 'old ' + name,
+    inputSchema: { type: 'object', additionalProperties: false, required: [...required, 'privacy_acknowledged'],
+      properties: { client: { type: 'object', required: ['full_name', 'email'], properties: { email: { type: 'string' } } } } },
+  });
+  const relax = (tool) => {
+    const contract = SCOPED_OPTIONAL_EMAIL_CONTRACTS.get(tool.name);
+    return { ...tool, description: contract.description, inputSchema: { ...tool.inputSchema, required: contract.required,
+      properties: { client: { ...tool.inputSchema.properties.client, required: contract.clientRequired } } } };
+  };
+  const manual = strict('crm_create_manual_enquiry', ['request_id', 'client', 'enquiry']);
+  const comm = strict('crm_create_enquiry_from_communication', ['conversation_id', 'request_id', 'client', 'enquiry']);
+  const before = [...filler, manual, comm];
+  const good = [...filler, relax(manual), relax(comm)];
+  const id = 'scoped-optional-email-intake';
+  assert.deepEqual(verifyCatalogueDelta(id, before, good).sort(), ['crm_create_enquiry_from_communication', 'crm_create_manual_enquiry']);
+  const mutate = (index, fn) => good.map((t, i) => (i === index ? fn(structuredClone(t)) : t));
+  const invalid = [
+    before, // no change at all: predecessor would be indistinguishable
+    [...filler, relax(manual), comm], // incomplete delta
+    good.slice(1), // removal
+    [...good, { name: 'extra', inputSchema: { type: 'object' } }], // addition
+    [good[1], good[0], ...good.slice(2)], // reorder
+    mutate(0, t => ({ ...t, description: 'changed' })), // unrelated tool
+    mutate(101, t => ({ ...t, description: 'arbitrary' })),
+    mutate(102, t => { t.inputSchema.required = []; return t; }),
+    mutate(101, t => { t.inputSchema.properties.client.required = []; return t; }),
+    mutate(101, t => { t.inputSchema.additionalProperties = true; return t; }),
+    mutate(101, t => { t.inputSchema.properties.client.properties.email.type = 'number'; return t; }),
+    mutate(101, t => ({ ...t, annotations: { readOnlyHint: true } })),
+  ];
+  for (const candidate of invalid) assert.throws(() => verifyCatalogueDelta(id, before, candidate));
+  assert.throws(() => verifyCatalogueDelta('unknown', before, good));
+  assert.throws(() => verifyCatalogueDelta(id, before.slice(0, 50), good.slice(0, 50)));
+  readManifest();
+  assert.equal(readinessSql(id), "select count(distinct version) = 1 as available from supabase_migrations.schema_migrations where version in ('20261212213013')");
+  assert.throws(() => readinessSql('unknown'));
+  console.log('MCP catalogue delta self-test passed (' + (invalid.length + 2) + ' rejected candidates)');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  if (process.argv[2] === '--self-test') selfTest();
+  else if (process.argv[2] === '--manifest-env') {
+    // Emit only reviewed, validated, non-secret values for GITHUB_ENV.
+    const m = readManifest();
+    const delta = DELTAS.get(m.delta);
+    process.stdout.write(`BEFORE_VERSION=${m.previous_version}\nREVIEWED_RUNTIME=${m.previous_source}\nCATALOGUE_DELTA=${m.delta}\nREQUIRED_MIGRATIONS=${delta.requiredMigrations.join(',')}\n`);
+  } else if (process.argv[2] === '--readiness-sql') {
+    process.stdout.write(readinessSql(readManifest().delta));
+  } else {
+    assert.ok(process.argv[2] && process.argv[3], 'usage: <previous-root> <candidate-root>');
+    const { delta } = readManifest(process.argv[3]);
+    const before = await loadCatalogue(process.argv[2]);
+    const after = await loadCatalogue(process.argv[3]);
+    const changed = verifyCatalogueDelta(delta, before, after);
+    console.log('MCP catalogue delta ' + delta + ' verified: ' + after.length + ' tools, changed only ' + changed.join(', '));
+  }
+}

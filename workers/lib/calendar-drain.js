@@ -2,10 +2,10 @@ import { SupabaseError, createSupabaseClient } from './supabase.js';
 import {
   CalendarConnectorError,
   createGoogleCalendarProvider,
-  loadArtistTokenRecord,
   refreshGoogleAccessToken,
   validateCalendarRoute,
 } from './google-calendar.js';
+import { loadCalendarConnectionCredential } from './google-contacts-connection.js';
 
 const CALENDAR_KINDS = new Set(['calendar_create', 'calendar_update', 'calendar_cancel']);
 const MAX_DRAIN_LIMIT = 20;
@@ -131,7 +131,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
   const resolved = await resolveCalendarRoute(supabase, claimed);
   const route = firstRow(resolved);
   const validatedRoute = validateCalendarRoute(route, claimed);
-  const tokenRecord = await loadArtistTokenRecord(env, claimed, route);
+  const { credential: tokenRecord, verifyAfterRefresh } = await loadCalendarConnectionCredential(env, claimed, route, fetchImpl);
   const {
     calendarId,
     eventLabelId,
@@ -140,6 +140,10 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     eventColorId,
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
   const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
+  if (verifyAfterRefresh) {
+    const latest = await resolveCalendarRoute(supabase, claimed);
+    await verifyAfterRefresh(firstRow(latest));
+  }
   const provider = createGoogleCalendarProvider({
     accessToken,
     calendarId,

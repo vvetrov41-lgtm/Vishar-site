@@ -298,18 +298,31 @@ async function ingestMessages(value, route, supabase) {
       // the ordinary inbound record, which is idempotent on the provider
       // message id, so a webhook retry cannot duplicate it. The opaque payload
       // is never stored.
-      if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable') {
-        continue;
+      const applied = actionResult?.applied === true && actionResult?.replayed === false
+        && ((actionResult.action === 'confirm_attendance' && actionResult.outcome === 'attendance_confirmed')
+          || (actionResult.action === 'request_reschedule' && actionResult.outcome === 'reschedule_requested'));
+      const replayed = actionResult?.applied === false && actionResult?.replayed === true
+        && actionResult?.reason === 'provider_event_replayed';
+      if (applied || replayed) continue;
+      if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable'
+          || actionResult?.replayed === true) {
+        const error = new Error('whatsapp_booking_action_receipt_invalid');
+        error.code = 'whatsapp_booking_action_receipt_invalid';
+        throw error;
       }
     }
 
     let body = null;
     if (messageType === 'text') {
       body = typeof message?.text?.body === 'string' ? message.text.body : '';
-      if (!body.trim() || body.length > 4096) continue;
+      if (!body.trim()) continue;
+      // The outbound API's 4096-character limit is not a safe inbound
+      // filter. Pass the complete bounded request body to the canonical
+      // RPC. Until storage accepts longer text, its rejection must produce
+      // a retryable response, never an acknowledged silent drop.
     }
 
-    await supabase.rpc('record_whatsapp_inbound_message', {
+    const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
       p_artist_id: route.artistId,
       p_integration_key: route.integrationKey,
       p_contact_wa_id: contactWaId,
@@ -318,32 +331,52 @@ async function ingestMessages(value, route, supabase) {
       p_message_type: messageType,
       p_body: body,
     });
+    // A successful HTTP response alone is not the installed RPC's persistence
+    // contract. A duplicate (changed=false) also carries both committed IDs.
+    // Retry ambiguous outcomes; database idempotency protects an earlier commit.
+    if (
+      typeof receipt?.message_id !== 'string' || !UUID.test(receipt.message_id)
+      || typeof receipt?.conversation_id !== 'string' || !UUID.test(receipt.conversation_id)
+      || typeof receipt?.changed !== 'boolean'
+    ) {
+      const error = new Error('whatsapp_inbound_receipt_invalid');
+      error.code = 'whatsapp_inbound_receipt_invalid';
+      throw error;
+    }
 
     // The signed webhook carries a short-lived Meta media identifier, never
     // the audio bytes. Store it only in the private retry queue, after the
     // idempotent inbound record exists. A failed queue write returns 503 so
     // Meta may retry; no transcription work delays the webhook response.
     // Photos are copied later by the media drain; the caption is the client's
-    // own text. Best effort: a refused queue write never fails the delivery.
+    // own text. A valid inbound media source needs a positive queue receipt.
     if (messageType === 'image') {
       const mediaId = typeof message?.image?.id === 'string' ? message.image.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
-        await queueCommunicationMedia(supabase, {
-          artistId: route.artistId, channel: 'whatsapp', integrationKey: route.integrationKey,
-          providerMessageId, kind: 'image', mediaId, caption: imageCaption(message.image),
+        const mediaReceipt = await supabase.rpc('service_queue_communication_media', {
+          p_artist_id: route.artistId,
+          p_channel: 'whatsapp',
+          p_integration_key: route.integrationKey,
+          p_provider_message_id: providerMessageId,
+          p_kind: 'image',
+          p_media_id: mediaId,
+          p_media_url: null,
+          p_caption: imageCaption(message.image),
         });
+        if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
       }
     }
 
     if (messageType === 'audio') {
       const mediaId = typeof message?.audio?.id === 'string' ? message.audio.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
-        await supabase.rpc('service_queue_whatsapp_audio_transcription', {
+        const mediaReceipt = await supabase.rpc('service_queue_whatsapp_audio_transcription', {
           p_artist_id: route.artistId,
           p_integration_key: route.integrationKey,
           p_provider_message_id: providerMessageId,
           p_media_id: mediaId,
         });
+        if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
       }
     }
   }
@@ -436,7 +469,22 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
   const summary = { unrouted: 0 };
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload?.entry)) return summary;
 
-  for (const entry of payload.entry) {
+  // A single failed RPC must not starve independent siblings. Still refuse
+  // to acknowledge the delivery; the durable journal is not active yet.
+  // Bound extra failed attempts during a database outage.
+  const maxFailures = 5;
+  let failures = 0;
+  let firstFailureCode;
+  async function attempt(run) {
+    try {
+      await run();
+    } catch (error) {
+      failures++;
+      firstFailureCode ??= safeFailureCode(error);
+    }
+    return failures < maxFailures;
+  }
+  delivery: for (const entry of payload.entry) {
     const wabaId = typeof entry?.id === 'string' ? entry.id.trim() : '';
     if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry?.changes)) continue;
 
@@ -457,19 +505,95 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
       }
 
       if (change.field === 'smb_message_echoes') {
-        await ingestEchoes(value, route, supabase);
+        for (const echo of Array.isArray(value?.message_echoes) ? value.message_echoes : []) {
+          if (!await attempt(() => ingestEchoes({ ...value, message_echoes: [echo] }, route, supabase))) break delivery;
+        }
         continue;
       }
-      await ingestMessages(value, route, supabase);
-      await ingestStatuses(value, route, supabase);
+      for (const message of Array.isArray(value?.messages) ? value.messages : []) {
+        if (!await attempt(() => ingestMessages({ ...value, messages: [message] }, route, supabase))) break delivery;
+      }
+      for (const status of Array.isArray(value?.statuses) ? value.statuses : []) {
+        if (!await attempt(() => ingestStatuses({ ...value, statuses: [status] }, route, supabase))) break delivery;
+      }
       // history and smb_app_state_sync are not interpreted; unknown change
       // content is ignored without persistence.
     }
   }
+  if (failures) {
+    console.warn('whatsapp webhook partial delivery', JSON.stringify({
+      failures, unrouted: summary.unrouted,
+    }));
+    throw receiptFailure(firstFailureCode);
+  }
   return summary;
 }
 
-export async function handleWhatsappWebhook(request, env, supabase = null) {
+// Dormant adapter seam: no production caller supplies a receipt sink yet.
+// Capture complete changes so unsupported schemas, history and identity context
+// are not silently discarded. A future processor must split/classify each
+// change, preserve canonical event idempotency and distinguish historical
+// events before this mode can be enabled. No request field can enable it.
+function receiptFailure(code) {
+  const error = new Error(code);
+  error.code = code;
+  return error;
+}
+
+function validReceiptId(value) {
+  if (Number.isSafeInteger(value)) return value > 0;
+  return typeof value === 'string' && (UUID.test(value)
+    || (/^[1-9][0-9]{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n));
+}
+
+async function captureSignedPayload(payload, routes, matchedBindings, sink) {
+  if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)
+      || payload.entry.length === 0) {
+    throw receiptFailure('whatsapp_receipt_envelope_invalid');
+  }
+  const batches = new Map();
+  // Resolve the entire batch first. Never guess an artist from a WABA alone,
+  // even when only one binding has a matching app secret.
+  for (const entry of payload.entry) {
+    const wabaId = typeof entry?.id === 'string' ? entry.id.trim() : '';
+    if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry.changes) || entry.changes.length === 0) {
+      throw receiptFailure('whatsapp_receipt_envelope_invalid');
+    }
+    for (const change of entry.changes) {
+      const phoneNumberId = typeof change?.value?.metadata?.phone_number_id === 'string'
+        ? change.value.metadata.phone_number_id.trim() : '';
+      if (!PROVIDER_ID.test(phoneNumberId)) {
+        throw receiptFailure('whatsapp_receipt_route_unverified');
+      }
+      const route = resolveSignedRoute(routes, matchedBindings, wabaId, phoneNumberId);
+      if (!route) throw receiptFailure('whatsapp_receipt_route_unverified');
+      if (!batches.has(route.bindingName)) {
+        // The trusted sink resolves its own scoped credentials and version
+        // from this verified route tuple; do not pass the Meta app secret.
+        batches.set(route.bindingName, { scope: Object.freeze({
+          artistId: route.artistId, integrationKey: route.integrationKey,
+          wabaId: route.wabaId, phoneNumberId: route.phoneNumberId,
+        }), items: [] });
+      }
+      batches.get(route.bindingName).items.push({ kind: 'signed_change_v1', change });
+    }
+  }
+  for (const { scope, items } of batches.values()) {
+    let result;
+    try {
+      result = await sink.capture(scope, items);
+    } catch {
+      // Do not propagate provider payloads or sink exception text/codes.
+      throw receiptFailure('whatsapp_receipt_capture_failed');
+    }
+    if (!Array.isArray(result?.receipt_ids) || result.receipt_ids.length !== items.length
+        || !result.receipt_ids.every(validReceiptId)) {
+      throw receiptFailure('whatsapp_receipt_ack_invalid');
+    }
+  }
+}
+
+export async function handleWhatsappWebhook(request, env, supabase = null, receiptSink = null) {
   const url = new URL(request.url);
   if (url.pathname !== WHATSAPP_WEBHOOK_PATH) return new Response('Not found', { status: 404 });
 
@@ -498,7 +622,8 @@ export async function handleWhatsappWebhook(request, env, supabase = null) {
 
   try {
     assertJsonContentType(request);
-    if (!supabase || typeof supabase.rpc !== 'function') {
+    if (receiptSink !== null ? typeof receiptSink?.capture !== 'function'
+        : (!supabase || typeof supabase.rpc !== 'function')) {
       throw new WhatsappWebhookError('whatsapp_webhook_database_unavailable', 503);
     }
 
@@ -520,6 +645,10 @@ export async function handleWhatsappWebhook(request, env, supabase = null) {
       throw new WhatsappWebhookError('whatsapp_webhook_json_invalid', 400);
     }
 
+    if (receiptSink !== null) {
+      await captureSignedPayload(payload, routes, matchedBindings, receiptSink);
+      return new Response('EVENT_RECEIVED', { status: 200, headers: { 'Content-Type': 'text/plain' } });
+    }
     const summary = await processPayload(payload, routes, matchedBindings, supabase);
     if (summary.unrouted > 0) {
       console.warn('whatsapp webhook unrouted changes', JSON.stringify({ unrouted: summary.unrouted }));

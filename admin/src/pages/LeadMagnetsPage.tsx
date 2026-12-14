@@ -97,8 +97,9 @@ function ContactHistory({ filters, label, locale }: { filters: MarketingFilters;
   </>;
 }
 
-function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
+function AdSpendBreakdown({ artistId, start, end, campaign, label, locale, scopes }: {
   artistId: string | null; start: string; end: string; campaign: string | null; label: Labels; locale: string;
+  scopes: ReadonlyMap<string, string>;
 }) {
   const api = useApi();
   const { data, loading, error, reload } = useAsync(
@@ -106,13 +107,14 @@ function AdSpendBreakdown({ artistId, start, end, campaign, label, locale }: {
     [api, artistId, start, end, campaign],
   );
   const money = (minor: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(minor / 100);
+  const accounts = (data?.accounts ?? []).filter(account => scopes.get(account.account_id) === account.artist_id);
   return <section aria-label={label('Расходы по объявлениям', 'Spend by ad')}>
     <h4>{label('Расходы по объявлениям', 'Spend by ad')}</h4>
     <p>{label('Расходы по ID объявления. История смены креативов и записи клиентов на этом уровне пока не подтверждены.', 'Spend by ad ID. Creative changes and linked bookings are not yet verified at this level.')}</p>
-    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.accounts.length
-      ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} />
-      : data.accounts.map(account => <div key={account.account_id} className="marketing-spend-account">
-        <h4>{account.artist_name}</h4>
+    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !accounts.length
+      ? <EmptyState title={label('Нет детализации для выбранного аккаунта', 'No ad breakdown for the selected account')} />
+      : accounts.map(account => <div key={account.account_id} className="marketing-spend-account">
+        <h4>{account.artist_name} · {account.account_id}</h4>
         <p>{account.since} – {account.until} · {account.timezone}</p>
         <p>{account.status === 'complete' ? label('Полный период', 'Complete period')
           : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
@@ -148,14 +150,32 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
 }) {
   const api = useApi();
   const [selectedCampaign, setSelectedCampaign] = useState(campaign && /^[1-9][0-9]{1,24}$/.test(campaign) ? campaign : '');
-  const { data, loading, error, reload } = useAsync(
-    () => api.loadMarketingSpend(artistId, start || null, end || null, selectedCampaign || null),
-    [api, artistId, start, end, selectedCampaign],
+  const [reportRefreshEpoch, setReportRefreshEpoch] = useState(0);
+  const reportKey = JSON.stringify([artistId, start, end, selectedCampaign, reportRefreshEpoch]);
+  const { data: observation, loading, error, reload } = useAsync(
+    async () => ({api, reportKey, report: await api.loadMarketingSpend(
+      artistId, start || null, end || null, selectedCampaign || null,
+    )}),
+    [api, reportKey],
   );
+  // useAsync retains its last result while loading. Do not let that result
+  // authorize a new breakdown request after a filter change or refresh.
+  const data = observation?.api === api && observation.reportKey === reportKey
+    ? observation.report : null;
   const [campaignInput, setCampaignInput] = useState(selectedCampaign);
+  const [selectedAccount, setSelectedAccount] = useState('');
+  const accounts = (data?.accounts ?? []).filter(account => !artistId || account.artist_id === artistId);
+  const artistAccountCounts = new Map<string, number>();
+  for (const account of accounts) {
+    artistAccountCounts.set(account.artist_id, (artistAccountCounts.get(account.artist_id) ?? 0) + 1);
+  }
+  const needsChoice = [...artistAccountCounts.values()].some(count => count > 1);
+  const visibleAccounts = selectedAccount
+    ? accounts.filter(account => account.account_id === selectedAccount)
+    : needsChoice ? [] : accounts;
+  const scopes = new Map(visibleAccounts.map(account => [account.account_id, account.artist_id]));
   const [showAdBreakdown, setShowAdBreakdown] = useState(false);
-  const [adRefreshEpoch, setAdRefreshEpoch] = useState(0);
-  const refreshSpend = () => { reload(); setAdRefreshEpoch(value => value + 1); };
+  const refreshSpend = () => { reload(); setReportRefreshEpoch(value => value + 1); };
   const money = (amount: number) => new Intl.NumberFormat(locale, { style: 'currency', currency: 'GBP' }).format(amount);
   return <div className="marketing-spend-panel">
     <p>{label('Расходы относятся ко всей кампании, а не к отдельному гайду. Даты соответствуют часовому поясу рекламного аккаунта. Без дат показываются последние 8 дней.', 'Spend covers the whole campaign, not an individual guide. Dates use the ad account time zone. With no dates, the last 8 days are shown.')}</p>
@@ -164,41 +184,66 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
       <label>{label('ID кампании Meta', 'Meta campaign ID')}<input value={campaignInput} inputMode="numeric" pattern="[1-9][0-9]{1,24}" onChange={event => setCampaignInput(event.target.value)} /></label>
       <button type="submit">{label('Показать', 'Apply')}</button>
       {selectedCampaign && <button type="button" onClick={() => { setSelectedCampaign(''); setCampaignInput(''); }}>{label('Все кампании', 'All campaigns')}</button>}
+      {!loading && !error && (accounts.length > 1 || selectedAccount) && <label>
+        {label('Рекламный аккаунт Meta', 'Meta ad account')}
+        <select value={selectedAccount} onChange={event => setSelectedAccount(event.target.value)}>
+          <option value="">{needsChoice
+            ? label('Выбери рекламный аккаунт', 'Choose an ad account')
+            : label('Все доступные аккаунты', 'All accessible accounts')}</option>
+          {selectedAccount && visibleAccounts.length === 0 && <option value={selectedAccount} disabled>{selectedAccount}</option>}
+          {accounts.map(account => <option key={account.account_id} value={account.account_id}>
+            {account.artist_name} · {account.account_id}
+          </option>)}
+        </select>
+      </label>}
       <button type="button" onClick={refreshSpend}>{label('Обновить расходы', 'Refresh spend')}</button>
     </form>
-    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} /> : !data?.accounts.length
-      ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} /> : data.accounts.map(account => {
+    {loading ? <LoadingState /> : error ? <ErrorState message={error} onRetry={reload} />
+      : selectedAccount && visibleAccounts.length === 0
+      ? <EmptyState title={label('Выбранный рекламный аккаунт больше недоступен.', 'The selected account is no longer available.')} />
+      : accounts.length === 0
+      ? <EmptyState title={label('Нет доступных рекламных аккаунтов', 'No accessible ad accounts')} />
+      : needsChoice && !selectedAccount
+      ? <p>{label('Выбери аккаунт, чтобы увидеть расходы отдельно.', 'Choose an account to see its spend separately.')}</p>
+      : visibleAccounts.map(account => {
+      // The legacy server cohort is artist/campaign-scoped, not account-scoped.
+      const multipleForArtist = (artistAccountCounts.get(account.artist_id) ?? 0) > 1;
+      const cohort = multipleForArtist ? null : account.cohort;
       const status = account.status === 'complete' ? label('Полный период', 'Complete period')
         : account.status === 'partial_today' ? label('Текущий день не завершён', 'Current day is incomplete')
         : account.status === 'stale' ? label('Данные устарели', 'Data is stale')
         : account.status === 'incomplete' ? label('Не все дни загружены', 'Missing days')
         : label('Данные ещё не поступили', 'No data received');
       return <div className="marketing-spend-account" key={account.account_id}>
-        <h3>{account.artist_name}</h3>
+        <h3>{account.artist_name} · {account.account_id}</h3>
         <p>{account.since} – {account.until} · {account.timezone}</p>
         <p>{status} · {account.covered_days}/{account.expected_days} {label('дней', 'days')}</p>
         <div className="lead-magnet-metrics">
           <div><span>{label('Расходы Meta', 'Meta spend')}</span><strong>{account.spend_minor === null ? '—' : money(account.spend_minor / 100)}</strong></div>
-          {account.cohort && <>
-            <div><span>{label('Связанные с гайдами записи', 'Guide-linked bookings')}</span><strong>{account.cohort.bookings}</strong></div>
-            <div><span>{label('Стоимость связанной записи', 'Cost per guide-linked booking')}</span><strong>{account.cohort.cost_per_guide_linked_booking_gbp === null ? '—' : money(account.cohort.cost_per_guide_linked_booking_gbp)}</strong></div>
-            <div><span>{label('Подтверждённые поступления', 'Confirmed linked receipts')}</span><strong>{money(account.cohort.confirmed_receipts_gbp)}</strong></div>
-            <div><span>{label('Поступления / расходы', 'Linked receipts / spend')}</span><strong>{account.cohort.guide_linked_receipts_to_spend.toFixed(2)}×</strong></div>
+          {cohort && <>
+            <div><span>{label('Связанные с гайдами записи', 'Guide-linked bookings')}</span><strong>{cohort.bookings}</strong></div>
+            <div><span>{label('Стоимость связанной записи', 'Cost per guide-linked booking')}</span><strong>{cohort.cost_per_guide_linked_booking_gbp === null ? '—' : money(cohort.cost_per_guide_linked_booking_gbp)}</strong></div>
+            <div><span>{label('Подтверждённые поступления', 'Confirmed linked receipts')}</span><strong>{money(cohort.confirmed_receipts_gbp)}</strong></div>
+            <div><span>{label('Поступления / расходы', 'Linked receipts / spend')}</span><strong>{cohort.guide_linked_receipts_to_spend.toFixed(2)}×</strong></div>
           </>}
         </div>
-        {account.cohort ? <p>{label('Учитываются поступления по связанным заявкам из всех гайдов выбранной кампании. Это не общая выручка или прибыль рекламы.', 'Receipts are linked to requests across all guides in the selected campaign. This is not total ad revenue or profit.')}</p>
+        {cohort ? <p>{label('Учитываются поступления по связанным заявкам из всех гайдов выбранной кампании. Это не общая выручка или прибыль рекламы.', 'Receipts are linked to requests across all guides in the selected campaign. This is not total ad revenue or profit.')}</p>
+          : multipleForArtist
+          ? <p>{label('Поступления по отдельным аккаунтам пока не подтверждены.', 'Account-level linked receipts are not yet verified.')}</p>
           : <p>{label('Для расчёта отношения поступлений к расходам выбери кампанию и полный завершённый период с данными.', 'Select a campaign and a fully covered, closed period for the receipts-to-spend ratio.')}</p>}
         {selectedCampaign && account.campaigns[0]?.campaign_name && <p>{account.campaigns[0].campaign_name}</p>}
         {!selectedCampaign && account.campaigns.length > 0 && <ul className="marketing-list">
-          {account.campaigns.map(row => <li key={row.campaign_id}><button type="button" className="marketing-contact" onClick={() => { setSelectedCampaign(row.campaign_id); setCampaignInput(row.campaign_id); }}><strong title={row.campaign_id}>{row.campaign_name || row.campaign_id}</strong><span>{money(row.spend_minor / 100)}</span></button></li>)}
+          {account.campaigns.map(row => <li key={row.campaign_id}><button type="button" className="marketing-contact" onClick={() => { setSelectedAccount(account.account_id); setSelectedCampaign(row.campaign_id); setCampaignInput(row.campaign_id); }}><strong title={row.campaign_id}>{row.campaign_name || row.campaign_id}</strong><span>{money(row.spend_minor / 100)}</span></button></li>)}
         </ul>}
       </div>;
     })}
     <button type="button" aria-expanded={showAdBreakdown} onClick={() => setShowAdBreakdown(value => !value)}>
       {showAdBreakdown ? label('Скрыть объявления', 'Hide ads') : label('Показать расходы по объявлениям', 'Show spend by ad')}
     </button>
-    {showAdBreakdown && <AdSpendBreakdown key={JSON.stringify([artistId, start, end, selectedCampaign, adRefreshEpoch])}
-      artistId={artistId} start={start} end={end} campaign={selectedCampaign || null} label={label} locale={locale} />}
+    {showAdBreakdown && !loading && !error && visibleAccounts.length > 0 && <AdSpendBreakdown
+      key={JSON.stringify([reportKey, [...scopes]])}
+      artistId={artistId} start={start} end={end} campaign={selectedCampaign || null}
+      label={label} locale={locale} scopes={scopes} />}
   </div>;
 }
 

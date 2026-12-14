@@ -120,7 +120,11 @@ await test('a sealed token round-trips and is not readable as plaintext', async 
 await test('a tampered envelope is refused', async () => {
   const sealed = await sealToken({ ...tokenRecord(), v: 1 }, ENCRYPTION_KEY);
   const parts = sealed.split('.');
-  const tampered = `${parts[0]}.${parts[1]}.${parts[2].slice(0, -2)}AA`;
+  // Alter a significant base64url digit, never a possibly identical suffix.
+  const ciphertext = parts[2];
+  const changed = `${ciphertext[0] === 'A' ? 'B' : 'A'}${ciphertext.slice(1)}`;
+  assert.notDeepEqual(Buffer.from(changed, 'base64url'), Buffer.from(ciphertext, 'base64url'));
+  const tampered = `${parts[0]}.${parts[1]}.${changed}`;
   await assert.rejects(() => openToken(tampered, ENCRYPTION_KEY), InstagramError);
 });
 
@@ -1394,6 +1398,43 @@ await test('an obsolete booking card is closed without contacting Instagram', as
   const ack = db.calls.find((call) => call.name === 'record_communication_outbox_result');
   assert.equal(ack.args.p_error_code, 'instagram_booking_card_obsolete');
 });
+
+// Test actual drain/adapter with synthetic concurrent changes, no network.
+for (const mode of ['disabled-before-post','restart-before-post','accepted-after-post','unknown-after-post']) {
+ await test('manual booking Instagram race: '+mode,async()=>{
+  const environment=env();
+  await storeToken(environment,tokenRecord());
+  let epoch=1,posts=0,begin=false;
+  const original=cardPayload({message_text:'Your tattoo session is booked. No deposit recorded.'});
+  const db=cardDrainDouble(original);
+  const rpc=db.rpc.bind(db);
+  db.rpc=async(name,args)=>{
+    if(name==='service_resolve_instagram_booking_card_payload'){
+      db.calls.push({name,args});
+      return [{...original,delivery_allowed:epoch===1}];
+    }
+    if(name==='service_begin_communication_send'){
+      begin=true;
+      if(mode==='disabled-before-post')epoch=0;
+      if(mode==='restart-before-post')epoch=2;
+    }
+    return rpc(name,args);
+  };
+  const result=await drainCommunicationOutbox({supabase:db,channel:'instagram',
+    deliver:workerTesting.instagramDeliver(environment,db,async()=>{
+      assert.equal(begin,true);posts++;epoch=2;
+      if(mode==='unknown-after-post')throw Error('connection lost after POST');
+      return Response.json({message_id:'ig_mid_MANUALRACE0001'});
+    }),prepare:workerTesting.instagramPrepare(db),workerId:'instagram-test-worker'});
+  const before=mode.endsWith('before-post');
+  assert.equal(posts,before?0:1);
+  const acks=db.calls.filter(c=>c.name==='record_communication_outbox_result');
+  assert.equal(acks.length,1);
+  assert.equal(acks[0].args.p_succeeded,!before&&mode!=='unknown-after-post');
+  assert.equal(acks[0].args.p_error_code,before?'instagram_booking_card_obsolete':mode==='unknown-after-post'?'communication_send_result_unknown':null);
+  assert.equal(result.succeeded,!before&&mode!=='unknown-after-post'?1:0);
+ });
+}
 
 await test('an ordinary CRM reply still sends its own body with no quick replies', async () => {
   const environment = env();

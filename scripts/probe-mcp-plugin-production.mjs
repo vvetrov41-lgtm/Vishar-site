@@ -67,6 +67,20 @@ if (process.argv[2] === '--classify-first-reply-predecessor') {
     process.exit(43);
   }
 }
+// The reusable catalogue rollout may likewise classify the EXACT reviewed
+// predecessor catalogue, rebuilt offline from the pinned previous source root,
+// as temporarily stale. Its admission proves the predecessor differs from the
+// candidate (scripts/mcp-catalogue-delta.mjs), so the two cannot be confused.
+if (process.argv[2] === '--classify-predecessor') {
+  assert.ok(process.argv[3], 'previous source root required');
+  const { loadCatalogue } = await import('./mcp-catalogue-delta.mjs');
+  const previous = await loadCatalogue(process.argv[3]);
+  assert.ok(!isDeepStrictEqual(previous, expectedTools), 'Predecessor must differ from the candidate catalogue');
+  if (isDeepStrictEqual(listing.result.tools, previous)) {
+    console.error('Exact previous catalogue observed; candidate acceptance pending');
+    process.exit(43);
+  }
+}
 assert.ok(isDeepStrictEqual(listing.result.tools, expectedTools), 'Production catalogue differs from exact expected definitions');
 assert.ok(listing.result.tools.length > 100, 'production serves the broad Plugin tool surface');
 console.log(`PASS all ${listing.result.tools.length} production tool definitions and schemas match source`);
