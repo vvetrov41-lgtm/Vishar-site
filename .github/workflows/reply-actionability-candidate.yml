@@ -29,3 +29,14 @@ jobs:
         env:
           PGPASSWORD: synthetic-test-only
         run: psql -h 127.0.0.1 -U postgres -d reply_probe -X -v ON_ERROR_STOP=1 -f specs/1639-reply-actionability/decision-probe.sql
+  projected-receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test specs/1639-reply-actionability/prompt-receipt.test.mjs
