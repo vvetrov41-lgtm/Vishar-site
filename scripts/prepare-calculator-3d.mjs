@@ -33,7 +33,11 @@ export async function prepareCalculator3D(outDir){
   await fs.mkdir(staging);
   execFileSync("npm",["install","--prefix",tmp,"--no-save","--no-package-lock","--no-audit","--no-fund","three@0.186.0","esbuild@0.27.7"],{stdio:"inherit",timeout:120000});
   const esbuild=await import(pathToFileURL(path.join(tmp,"node_modules/esbuild/lib/main.js")).href);
-  await esbuild.build({entryPoints:[path.join(here,"calculator-body3d-entry.mjs")],bundle:true,minify:true,format:"iife",platform:"browser",target:"es2020",nodePaths:[path.join(tmp,"node_modules")],outfile:path.join(staging,"viewer.js"),legalComments:"linked"});
+  await esbuild.build({entryPoints:[path.join(here,"calculator-body3d-entry.mjs")],bundle:true,minify:true,format:"iife",platform:"browser",target:"es2020",nodePaths:[path.join(tmp,"node_modules")],plugins:[{name:"pinned-three",setup(build){
+   const root=path.join(tmp,"node_modules","three");
+   build.onResolve({filter:/^three$/},()=>({path:path.join(root,"build","three.module.js")}));
+   build.onResolve({filter:/^three\/addons\//},args=>({path:path.join(root,"examples","jsm",args.path.slice("three/addons/".length))}));
+  }}],outfile:path.join(staging,"viewer.js"),legalComments:"linked"});
   await fs.copyFile(path.join(tmp,"node_modules/three/LICENSE"),path.join(staging,"LICENSE"));
   const bundled=await fs.readFile(path.join(staging,"viewer.js"));
   const revision="v4-"+sha256(JSON.stringify({assets:pins.v4,viewer:sha256(bundled)}));
