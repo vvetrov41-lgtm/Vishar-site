@@ -395,6 +395,13 @@ jobs:
       - name: Run pgTAP suite
         run: supabase test db
 
+      # Temporary branch-only migration preparation. All candidate SQL and fixtures
+      # run inside a rolled-back transaction on the existing canonical CI stack.
+      - name: Prepare private image migration and verify rollback-only SQL candidate
+        if: github.head_ref == 'agent/1636-direct-image-read'
+        shell: bash
+        run: bash specs/1636-direct-image-read/cloud-migration-preflight.sh
+
       - name: Verify the communications migration preserves existing WhatsApp records
         run: npm run test:communications-migration
 

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handlePluginMcpRequest, PRIVATE_IMAGE_TOOL } from '../workers/lib/mcp-plugin-server.js';
+import { handlePluginMcpRequest, PRIVATE_IMAGE_TOOL, PRIVATE_CONVERSATION_IMAGES_TOOL } from '../workers/lib/mcp-plugin-server.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
 
 const HOST = 'mcp.example.test';
@@ -72,7 +72,8 @@ test('tool discovery stays unchanged unless both explicit flag and valid ceiling
   assert.deepEqual(await list(env(invalid)),baseline);
  }
  const exposed=await list(enabled());
- assert.equal(exposed.length,baseline.length+1);
+ assert.equal(exposed.length,baseline.length+2);
+ assert.deepEqual(exposed.find(x=>x.name===PRIVATE_CONVERSATION_IMAGES_TOOL.name),PRIVATE_CONVERSATION_IMAGES_TOOL);
  assert.deepEqual(exposed.find(t=>t.name===PRIVATE_IMAGE_TOOL.name),PRIVATE_IMAGE_TOOL);
  assert.equal(PRIVATE_IMAGE_TOOL.annotations.readOnlyHint,true);
  assert.equal(PRIVATE_IMAGE_TOOL.annotations.destructiveHint,false);
@@ -142,4 +143,71 @@ test('existing global rate limit applies before any image resolver or Storage ca
  const response=await call(e,m.fetcher);
  assert.equal(response.status,429);
  assert.equal(m.calls.length,1);
+});
+
+
+const LIST_ARGS={conversation_id:PARENT,limit:2};
+const LIST_VALUE={images:[{message_id:IMAGE,created_at:'2026-12-12T10:00:00Z',availability:'stored'}],has_more:false};
+const listCall=(e,fetcher,args=LIST_ARGS,token=TOKEN)=>handlePluginMcpRequest(req('tools/call',{name:PRIVATE_CONVERSATION_IMAGES_TOOL.name,arguments:args},token),e,fetcher);
+function listMock(value=LIST_VALUE,status=200){
+ const calls=[];
+ const fetcher=async(url,opts)=>{
+  calls.push(url);
+  const h=new Headers(opts.headers);
+  assert.equal(h.get('authorization'),'Bearer '+TOKEN);
+  assert.equal(h.get('apikey'),KEY);
+  assert.equal(opts.redirect,'manual');
+  if(url.endsWith('/auth/v1/user'))return Response.json({id:USER});
+  assert.equal(url,SUPABASE+'/rest/v1/rpc/gpt_list_conversation_images');
+  assert.deepEqual(JSON.parse(opts.body),{p_conversation_id:PARENT,p_limit:2});
+  return status===200?Response.json(value):new Response('private provider details',{status});
+ };
+ return {calls,fetcher};
+}
+test('conversation discovery is dormant and authenticated',async()=>{
+ const m=listMock();
+ const off=await listCall(env(),m.fetcher);
+ assert.equal(off.status,400);
+ assert.equal(m.calls.length,1);
+ const noAuth=listMock();
+ assert.equal(errorCode(await (await listCall(enabled(),noAuth.fetcher,LIST_ARGS,null)).json()),'authentication_required');
+ assert.equal(noAuth.calls.length,0);
+});
+test('conversation discovery returns only bounded metadata and no Storage reads',async()=>{
+ const m=listMock();
+ const payload=await (await listCall(enabled(),m.fetcher)).json();
+ assert.equal(payload.result.isError,false);
+ assert.deepEqual(JSON.parse(payload.result.content[0].text),LIST_VALUE);
+ assert.equal(m.calls.length,2);
+});
+test('conversation discovery refuses invalid arguments before querying',async()=>{
+ for(const args of [{...LIST_ARGS,limit:21},{...LIST_ARGS,limit:0},{...LIST_ARGS,conversation_id:'invalid'},{...LIST_ARGS,path:'private path'},{...LIST_ARGS,artist_id:ACTOR}]){
+  const m=listMock();
+  assert.equal(errorCode(await (await listCall(enabled(),m.fetcher,args)).json()),'invalid_argument');
+  assert.equal(m.calls.length,1);
+ }
+});
+test('conversation discovery refuses malformed rows, duplicate IDs, false pagination and leaked paths',async()=>{
+ for(const value of [
+  {...LIST_VALUE,path:'private path'},
+  {images:[{...LIST_VALUE.images[0],path:'private path'}],has_more:false},
+  {images:[LIST_VALUE.images[0],LIST_VALUE.images[0]],has_more:false},
+  {images:[{...LIST_VALUE.images[0],availability:'provider_url'}],has_more:false},
+  {images:[{...LIST_VALUE.images[0],created_at:'not-a-date'}],has_more:false},
+  {images:LIST_VALUE.images,has_more:true},
+  {images:[],has_more:'false'},
+ ]){
+  const m=listMock(value);
+  const raw=await (await listCall(enabled(),m.fetcher)).text();
+  assert.equal(errorCode(JSON.parse(raw)),'image_unavailable');
+  assert.ok(!raw.includes('private path'));
+ }
+});
+test('conversation discovery hides denied upstream details and redirects',async()=>{
+ for(const status of [302,401,403,404,500]){
+  const m=listMock(null,status);
+  const raw=await (await listCall(enabled(),m.fetcher)).text();
+  assert.equal(errorCode(JSON.parse(raw)),'image_unavailable');
+  assert.ok(!raw.includes('private provider details'));
+ }
 });

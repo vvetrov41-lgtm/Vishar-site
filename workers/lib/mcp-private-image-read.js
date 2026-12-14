@@ -94,3 +94,41 @@ export async function readPrivateMcpImage({
     throw unavailable();
   }
 }
+
+
+// Only stable message IDs and bounded availability metadata may leave this port.
+export async function listPrivateConversationImages({
+  supabaseUrl, publishableKey, accessToken, conversationId, limit = 20
+}, fetchImpl = fetch) {
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
+      typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
+      typeof accessToken !== 'string' || !/^[A-Za-z0-9._~-]+$/.test(accessToken) ||
+      !UUID.test(conversationId || '') || !Number.isInteger(limit) || limit < 1 || limit > 20) throw unavailable();
+  try {
+    const res = await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_list_conversation_images',{
+      method:'POST',headers:{apikey:publishableKey,authorization:'Bearer '+accessToken,'content-type':'application/json',accept:'application/json'},
+      body:JSON.stringify({p_conversation_id:conversationId.toLowerCase(),p_limit:limit}),
+      redirect:'manual',cache:'no-store'
+    });
+    const value = await boundedJson(res);
+    if (!value || typeof value !== 'object' || Array.isArray(value) ||
+        Object.keys(value).length !== 2 || !Object.hasOwn(value,'images') ||
+        !Object.hasOwn(value,'has_more') || typeof value.has_more !== 'boolean' ||
+        !Array.isArray(value.images) || value.images.length > limit ||
+        (value.has_more && value.images.length !== limit)) throw unavailable();
+    const ids = new Set();
+    const images = value.images.map(row => {
+      if (!row || typeof row !== 'object' || Array.isArray(row) ||
+          Object.keys(row).length !== 3 || !Object.hasOwn(row,'message_id') ||
+          !Object.hasOwn(row,'created_at') || !Object.hasOwn(row,'availability') ||
+          typeof row.message_id !== 'string' || !UUID.test(row.message_id) ||
+          ids.has(row.message_id.toLowerCase()) ||
+          typeof row.created_at !== 'string' || row.created_at.length > 40 ||
+          !Number.isFinite(Date.parse(row.created_at)) ||
+          !['stored','pending','not_ingested','unavailable'].includes(row.availability)) throw unavailable();
+      ids.add(row.message_id.toLowerCase());
+      return {message_id:row.message_id,created_at:row.created_at,availability:row.availability};
+    });
+    return {images,has_more:value.has_more};
+  } catch { throw unavailable(); }
+}

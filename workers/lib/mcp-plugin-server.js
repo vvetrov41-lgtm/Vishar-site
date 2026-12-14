@@ -1,5 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
-import { readPrivateMcpImage } from './mcp-private-image-read.js';
+import { readPrivateMcpImage, listPrivateConversationImages } from './mcp-private-image-read.js';
 import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
@@ -310,6 +310,22 @@ export const PRIVATE_IMAGE_TOOL = Object.freeze({
   securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
 });
 
+export const PRIVATE_CONVERSATION_IMAGES_TOOL = Object.freeze({
+  name: 'crm_list_conversation_images',
+  description: 'List up to 20 recent image messages in one authorized WhatsApp or Instagram conversation. Returns only message IDs, timestamps and stored/pending/not_ingested/unavailable states. Stored is not proof that bytes are readable: use crm_view_original_image with source message, parent_id equal to the conversation ID and image_id equal to the message ID. has_more means older image messages exist; do not claim the list is exhaustive. Gmail attachments are not supported.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      conversation_id: { type: 'string', format: 'uuid' },
+      limit: { type: 'integer', minimum: 1, maximum: 20 },
+    },
+    required: ['conversation_id'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+  securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
+});
+
 function privateImageByteCap(env) {
   const configuredCap = env?.MCP_PRIVATE_IMAGE_MAX_BYTES;
   if (env?.MCP_PRIVATE_IMAGE_READ_ENABLED !== 'true'
@@ -319,7 +335,7 @@ function privateImageByteCap(env) {
   return Number.isSafeInteger(cap) && cap <= 8 * 1024 * 1024 ? cap : null;
 }
 
-const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL.';
+const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL.';
 
 function discoverResult(env) {
   return {
@@ -425,7 +441,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
       tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
         ...marketingMcpTools(env).map(tool => tool.definition),
         ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : []),
-        ...(privateImageByteCap(env) !== null ? [PRIVATE_IMAGE_TOOL] : [])],
+        ...(privateImageByteCap(env) !== null ? [PRIVATE_IMAGE_TOOL, PRIVATE_CONVERSATION_IMAGES_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
       _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -444,6 +460,24 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
         const code = ['permission_denied', 'authentication_required', 'rate_limited', 'invalid_argument', 'unexpected_argument', 'diagnostic_unavailable'].includes(safe.error)
           ? safe.error : 'diagnostic_failed';
         return rpcResult(body.id, toolResult({ error: code, message: 'The read latency probe could not complete.' }, true));
+      }
+    }
+    if (body.params.name === PRIVATE_CONVERSATION_IMAGES_TOOL.name) {
+      if (privateImageByteCap(env) === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
+      try {
+        const args = body.params.arguments ?? {};
+        validateSchema(PRIVATE_CONVERSATION_IMAGES_TOOL.inputSchema, args);
+        const result = await listPrivateConversationImages({
+          supabaseUrl: env.SUPABASE_URL,
+          publishableKey: env.SUPABASE_PUBLISHABLE_KEY,
+          accessToken: bearer(request),
+          conversationId: args.conversation_id,
+          limit: args.limit ?? 20,
+        }, fetchImpl);
+        return rpcResult(body.id, toolResult(result));
+      } catch (error) {
+        if (error instanceof McpPluginActionError) return rpcResult(body.id, toolResult({ error: 'invalid_argument', message: 'Use a conversation ID and limit from 1 to 20 only.' }, true));
+        return rpcResult(body.id, toolResult({ error: 'image_unavailable', message: 'The CRM conversation image list is unavailable or not permitted.' }, true));
       }
     }
     if (body.params.name === PRIVATE_IMAGE_TOOL.name) {

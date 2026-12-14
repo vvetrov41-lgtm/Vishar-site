@@ -88,3 +88,58 @@ $$;
 revoke all on function public.gpt_resolve_private_image(text,uuid,uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.gpt_resolve_private_image(text,uuid,uuid) to authenticated;
+
+
+-- Metadata-only discovery. A stored row is not proof that its bytes can be
+-- downloaded; the original-image reader must still authorize and verify them.
+create or replace function public.gpt_list_conversation_images(
+  p_conversation_id uuid, p_limit integer default 20
+) returns jsonb
+language plpgsql stable security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_conversation public.communication_conversations%rowtype;
+  v_result jsonb;
+begin
+  if p_conversation_id is null or p_limit is null or p_limit not between 1 and 20 then
+    raise exception 'image list unavailable' using errcode = '22023';
+  end if;
+  v_conversation := crm_private.gpt_communication_conversation(p_conversation_id);
+  if v_conversation.channel::text not in ('whatsapp','instagram') then
+    raise exception 'image list unavailable' using errcode = '42501';
+  end if;
+  with recent as (
+    select m.id, m.created_at,
+      case
+        when m.media_state = 'stored' then
+          case when crm_private.communication_media_object_readable(m.media_path)
+            and exists (
+              select 1 from storage.objects o
+              where o.bucket_id = 'communication-media' and o.name = m.media_path
+            ) then 'stored' else 'unavailable' end
+        when m.media_state in ('pending','not_ingested') then m.media_state::text
+        else 'unavailable'
+      end as availability
+    from public.communication_messages m
+    where m.conversation_id = v_conversation.id
+      and m.artist_id = v_conversation.artist_id
+      and m.message_type = 'image'
+    order by m.created_at desc, m.id desc
+    limit p_limit + 1
+  ), numbered as (
+    select r.*, row_number() over (order by r.created_at desc, r.id desc) as rn
+    from recent r
+  )
+  select jsonb_build_object(
+    'images', coalesce(jsonb_agg(jsonb_build_object(
+      'message_id',id,'created_at',created_at,'availability',availability
+    ) order by created_at desc,id desc) filter (where rn <= p_limit), '[]'::jsonb),
+    'has_more', count(*) > p_limit
+  ) into v_result from numbered;
+  return v_result;
+end;
+$$;
+revoke all on function public.gpt_list_conversation_images(uuid,integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.gpt_list_conversation_images(uuid,integer) to authenticated;
