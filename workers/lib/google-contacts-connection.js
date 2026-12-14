@@ -1,6 +1,7 @@
 import { CalendarConnectorError, decryptTokenRecord, encryptTokenRecord, loadArtistTokenRecord, validateCalendarRoute, validateCalendarTokenRecord } from './google-calendar.js';
 import { validateGoogleContactsTokenScope } from './google-contacts.js';
 import { readSupabaseConfig } from './supabase.js';
+import { OAuthSecurityError } from './calendar-oauth-security.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const changed = () => new CalendarConnectorError('google_contacts_recovery_binding_changed');
@@ -85,6 +86,39 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
       return result;
     },
   };
+}
+
+// Bind consent to the server-observed generation at the authenticated start,
+// not to a fresh snapshot acquired by a potentially delayed callback.
+// Store no provider email or credential in this additional state.
+const consentBindingFields = ['artistId','integrationKey','integrationId','bindingUpdatedAt','generation'];
+
+function consentBinding(snapshot) {
+  return Object.fromEntries(consentBindingFields.map(field => [field,snapshot[field]]));
+}
+
+export async function captureContactsConsentBinding(env, identity, fetchImpl = fetch) {
+  if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED !== 'true') return {};
+  const snapshot = await createContactsConnectionBackend(env,fetchImpl).inspect(identity);
+  return {contactsBinding:consentBinding(snapshot)};
+}
+
+export async function verifyContactsConsentBinding(backend, identity, stored) {
+  const invalid = () => new OAuthSecurityError('oauth_state_invalid_or_expired',409);
+  const hasBinding = Object.hasOwn(stored,'contactsBinding');
+  // In-flight consent cannot silently cross a feature-mode transition.
+  if (!backend) {
+    if (hasBinding) throw invalid();
+    return null;
+  }
+  const original = stored.contactsBinding;
+  if (!hasBinding || !original || typeof original !== 'object'
+    || original.artistId !== identity.artistId || original.integrationKey !== identity.integrationKey
+    || !consentBindingFields.every(field=>Object.hasOwn(original,field))) throw invalid();
+  const current = await backend.inspect(identity);
+  if (!consentBindingFields.every(field=>original[field]===current[field])) throw invalid();
+  // Preserve the same verified version for the existing transactional CAS.
+  return current;
 }
 
 export async function storeVersionedContactsCredential(env,expected,record) {

@@ -115,3 +115,11 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Add fenced failure acknowledgement and stale lease regressions; exact new-head CI pending.
 
 - [x] Wire the actual public production OAuth callback to the same gated persistence and recovery helper; four local synthetic regression cases.
+
+## Post-dormant-release activation follow-up (#1594)
+
+- [x] Bind both OAuth start/callback routes to the authoritative start-time generation snapshot; reject stale and incompatible-mode consent before code exchange. Preserve existing atomic connection CAS and legacy flag-off path. Four new synthetic regression cases (two entrypoints, seven stale/mode variants each) and existing OAuth/Calendar/Contacts tests.
+- [ ] Verify exact-head hosted CI and independent review of this bounded increment.
+- [ ] Implement version-bound atomic disconnect; ensure reconnect cannot lose its credential to delayed revoke or cleanup.
+- [ ] Reconcile orphan/ambiguous KV writes using positive terminal evidence, including account deletion; define retention and erasure for pseudonymous send intents without removing a live duplicate fence.
+- [ ] Establish generation availability for every affected route, integrate distinct recovery/outbox health with #1572, and complete authorized rollout and real acceptance. No activation from this increment alone.

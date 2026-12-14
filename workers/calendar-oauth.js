@@ -2,7 +2,7 @@ import { drainCalendarOutbox } from './lib/calendar-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainCalendarAvailabilityOutbox } from './lib/calendar-availability-drain.js';
 import { drainGoogleContactsOutbox } from './lib/google-contacts-drain.js';
-import { createContactsConnectionBackend, storeVersionedContactsCredential } from './lib/google-contacts-connection.js';
+import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend, storeVersionedContactsCredential } from './lib/google-contacts-connection.js';
 import { recoverVerifiedGoogleContacts, drainGoogleContactsRecoveryChecks } from './lib/google-contacts-recovery.js';
 import {
   decryptTokenRecord,
@@ -314,7 +314,10 @@ async function startOAuth(request, artistRef, env, fetchImpl = fetch) {
   const state = randomToken();
   const verifier = randomToken(64);
   const challenge = await sha256Base64Url(verifier);
-  const stateRecord = buildOAuthStateRecord(config.artistId, config.alias, verifier, actorEmail);
+  const stateRecord = {
+    ...buildOAuthStateRecord(config.artistId, config.alias, verifier, actorEmail),
+    ...await captureContactsConsentBinding(env,{artistId:config.artistId,integrationKey:config.integrationKey},fetchImpl),
+  };
   await env.CALENDAR_OAUTH_STATE.put(`state:${state}`, JSON.stringify(stateRecord), {
     expirationTtl: STATE_TTL_SECONDS,
   });
@@ -420,7 +423,7 @@ async function callback(request, env, fetchImpl = fetch) {
   const fenced = env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED === 'true';
   const contactsBackend = fenced ? createContactsConnectionBackend(env, fetchImpl) : null;
   const identity = { artistId: config.artistId, integrationKey: config.integrationKey };
-  const before = fenced ? await contactsBackend.inspect(identity) : null;
+  const before = await verifyContactsConsentBinding(contactsBackend,identity,stored);
 
   const tokenResponse = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: 'POST',

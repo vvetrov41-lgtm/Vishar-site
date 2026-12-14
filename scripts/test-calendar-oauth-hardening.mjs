@@ -633,8 +633,6 @@ securityTesting.accessJwksCache.clear();
 async function contactsCallbackFixture(options = {}) {
   const {store,namespace}=stateStore();
   const state='contacts-callback-test';
-  store.set('state:'+state,JSON.stringify(buildOAuthStateRecord(
-    VLADIMIR_ID,'vladimir','v'.repeat(64),'vvetrov41@gmail.com')));
   const tokens=new Map();
   const calls=[];
   let current=null;
@@ -644,6 +642,13 @@ async function contactsCallbackFixture(options = {}) {
     accountEmail:'vvetrov41@gmail.com',
     bindingUpdatedAt:'2026-12-08T10:00:00.000Z',generation:null,
   };
+  const snapshot={artistId:prior.artistId,integrationKey:prior.integrationKey,
+    integrationId:prior.integrationId,bindingUpdatedAt:prior.bindingUpdatedAt,generation:prior.generation};
+  const stateRecord=buildOAuthStateRecord(VLADIMIR_ID,'vladimir','v'.repeat(64),'vvetrov41@gmail.com');
+  if ((!options.disabled && !options.legacyState) || options.fencedState) {
+    stateRecord.contactsBinding={...snapshot,...options.snapshotOverride};
+  }
+  store.set('state:'+state,JSON.stringify(stateRecord));
   const callbackEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:options.disabled?'false':'true',
     CALENDAR_TOKEN_ENCRYPTION_KEY:Buffer.alloc(32,1).toString('base64url'),
     CALENDAR_OAUTH_STATE:namespace,
@@ -659,7 +664,7 @@ async function contactsCallbackFixture(options = {}) {
       calls.push(name);
       if(name==='set_calendar_connection_metadata'||name==='set_google_contacts_sync') return Response.json({ok:true});
       if(name==='authorize_calendar_actor'&&options.denied) return Response.json(false);
-      if(name==='inspect_google_contacts_oauth_connection') return Response.json(prior);
+      if(name==='inspect_google_contacts_oauth_connection') return Response.json({...prior,...options.currentOverride});
       if(name==='connect_google_contacts_oauth_generation'){
         assert.equal(args.p_expected_integration_id,prior.integrationId);
         assert.equal(args.p_expected_binding_updated_at,prior.bindingUpdatedAt);
@@ -680,9 +685,10 @@ async function contactsCallbackFixture(options = {}) {
     }
     if(value==='https://oauth2.googleapis.com/token'){
       const body=new URLSearchParams(init.body);
-      if(body.get('grant_type')==='authorization_code')return Response.json({
-        access_token:'test-access',refresh_token:'test-refresh',scope:workerTesting.OAUTH_SCOPE,
-      });
+      if(body.get('grant_type')==='authorization_code'){
+        calls.push('code-exchange');
+        return Response.json({access_token:'test-access',refresh_token:'test-refresh',scope:workerTesting.OAUTH_SCOPE});
+      }
       assert.equal(body.get('grant_type'),'refresh_token');
       calls.push('refresh');
       return Response.json({access_token:'test-refreshed'});
@@ -763,6 +769,57 @@ await test('production public callback requires current artist capability before
   assert.equal(f.tokens.size,0);
   assert.ok(!f.calls.includes('inspect_google_contacts_oauth_connection'));
 });
+
+for(const publicRoute of [false,true]){
+  await test((publicRoute?'public':'Access')+' OAuth callback rejects outdated consent before code exchange',async()=>{
+    for(const options of [
+      {currentOverride:{bindingUpdatedAt:'2026-12-09T10:00:00.000Z'}},
+      {currentOverride:{generation:'d3333333-3333-4333-8333-333333333333'}},
+      {currentOverride:{integrationId:'d4444444-4444-4444-8444-444444444444'}},
+      {snapshotOverride:{artistId:KRISTINA_ID}},
+      {snapshotOverride:{integrationKey:'google_calendar_kristina'}},
+      {legacyState:true},
+      {disabled:true,fencedState:true},
+    ]){
+      const f=await contactsCallbackFixture({...options,publicRoute});
+      f.tokens.set('artist:'+VLADIMIR_ID,'previous-envelope');
+      await assert.rejects(f.run(),e=>e.code==='oauth_state_invalid_or_expired');
+      assert.ok(!f.calls.includes('code-exchange'));
+      assert.ok(!f.calls.includes('connect_google_contacts_oauth_generation'));
+      assert.equal(f.tokens.size,1);
+      assert.equal(f.tokens.get('artist:'+VLADIMIR_ID),'previous-envelope');
+    }
+  });
+  await test((publicRoute?'public':'Access')+' OAuth start stores only the authoritative version snapshot',async()=>{
+    const {store,namespace}=stateStore();
+    const startEnv={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:'true',
+      CALENDAR_OAUTH_STATE:namespace,CRM_RETURN_URL:'https://crm.vishartattoo.com/#/appointments'};
+    const prior={artistId:VLADIMIR_ID,integrationKey:'google_calendar_vladimir',
+      integrationId:'d6666666-6666-4666-8666-666666666666',
+      bindingUpdatedAt:'2026-12-08T10:00:00.000Z',generation:null,
+      accountEmail:'vvetrov41@gmail.com'};
+    let inspections=0;
+    const fetchImpl=async(url,init)=>{
+      if(String(url).endsWith('/auth/v1/user'))return Response.json({email:'vvetrov41@gmail.com'});
+      if(String(url).endsWith('/inspect_google_contacts_oauth_connection')){
+        inspections++;
+        assert.deepEqual(JSON.parse(init.body),{p_artist_id:VLADIMIR_ID,p_integration_key:prior.integrationKey});
+        return Response.json(prior);
+      }
+      return crmFetch(url,init);
+    };
+    const request=publicRoute?new Request('https://calendar.example.test/oauth/google/start/vladimir',{
+      method:'POST',headers:{Origin:'https://crm.vishartattoo.com',Authorization:'Bearer synthetic'}}):
+      requestWithToken(await accessToken(),'vvetrov41@gmail.com','https://calendar-staging.vishartattoo.com/oauth/google/start/vladimir');
+    const response=await (publicRoute?publicTesting.publicStart(request,'vladimir',startEnv,fetchImpl):
+      workerTesting.startOAuth(request,'vladimir',startEnv,fetchImpl));
+    assert.equal(response.status,publicRoute?200:302);
+    assert.equal(inspections,1);
+    const record=JSON.parse([...store.values()][0]);
+    const {accountEmail,...expected}=prior;
+    assert.deepEqual(record.contactsBinding,expected);
+  });
+}
 
 if (failures) {
   console.error(`\n${failures} OAuth hardening test(s) failed, ${passes} passed.`);
