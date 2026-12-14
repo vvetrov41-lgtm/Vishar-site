@@ -32,18 +32,39 @@ export async function dispatchResendCorrespondence({job,env,db,target,workerId,f
   });
   if(reserved?.routed===false)return null;
   if(reserved?.reserved!==true||reserved.email_message_id!==job.email_message_id)throw Error('resend_correspondence_reservation_denied');
-  let state='uncertain',providerId=null;
+  let state='uncertain',providerId=null,blockedCode=null;
   try{
+    // A reservation is durable duplicate protection, not a perpetual send
+    // permit. Revalidate booking cards after the reservation response and
+    // before the synchronous provider handoff. Never fall back to Gmail.
+    if(target.configuration?.booking_card_reply_in_existing_thread===true){
+      let current;
+      try{
+        const rows=await db.backendRpc('service_resolve_gmail_outbox_target',{
+          p_outbox_id:job.outbox_id,p_worker_id:workerId,
+        });
+        current=Array.isArray(rows)&&rows.length===1?rows[0]:null;
+      }catch{ /* no provider request has started */ }
+      if(!current||current.delivery_allowed!==true
+        ||current.outbox_id!==job.outbox_id||current.email_message_id!==job.email_message_id
+        ||current.artist_id!==target.artist_id||current.client_id!==target.client_id
+        ||current.enquiry_id!==target.enquiry_id||current.client_email!==target.client_email
+        ||current.integration_key!==target.integration_key||current.mailbox_email!==target.mailbox_email
+        ||current.configuration?.booking_card_reply_in_existing_thread!==true){
+        blockedCode='resend_correspondence_booking_card_obsolete';
+        throw Error(blockedCode);
+      }
+    }
     const preparedAt=Date.parse(reserved.prepared_at);
     const sent=await sendResendCorrespondence(env,target,message,{preparedAt,fetchImpl});
     providerId=sent.providerMessageId;state='accepted';
   }catch(error){
-    if(NOT_SENT.has(error?.message))state='rejected';
+    if(blockedCode||NOT_SENT.has(error?.message))state='rejected';
   }
   const receipt=await db.backendRpc('service_record_resend_correspondence',{p_outbox_id:job.outbox_id,p_worker_id:workerId,p_payload_sha256:hash,p_state:state,p_provider_message_id:providerId});
   if(receipt?.state!==state)throw Error('resend_correspondence_receipt_unconfirmed');
   return {outbox_id:job.outbox_id,outcome:state==='accepted'?'sent':state,provider:'resend',
-    ...(state==='accepted'?{}:{error_code:'resend_correspondence_'+state})};
+    ...(state==='accepted'?{}:{error_code:blockedCode||'resend_correspondence_'+state})};
 }
 
 const ID=/^[A-Za-z0-9_-]{4,255}$/;
