@@ -112,6 +112,27 @@ for(const r of api.REGIONS.filter(r=>r.key!=="arm"&&r.key!=="other")){
  }
 }
 console.log(bodyCases+" other manual body cases passed.");
+// Catalogue order must not change anatomical mask positions or pricing.
+const samples=api.REGIONS.flatMap(r=>{
+ const keys=r.placements.filter(x=>x[0]!=="other"&&!x[3]).map(x=>x[0]);
+ return Array.from({length:1<<keys.length},(_,m)=>keys.filter((_,i)=>m&(1<<i))).filter(z=>z.length>1).map(z=>manual(z,["colour"],{region:r.key}));
+});
+const before=samples.map(api.estimate);
+for(const r of api.REGIONS)r.placements.reverse();
+try{assert.deepEqual(samples.map(api.estimate),before);}
+finally{for(const r of api.REGIONS)r.placements.reverse();}
+for(const p of [manual(["upper_back","spine"],["black_grey"],{region:"back"}),manual(["front_neck","head"],["black_grey"],{region:"neck_head"})]){
+ const expected=api.estimate(p);
+ for(const side of ["","unsure","both",undefined])assert.deepEqual(api.estimate({...p,areas:[{...p.areas[0],side}]}),expected);
+}
+const chest=manual(["sternum","one_side_chest","collarbone","ribs"],["black_grey"],{region:"chest_ribs"});
+assert.notEqual(api.estimate(chest).price,api.estimate(make("full_chest",["black_grey"],{region:"chest_ribs"})).price);
+for(const placements of [["forearm","forearm"],["forearm","missing"]])assert.equal(api.estimate(manual(placements)),null);
+for(const placements of [["forearm","other"],["forearm","full_sleeve"]])assert.equal(api.estimate(manual(placements,["black_grey"],{other:"Custom"})).numeric,false);
+assert.equal(api.estimate(manual(["forearm","wrist"],["black_grey"],{scale:"small"})).numeric,false);
+assert.equal(api.estimate(manual(["forearm","wrist"],[])),null);
+console.log("Catalogue order, centre-side semantics, invalid selections and chest/ribs separation passed.");
+
 
 let combinations=31;
 // Mutate all bands together to catch stale visible FAQ answers and JSON-LD.

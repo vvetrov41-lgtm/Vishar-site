@@ -11,10 +11,8 @@ const rules = {
     colour: [8, 10],
     legExtra: 2,
     torso: [6, 12],
-    // Indicative colour allowance.
     colourPlanningFactor: 1.25,
     chest: {black_grey:[3,5],colour:[4,6]},
-    // Other partial-sleeve bands are draft estimates.
     lowerHalf: {black_grey:[3,4],colour:[4,5]},
     draftPartial: {
  half_sleeve:{upper:{black_grey:[3,5],colour:[4,6]},outer:{black_grey:[3,5],colour:[4,6]},inner:{black_grey:[3,5],colour:[4,6]}},
@@ -91,12 +89,14 @@ function valid(p){
 }
 const gbp=n=>"£"+n.toLocaleString("en-GB");
 const review=reason=>({price:"Individual estimate",time:"To be confirmed",visits:"To be confirmed",reason,numeric:false});
-const manualParts=a=>regionByKey(a.region).placements.filter(x=>x[0]!=="other"&&!x[3]).map(x=>x[0]);
-const manual=a=>a.scale==="area"&&a.placements.length>1&&a.placements.every(k=>k!=="other"&&!large(regionByKey(a.region),k));
+// Stable mask positions, independent of catalogue display order.
+const manualKeys={arm:"shoulder upper_arm inner_bicep elbow forearm wrist",leg:"thigh knee calf shin ankle",chest_ribs:"sternum one_side_chest collarbone ribs",back:"upper_back shoulder_blade spine lower_back",stomach_sides:"stomach side hip",neck_head:"front_neck side_neck back_neck behind_ear head",hand:"back_of_hand fingers side_of_hand",foot:"top_of_foot side_of_foot toes"};
+const manualParts=a=>manualKeys[a.region]?.split(" ")||[];
+const manual=a=>a.scale==="area"&&a.placements.length>1&&a.placements.every(k=>manualParts(a).includes(k));
 function estimateManual(a,styles){
  if(sided(a)&&!["left","right"].includes(a.side))return review("Choose one side for a planning estimate.");
  const keys=manualParts(a),mask=keys.reduce((m,k,i)=>m|(a.placements.includes(k)?1<<i:0),0);
- const guide=(part,extra={})=>estimateSingle({areas:[{...a,placements:[part],coverage:"panel",surface:"unsure",...extra}],styles});
+ const guide=(part,extra={})=>estimateSingle({areas:[{...a,placements:[part],side:sided(a)?a.side:"left",coverage:"panel",surface:"unsure",...extra}],styles});
  const arm=a.region==="arm",leg=a.region==="leg",back=a.region==="back";
  const top=arm?15:3,bottom=arm?56:30,whole=(1<<keys.length)-1;
  const full=arm||leg||back?guide(arm?"full_sleeve":leg?"full_leg_sleeve":"full_back"):null;
@@ -104,8 +104,8 @@ function estimateManual(a,styles){
  const upper=arm||leg?halfGuide("upper"):null,lower=arm||leg?halfGuide("lower"):null;
  const exact=mask===whole?full:mask===top?upper:mask===bottom?lower:null;
  if(exact?.numeric)return {...exact,manual:true,reason:"Manual selection matches the project guide. "+exact.reason};
- const g=keys.map(k=>guide(k,arm&&wraps(k)?{coverage:"wrap"}:{}));
- if(g.some(r=>!r?.numeric))return review("This combination needs a personal estimate.");
+ const g=keys.map(k=>guide(k));
+ if(g.some(r=>!r?.numeric)||[full,upper,lower].some(r=>r&&!r.numeric))return review("This combination needs a personal estimate.");
  const hours=[0,0];let open=false;
  // Subset maxima preserve monotonic preset bounds.
  for(let m=mask;m;m=(m-1)&mask){
@@ -127,12 +127,12 @@ function estimateManual(a,styles){
    if(a.region==="neck_head"&&m&7){parts.push({hours:[0,1].map(i=>Math.max(m&2?g[1].hours[i]:0,(m&1?g[0].hours[i]:0)+(m&4?g[2].hours[i]:0)))});}
   }
   for(let i=0;i<2;i++){
-   const cap=Math.min(full?.hours[i]??Infinity,(m&top)===m?upper?.hours[i]??Infinity:Infinity,(m&bottom)===m?lower?.hours[i]??Infinity:Infinity);
+   const cap=Math.min(full?.hours?.[i]??Infinity,(m&top)===m?upper?.hours?.[i]??Infinity:Infinity,(m&bottom)===m?lower?.hours?.[i]??Infinity:Infinity);
    hours[i]=Math.max(hours[i],Math.min(cap,parts.reduce((n,r)=>n+r.hours[i],0)));
   }
   open||=parts.some(r=>r.open);
  }
- return priced(hours,hours.map(h=>Math.ceil(h/rules.day)),open||hours[1]===full?.hours[1],true,"Approximate guide. Overlapping allowances count once and may include adjoining work. Detailed work may cost more.",{manual:true});
+ return priced(hours,hours.map(h=>Math.ceil(h/rules.day)),open||hours[1]===full?.hours?.[1],true,"Approximate guide. Overlapping allowances count once and may include adjoining work. Detailed work may cost more.",{manual:true});
 }
 function priced(hours,sessions,open,provisional,reason,extra={}){
  const range=(arr,fmt=String)=>fmt(arr[0])+(arr[0]===arr[1]?"":"–"+fmt(arr[1]))+(open?"+":"");
@@ -176,7 +176,6 @@ function estimateSingle(p){
  }else if(SHOW_DRAFT_RANGES&&rules.draftHours[part]){
  const band=a.coverage==="wrap"&&rules.draftWrap[part]?rules.draftWrap[part]:rules.draftHours[part];
  hours=band.slice();if(a.scale==="small")hours=[Math.min(3,band[0]),Math.min(4,band[1])];
- // Round preliminary allowances to whole hours.
  if(p.styles.includes("colour")||p.styles.includes("not_sure")){const longer=hours.map(h=>Math.ceil(h*rules.colourPlanningFactor));hours=p.styles.length===1&&p.styles[0]==="colour"?longer:[hours[0],longer[1]];}
  sessions=hours.map(h=>Math.ceil(h/rules.day));provisional=true;reason="Preliminary planning range, not a published FAQ or artist-confirmed quote. Suitability, colour, skin and detail can change the duration.";
  }else return review("The FAQ does not specify a reliable range for this exact placement and size.");
@@ -211,6 +210,6 @@ function booking(p){
 }
 function fromHash(hash){const q=new URLSearchParams(hash.slice(1));if(q.get("estimate")!=="2")return null;try{const raw=q.get("project");return raw&&raw.length<=6000?booking(JSON.parse(raw)):null;}catch{return null;}}
 function budgetPlan(amount){if(!Number.isFinite(amount)||amount<0)return null;const hours=Math.floor(amount/rules.hourly*4)/4;return {hours,fullDays:Math.floor(hours/rules.day),remainderHours:hours%rules.day,unused:Math.round((amount-hours*rules.hourly)*100)/100};}
-const api={rulesVersion:'2026-12-14.1',rules,budgetPlan,breakdown,REGIONS,WORK,STYLES,sides,scales,coverage,regionByKey,large,limb,paired,sided,sidedPlacement,wraps,half,halves,longitudinal,surfaces,valid,manual,estimate,booking,fromHash};
+const api={rulesVersion:'2026-12-14.2',rules,budgetPlan,breakdown,REGIONS,WORK,STYLES,sides,scales,coverage,regionByKey,large,limb,paired,sided,sidedPlacement,wraps,half,halves,longitudinal,surfaces,valid,manual,estimate,booking,fromHash};
 if(typeof module==="object"&&module.exports)module.exports=api;else root.TattooPricing=api;
 })(globalThis);

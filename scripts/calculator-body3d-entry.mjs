@@ -173,10 +173,11 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  canvas.addEventListener("webglcontextlost",e=>{e.preventDefault();dispose();onError();},{once:true});
  await load("male_lod1.glb");canvas.dataset.ready="true";resize();invalidate();
  if(!navigator.connection?.saveData)load("male_lod0.glb").then(()=>{if(!dead)canvas.dataset.detail="high";}).catch(err=>console.warn("High-detail model unavailable",err));
- return {update:recolor,focus(regionKey,part,side,half){
+ return {update:recolor,selectionMask:()=>selectedMask?.slice(),focus(regionKey,part,side,half){
  if(!mesh||!worldPoints||!regionKey)return;
  const bounds=new THREE.Box3();for(let i=0;i<ids.count;i++){const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side);if(info?.region===regionKey&&selectedMask?.[i])bounds.expandByPoint(vec.fromArray(worldPoints,i*3));}
  if(bounds.isEmpty())return;const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3()),radius=Math.max(["hand","foot","neck_head"].includes(regionKey)?.11:.19,size.length()/2);const delta=camera.position.clone().sub(controls.target).normalize();const sign=side==="right"?-1:1;if(regionKey==="foot")delta.set(part==="side_of_foot"?sign:.25*sign,.65,.8).normalize();else if(["side_neck","behind_ear","side","ribs","hip","side_of_hand"].includes(part))delta.set(sign,.12,part==="behind_ear"?-.45:.45).normalize();else if(half==="outer")delta.set(sign,.08,.45).normalize();else if(half==="inner")delta.set(-sign*.45,.08,.9).normalize();const halfFov=THREE.MathUtils.degToRad(camera.fov/2),horizontal=Math.atan(Math.tan(halfFov)*camera.aspect);const distance=Math.max(controls.minDistance,Math.min(controls.maxDistance,1.35*radius/Math.sin(Math.min(halfFov,horizontal))));controls.target.copy(center);camera.position.copy(center).addScaledVector(delta,distance);controls.update();canvas.dataset.focusedArea=regionKey;invalidate();
  },view(v){delete canvas.dataset.focusedArea;currentView=v;camera.position.set(0,.85,v==="back"?-3.65:3.65);controls.target.set(0,.84,0);controls.update();recolor();invalidate();},zoom(f){const delta=camera.position.clone().sub(controls.target);delta.multiplyScalar(f);delta.clampLength(controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(delta);controls.update();invalidate();},dispose};
  }catch(err){dispose();throw err;}
 };
+window.VisharCalculator3D.supportsUnion=true;
