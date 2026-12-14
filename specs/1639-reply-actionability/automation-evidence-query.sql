@@ -92,7 +92,7 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
      and k.message_at=x.event_at and k.source='operator' and k.reply_state='reply_required') then false
    when exists(select 1 from public.attention_acknowledgements k where k.artist_id=x.artist_id
      and k.entity_id=x.conversation_id and k.item_kind='conversation_reply' and k.observed_at>=x.event_at
-     and k.acknowledged_at<=x.automation_at) then true
+     and k.acknowledged_at<=x.automation_at and k.resurface_at is null) then true
    when x.kind='consultation_card' and x.message_type='text' and x.attachments='[]'::jsonb
      and x.norm~'^(oh )?((could|can) (i|you) (have|send me|give me) (your|the) (studio )?address( please)?|what is (your|the) (studio )?address( please)?)[?]?$'
      and crm_private.inbound_message_handled_by_booking(x.id) is not null then true
