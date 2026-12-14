@@ -521,7 +521,31 @@ async function processEmailJob(job, env, db, id, fetchImpl) {
     }
   }
 
+  // Booking-card preparation may have outlived the activation epoch. Recheck
+  // after the last provider READ, without blocking acknowledgement of an
+  // already-existing deterministic RFC822 message. This cannot retract an
+  // authorization response already in flight or an external POST.
+  const beforePost = target.configuration?.booking_card_reply_in_existing_thread === true
+    ? async () => {
+        const rows = await db.backendRpc('service_resolve_gmail_outbox_target', {
+          p_outbox_id: job.outbox_id, p_worker_id: id,
+        });
+        const current = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+        if (!current || current.outbox_id !== job.outbox_id || current.email_message_id !== job.email_message_id
+            || current.artist_id !== auth.artist_id || current.client_id !== auth.client_id
+            || current.enquiry_id !== auth.enquiry_id || typeof current.delivery_allowed !== 'boolean'
+            || current.configuration?.booking_card_reply_in_existing_thread !== true) {
+          throw new Error('gmail_target_scope_invalid');
+        }
+        if (!current.delivery_allowed) throw new Error('gmail_deposit_email_obsolete');
+        if (current.integration_key !== target.integration_key || current.mailbox_email !== target.mailbox_email
+            || current.client_email !== target.client_email) {
+          throw new Error('gmail_email_route_changed');
+        }
+      }
+    : null;
   const sent = await sendMessage(accessToken, {
+    beforePost,
     toEmail: target.client_email,
     subject,
     body: job.body,
