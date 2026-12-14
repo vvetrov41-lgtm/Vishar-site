@@ -325,7 +325,9 @@ await test('Calculator mobile layout, accessibility and intake', async () => {
     const upperRegions=JSON.parse(await model.getAttribute('data-highlighted-regions'));
     assert.ok(upperRegions['shoulder|left']>0&&upperRegions['upper_arm|left']>0&&upperRegions['elbow|left']>0,'upper arm spans shoulder to elbow');
     assert.equal(upperRegions['forearm|left'],undefined);
-    assert.ok(Number(await model.getAttribute('data-shoulder-trimmed'))>0,'upper arm excludes medial shoulder/trapezius spill');
+    assert.equal(await model.getAttribute('data-boundary-source'),'model-v4','use original v4 anatomical borders');
+    assert.equal(Number(await model.getAttribute('data-shoulder-trimmed')),0,'never recut original v4 shoulder');
+    for(const key of ['upper_back|left','chest|left','armpit|left','collarbone|left'])assert.equal(upperRegions[key],undefined,'no spill into '+key);
     await page.getByRole('button',{name:'Wraparound',exact:true}).click();
     assert.ok(upperPanel/(await fraction())>.32&&upperPanel/(await fraction())<.8,'upper-arm panel should cover approximately half of the arm');
     await page.getByRole('button',{name:'Forearm',exact:true}).click();
