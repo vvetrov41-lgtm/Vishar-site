@@ -367,6 +367,53 @@ select is((select count(*)::int from public.claim_email_outbox('fixture-stop-ema
  where outbox_id=(select f.outbox_id from stop_email f) and job_valid),1,'manual email initially leaseable');
 select ok((select delivery_allowed from public.service_resolve_gmail_outbox_target(
  (select outbox_id from stop_email),'fixture-stop-email')),'manual email resolver initially permits delivery');
+-- Actual local Resend reservations, before simulated provider handoff.
+update public.artist_integrations set external_account_label=(
+ select mailbox_email from crm_private.resend_correspondence_routes where artist_id='a1111111-1111-4111-8111-111111111111')
+ where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='email' and provider='google';
+update crm_private.resend_correspondence_routes set mode='test',
+ test_recipient_sha256=array[encode(sha256(convert_to('price-contract@example.test','UTF8')),'hex')]
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+insert into manual_booking_result
+select 'resend_blocked',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '111 days 11 hours',
+ date_trunc('day',now())+interval '111 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+insert into manual_booking_result
+select 'resend_accepted',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '112 days 11 hours',
+ date_trunc('day',now())+interval '112 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+insert into manual_booking_result
+select 'resend_unknown',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '113 days 11 hours',
+ date_trunc('day',now())+interval '113 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+
+create temporary table resend_stop as
+ select r.label,b.id card_id,m.id message_id,m.subject,o.id outbox_id
+ from manual_booking_result r join crm_private.booking_cards b on b.session_id=(r.payload->>'appointment_id')::uuid
+ join public.email_messages m on m.booking_card_id=b.id
+ join public.integration_outbox o on o.email_message_id=m.id
+ where r.label in ('resend_blocked','resend_accepted','resend_unknown');
+select is((select count(*)::int from resend_stop),3,'three manual Resend fixture jobs');
+update public.integration_outbox set next_attempt_at=now()-interval '2 days'
+ where id in (select outbox_id from resend_stop);
+select is((select count(*)::int from public.claim_email_outbox('fixture-resend-race',3,120) q
+ join resend_stop f on f.outbox_id=q.outbox_id where q.job_valid),3,'real email leases for all three Resend fixtures');
+select is((select count(*)::int from resend_stop f
+ where (public.service_reserve_resend_correspondence(f.outbox_id,'fixture-resend-race',repeat('a',64),f.subject)->>'reserved')='true'),
+ 3,'all three real Resend reservations are created');
+select is((select count(*)::int from resend_stop f cross join lateral
+ public.service_resolve_gmail_outbox_target(f.outbox_id,'fixture-resend-race') t where t.delivery_allowed),
+ 3,'all reserved jobs have a valid final target before stop');
 update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=null
  where artist_id='a1111111-1111-4111-8111-111111111111';
 select ok((select not delivery_allowed from public.service_resolve_gmail_outbox_target(
@@ -381,6 +428,26 @@ select ok((select not delivery_allowed from public.service_resolve_gmail_outbox_
  (select outbox_id from stop_email),'fixture-stop-reclaim')),'reactivation cannot reauthorize the old epoch email');
 select is((select reason from crm_private.booking_card_eligibility(
  (select session_id from stop_email))),'deposit_not_paid_for_session','old manual authority remains disabled');
+select is((select count(*)::int from resend_stop f cross join lateral
+ public.service_resolve_gmail_outbox_target(f.outbox_id,'fixture-resend-race') t where t.delivery_allowed),
+ 0,'new epoch denies all previously reserved Resend jobs');
+-- No external call: supply three distinct synthetic outcomes to the actual
+-- receipt RPC after the simulated stop, preserving the existing reservation.
+select is(public.service_record_resend_correspondence((select outbox_id from resend_stop where label='resend_blocked'),
+ 'fixture-resend-race',repeat('a',64),'rejected')->>'state','rejected','blocked before POST records known-not-sent');
+select is(public.service_record_resend_correspondence((select outbox_id from resend_stop where label='resend_accepted'),
+ 'fixture-resend-race',repeat('a',64),'accepted','f7411111-1111-4111-8111-111111111191')->>'state','accepted',
+ 'synthetic provider acceptance after handoff still recorded');
+select is(public.service_record_resend_correspondence((select outbox_id from resend_stop where label='resend_unknown'),
+ 'fixture-resend-race',repeat('a',64),'uncertain')->>'state','uncertain','lost response after handoff stays uncertain');
+select is((select string_agg(f.label||':'||a.state||':'||o.status::text,',' order by f.label)
+ from resend_stop f join crm_private.resend_correspondence_attempts a on a.outbox_id=f.outbox_id
+ join public.integration_outbox o on o.id=f.outbox_id),
+ 'resend_accepted:accepted:succeeded,resend_blocked:rejected:dead,resend_unknown:uncertain:dead',
+ 'Resend ledger and terminal outbox distinguish all three outcomes');
+select is((select count(*)::int from public.integration_outbox o join resend_stop f on f.outbox_id=o.id
+ where o.status in ('pending','failed','leased')),0,'old reserved jobs are never retryable after restart');
+
 select is((select card_kind from crm_private.booking_card_eligibility(
  (select session_id from late_payment_jobs where label='pending_payment'))),'tattoo_deposit_paid','paid path remains eligible');
 -- Genuine Instagram inbound evidence is newer than Gmail history.
@@ -509,6 +576,44 @@ update public.integration_outbox set status='leased',leased_by='fixture-stop-ig'
  where id=(select outbox_id from stop_ig);
 select ok((select delivery_allowed from public.service_resolve_instagram_booking_card_payload(
  (select outbox_id from stop_ig),'fixture-stop-ig')),'Instagram manual lease initially valid');
+set local role authenticated;
+select set_config('request.jwt.claims','{"sub":"f7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+insert into manual_booking_result
+select 'ig_blocked',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '121 days 11 hours',
+ date_trunc('day',now())+interval '121 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+insert into manual_booking_result
+select 'ig_accepted',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '123 days 11 hours',
+ date_trunc('day',now())+interval '123 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+insert into manual_booking_result
+select 'ig_unknown',public.schedule_appointment_with_price(
+ 'a1111111-1111-4111-8111-111111111111','f7211111-1111-4111-8111-111111111111',
+ 'tattoo_session',date_trunc('day',now())+interval '124 days 11 hours',
+ date_trunc('day',now())+interval '124 days 18 hours','confirmed',
+ 'f7311111-1111-4111-8111-111111111111','f7511111-1111-4111-8111-111111111111',null,980);
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+
+create temporary table ig_stop_outcomes as
+ select r.label,b.id card_id,o.id outbox_id from manual_booking_result r
+ join crm_private.booking_cards b on b.session_id=(r.payload->>'appointment_id')::uuid
+ join public.integration_outbox o on o.dedupe_key='instagram:booking_card:'||b.id::text
+ where r.label in ('ig_blocked','ig_accepted','ig_unknown');
+select is((select count(*)::int from ig_stop_outcomes),3,'three manual Instagram outcome fixtures');
+update public.integration_outbox set next_attempt_at=now()-interval '2 days' where id in (select outbox_id from ig_stop_outcomes);
+select is((select count(*)::int from public.claim_communication_outbox('fixture-ig-race','instagram',3,120) q
+ join ig_stop_outcomes f on f.outbox_id=q.outbox_id where q.job_valid),3,'actual Instagram claims are valid');
+select is((select count(*)::int from ig_stop_outcomes f
+ where (public.service_begin_communication_send(f.outbox_id,'fixture-ig-race')->>'proceed')='true'),
+ 3,'all actual Instagram send intents recorded before stop');
+select is((select count(*)::int from ig_stop_outcomes f cross join lateral
+ public.service_resolve_instagram_booking_card_payload(f.outbox_id,'fixture-ig-race') t where t.delivery_allowed),
+ 3,'final resolver still valid after send intent before stop');
 update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=null
  where artist_id='a1111111-1111-4111-8111-111111111111';
 select ok((select not delivery_allowed from public.service_resolve_instagram_booking_card_payload(
@@ -517,6 +622,29 @@ update crm_private.booking_card_artist_settings set manual_confirmation_enabled_
  where artist_id='a1111111-1111-4111-8111-111111111111';
 select ok((select not delivery_allowed from public.service_resolve_instagram_booking_card_payload(
  (select outbox_id from stop_ig),'fixture-stop-ig')),'reactivation does not revive previous Instagram lease');
+select is((select count(*)::int from ig_stop_outcomes f cross join lateral
+ public.service_resolve_instagram_booking_card_payload(f.outbox_id,'fixture-ig-race') t where t.delivery_allowed),
+ 0,'new epoch denies all previously intended Instagram jobs');
+select public.record_communication_outbox_result((select outbox_id from ig_stop_outcomes where label='ig_blocked'),
+ 'fixture-ig-race',false,null,'instagram_booking_card_obsolete');
+select public.record_communication_outbox_result((select outbox_id from ig_stop_outcomes where label='ig_accepted'),
+ 'fixture-ig-race',true,'ig_mid_RACE1629ACCEPTED');
+select public.record_communication_outbox_result((select outbox_id from ig_stop_outcomes where label='ig_unknown'),
+ 'fixture-ig-race',false,null,'communication_send_result_unknown');
+select is((select string_agg(f.label||':'||o.status::text||':'||
+ case when o.provider_send_started_at is null then 'no-intent' else 'intent' end,',' order by f.label)
+ from ig_stop_outcomes f join public.integration_outbox o on o.id=f.outbox_id),
+ 'ig_accepted:succeeded:intent,ig_blocked:failed:no-intent,ig_unknown:dead:intent',
+ 'Instagram accepted and unknown preserve intent; definite pre-POST block clears it');
+update public.integration_outbox set next_attempt_at=now()-interval '3 days'
+ where id=(select outbox_id from ig_stop_outcomes where label='ig_blocked');
+select is((select count(*)::int from public.claim_communication_outbox('fixture-ig-retry','instagram',1,120) q
+ join ig_stop_outcomes f on f.outbox_id=q.outbox_id where f.label='ig_blocked'),
+ 1,'existing bounded retry can reclaim definitively blocked job');
+select ok((select not delivery_allowed from public.service_resolve_instagram_booking_card_payload(
+ (select outbox_id from ig_stop_outcomes where label='ig_blocked'),'fixture-ig-retry')),
+ 'reclaimed old Instagram job still cannot send after reactivation');
+
 -- Existing paid WhatsApp templates may never be used to falsely confirm payment.
 update public.clients set phone='+447700901629' where id='f7211111-1111-4111-8111-111111111111';
 update public.artist_integrations set is_enabled=false where artist_id='a1111111-1111-4111-8111-111111111111'
