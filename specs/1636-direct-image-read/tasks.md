@@ -7,3 +7,5 @@
 - [ ] T05 (R2/R5): plugin guidance and attachment availability; separately prove Gmail.
 - [ ] T06 (R1–R6): synthetic end-to-end byte and visual acceptance via actual CRM MCP, authorization matrix, size limits, text compatibility.
 - [ ] T07: independent exact-head review, integration/release gates, authorized readback and acceptance.
+
+Evidence: T03/T04 SQL and dormant discovery verified in cloud rollback-only probe (27/27); canonical migration and regression now proposed, not yet independently reviewed or released.
