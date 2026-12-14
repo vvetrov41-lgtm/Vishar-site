@@ -39,6 +39,32 @@ for(const [region,part] of [["arm","half_sleeve"],["leg","half_leg_sleeve"]])for
 assert.equal(api.estimate(make("half_sleeve",["black_grey"],{half:"invalid"})),null);
 for(const region of api.REGIONS)for(const [part] of region.placements){if(part==="other")continue;for(const style of ["black_grey","colour"]){const p=make(part,[style],{region:region.key,half:api.half(part)?"lower":undefined});const result=api.estimate(p);assert.ok(result?.numeric,region.key+"|"+part+"|"+style);assert.ok(result.hours[0]>0&&result.hours[1]>=result.hours[0]);}}
 for(const [region,part] of [["chest_ribs","ribs"],["chest_ribs","collarbone"],["back","shoulder_blade"],["stomach_sides","side"],["stomach_sides","hip"],["neck_head","side_neck"],["neck_head","behind_ear"]]){const p=make(part,["black_grey"],{region,side:"left"});assert.ok(api.sided(p.areas[0]));assert.ok(api.estimate(p).numeric);assert.equal(api.estimate(make(part,["black_grey"],{region,side:"both"})).numeric,false);}
+const manual=(placements,styles=["black_grey"],extra={})=>make("forearm",styles,{placements,coverage:"unsure",surface:"unsure",...extra});
+const armZones=["shoulder","upper_arm","inner_bicep","elbow","forearm","wrist"];
+let manualCases=0;
+for(const styles of [["black_grey"],["colour"],["black_grey","colour"],["not_sure"]])for(const side of ["left","right"]){
+ for(let bits=1;bits<64;bits++){
+  const zones=armZones.filter((_,i)=>bits&(1<<i));if(zones.length<2)continue;
+  const p=manual(zones,styles,{side}),r=api.estimate(p),reverse=api.estimate(manual(zones.slice().reverse(),styles,{side}));
+  assert.ok(r.numeric&&r.hours[0]>0&&r.hours[1]>=r.hours[0]);
+  assert.deepEqual(r,reverse,"selection order must not change estimate");
+  assert.ok(r.hours[1]<=api.estimate(make("full_sleeve",styles)).hours[1]);
+  assert.deepEqual(api.fromHash("#"+new URLSearchParams({estimate:"2",project:JSON.stringify(p)})).project,p);
+  manualCases++;
+ }
+ const full=api.estimate(manual(armZones,styles,{side}));
+ assert.equal(full.price,api.estimate(make("full_sleeve",styles,{side})).price);
+ assert.equal(api.estimate(manual(armZones.slice(0,4),styles,{side})).price,api.estimate(make("half_sleeve",styles,{side,half:"upper"})).price);
+ assert.equal(api.estimate(manual(armZones.slice(3),styles,{side})).price,api.estimate(make("half_sleeve",styles,{side,half:"lower"})).price);
+}
+assert.equal(api.estimate(manual(["upper_arm","forearm"])).price,api.estimate(manual(["shoulder","upper_arm","elbow","forearm","wrist"])).price,"overlapping guides counted once");
+assert.equal(api.estimate(manual(armZones,["black_grey"],{work:["cover_up"]})).price,api.estimate(make("full_sleeve",["colour"])).price);
+assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"both"})).numeric,false);
+assert.equal(api.estimate(manual(armZones,["black_grey"],{side:"unsure"})).numeric,false);
+assert.equal(api.estimate(manual(armZones,["black_grey"],{work:["rework"]})).numeric,false);
+assert.equal(api.estimate(manual(["full_sleeve","forearm"])).numeric,false);
+assert.equal(api.estimate(make("forearm",["black_grey"],{region:"leg",placements:["calf","shin"]})).numeric,false);
+console.log(manualCases+" manual arm selection cases passed (order, style, side, booking round-trip).");
 let combinations=31;
 // Mutate all bands together to catch stale visible FAQ answers and JSON-LD.
 const change = {

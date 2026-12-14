@@ -37,7 +37,7 @@ function pickZone(area,side,facet){
  const old=existing.placements;
  if(old.some(k=>api.large(api.regionByKey(region),k))){modelMessage="A full or partial sleeve already covers its component zones. Use the coverage controls to change it.";render();return;}
  if(old.includes(part)){
-  if(part==="forearm"&&existing.surface!==surface&&surface!=="unsure"&&existing.coverage!=="wrap"){existing.coverage="wrap";existing.surface="unsure";render();return;}
+  if(old.length===1&&part==="forearm"&&existing.surface!==surface&&surface!=="unsure"&&existing.coverage!=="wrap"){existing.coverage="wrap";existing.surface="unsure";render();return;}
   existing.placements=old.filter(k=>k!==part);
  }else existing.placements=[...old,part];
  if(!existing.placements.length){p.areas=p.areas.filter(x=>x!==existing);activeRegion=p.areas.at(-1)?.region||"";}
@@ -57,6 +57,7 @@ const map={head:["neck_head","head"],throat:["neck_head","front_neck"],nape:["ne
 function selectedArea(area,side){
  const key=map[area],a=key&&(areaFor(key[0])||(area==="ribs"&&areaFor("stomach_sides")));if(!a)return false;
  if(api.sided(a)&&side&&a.side!==side&&a.side!=="both")return false;
+ if(api.manualArm?.(a))return a.placements.includes(key[1]);
  const part=a.placements[0];
  if(part==="full_sleeve")return key[0]==="arm"&&key[1]!=="other";
  if(part==="full_leg_sleeve")return key[0]==="leg";
@@ -88,6 +89,7 @@ function coverageAt(area,side,model=false){
  const key=map[area],a=key&&(areaFor(key[0])||(area==="ribs"&&areaFor("stomach_sides")));if(!a)return null;
  const panel=model&&a.placements.length===1&&["panel","wrap"].includes(a.coverage)&&a.scale==="area"&&(!side||a.side===side||a.side==="both")&&((a.placements[0]==="forearm"&&["elbow","forearm","wrist"].includes(key[1]))||(a.placements[0]==="upper_arm"&&["shoulder","upper_arm","inner_bicep","elbow"].includes(key[1])));
  if(!panel&&!selectedArea(area,side))return null;
+ if(api.manualArm?.(a))return {region:a.region,part:"manual_arm",side:a.side,scale:"area",coverage:"wrap",surface:"unsure",single:false};
  if(model&&a.placements[0]==="hip"&&area==="pelvis")return null;
  if(model&&a.placements[0]==="inner_bicep"&&a.scale==="area")return {region:a.region,part:"inner_bicep",side:a.side,coverage:"panel",surface:"inner",scale:"area",single:true};
  if(!model&&a.placements.length===1&&a.coverage==="panel"&&["forearm","upper_arm","thigh"].includes(a.placements[0])&&["front","back"].includes(a.surface)&&a.surface!==view)return null;
@@ -184,7 +186,7 @@ function updateResult(){
  metrics=[[hours+" h","Tattooing time"],[String(sessions),"Visits if full days"]];
  help="Based on the time you enter, not an assessment of your tattoo. Final duration may differ.";
  }else if(r?.numeric){
- price=r.price;caption=r.combined?"Combined planning estimate":r.provisional?"Approximate cost":"Estimated project cost";metrics=[[r.time,"Tattooing time"],[r.visits,"Sessions"]];help=r.combined?r.reason:"Final cost may vary depending on design complexity, size and placement.";if(r.coverUp)help+=" A touch-up may be needed after full healing. Its time and cost are not included. Photos are needed to confirm the estimate.";
+ price=r.price;caption=r.combined?"Combined planning estimate":r.provisional?"Approximate cost":"Estimated project cost";metrics=[[r.time,"Tattooing time"],[r.visits,"Sessions"]];help=r.combined||r.manualArm?r.reason:"Final cost may vary depending on design complexity, size and placement.";if(r.coverUp&&!r.manualArm)help+=" A touch-up may be needed after full healing. Its time and cost are not included. Photos are needed to confirm the estimate.";
  }else if(r){
  price="By assessment";caption="Project needs a personal estimate";metrics=[[money(api.rules.hourly)+"/h","Hourly rate"],[money(api.rules.hourly*api.rules.day),"Full day"]];
  help=r.coverUp?"Photos of the existing tattoo are needed to confirm the estimate. A touch-up may be needed after full healing.":r.combined?"Separate area estimates are not a combined total.":r.reason;if(r.combined&&p.areas.some(a=>a.work.includes("cover_up")))help+=" A cover-up may need a touch-up after full healing; this is not included.";
