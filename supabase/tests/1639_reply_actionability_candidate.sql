@@ -496,8 +496,7 @@ AS $function$
       false
     ) as is_explicit_close
   ) a;
-$function$
-
+$function$;
 
 -- END EXTRACTABLE SERVER CANDIDATE.
 -- Exercise the actual installed waiting and claim functions in the same
