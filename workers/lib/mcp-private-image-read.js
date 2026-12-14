@@ -9,7 +9,7 @@ const KEYS = ['bucket','path','mime_type','byte_size','object_id','updated_at','
 function unavailable() { return new McpImageContentError('image_unavailable'); }
 
 async function boundedJson(response) {
-  if (response.status !== 200 || !response.body ||
+  if (response.status !== 200 || response.redirected || !response.body ||
       !(response.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) {
     await response.body?.cancel().catch(() => {});
     throw unavailable();
@@ -70,7 +70,7 @@ export async function readPrivateMcpImage({
   const resolve = async () => {
     const res = await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_resolve_private_image',{
       method:'POST',headers:{...headers,'content-type':'application/json',accept:'application/json'},
-      body:args,redirect:'error',cache:'no-store'
+      body:args,redirect:'manual',cache:'no-store'
     });
     return checkedLocator(await boundedJson(res),source,parentId,imageId);
   };
@@ -79,7 +79,7 @@ export async function readPrivateMcpImage({
     if (locator.byte_size > maxBytes) throw new McpImageContentError('image_too_large');
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
     const res = await fetchImpl(supabaseUrl+'/storage/v1/object/authenticated/'+locator.bucket+'/'+path,{
-      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'error',cache:'no-store'
+      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store'
     });
     const image = await originalImageContent(res,{maxBytes:Math.min(maxBytes,locator.byte_size)});
     const size = image.data.length / 4 * 3 - (image.data.endsWith('==') ? 2 : image.data.endsWith('=') ? 1 : 0);

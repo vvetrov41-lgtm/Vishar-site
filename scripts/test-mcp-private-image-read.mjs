@@ -14,7 +14,7 @@ function port({first=locator,second=first,storageStatus=200,bytes=png,mime='imag
    calls.push({url,options});
    assert.equal(options.headers.authorization,'Bearer actor.synthetic.jwt');
    assert.equal(options.headers.apikey,'sb_publishable_synthetic');
-   assert.equal(options.redirect,'error');
+   assert.equal(options.redirect,'manual');
    assert.equal(options.cache,'no-store');
    if(url.endsWith('/rpc/gpt_resolve_private_image')){
      const v=calls.length===1?first:second;
@@ -69,4 +69,17 @@ test('post-download reauthorization, changed object or manifest refuses image',a
 test('metadata response bounded and upstream exception hidden',async()=>{
  await unavailable(readPrivateMcpImage(config,async()=>Response.json({data:'x'.repeat(5000)})));
  await unavailable(readPrivateMcpImage(config,async()=>{throw Error('private credential details');}));
+});
+
+test('redirects from resolver or storage fail closed without following Location',async()=>{
+ for(const stage of ['resolver','storage','recheck']){
+  const p=port(); let count=0;
+  const fetcher=async(url,options)=>{
+   count++; assert.equal(options.redirect,'manual');
+   if(count===({resolver:1,storage:2,recheck:3})[stage]) return new Response(null,{status:302,headers:{location:'https://untrusted.example/secret'}});
+   return p.fetcher(url,options);
+  };
+  await unavailable(readPrivateMcpImage(config,fetcher));
+  assert.equal(count,({resolver:1,storage:2,recheck:3})[stage]);
+ }
 });
