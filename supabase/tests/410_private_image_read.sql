@@ -1,4 +1,7 @@
 -- Canonical pgTAP regression. All synthetic records and metadata roll back.
+-- Runs after 1835_gpt_foundation_restore.sql, which restores the migrated
+-- authenticated GPT grants revoked by 045_legacy_gpt_fixture_compat.sql.
+-- Do not grant permissions here: test the restored production-defined ACL.
 begin;
 -- DISPOSABLE LOCAL DATABASE ONLY. All IDs, names and image data are synthetic.
 
