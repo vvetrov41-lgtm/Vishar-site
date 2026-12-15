@@ -178,16 +178,56 @@ function startOfDay(date: Date, dayOffset = 0): number {
  * browser fallback and the server-pulse path, so both show a revoked grant the
  * same way and neither merges it into the failed-delivery row.
  */
+/**
+ * Latest observation time of one integration status: the newer of its last
+ * error and last success. NaN when neither is a usable timestamp.
+ */
+function observedAt(status: IntegrationStatus): number {
+  const error = Date.parse(status.last_error_at ?? '');
+  const success = Date.parse(status.last_success_at ?? '');
+  const values = [error, success].filter((value) => Number.isFinite(value));
+  return values.length ? Math.max(...values) : Number.NaN;
+}
+
+/**
+ * Pick one status per integration_id from rows already allowed for this
+ * artist. Two rows are comparable only when both observation times are known:
+ * the later one wins, so a cached healthy row cannot hide a newer failure.
+ * Otherwise (equal, unknown or missing times) an attention row beats a healthy
+ * one, so nothing is cleared by guesswork. Any remaining tie keeps the first
+ * occurrence, which keeps the result deterministic.
+ */
+function latestObservation(rows: IntegrationStatus[]): IntegrationStatus {
+  let best = rows[0];
+  for (const candidate of rows.slice(1)) {
+    const bestAt = observedAt(best);
+    const candidateAt = observedAt(candidate);
+    if (Number.isFinite(bestAt) && Number.isFinite(candidateAt) && candidateAt !== bestAt) {
+      if (candidateAt > bestAt) best = candidate;
+      continue;
+    }
+    if (integrationHealth(candidate) === 'needs_attention' && integrationHealth(best) !== 'needs_attention') {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
 export function integrationAttentionItems(
   statuses: IntegrationStatus[],
   artistId?: string | null,
 ): TodayItem[] {
+  // Master and owner filter first; only rows this artist may see are compared.
+  const allowed = statuses.filter((status) =>
+    !(artistId && status.owner_kind === 'artist' && status.owner_id !== artistId));
+  const groups = new Map<string, IntegrationStatus[]>();
+  for (const status of allowed) {
+    const group = groups.get(status.integration_id);
+    if (group) group.push(status); else groups.set(status.integration_id, [status]);
+  }
   const items: TodayItem[] = [];
-  const seen = new Set<string>();
-  for (const status of statuses) {
-    if (seen.has(status.integration_id)) continue;
-    seen.add(status.integration_id);
-    if (artistId && status.owner_kind === 'artist' && status.owner_id !== artistId) continue;
+  for (const rows of groups.values()) {
+    const status = latestObservation(rows);
     if (integrationHealth(status) !== 'needs_attention') continue;
     items.push({
       key: `integration-attention-${status.integration_id}`,

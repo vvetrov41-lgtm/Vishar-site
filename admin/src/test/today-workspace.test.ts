@@ -627,3 +627,60 @@ describe('Today integration attention: stale cache after Gmail failure', () => {
     expect(rows([reconciled])).toEqual([]);
   });
 });
+
+describe('Today integration attention: comparable observations', () => {
+  const ARTIST = '00000000-0000-4000-8000-000000000001';
+  const OTHER = '00000000-0000-4000-8000-000000000002';
+  const row = (over: Partial<IntegrationStatus>): IntegrationStatus => ({
+    integration_id: 'int-gmail-cmp', owner_kind: 'artist', owner_id: ARTIST, owner_label: 'Vladimir',
+    integration_type: 'email', provider: 'google', display_label: 'studio@example.test',
+    is_enabled: true, connected_at: '2026-08-01T10:00:00Z', last_success_at: '2026-08-30T11:00:00Z',
+    last_error_at: null, last_error_category: 'none', assigned_artist_ids: [ARTIST], is_selected_route: true,
+    ...over,
+  });
+  const healthy = row({});
+  const revoked = row({ is_enabled: false, last_error_at: '2026-08-30T11:30:00Z', last_error_category: 'permission_revoked' });
+  const reconnected = row({ last_error_at: '2026-08-30T11:30:00Z', last_error_category: 'permission_revoked' });
+  const reconciled = row({ last_success_at: '2026-08-30T12:00:00Z', last_error_at: '2026-08-30T11:30:00Z' });
+  const keysFor = (statuses: IntegrationStatus[], artistId: string | null = ARTIST) =>
+    summariseToday({ ...input({}), integrationStatuses: statuses, artistId })
+      .needsYou.filter((item) => item.key.startsWith('integration-attention-')).map((item) => item.key);
+
+  it('resolves the same result whichever order the cache and fresh rows arrive in', () => {
+    expect(keysFor([revoked, healthy])).toEqual(['integration-attention-int-gmail-cmp']);
+    expect(keysFor([healthy, revoked])).toEqual(['integration-attention-int-gmail-cmp']);
+  });
+
+  it('keeps the row while reconnected but not reconciled, in both orders', () => {
+    expect(keysFor([reconnected, healthy])).toHaveLength(1);
+    expect(keysFor([healthy, reconnected])).toHaveLength(1);
+  });
+
+  it('clears the row only after a confirmed reconciliation, in both orders', () => {
+    expect(keysFor([reconciled, revoked])).toEqual([]);
+    expect(keysFor([revoked, reconciled])).toEqual([]);
+  });
+
+  it('does not let a row for another artist change this artist result', () => {
+    const otherRevoked = row({ owner_id: OTHER, is_enabled: false, last_error_at: '2026-08-30T11:45:00Z', last_error_category: 'permission_revoked' });
+    expect(keysFor([healthy, otherRevoked])).toEqual([]);
+    expect(keysFor([otherRevoked, healthy])).toEqual([]);
+  });
+
+  it('treats equal timestamps as not comparable: attention wins, no false recovery', () => {
+    const equalHealthy = row({ last_success_at: '2026-08-30T11:30:00Z', last_error_at: '2026-08-30T11:30:00Z', last_error_category: 'none' });
+    expect(keysFor([equalHealthy, revoked])).toHaveLength(1);
+    expect(keysFor([revoked, equalHealthy])).toHaveLength(1);
+  });
+
+  it('treats unknown timestamps as not comparable: attention still shows', () => {
+    const unknownRevoked = row({ is_enabled: false, last_error_at: null, last_success_at: null, last_error_category: 'permission_revoked' });
+    const knownHealthy = healthy;
+    expect(keysFor([knownHealthy, unknownRevoked])).toHaveLength(1);
+    expect(keysFor([unknownRevoked, knownHealthy])).toHaveLength(1);
+  });
+
+  it('is deterministic for repeated identical rows', () => {
+    expect(keysFor([revoked, revoked])).toEqual(keysFor([revoked]));
+  });
+});
