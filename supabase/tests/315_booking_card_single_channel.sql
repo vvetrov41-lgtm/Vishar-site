@@ -175,6 +175,23 @@ insert into crm_private.gmail_thread_contexts (
    'fd4d1111-1111-4111-8111-111111111111', 'thread-wa-then-email', 'Tattoo idea',
    now() - interval '1 day', now());
 
+-- A thread can be discovered today even if its last genuine conversation
+-- is much older. Its creation timestamp alone must not switch channels.
+select is(
+  (select channel from crm_private.booking_card_conversation_evidence(
+    'fd1d1111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111')),
+  'whatsapp','a newer generic Gmail thread context does not override genuine WhatsApp'
+);
+
+-- Supply actual dated incoming messages for the cross-channel chronology
+-- scenarios. Merely inserting a discovered thread is not proof of a reply.
+select crm_private.note_gmail_client_email_activity(
+  'a1111111-1111-4111-8111-111111111111','fd1c1111-1111-4111-8111-111111111111',
+  now()-interval '6 days','inbound',false);
+select crm_private.note_gmail_client_email_activity(
+  'a1111111-1111-4111-8111-111111111111','fd1d1111-1111-4111-8111-111111111111',
+  now()-interval '1 day','inbound',false);
+
 -- Kristina-style artist setting: WhatsApp cards off, Email cards on.
 update crm_private.booking_card_artist_settings
 set whatsapp_enabled = false
