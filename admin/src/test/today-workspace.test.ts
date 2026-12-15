@@ -566,3 +566,64 @@ describe('Today integration attention', () => {
     expect(snapshot.needsYou.some((item) => item.key === 'integration-failures')).toBe(true);
   });
 });
+
+describe('Today integration attention: stale cache after Gmail failure', () => {
+  const ARTIST = '00000000-0000-4000-8000-000000000001';
+  const base: IntegrationStatus = {
+    integration_id: 'int-gmail-stale',
+    owner_kind: 'artist',
+    owner_id: ARTIST,
+    owner_label: 'Vladimir',
+    integration_type: 'email',
+    provider: 'google',
+    display_label: 'studio@example.test',
+    is_enabled: true,
+    connected_at: '2026-08-01T10:00:00Z',
+    last_success_at: '2026-08-30T11:00:00Z',
+    last_error_at: null,
+    last_error_category: 'none',
+    assigned_artist_ids: [ARTIST],
+    is_selected_route: true,
+  };
+  // Gmail grant revoked at 11:30 after a healthy 11:00 snapshot.
+  const cachedHealthy = base;
+  const freshRevoked: IntegrationStatus = {
+    ...base,
+    is_enabled: false,
+    last_error_at: '2026-08-30T11:30:00Z',
+    last_error_category: 'permission_revoked',
+  };
+  // Reconnected at 11:45; reconciliation has not succeeded yet.
+  const reconnectedIncomplete: IntegrationStatus = {
+    ...base,
+    is_enabled: true,
+    last_error_at: '2026-08-30T11:30:00Z',
+    last_error_category: 'permission_revoked',
+  };
+  // Successful reconciliation at 12:00 and inbox refresh.
+  const reconciled: IntegrationStatus = {
+    ...base,
+    is_enabled: true,
+    last_success_at: '2026-08-30T12:00:00Z',
+    last_error_at: '2026-08-30T11:30:00Z',
+    last_error_category: 'none',
+  };
+  const rows = (statuses: IntegrationStatus[]) =>
+    summariseToday({ ...input({}), integrationStatuses: statuses, artistId: ARTIST })
+      .needsYou.filter((item) => item.key.startsWith('integration-attention-'));
+
+  it('does not let an older cached healthy row hide a fresh revoked failure', () => {
+    // Cache first, fresh failure second: the fresh failure must win.
+    expect(rows([cachedHealthy, freshRevoked]).map((item) => item.key))
+      .toEqual(['integration-attention-int-gmail-stale']);
+  });
+
+  it('keeps the attention row while reconnected but not yet reconciled', () => {
+    expect(rows([reconnectedIncomplete]).map((item) => item.key))
+      .toEqual(['integration-attention-int-gmail-stale']);
+  });
+
+  it('clears the attention row only after a successful reconciliation', () => {
+    expect(rows([reconciled])).toEqual([]);
+  });
+});
