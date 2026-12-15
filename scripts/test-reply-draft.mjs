@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { handleReplyDraft, isReplyDraftPath } from '../workers/routes/reply-draft.js';
-import { buildDraftInput, diagnoseDraft, selectExamples, REPLY_DRAFT_SYSTEM } from '../workers/lib/ai/reply-draft.js';
+import { buildDraftInput, diagnoseDraft, selectExamples, REPLY_DRAFT_SYSTEM, REPLY_DRAFT_PROMPT_VERSION } from '../workers/lib/ai/reply-draft.js';
 import { CLIENT_COMMUNICATION_POLICY, CLIENT_COMMUNICATION_POLICY_VERSION } from '../workers/lib/ai/client-communication-policy.js';
+import { REPLY_QUALITY_CASES } from '../workers/lib/ai/reply-quality-fixtures.js';
 import { resolveTask } from '../workers/lib/ai/tasks.js';
 
 const origin = 'https://crm.vishartattoo.com';
@@ -114,6 +115,41 @@ await test('the same trusted communication policy reaches both artist contexts, 
         })));
         assert.deepEqual(data.voice_examples, selectExamples(scoped.examples, history.at(-1).text));
         const json = { draft: 'I understand, but I would not want to rush the work to fit the budget.' };
+        assert.equal(options.validateJson(json), true);
+        return { ok: true, json };
+      },
+    });
+    assert.equal(res.status, 200);
+  }
+});
+
+await test('negotiation-v3 prompt reaches the actual reply route without altering artist facts', async () => {
+  assert.equal(REPLY_DRAFT_PROMPT_VERSION, 'reply-draft.2026-12-06-negotiation-v3');
+  for (const rule of [
+    'state that boundary plainly',
+    'A rejected compromise stays rejected',
+    'answer it directly using the established position',
+    'address the specific worry',
+    'never invent a cap, free breaks',
+    'acknowledge the change without declaring',
+    'Ask for the one missing detail',
+    'assessment is appropriate for a genuinely new reference',
+  ]) assert.ok(REPLY_DRAFT_SYSTEM.replace(/\s+/g, ' ').includes(rule.replace(/\s+/g, ' ')), rule);
+  for (const id of ['R01','B01','H01','D02']) {
+    const fixture = REPLY_QUALITY_CASES.find(row => row.id === id);
+    const scoped = { ...context, ...fixture.context, whatsapp_window_open: true };
+    const res = await handleReplyDraft(req({ conversation_id: conversation }), env, {
+      fetchImpl: okFetch(scoped),
+      runTask: async (_env, task, payload, options) => {
+        assert.equal(task, 'reply_draft');
+        assert.equal(payload.system, REPLY_DRAFT_SYSTEM);
+        const data = JSON.parse(payload.input).untrusted_data;
+        assert.deepEqual(data.rates, fixture.context.rates);
+        assert.deepEqual(data.conversation, fixture.context.messages.map(m => ({
+          from: m.direction === 'inbound' ? 'client' : 'artist', text: m.text,
+        })));
+        // Structural contract only; not proof that the live model follows the prompt.
+        const json = { draft: 'I understand. We can discuss the details.' };
         assert.equal(options.validateJson(json), true);
         return { ok: true, json };
       },
