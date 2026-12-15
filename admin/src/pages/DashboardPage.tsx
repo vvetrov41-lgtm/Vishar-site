@@ -23,7 +23,7 @@ import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
 import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
-import { summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
+import { integrationAttentionItems, summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
 import { WaitingOnClients } from '../components/WaitingOnClients';
 import { HealingReviews } from '../components/HealingReviews';
 import { VisitOutcomeCard } from '../components/VisitOutcomeCard';
@@ -261,15 +261,18 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
-    // The pulse already carries server-side integration rows; do not add a second set.
-    integrationStatuses: serverPulse ? [] : data.integrationStatuses,
+    integrationStatuses: data.integrationStatuses,
     artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
   // One engine for Today and Telegram once the server pulse is switched on.
   // The schedule below still comes from the appointments read here.
   const triage = enquiryTargetsForToday(
-    serverPulse ? pulseToTodayItems(serverPulse) : fallbackReady ? snapshot.needsYou : [],
+    serverPulse
+      // Authorised integration status is added beside the server rows, never merged into them:
+      // the server's integration_failure counts failed jobs, integration_attention means a grant needs action.
+      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(data.integrationStatuses, selectedArtistId ?? null)]
+      : fallbackReady ? snapshot.needsYou : [],
     data.enquiries,
     conversations,
     data.emailThreads,
