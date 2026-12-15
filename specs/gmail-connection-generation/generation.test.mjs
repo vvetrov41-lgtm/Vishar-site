@@ -381,6 +381,48 @@ try {
   assert.equal(rH.page_token, null);
   assert.equal(await progress(I3), 0);
 
+  // ---- Callback semantics (#1643 oauthCallback -> service_set_gmail_integration) ----
+  // The callback enables with an identity marker. Enabled -> enabled never fires the
+  // transition trigger, so the identity trigger must rotate; recovery is never marked.
+  await db.exec('set app.service = on');
+  const I4 = '10000000-0000-4000-8000-000000000004';
+  await db.exec(`insert into public.artist_integrations (id, artist_id, integration_type, provider, integration_key, external_account_label, configuration, is_enabled, connected_at, last_error_at, last_error_category)
+    values ('${I4}','${ARTIST}','email','google','key-4','fourth@example.test','{"identity_verified_at":"2026-12-01T00:00:00Z"}'::jsonb,true,now(),now(),'permission_revoked')`);
+  const callback = (key, at) => db.exec(`update public.artist_integrations set configuration = jsonb_build_object('identity_verified_at', '${at}'::text), updated_at = now() where id = '${I4}' and integration_key = '${key}'`);
+  const [c0] = await begin(ARTIST, 'key-4');
+  const successBefore4 = (await state(I4)).last_success_at;
+  // Same-identity reconnect while enabled: a new generation, old scan refused, health untouched.
+  await callback('key-4', '2026-12-02T00:00:00Z');
+  assert.notEqual(await gen(I4), c0.binding_generation, 'a connect rotates even when already enabled');
+  assert.equal(await commit(ARTIST, 'key-4', c0.binding_generation, true, rowsFor(C1)), false, 'the pre-connect scan is refused');
+  assert.equal((await state(I4)).category, 'permission_revoked', 'a callback alone is not recovery');
+  assert.equal((await state(I4)).last_success_at, successBefore4, 'a callback does not move last success');
+  // Loss of the response between callback and first page: the browser retries; the second connect rotates again.
+  const [c1] = await begin(ARTIST, 'key-4');
+  await callback('key-4', '2026-12-03T00:00:00Z');
+  // The first page staged under the pre-retry generation is refused and moves nothing.
+  assert.equal(await stage(c1.binding_generation, 'p1', rowsFor(C1), false, 'key-4', null), 'refused');
+  assert.equal((await state(I4)).category, 'permission_revoked');
+  assert.equal((await state(I4)).last_success_at, successBefore4);
+  const [c2] = await begin(ARTIST, 'key-4');
+  assert.notEqual(c2.binding_generation, c1.binding_generation);
+  assert.equal(await progress(I4), 0);
+
+  // A connect with an unchanged identity marker (a no-op write) does not rotate.
+  await db.exec(`update public.artist_integrations set updated_at = now() where id = '${I4}'`);
+  assert.equal(await gen(I4), c2.binding_generation, 'no identity change, no rotation');
+
+  // Operator exit from exhaustion: rebinds without OAuth, publishes nothing, and is backend-only.
+  const [x1] = await begin(ARTIST, 'key-4');
+  assert.equal(await stage(x1.binding_generation, 'x2', rowsFor(C2), false, 'key-4', null), 'staged');
+  const restarted = await val('select public.service_restart_gmail_scan($1,$2)::text result', [ARTIST, 'key-4']);
+  assert.notEqual(restarted, x1.binding_generation);
+  assert.equal(await progress(I4), 0, 'restart drops the old cursor');
+  assert.equal(await stage(x1.binding_generation, null, rowsFor(C2), true, 'key-4', null), 'refused');
+  assert.equal((await state(I4)).category, 'permission_revoked', 'restart is not recovery');
+  assert.equal(await val('select public.service_restart_gmail_scan($1,$2)::text result', [OTHER, 'key-4']), null, 'another artist cannot restart');
+  assert.equal(await val("select has_function_privilege('anon','public.service_restart_gmail_scan(uuid,text)','EXECUTE') result"), false);
+
   // Privilege and backend gate for the new functions.
   for (const role of ['anon', 'authenticated']) {
     for (const sig of ['public.service_resume_gmail_scan(uuid,text)', 'public.service_stage_gmail_scan_chunk(uuid,text,uuid,text,text,jsonb,boolean)']) {

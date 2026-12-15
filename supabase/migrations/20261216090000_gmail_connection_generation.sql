@@ -521,3 +521,72 @@ revoke all on function public.service_stage_gmail_scan_chunk(uuid, text, uuid, t
   from public, anon, authenticated, service_role;
 grant execute on function public.service_stage_gmail_scan_chunk(uuid, text, uuid, text, text, jsonb, boolean)
   to service_role;
+
+-- A successful Gmail OAuth callback always writes a fresh identity marker
+-- (identity_verified_at, set by service_set_gmail_integration on every connect).
+-- That write can land while the connection stays enabled, which the transition
+-- trigger above ignores. Each connect therefore starts a new generation, so a
+-- scan that began under the previous credential cannot commit into the new one.
+-- Nothing here marks recovery: a connect only rebinds; reconciliation still
+-- has to commit a complete scan.
+create or replace function crm_private.handle_gmail_identity_rotation()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, crm_private
+as $function$
+begin
+  if new.integration_type = 'email'::public.artist_integration_type and new.provider = 'google' then
+    perform crm_private.rotate_gmail_connection_generation(new.id, new.artist_id);
+  end if;
+  return new;
+end;
+$function$;
+
+revoke all on function crm_private.handle_gmail_identity_rotation()
+  from public, anon, authenticated, service_role;
+
+drop trigger if exists artist_integrations_gmail_identity_rotation on public.artist_integrations;
+create trigger artist_integrations_gmail_identity_rotation
+after update of configuration on public.artist_integrations
+for each row
+when (old.configuration->>'identity_verified_at' is distinct from new.configuration->>'identity_verified_at')
+execute function crm_private.handle_gmail_identity_rotation();
+
+-- Operator exit from an exhausted window without a Google reconnect. It only
+-- rebinds the generation of an enabled connection: no provider call, no token
+-- change, no progress is published, and recovery is still only a complete scan.
+-- Backend-only and idempotent per call; it returns the new generation.
+create or replace function public.service_restart_gmail_scan(p_artist_id uuid, p_integration_key text)
+returns uuid
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_id uuid;
+  v_gen uuid;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Gmail scan restart is backend-only' using errcode = '42501';
+  end if;
+  select i.id into v_id
+  from public.artist_integrations i
+  where i.artist_id = p_artist_id
+    and i.integration_type = 'email'::public.artist_integration_type
+    and i.provider = 'google'
+    and i.integration_key = p_integration_key
+    and i.is_enabled
+  for update;
+  if v_id is null then
+    return null;
+  end if;
+  select crm_private.rotate_gmail_connection_generation(v_id, p_artist_id) into v_gen;
+  delete from crm_private.gmail_scan_progress where integration_id = v_id;
+  return v_gen;
+end;
+$$;
+
+revoke all on function public.service_restart_gmail_scan(uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.service_restart_gmail_scan(uuid, text) to service_role;
