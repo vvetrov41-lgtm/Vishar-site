@@ -1,0 +1,188 @@
+// Offline PGlite proof for the real migration file. The stubs below mirror only
+// the columns and helpers that migration and trigger read; no production data,
+// no live provider, no service role.
+import { readFile } from 'node:fs/promises';
+import assert from 'node:assert/strict';
+import { PGlite } from '@electric-sql/pglite';
+
+const MIGRATION = new URL('../../supabase/migrations/20261216090000_gmail_connection_generation.sql', import.meta.url);
+const ARTIST = 'a0000000-0000-4000-8000-000000000001';
+const OTHER = 'a0000000-0000-4000-8000-000000000002';
+const C1 = 'c0000000-0000-4000-8000-000000000001';
+const C2 = 'c0000000-0000-4000-8000-000000000002';
+const I1 = '10000000-0000-4000-8000-000000000001';
+const I2 = '10000000-0000-4000-8000-000000000002';
+const REVOKED = { disabled_reason: 'gmail_refresh_token_revoked' };
+
+const db = new PGlite();
+const q = async (sql, args = []) => (await db.query(sql, args)).rows;
+const val = async (sql, args = []) => (await q(sql, args))[0]?.result ?? null;
+
+async function stubSchema() {
+  await db.exec(`
+    create schema crm_private;
+    create role anon; create role authenticated; create role service_role;
+    create type public.artist_integration_type as enum ('email','calendar','telegram','whatsapp','instagram','gpt','payments');
+    create type public.integration_error_category as enum ('none','not_connected','credential_expired','credential_rejected','permission_revoked','destination_unavailable','rate_limited','provider_unavailable','configuration_invalid','unknown');
+    create table public.artists (id uuid primary key);
+    create table public.clients (id uuid primary key);
+    create table public.artist_integrations (
+      id uuid primary key default gen_random_uuid(),
+      artist_id uuid not null references public.artists(id),
+      integration_type public.artist_integration_type not null,
+      provider text not null,
+      integration_key text not null,
+      external_account_label text,
+      configuration jsonb not null default '{}'::jsonb,
+      is_enabled boolean not null default false,
+      connected_at timestamptz,
+      last_success_at timestamptz,
+      last_error_at timestamptz,
+      last_error_category public.integration_error_category not null default 'none',
+      updated_at timestamptz not null default now(),
+      unique (artist_id, integration_type, integration_key)
+    );
+    create table public.notifications (
+      id uuid primary key default gen_random_uuid(),
+      recipient_profile_id uuid, artist_id uuid, notification_type text, title text, body text,
+      entity_type text, entity_id uuid, priority text, status text,
+      dedupe_key text unique, scheduled_at timestamptz, delivered_at timestamptz
+    );
+    create table public.gmail_client_metadata_snapshots (
+      artist_id uuid not null references public.artists(id),
+      client_id uuid not null references public.clients(id),
+      subject text not null default '',
+      last_message_at timestamptz,
+      direction text not null check (direction in ('inbound','outbound')),
+      refreshed_at timestamptz not null default now(),
+      primary key (artist_id, client_id)
+    );
+    create function crm_private.is_service_backend() returns boolean language sql stable
+      as $$ select coalesce(current_setting('app.service', true), 'off') = 'on' $$;
+    create function crm_private.artist_notification_recipients(p uuid) returns table (profile_id uuid)
+      language sql as $$ select '90000000-0000-4000-8000-000000000001'::uuid where p is not null $$;
+    create function crm_private.profile_language(p uuid) returns text language sql as $$ select 'en'::text $$;
+  `);
+  await db.exec(`insert into public.artists values ('${ARTIST}'),('${OTHER}'); insert into public.clients values ('${C1}'),('${C2}');`);
+  await db.exec(await readFile(MIGRATION, 'utf8'));
+}
+
+const state = async (id) => (await q(
+  'select is_enabled, last_error_category::text category, last_error_at, last_success_at from public.artist_integrations where id=$1', [id]))[0];
+const gen = async (id) => val('select generation::text result from crm_private.gmail_connection_generation where integration_id=$1', [id]);
+const begin = (artist, key) => q('select * from public.service_begin_gmail_scan($1,$2)', [artist, key]);
+const commit = (artist, key, generation, complete, rows) => val(
+  'select public.service_commit_gmail_inbox_reconciliation($1,$2,$3,$4,$5::jsonb) result',
+  [artist, key, generation, complete, JSON.stringify(rows)]);
+const snapshotCount = async (artist) => Number(await val(
+  'select count(*) result from public.gmail_client_metadata_snapshots where artist_id=$1', [artist]));
+const receipts = async (id) => Number(await val(
+  'select count(*) result from crm_private.gmail_reconciliation_receipts where integration_id=$1', [id]));
+const rowsFor = (...clients) => clients.map((client_id, i) => ({
+  client_id, subject: `s${i}`, last_message_at: '2026-12-10T10:00:00Z', direction: 'inbound' }));
+const revokedNotices = async (id) => Number(await val(
+  "select count(*) result from public.notifications where entity_id=$1 and notification_type='system.google_reconnect_required' and status='dismissed'", [id]));
+const openNotices = async (id) => Number(await val(
+  "select count(*) result from public.notifications where entity_id=$1 and notification_type='system.google_reconnect_required' and status<>'dismissed'", [id]));
+
+try {
+  await stubSchema();
+  await db.exec('set app.service = on');
+  // Two Gmail connections for the same artist, both healthy and enabled.
+  await db.exec(`insert into public.artist_integrations (id, artist_id, integration_type, provider, integration_key, external_account_label, is_enabled, connected_at)
+    values ('${I1}','${ARTIST}','email','google','key-1','studio@example.test',true,now()),
+           ('${I2}','${ARTIST}','email','google','key-2','second@example.test',true,now())`);
+
+  // Regression 1: first scan gets a server generation; it is stable across reads.
+  const [g0] = await begin(ARTIST, 'key-1');
+  assert.equal(g0.binding_generation, await gen(I1));
+  assert.deepEqual(await begin(ARTIST, 'key-1'), [g0]);
+
+  // Regression 2: revocation rotates the generation and records permission_revoked.
+  await db.exec(`update public.artist_integrations set is_enabled=false, configuration='${JSON.stringify(REVOKED)}'::jsonb where id='${I1}'`);
+  const revokedGen = await gen(I1);
+  assert.notEqual(revokedGen, g0.binding_generation);
+  assert.equal((await state(I1)).category, 'permission_revoked');
+  assert.equal(await openNotices(I1), 1);
+  assert.deepEqual(await begin(ARTIST, 'key-1'), []);
+
+  // Regression 3: reconnect (OAuth) rotates again, dismisses the notice but is not recovery.
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I1}'`);
+  const [g2] = await begin(ARTIST, 'key-1');
+  assert.notEqual(g2.binding_generation, revokedGen);
+  assert.equal((await state(I1)).category, 'permission_revoked', 'reconnect must not clear health');
+  assert.equal(await revokedNotices(I1), 1, 'reconnect dismisses the existing notice');
+  assert.equal(await openNotices(I1), 0);
+
+  // Regression 4: a commit with the old generation is refused and writes nothing.
+  assert.equal(await commit(ARTIST, 'key-1', g0.binding_generation, true, rowsFor(C1)), false);
+  assert.equal(await commit(ARTIST, 'key-1', revokedGen, true, rowsFor(C1)), false);
+  assert.equal(await snapshotCount(ARTIST), 0);
+  assert.equal(await receipts(I1), 0);
+
+  // Regression 5: a partial or failed scan never recovers, even for the current generation.
+  assert.equal(await commit(ARTIST, 'key-1', g2.binding_generation, false, rowsFor(C1)), false);
+  assert.equal(await commit(ARTIST, 'key-1', g2.binding_generation, null, rowsFor(C1)), false);
+  assert.equal(await snapshotCount(ARTIST), 0);
+  assert.equal((await state(I1)).category, 'permission_revoked');
+  assert.equal(await receipts(I1), 0);
+
+  // Regression 6: a fresh snapshot of the other connection is not this connection's reconciliation.
+  assert.equal(await commit(ARTIST, 'key-2', g2.binding_generation, true, rowsFor(C1)), false);
+  assert.equal((await state(I2)).category, 'none');
+
+  // Regression 7: zero results after a complete read is a real reconciliation.
+  assert.equal(await commit(ARTIST, 'key-1', g2.binding_generation, true, []), true);
+  assert.equal((await state(I1)).category, 'none');
+  assert.notEqual((await state(I1)).last_success_at, null);
+  assert.equal(await receipts(I1), 1);
+  assert.equal(await snapshotCount(ARTIST), 0);
+
+  // Regression 8: repeating the same complete commit is idempotent.
+  assert.equal(await commit(ARTIST, 'key-1', g2.binding_generation, true, []), true);
+  assert.equal(await receipts(I1), 1);
+
+  // Regression 9: rows are written with the receipt and recovery, in one call.
+  const [g3] = await begin(ARTIST, 'key-1');
+  assert.equal(await commit(ARTIST, 'key-1', g3.binding_generation, true, rowsFor(C1, C2)), true);
+  assert.equal(await snapshotCount(ARTIST), 2);
+  // Duplicate client rows and oversize payloads are refused without a partial write.
+  assert.equal(await commit(ARTIST, 'key-1', g3.binding_generation, true, rowsFor(C1, C1)), false);
+  assert.equal(await commit(ARTIST, 'key-1', g3.binding_generation, true, { not: 'array' }), false);
+  assert.equal(await snapshotCount(ARTIST), 2);
+
+  // Regression 10: the other connection keeps its own generation, and its commit does not touch this one.
+  const [gI2] = await begin(ARTIST, 'key-2');
+  assert.notEqual(gI2.binding_generation, g3.binding_generation);
+  assert.equal(await commit(ARTIST, 'key-2', g3.binding_generation, true, []), false);
+  assert.equal(await commit(ARTIST, 'key-1', gI2.binding_generation, true, []), false);
+  assert.equal(await commit(ARTIST, 'key-2', gI2.binding_generation, true, []), true);
+  assert.equal(await receipts(I2), 1);
+  assert.equal(await receipts(I1), 1); // still the earlier generation's receipt only
+
+  // Regression 11: a generation rotated during a scan refuses that scan's commit.
+  const [g4] = await begin(ARTIST, 'key-1');
+  await db.exec(`update public.artist_integrations set is_enabled=false where id='${I1}'`);
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I1}'`);
+  assert.equal(await commit(ARTIST, 'key-1', g4.binding_generation, true, []), false);
+
+  // Regression 12: a different artist cannot commit this connection.
+  const [g5] = await begin(ARTIST, 'key-1');
+  assert.equal(await commit(OTHER, 'key-1', g5.binding_generation, true, []), false);
+
+  // Privilege: only service_role may call the backend functions.
+  for (const role of ['anon', 'authenticated']) {
+    for (const sig of ['public.service_begin_gmail_scan(text,text)'.replace('text,text','uuid,text'),
+      'public.service_commit_gmail_inbox_reconciliation(uuid,text,uuid,boolean,jsonb)']) {
+      assert.equal(await val("select has_function_privilege($1, $2, 'EXECUTE') result", [role, sig]), false, `${role} ${sig}`);
+    }
+  }
+  assert.equal(await val("select has_function_privilege('service_role','public.service_commit_gmail_inbox_reconciliation(uuid,text,uuid,boolean,jsonb)','EXECUTE') result"), true);
+  // Backend-only: without the backend setting every service function refuses.
+  await db.exec("set app.service = off");
+  await assert.rejects(begin(ARTIST, 'key-1'));
+  await assert.rejects(commit(ARTIST, 'key-1', g5.binding_generation, true, []));
+  console.log('Gmail connection generation: migration, trigger and commit regressions passed.');
+} finally {
+  await db.close();
+}

@@ -184,13 +184,20 @@ function metadataCorrespondent(message, mailboxEmail) {
   return row;
 }
 
-async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, maxMessages = METADATA_MESSAGES_PER_RUN, captureCandidates = null) {
+async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, maxMessages = METADATA_MESSAGES_PER_RUN, captureCandidates = null, scan = null) {
   const query = `newer_than:${SNAPSHOT_WINDOW_DAYS}d -in:drafts -in:chats -in:spam -in:trash`;
   const params = new URLSearchParams({ maxResults: String(maxMessages), q: query });
   const listing = await gmailJson(`/gmail/v1/users/me/messages?${params}`, accessToken, fetchImpl);
-  const ids = [...new Set((Array.isArray(listing.messages) ? listing.messages : [])
+  const listed = Array.isArray(listing.messages) ? listing.messages : [];
+  const ids = [...new Set(listed
     .map((item) => safeProviderId(item?.id))
     .filter(Boolean))].slice(0, maxMessages);
+  // A full read is one listing page with no continuation, every listed id kept,
+  // and every message read. Anything less is a partial snapshot, never a receipt.
+  let failedReads = 0;
+  if (scan) {
+    scan.complete = !listing.nextPageToken && ids.length === listed.length;
+  }
   const rows = [];
   for (let offset = 0; offset < ids.length; offset += METADATA_CONCURRENCY) {
     const batch = ids.slice(offset, offset + METADATA_CONCURRENCY);
@@ -213,11 +220,41 @@ async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, 
             provider_message_id: message.id, provider_thread_id: message.threadId });
         }
         return row;
-      } catch { return null; }
+      } catch {
+        failedReads += 1;
+        return null;
+      }
     }));
     rows.push(...values.filter(Boolean));
   }
+  if (scan && failedReads > 0) scan.complete = false;
   return rows;
+}
+
+async function beginGmailScan(env, mailbox, fetchImpl = fetch) {
+  const rows = await serviceRpc(env, 'service_begin_gmail_scan', {
+    p_artist_id: mailbox.artist_id,
+    p_integration_key: mailbox.integration_key,
+  }, fetchImpl);
+  const row = Array.isArray(rows) ? rows[0] : rows;
+  return uuid(row?.binding_generation) ? row.binding_generation : null;
+}
+
+async function commitGmailReconciliation(env, mailbox, generation, rows, fetchImpl = fetch) {
+  const payload = rows.map((row) => ({
+    client_id: row.client_id,
+    subject: row.subject ?? null,
+    last_message_at: row.last_message_at ?? null,
+    direction: row.direction ?? null,
+  }));
+  const committed = await serviceRpc(env, 'service_commit_gmail_inbox_reconciliation', {
+    p_artist_id: mailbox.artist_id,
+    p_integration_key: mailbox.integration_key,
+    p_generation: generation,
+    p_scan_complete: true,
+    p_rows: payload,
+  }, fetchImpl);
+  return committed === true;
 }
 
 async function serviceRpc(env, name, args, fetchImpl = fetch) {
@@ -567,15 +604,27 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
       // mailbox ready and must not interrupt the existing snapshot.
     }
     const captureCandidates = [];
+    // Bind this scan to the connection generation that is current before the
+    // first Gmail read. A reconnect or revoke during the scan rotates it, and
+    // the commit below is then refused for this scan.
+    const binding = await beginGmailScan(env, mailbox, budgeted);
+    const scan = { complete: false };
     const metadata = await listRecentMetadata(
       accessToken, mailbox.external_account_label, budgeted,
-      METADATA_MESSAGES_PER_RUN, captureCandidates,
+      METADATA_MESSAGES_PER_RUN, captureCandidates, scan,
     );
     const matched = metadata.length
       ? await matchKnownClients(env, mailbox.artist_id, metadata, budgeted) : [];
     const refreshedAt = new Date(now).toISOString();
     const rows = latestKnownRows(mailbox.artist_id, metadata, matched, refreshedAt);
-    await persistSnapshot(env, mailbox.artist_id, rows, refreshedAt, budgeted);
+    // Only a complete scan of the current generation may confirm recovery. A
+    // partial or stale scan still refreshes the display-only snapshot.
+    const committed = scan.complete && binding
+      ? await commitGmailReconciliation(env, mailbox, binding, rows, budgeted)
+      : false;
+    if (!committed) {
+      await persistSnapshot(env, mailbox.artist_id, rows, refreshedAt, budgeted);
+    }
     // Independent backend gate selects only newly arrived known-client mail.
     // This path never invokes the legacy enquiry AI, sends a message, or changes
     // the metadata-only snapshot shown to the operator.

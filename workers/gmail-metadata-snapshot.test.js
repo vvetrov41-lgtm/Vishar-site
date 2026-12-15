@@ -152,6 +152,7 @@ test('history backfill records the newest message, or a checked miss, and sends 
 
 test('a run stays inside the Worker subrequest limit even in the worst case', () => {
   const worstCase = 1 // mailbox list RPC
+    + 1 // scan generation binding RPC
     + 1 // Google token refresh
     + 1 // profile
     + 1 // message list
@@ -166,7 +167,7 @@ test('a run stays inside the Worker subrequest limit even in the worst case', ()
 });
 
 test('a reply run stays inside the same subrequest limit', () => {
-  const worstCase = 1 + 1 + 1 + 1 + __testing.METADATA_MESSAGES_PER_RUN + 1 + 2
+  const worstCase = 1 + 1 + 1 + 1 + 1 + __testing.METADATA_MESSAGES_PER_RUN + 1 + 2
     + 1 // outbound evidence
     + 1 // reply candidates
     + __testing.REPLY_ENQUIRIES_PER_RUN * (1 + 1 + 1) // list, oldest message, record
