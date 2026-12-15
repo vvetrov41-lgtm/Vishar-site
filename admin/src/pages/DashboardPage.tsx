@@ -42,7 +42,8 @@ import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-r
 
 interface TodayData {
   appointments: Appointment[];
-  integrationStatuses: IntegrationStatus[];
+  /** null = the status read failed: unknown, not "no problems". */
+  integrationStatuses: IntegrationStatus[] | null;
   enquiries: Enquiry[];
   projects: Project[];
   followUps: FollowUp[];
@@ -65,7 +66,8 @@ interface TodayCoreData {
 }
 
 interface TodaySupplementalData {
-  integrationStatuses: IntegrationStatus[];
+  /** null = the status read failed: unknown, not "no problems". */
+  integrationStatuses: IntegrationStatus[] | null;
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
@@ -169,7 +171,10 @@ export function DashboardPage() {
       : Promise.resolve([]);
 
     const [integrationStatuses, projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
-      can(role, 'viewIntegrationJobs') ? api.listIntegrationStatus().catch(() => []) : Promise.resolve([]),
+      // A failed read stays null so Today says it is unknown rather than clear.
+      can(role, 'viewIntegrationJobs')
+        ? api.listIntegrationStatus().catch((): null => null)
+        : Promise.resolve([] as IntegrationStatus[]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
@@ -207,6 +212,7 @@ export function DashboardPage() {
   });
 
   const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
+  const integrationUnavailable = supplementalState.data?.integrationStatuses === null;
   const fallbackReady = !scopeLoading && !pulseState.loading && !serverPulse
     && coreState.data !== null && scheduleState.data !== null && supplementalState.data !== null;
   const meaningful = Boolean(serverPulse || scheduleState.data || fallbackReady);
@@ -261,7 +267,7 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
-    integrationStatuses: data.integrationStatuses,
+    integrationStatuses: data.integrationStatuses ?? [],
     artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
@@ -271,7 +277,7 @@ export function DashboardPage() {
     serverPulse
       // Authorised integration status is added beside the server rows, never merged into them:
       // the server's integration_failure counts failed jobs, integration_attention means a grant needs action.
-      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(data.integrationStatuses, selectedArtistId ?? null)]
+      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(data.integrationStatuses ?? [], selectedArtistId ?? null)]
       : fallbackReady ? snapshot.needsYou : [],
     data.enquiries,
     conversations,
@@ -342,11 +348,12 @@ export function DashboardPage() {
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
         {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {integrationUnavailable ? <p className="notice warn" role="status">{t('today.integrationStatusUnavailable')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?
             <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :
             <LoadingState label={t('today.loading')} />
-        ) : needsYou.length === 0 ? (
+        ) : needsYou.length === 0 && !integrationUnavailable ? (
           <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
         ) : (
           <div className="list">

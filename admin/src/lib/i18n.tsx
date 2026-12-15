@@ -285,6 +285,7 @@ const EN = {
   'today.medianFirstReply': 'median first reply {hours} h',
   'today.gmailStale': 'Gmail has not refreshed for over a day, so email replies may be missing here.',
   'today.gmailUnavailable': 'Today has no Gmail snapshot, so email replies may be missing here.',
+  'today.integrationStatusUnavailable': 'Integration status could not be read, so a revoked grant or failed sync may be missing here. This is unknown, not clear.',
 
   'enquiries.searchByReference': 'Search enquiries',
   'enquiries.searchPlaceholder': 'Client or reference',
@@ -1055,6 +1056,7 @@ const RU: Record<TranslationKey, string> = {
   'today.medianFirstReply': 'медиана первого ответа {hours} ч',
   'today.gmailStale': 'Gmail не обновлялся больше суток, поэтому ответы по почте здесь могут не показываться.',
   'today.gmailUnavailable': 'В разделе «Сегодня» нет данных синхронизации Gmail, поэтому ответы по почте могут не показываться.',
+  'today.integrationStatusUnavailable': 'Не удалось прочитать статус интеграций, поэтому отозванный доступ или сбой синхронизации здесь могут не показываться. Это неизвестно, а не «всё в порядке».',
 
   'enquiries.searchByReference': 'Поиск заявок',
   'enquiries.searchPlaceholder': 'Клиент или номер заявки',

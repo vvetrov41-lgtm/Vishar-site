@@ -6,7 +6,11 @@
 // a person and opens where the work is done, and that no counter survived.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { RouterProvider } from '../lib/router';
+import { SessionProvider } from '../lib/session';
+import { SurfaceProvider } from '../lib/surface';
 import { App } from '../App';
 import {
   CLIENT_ID,
@@ -16,6 +20,7 @@ import {
   SESSION_ID,
   SESSION,
   SECOND_CLIENT_ID,
+  createFakeClient,
   renderWithSession,
 } from './fixtures';
 
@@ -471,5 +476,143 @@ describe('today workspace', () => {
       expect(await within(needsYou).findByText('Server Pulse Client')).toBeInTheDocument();
       expect(within(needsYou).getByText('Deposit paid, no session booked')).toBeInTheDocument();
     });
+  });
+});
+
+describe('Today integration status: unknown is not clear', () => {
+  const OWN_HEALTHY = {
+    integration_id: 'g2222222-2222-4222-8222-222222222222',
+    owner_kind: 'artist' as const,
+    owner_id: VLADIMIR_ARTIST_ID,
+    owner_label: 'Vladimir Vishar',
+    integration_type: 'email' as const,
+    provider: 'google',
+    display_label: 'studio@example.test',
+    is_enabled: true,
+    connected_at: '2026-08-01T09:00:00Z',
+    last_success_at: '2026-08-31T23:00:00Z',
+    last_error_at: null,
+    last_error_category: 'none' as const,
+    assigned_artist_ids: [VLADIMIR_ARTIST_ID],
+    is_selected_route: true,
+  };
+  const REVOKED = {
+    ...OWN_HEALTHY,
+    is_enabled: false,
+    last_error_at: '2026-08-31T23:30:00Z',
+    last_error_category: 'permission_revoked' as const,
+  };
+  const RECONCILED = {
+    ...REVOKED,
+    is_enabled: true,
+    last_success_at: '2026-09-01T06:00:00Z',
+    last_error_category: 'none' as const,
+  };
+  const NOTICE = /Integration status could not be read/;
+
+  // One client across mounts: the Today cache is keyed by the API object, so
+  // a second mount inside the freshness window reuses the first mount's data.
+  function mountWith(client: ReturnType<typeof createFakeClient>, ui: ReactElement) {
+    return render(
+      <SurfaceProvider surface="internal">
+        <SessionProvider client={client}>
+          <RouterProvider initialPath="/">{ui}</RouterProvider>
+        </SessionProvider>
+      </SurfaceProvider>,
+    );
+  }
+  async function waitForToday() {
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    return needsYou;
+  }
+  function statusHandler(state: { rows?: unknown[]; fail?: boolean }) {
+    return async () => state.fail
+      ? { data: null, error: { code: 'XX000', message: 'status read failed' } }
+      : { data: state.rows ?? [], error: null };
+  }
+
+  it('reports an unavailable status read instead of an empty, clear Today after the cache expires', async () => {
+    const state: { rows?: unknown[]; fail?: boolean } = { rows: [OWN_HEALTHY] };
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    const client = createFakeClient({
+      role: 'owner', todayPulse: null, rpcCalls,
+      rpcHandlers: { list_integration_status: statusHandler(state) },
+    });
+
+    const first = mountWith(client, <App />);
+    await waitForToday();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    first.unmount();
+
+    // Past the 30 s freshness window the cached supplemental data is re-read.
+    vi.setSystemTime(new Date(NOW.getTime() + 31_000));
+    state.fail = true;
+    mountWith(client, <App />);
+    const needsYou = await waitForToday();
+
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
+    expect(within(needsYou).queryByText('Nothing needs you right now')).not.toBeInTheDocument();
+  });
+
+  it('keeps a genuine empty status answer quiet and clear', async () => {
+    const client = createFakeClient({
+      role: 'owner', todayPulse: null, rpcCalls: [],
+      rpcHandlers: { list_integration_status: statusHandler({ rows: [] }) },
+    });
+    mountWith(client, <App />);
+    const needsYou = await waitForToday();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(needsYou).toBeTruthy();
+  });
+
+  it('shows a revoked grant from a fresh read, not from the earlier cache', async () => {
+    const state: { rows?: unknown[]; fail?: boolean } = { rows: [OWN_HEALTHY] };
+    const client = createFakeClient({
+      role: 'owner', todayPulse: null, rpcCalls: [],
+      rpcHandlers: { list_integration_status: statusHandler(state) },
+    });
+    mountWith(client, <App />).unmount();
+
+    vi.setSystemTime(new Date(NOW.getTime() + 31_000));
+    state.rows = [REVOKED];
+    mountWith(client, <App />);
+    const needsYou = await waitForToday();
+    expect(within(needsYou).getByText('Integration needs attention')).toBeInTheDocument();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+
+  it('clears the grant only after a successful reconciliation read, with no notice', async () => {
+    const state: { rows?: unknown[]; fail?: boolean } = { rows: [REVOKED] };
+    const client = createFakeClient({
+      role: 'owner', todayPulse: null, rpcCalls: [],
+      rpcHandlers: { list_integration_status: statusHandler(state) },
+    });
+    mountWith(client, <App />).unmount();
+
+    vi.setSystemTime(new Date(NOW.getTime() + 31_000));
+    state.fail = true;
+    const failed = mountWith(client, <App />);
+    await waitForToday();
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    failed.unmount();
+
+    vi.setSystemTime(new Date(NOW.getTime() + 62_000));
+    state.fail = false;
+    state.rows = [RECONCILED];
+    mountWith(client, <App />);
+    const needsYou = await waitForToday();
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+    expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
+  });
+
+  it('does not read integration status for a read-only role and shows no notice', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, { role: 'read_only', path: '/', rpcCalls, todayPulse: null });
+    await waitForToday();
+    expect(rpcCalls.some((call) => call.name === 'list_integration_status')).toBe(false);
+    expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
   });
 });
