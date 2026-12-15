@@ -89,11 +89,11 @@ test('a listing that drops an unsafe id is not treated as a whole page', async (
 test('resume returns the backend generation and a token only for a valid string', async () => {
   const rpc = (row) => async () => json([row]);
   const ok = await resumeGmailScan(ENV, MAILBOX, rpc({ binding_generation: GEN, page_token: 'tok-9' }));
-  assert.deepEqual(ok, { generation: GEN, pageToken: 'tok-9' });
+  assert.deepEqual(ok, { generation: GEN, pageToken: 'tok-9', exhausted: false });
   const injected = await resumeGmailScan(ENV, MAILBOX, rpc({ binding_generation: GEN, page_token: "x' or 1=1" }));
   assert.equal(injected.pageToken, null, 'an unsafe token starts again from page one');
   const none = await resumeGmailScan(ENV, MAILBOX, async () => json([]));
-  assert.deepEqual(none, { generation: null, pageToken: null }, 'no enabled connection means nothing to stage');
+  assert.deepEqual(none, { generation: null, pageToken: null, exhausted: false }, 'no enabled connection means nothing to stage');
 });
 
 test('stage sends only the publishable row fields and maps unknown backend answers to refused', async () => {
@@ -104,13 +104,35 @@ test('stage sends only the publishable row fields and maps unknown backend answe
     return json('staged');
   };
   const rows = [{ client_id: CLIENT, subject: 's', last_message_at: '2026-12-10T10:00:00.000Z', direction: 'inbound', refreshed_at: 'x', artist_id: 'y', extra: 'drop me' }];
-  assert.equal(await stageGmailScanChunk(ENV, MAILBOX, GEN, 'tok-2', rows, false, fetchImpl), 'staged');
+  assert.equal(await stageGmailScanChunk(ENV, MAILBOX, GEN, 'tok-1', 'tok-2', rows, false, fetchImpl), 'staged');
   assert.equal(body.p_scan_done, false);
+  assert.equal(body.p_expected_token, 'tok-1', 'the cursor the run resumed from is sent with every stage');
   assert.equal(body.p_next_page_token, 'tok-2');
   assert.deepEqual(Object.keys(body.p_rows[0]).sort(), ['client_id', 'direction', 'last_message_at', 'subject']);
 
   const unknown = async () => json('something-else');
-  assert.equal(await stageGmailScanChunk(ENV, MAILBOX, GEN, null, [], true, unknown), 'refused');
+  assert.equal(await stageGmailScanChunk(ENV, MAILBOX, GEN, null, null, [], true, unknown), 'refused');
   const failing = async () => json({ error: 'x' }, 500);
-  await assert.rejects(stageGmailScanChunk(ENV, MAILBOX, GEN, null, [], true, failing), 'a backend outage is a failed run, not a commit');
+  await assert.rejects(stageGmailScanChunk(ENV, MAILBOX, GEN, null, null, [], true, failing), 'a backend outage is a failed run, not a commit');
+});
+
+test('an exhausted window is reported by resume, and a replayed stage is refused rather than applied', async () => {
+  const exhausted = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: null, exhausted: true }]));
+  assert.deepEqual(exhausted, { generation: GEN, pageToken: null, exhausted: true });
+  const normal = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: 'tok-3' }]));
+  assert.equal(normal.exhausted, false);
+  const replay = async () => json('refused');
+  assert.equal(await stageGmailScanChunk(ENV, MAILBOX, GEN, null, 'tok-2', [], false, replay), 'refused');
+});
+
+test('page tokens Gmail may issue (symbols, base64-like) are kept; spaces, quotes and control characters are not', async () => {
+  const accepted = ['abc+/=_-123', '0123456789', 'Zz~.9'];
+  for (const token of accepted) {
+    const resume = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: token }]));
+    assert.equal(resume.pageToken, token, token);
+  }
+  for (const token of ['has space', "quo'te", 'new\nline', 'x'.repeat(513)]) {
+    const resume = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: token }]));
+    assert.equal(resume.pageToken, null, JSON.stringify(token));
+  }
 });

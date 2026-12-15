@@ -237,7 +237,7 @@ async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, 
 }
 
 function isPageToken(value) {
-  return typeof value === 'string' && /^[A-Za-z0-9_\-=/+]{1,512}$/.test(value);
+  return typeof value === 'string' && /^[A-Za-z0-9_+/=~.-]{1,512}$/.test(value);
 }
 
 // Resume point for a multi-run scan. A null generation means no enabled
@@ -251,12 +251,13 @@ async function resumeGmailScan(env, mailbox, fetchImpl = fetch) {
   return {
     generation: uuid(row?.binding_generation) ? row.binding_generation : null,
     pageToken: isPageToken(row?.page_token) ? row.page_token : null,
+    exhausted: row?.exhausted === true,
   };
 }
 
 // Returns one of: staged, committed, refused, overflow, expired. Anything else
 // is treated as refused.
-async function stageGmailScanChunk(env, mailbox, generation, nextPageToken, rows, scanDone, fetchImpl = fetch) {
+async function stageGmailScanChunk(env, mailbox, generation, expectedToken, nextPageToken, rows, scanDone, fetchImpl = fetch) {
   const payload = rows.map((row) => ({
     client_id: row.client_id,
     subject: row.subject ?? null,
@@ -267,6 +268,7 @@ async function stageGmailScanChunk(env, mailbox, generation, nextPageToken, rows
     p_artist_id: mailbox.artist_id,
     p_integration_key: mailbox.integration_key,
     p_generation: generation,
+    p_expected_token: expectedToken,
     p_next_page_token: nextPageToken,
     p_rows: payload,
     p_scan_done: scanDone,
@@ -626,10 +628,15 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
     const resume = await resumeGmailScan(env, mailbox, budgeted);
     const captureCandidates = [];
     const scan = { ok: false, nextPageToken: null };
-    const metadata = await listRecentMetadata(
+    // An exhausted window is reported, not re-read: no Gmail page is fetched and
+    // nothing is staged until the connection is rotated by a reconnect.
+    const metadata = resume.exhausted ? [] : await listRecentMetadata(
       accessToken, mailbox.external_account_label, budgeted,
       METADATA_MESSAGES_PER_RUN, captureCandidates, scan, resume.pageToken,
     );
+    if (resume.exhausted) {
+      console.log('gmail scan window exhausted', JSON.stringify({ pages: 12, reconnect_required: false }));
+    }
     const matched = metadata.length
       ? await matchKnownClients(env, mailbox.artist_id, metadata, budgeted) : [];
     const refreshedAt = new Date(now).toISOString();
@@ -639,7 +646,7 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
     // the snapshot and its freshness never describe an incomplete mailbox.
     if (resume.generation && scan.ok) {
       const status = await stageGmailScanChunk(
-        env, mailbox, resume.generation, scan.nextPageToken, rows, !scan.nextPageToken, budgeted,
+        env, mailbox, resume.generation, resume.pageToken, scan.nextPageToken, rows, !scan.nextPageToken, budgeted,
       );
       if (status !== 'staged' && status !== 'committed') {
         console.log('gmail scan not staged', JSON.stringify({ status }));

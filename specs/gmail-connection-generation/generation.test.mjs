@@ -188,11 +188,18 @@ try {
   await db.exec(`insert into public.artist_integrations (id, artist_id, integration_type, provider, integration_key, external_account_label, is_enabled, connected_at)
     values ('${I3}','${ARTIST}','email','google','key-3','third@example.test',true,now())`);
   const resume = (key) => q('select * from public.service_resume_gmail_scan($1,$2)', [ARTIST, key]);
-  const stage = (g, token, rows, done, key = 'key-3') => val(
-    'select public.service_stage_gmail_scan_chunk($1,$2,$3,$4,$5::jsonb,$6) result',
-    [ARTIST, key, g, token, JSON.stringify(rows), done]);
+  // The cursor a run would hold: null unless progress belongs to the current generation.
+  const cursorOf = async (id) => val(`select case when sp.generation = g.generation then sp.next_page_token end result
+    from crm_private.gmail_scan_progress sp join crm_private.gmail_connection_generation g on g.integration_id = sp.integration_id
+    where sp.integration_id = $1`, [id]);
+  // stage(generation, nextToken, rows, done, key, expected): expected defaults to the live cursor.
+  const stage = async (g, token, rows, done, key = 'key-3', expected = undefined) => val(
+    'select public.service_stage_gmail_scan_chunk($1,$2,$3,$4,$5,$6::jsonb,$7) result',
+    [ARTIST, key, g, expected === undefined ? await cursorOf(I3) : expected, token, JSON.stringify(rows), done]);
   const progress = async (id) => Number(await val(
     'select count(*) result from crm_private.gmail_scan_progress where integration_id=$1', [id]));
+  const stagedRows = async (id) => Number(await val(
+    "select jsonb_array_length(rows) result from crm_private.gmail_scan_progress where integration_id=$1", [id]));
   const subjectOf = async (client) => val(
     'select subject result from public.gmail_client_metadata_snapshots where artist_id=$1 and client_id=$2', [ARTIST, client]);
   const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -201,14 +208,15 @@ try {
   // Scan A: two pages under one generation, committed only on the final page.
   const [rA] = await resume('key-3');
   assert.equal(rA.page_token, null);
+  assert.equal(rA.exhausted, false);
   const gA = rA.binding_generation;
-  assert.equal(await stage(gA, 'p2', [row(C1, 'first')], false, 'key-3'), 'staged');
+  assert.equal(await stage(gA, 'p2', [row(C1, 'first')], false), 'staged');
   assert.equal(await receipts(I3), 0, 'a partial page never confirms recovery');
   assert.equal(await subjectOf(C1), 's0', 'a partial page publishes nothing');
   const [rA2] = await resume('key-3');
   assert.equal(rA2.page_token, 'p2', 'a retry continues from the staged token');
   assert.equal(rA2.binding_generation, gA);
-  assert.equal(await stage(gA, null, [row(C2, 'second')], true, 'key-3'), 'committed');
+  assert.equal(await stage(gA, null, [row(C2, 'second')], true), 'committed');
   assert.equal(await receipts(I3), 1);
   assert.equal(await subjectOf(C1), 'first');
   assert.equal(await progress(I3), 0, 'progress is cleared after commit');
@@ -216,77 +224,118 @@ try {
 
   // Scan B: same client on two pages keeps the newer message only.
   const [rB] = await resume('key-3');
-  assert.equal(await stage(rB.binding_generation, 'b2', [row(C1, 'older', '2026-12-01T00:00:00Z')], false, 'key-3'), 'staged');
-  assert.equal(await stage(rB.binding_generation, null, [row(C1, 'newer', '2026-12-09T00:00:00Z')], true, 'key-3'), 'committed');
+  assert.equal(await stage(rB.binding_generation, 'b2', [row(C1, 'older', '2026-12-01T00:00:00Z')], false), 'staged');
+  assert.equal(await stage(rB.binding_generation, null, [row(C1, 'newer', '2026-12-09T00:00:00Z')], true), 'committed');
   assert.equal(await subjectOf(C1), 'newer');
 
-  // Temporary failure: a run that dies after its page read changes nothing; the same token is retried.
+  // Lost response, page: the staged page is kept; the replayed request is refused, not applied twice.
   const [rC] = await resume('key-3');
-  assert.equal(await stage(rC.binding_generation, 'c2', [row(C1, 'pending')], false, 'key-3'), 'staged');
-  const [rC2] = await resume('key-3'); // simulated retry after a failed run
-  assert.equal(rC2.page_token, 'c2');
-  assert.equal(await stage(rC2.binding_generation, 'c2', [row(C1, 'pending')], false, 'key-3'), 'staged', 'retrying the same page is idempotent');
-  assert.equal(await stage(rC2.binding_generation, null, [], true, 'key-3'), 'committed');
+  assert.equal(await stage(rC.binding_generation, 'c2', [row(C1, 'pending')], false), 'staged');
+  assert.equal(await stage(rC.binding_generation, 'c2', [row(C1, 'pending')], false, 'key-3', null), 'refused', 'replay of the staged page');
+  assert.equal(await cursorOf(I3), 'c2', 'the replay does not move the cursor');
+  assert.equal(await stagedRows(I3), 1, 'the staged rows survive the replay');
+  const [rC2] = await resume('key-3');
+  assert.equal(rC2.page_token, 'c2', 'the next run resumes from the kept cursor');
+  assert.equal(await stage(rC2.binding_generation, null, [], true), 'committed');
+
+  // Lost response, final commit: the commit applied; its replay publishes nothing new.
+  const [rL] = await resume('key-3');
+  assert.equal(await stage(rL.binding_generation, 'l2', [row(C1, 'L')], false), 'staged');
+  assert.equal(await stage(rL.binding_generation, null, [row(C2, 'L2')], true), 'committed');
+  const receiptsAfterCommit = await receipts(I3);
+  assert.equal(await stage(rL.binding_generation, null, [row(C2, 'L2')], true, 'key-3', 'l2'), 'refused', 'replayed final page');
+  assert.equal(await receipts(I3), receiptsAfterCommit);
+  assert.equal(await subjectOf(C1), 'L');
+  assert.equal((await resume('key-3'))[0].page_token, null);
+
+  // Parallel or stale runs of the same generation cannot move the cursor or publish an old total.
+  const [rP] = await resume('key-3');
+  const gP = rP.binding_generation;
+  assert.equal(await stage(gP, 'p2', [row(C1, 'p-a')], false), 'staged');
+  assert.equal(await stage(gP, 'p2x', [row(C2, 'p-stale')], false, 'key-3', null), 'refused', 'a second run from the old cursor');
+  assert.equal(await stage(gP, 'p3', [row(C1, 'p-b')], false), 'staged');
+  assert.equal(await cursorOf(I3), 'p3');
+  const receiptsBefore = await receipts(I3);
+  assert.equal(await stage(gP, null, [row(C2, 'stale-total')], true, 'key-3', 'p2'), 'refused', 'a stale final page');
+  assert.equal(await receipts(I3), receiptsBefore, 'a stale final page does not publish');
+  assert.equal(await cursorOf(I3), 'p3');
+  assert.equal(await stage(gP, null, [row(C1, 'p-final', '2026-12-12T00:00:00Z')], true), 'committed');
+  assert.equal(await subjectOf(C1), 'p-final');
 
   // Generation swap mid-cycle: staged rows of the old generation are discarded.
   const [rD] = await resume('key-3');
-  assert.equal(await stage(rD.binding_generation, 'd2', [row(C1, 'stale')], false, 'key-3'), 'staged');
+  assert.equal(await stage(rD.binding_generation, 'd2', [row(C1, 'stale')], false), 'staged');
   await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
   await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
-  assert.equal(await stage(rD.binding_generation, 'd2', [row(C1, 'stale')], false, 'key-3'), 'refused');
+  assert.equal(await stage(rD.binding_generation, 'd2', [row(C1, 'stale')], false), 'refused');
   assert.equal(await progress(I3), 0, 'old-generation progress is removed');
   const [rD2] = await resume('key-3');
   assert.equal(rD2.page_token, null, 'a new generation starts from page one');
   assert.notEqual(rD2.binding_generation, rD.binding_generation);
-  assert.equal(await stage(rD.binding_generation, null, [row(C2, 'x')], true, 'key-3'), 'refused', 'old generation cannot commit');
+  assert.equal(await stage(rD.binding_generation, null, [row(C2, 'x')], true), 'refused', 'old generation cannot commit');
   assert.notEqual(await subjectOf(C1), 'stale', 'stale staged rows never reached the snapshot');
-  assert.equal(await stage(rD2.binding_generation, null, [row(C1, 'fresh')], true, 'key-3'), 'committed');
+  assert.equal(await stage(rD2.binding_generation, null, [row(C1, 'fresh')], true), 'committed');
   assert.equal(await subjectOf(C1), 'fresh');
 
   // Malformed input and oversize pages are refused without writes.
   const [rE] = await resume('key-3');
-  assert.equal(await stage(rE.binding_generation, null, { bad: true }, true, 'key-3'), 'refused');
-  assert.equal(await stage(rE.binding_generation, null, [], null, 'key-3'), 'refused');
-  assert.equal(await stage(rE.binding_generation, 'x', [], true, 'key-3'), 'refused', 'a final page cannot carry a token');
+  assert.equal(await stage(rE.binding_generation, null, { bad: true }, true), 'refused');
+  assert.equal(await stage(rE.binding_generation, null, [], null), 'refused');
+  assert.equal(await stage(rE.binding_generation, 'x', [], true), 'refused', 'a final page cannot carry a token');
   assert.equal(await progress(I3), 0);
 
   // Bounded: more than 500 distinct clients across pages overflows and discards progress.
   const big = Array.from({ length: 300 }, (_, i) => row(uid(1000 + i), 'big'));
   const big2 = Array.from({ length: 300 }, (_, i) => row(uid(2000 + i), 'big'));
   const [rF] = await resume('key-3');
-  assert.equal(await stage(rF.binding_generation, 'f2', big, false, 'key-3'), 'staged');
-  assert.equal(await stage(rF.binding_generation, 'f3', big2, false, 'key-3'), 'overflow');
+  assert.equal(await stage(rF.binding_generation, 'f2', big, false), 'staged');
+  assert.equal(await stage(rF.binding_generation, 'f3', big2, false), 'overflow');
   assert.equal(await progress(I3), 0);
-  assert.equal(await stage(rF.binding_generation, null, Array.from({ length: 501 }, (_, i) => row(uid(3000 + i), 'x')), true, 'key-3'), 'refused');
+  assert.equal(await stage(rF.binding_generation, null, Array.from({ length: 501 }, (_, i) => row(uid(3000 + i), 'x')), true), 'refused');
 
-  // Bounded: 12 pages per cycle; resume after the cap starts again from page one.
+  // Bounded: 12 pages per cycle. After that the window is exhausted: reported, kept, and never re-read.
   const [rG] = await resume('key-3');
   for (let n = 1; n <= 12; n += 1) {
-    assert.equal(await stage(rG.binding_generation, `g${n}`, [row(uid(4000 + n), 'g')], false, 'key-3'), 'staged', `page ${n}`);
+    assert.equal(await stage(rG.binding_generation, `g${n}`, [row(uid(4000 + n), 'g')], false), 'staged', `page ${n}`);
   }
-  assert.equal(await stage(rG.binding_generation, 'g13', [], false, 'key-3'), 'expired');
-  assert.equal(await progress(I3), 0);
-  // (13th staging with no resume reset: progress was discarded, so the cycle restarts cleanly.)
+  assert.equal(await stage(rG.binding_generation, 'g13', [], false), 'expired');
+  assert.equal(await progress(I3), 1, 'exhaustion keeps its progress; a direct call cannot reset it');
+  for (let n = 0; n < 3; n += 1) {
+    const [rX] = await resume('key-3');
+    assert.equal(rX.exhausted, true, 'every later run is told the window is exhausted');
+    assert.equal(rX.page_token, null);
+    assert.equal(rX.binding_generation, rG.binding_generation);
+  }
+  assert.equal(await stage(rG.binding_generation, null, [row(C1, 'exhausted-total')], true), 'expired', 'an exhausted window cannot publish a total');
+  assert.notEqual(await subjectOf(C1), 'exhausted-total');
+  assert.equal(await progress(I3), 1);
+
+  // Reconnect rotates the generation: exhaustion ends and the next cycle starts from page one.
+  await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
   const [rG2] = await resume('key-3');
+  assert.equal(rG2.exhausted, false);
   assert.equal(rG2.page_token, null);
+  assert.equal(await progress(I3), 0);
 
   // Bounded in time: progress older than 24 hours is not resumed.
-  assert.equal(await stage(rG2.binding_generation, 'h2', [row(C1, 'h')], false, 'key-3'), 'staged');
+  assert.equal(await stage(rG2.binding_generation, 'h2', [row(C1, 'h')], false), 'staged');
   await db.exec(`update crm_private.gmail_scan_progress set updated_at = now() - interval '25 hours' where integration_id='${I3}'`);
   const [rH] = await resume('key-3');
   assert.equal(rH.page_token, null, 'expired progress restarts from page one');
+  assert.equal(rH.exhausted, false);
   assert.equal(await progress(I3), 0);
 
   // Privilege and backend gate for the new functions.
   for (const role of ['anon', 'authenticated']) {
-    for (const sig of ['public.service_resume_gmail_scan(uuid,text)', 'public.service_stage_gmail_scan_chunk(uuid,text,uuid,text,jsonb,boolean)']) {
+    for (const sig of ['public.service_resume_gmail_scan(uuid,text)', 'public.service_stage_gmail_scan_chunk(uuid,text,uuid,text,text,jsonb,boolean)']) {
       assert.equal(await val("select has_function_privilege($1, $2, 'EXECUTE') result", [role, sig]), false, `${role} ${sig}`);
     }
   }
   assert.equal(await val("select has_table_privilege('service_role','crm_private.gmail_scan_progress','SELECT') result"), false);
   await db.exec('set app.service = off');
   await assert.rejects(resume('key-3'));
-  await assert.rejects(stage(rH.binding_generation, null, [], true, 'key-3'));
+  await assert.rejects(stage(rH.binding_generation, null, [], true));
   await db.exec('set app.service = on');
   console.log('Gmail connection generation: migration, trigger and commit regressions passed.');
 } finally {
