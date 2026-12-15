@@ -284,46 +284,101 @@ try {
   assert.equal(await stage(rE.binding_generation, 'x', [], true), 'refused', 'a final page cannot carry a token');
   assert.equal(await progress(I3), 0);
 
-  // Bounded: more than 500 distinct clients across pages overflows and discards progress.
+  // Overflow is terminal for the generation: reported, kept, never restarted.
+  const [rF] = await resume('key-3');
   const big = Array.from({ length: 300 }, (_, i) => row(uid(1000 + i), 'big'));
   const big2 = Array.from({ length: 300 }, (_, i) => row(uid(2000 + i), 'big'));
-  const [rF] = await resume('key-3');
   assert.equal(await stage(rF.binding_generation, 'f2', big, false), 'staged');
   assert.equal(await stage(rF.binding_generation, 'f3', big2, false), 'overflow');
-  assert.equal(await progress(I3), 0);
+  assert.equal(await progress(I3), 1, 'the terminal outcome is kept');
+  assert.equal((await resume('key-3'))[0].scan_state, 'exhausted');
+  assert.equal(await stage(rF.binding_generation, null, [], true), 'expired');
   assert.equal(await stage(rF.binding_generation, null, Array.from({ length: 501 }, (_, i) => row(uid(3000 + i), 'x')), true), 'refused');
-
-  // Bounded: 12 pages per cycle. After that the window is exhausted: reported, kept, and never re-read.
-  const [rG] = await resume('key-3');
-  for (let n = 1; n <= 12; n += 1) {
-    assert.equal(await stage(rG.binding_generation, `g${n}`, [row(uid(4000 + n), 'g')], false), 'staged', `page ${n}`);
-  }
-  assert.equal(await stage(rG.binding_generation, 'g13', [], false), 'expired');
-  assert.equal(await progress(I3), 1, 'exhaustion keeps its progress; a direct call cannot reset it');
-  for (let n = 0; n < 3; n += 1) {
-    const [rX] = await resume('key-3');
-    assert.equal(rX.exhausted, true, 'every later run is told the window is exhausted');
-    assert.equal(rX.page_token, null);
-    assert.equal(rX.binding_generation, rG.binding_generation);
-  }
-  assert.equal(await stage(rG.binding_generation, null, [row(C1, 'exhausted-total')], true), 'expired', 'an exhausted window cannot publish a total');
-  assert.notEqual(await subjectOf(C1), 'exhausted-total');
-  assert.equal(await progress(I3), 1);
-
-  // Reconnect rotates the generation: exhaustion ends and the next cycle starts from page one.
   await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
   await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
-  const [rG2] = await resume('key-3');
-  assert.equal(rG2.exhausted, false);
-  assert.equal(rG2.page_token, null);
-  assert.equal(await progress(I3), 0);
 
-  // Bounded in time: progress older than 24 hours is not resumed.
-  assert.equal(await stage(rG2.binding_generation, 'h2', [row(C1, 'h')], false), 'staged');
+  // 241 messages = 12 pages of 20 plus a final page of 1. One page per run; a run
+  // may be lost or race, and the cursor carries the scan across runs. Success and
+  // the receipt move only on the final page.
+  await db.exec(`insert into public.clients (id) select ('00000000-0000-4000-8000-' || lpad(g::text, 12, '0'))::uuid from generate_series(5001, 5241) g`);
+  const rowsPage = (k, n) => Array.from({ length: n }, (_, i) => row(uid(5001 + k * 20 + i), 'p'));
+  const [r241] = await resume('key-3');
+  const g241 = r241.binding_generation;
+  const receiptMark = async () => (await q('select row_count, reconciled_at::text at from crm_private.gmail_reconciliation_receipts where integration_id=$1', [I3]))[0] ?? null;
+  const receiptBase = await receiptMark();
+  const successBase = (await state(I3)).last_success_at;
+  const snapshotsFor241 = async () => Number(await val(
+    'select count(*) result from public.gmail_client_metadata_snapshots where artist_id=$1 and client_id between $2::uuid and $3::uuid',
+    [ARTIST, uid(5001), uid(5241)]));
+  for (let k = 0; k <= 12; k += 1) {
+    const [st] = await resume('key-3');
+    assert.equal(st.scan_state, k === 0 ? 'fresh' : 'continue', `run ${k} state`);
+    assert.equal(st.page_token, k === 0 ? null : `page-${k}`, `run ${k} cursor`);
+    assert.equal(st.binding_generation, g241);
+    if (k === 5) {
+      // A parallel run that resumed from the older cursor is refused and moves nothing.
+      assert.equal(await stage(g241, 'page-x', rowsPage(4, 20), false, 'key-3', 'page-4'), 'refused');
+      assert.equal(await cursorOf(I3), 'page-5');
+    }
+    if (k === 12) {
+      assert.equal(await snapshotsFor241(), 0, 'nothing is published before the final page');
+      assert.equal(await stage(g241, null, rowsPage(12, 1), true), 'committed');
+    } else {
+      assert.equal(await stage(g241, `page-${k + 1}`, rowsPage(k, 20), false), 'staged', `page ${k + 1}`);
+      assert.deepEqual(await receiptMark(), receiptBase, 'a partial scan confirms nothing');
+      assert.equal((await state(I3)).last_success_at?.getTime?.() ?? null, successBase?.getTime?.() ?? null,
+        'a partial scan does not move last success');
+    }
+    if (k === 7) {
+      // Lost response after the page was applied: the replay of the same request is refused.
+      assert.equal(await stage(g241, 'page-8', rowsPage(7, 20), false, 'key-3', 'page-7'), 'refused');
+      assert.equal(await cursorOf(I3), 'page-8', 'the replay does not move the cursor');
+    }
+  }
+  const receiptEnd = await receiptMark();
+  assert.equal(receiptEnd.row_count, 241, 'the final page confirms the whole 241');
+  assert.notEqual(receiptEnd.at, receiptBase?.at, 'the receipt moved on the final page');
+  assert.notEqual((await state(I3)).last_success_at?.getTime?.() ?? null, successBase?.getTime?.() ?? null);
+  assert.equal(await snapshotsFor241(), 241);
+  assert.equal(await progress(I3), 0);
+  assert.equal((await resume('key-3'))[0].scan_state, 'fresh', 'a finished cycle starts clean on the next run');
+
+  // Exhaustion by pages: 60 pages is the whole window. It is reported, kept, and never re-read.
+  await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
+  const [rX60] = await resume('key-3');
+  const gX60 = rX60.binding_generation;
+  for (let n = 1; n <= 60; n += 1) {
+    assert.equal(await stage(gX60, `q${n}`, [row(uid(6000 + n), 'q')], false), 'staged', `page ${n}`);
+  }
+  assert.equal(await stage(gX60, 'q61', [], false), 'expired', 'the 61st page is refused');
+  for (let n = 0; n < 3; n += 1) {
+    const [rRepeat] = await resume('key-3');
+    assert.equal(rRepeat.scan_state, 'exhausted', 'every later run reports the same exhaustion');
+    assert.equal(rRepeat.page_token, null);
+  }
+  assert.equal(await stage(gX60, null, [row(C1, 'x')], true), 'expired', 'an exhausted window publishes nothing');
+  assert.equal(await progress(I3), 1);
+  assert.deepEqual(await receiptMark(), receiptEnd);
+
+  // Exhaustion by age: a cycle older than 72 hours cannot continue or commit.
+  await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
+  const [rA3] = await resume('key-3');
+  assert.equal(await stage(rA3.binding_generation, 'age2', [row(C1, 'age')], false), 'staged');
+  await db.exec(`update crm_private.gmail_scan_progress set started_at = now() - interval '73 hours' where integration_id='${I3}'`);
+  assert.equal((await resume('key-3'))[0].scan_state, 'exhausted');
+  assert.equal(await stage(rA3.binding_generation, null, [], true, 'key-3', 'age2'), 'expired');
+
+  // A lost run (progress idle for 24 hours) returns to fresh; the cycle clock restarts with it.
+  await db.exec(`update public.artist_integrations set is_enabled=false where id='${I3}'`);
+  await db.exec(`update public.artist_integrations set is_enabled=true where id='${I3}'`);
+  const [rH0] = await resume('key-3');
+  assert.equal(await stage(rH0.binding_generation, 'h2', [row(C1, 'h')], false), 'staged');
   await db.exec(`update crm_private.gmail_scan_progress set updated_at = now() - interval '25 hours' where integration_id='${I3}'`);
   const [rH] = await resume('key-3');
-  assert.equal(rH.page_token, null, 'expired progress restarts from page one');
-  assert.equal(rH.exhausted, false);
+  assert.equal(rH.scan_state, 'fresh', 'an abandoned run restarts from page one');
+  assert.equal(rH.page_token, null);
   assert.equal(await progress(I3), 0);
 
   // Privilege and backend gate for the new functions.

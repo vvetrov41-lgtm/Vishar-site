@@ -89,11 +89,11 @@ test('a listing that drops an unsafe id is not treated as a whole page', async (
 test('resume returns the backend generation and a token only for a valid string', async () => {
   const rpc = (row) => async () => json([row]);
   const ok = await resumeGmailScan(ENV, MAILBOX, rpc({ binding_generation: GEN, page_token: 'tok-9' }));
-  assert.deepEqual(ok, { generation: GEN, pageToken: 'tok-9', exhausted: false });
+  assert.deepEqual(ok, { generation: GEN, pageToken: 'tok-9', exhausted: false, scanState: 'fresh' });
   const injected = await resumeGmailScan(ENV, MAILBOX, rpc({ binding_generation: GEN, page_token: "x' or 1=1" }));
   assert.equal(injected.pageToken, null, 'an unsafe token starts again from page one');
   const none = await resumeGmailScan(ENV, MAILBOX, async () => json([]));
-  assert.deepEqual(none, { generation: null, pageToken: null, exhausted: false }, 'no enabled connection means nothing to stage');
+  assert.deepEqual(none, { generation: null, pageToken: null, exhausted: false, scanState: 'fresh' }, 'no enabled connection means nothing to stage');
 });
 
 test('stage sends only the publishable row fields and maps unknown backend answers to refused', async () => {
@@ -117,8 +117,8 @@ test('stage sends only the publishable row fields and maps unknown backend answe
 });
 
 test('an exhausted window is reported by resume, and a replayed stage is refused rather than applied', async () => {
-  const exhausted = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: null, exhausted: true }]));
-  assert.deepEqual(exhausted, { generation: GEN, pageToken: null, exhausted: true });
+  const exhausted = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: null, exhausted: true, scan_state: 'exhausted' }]));
+  assert.deepEqual(exhausted, { generation: GEN, pageToken: null, exhausted: true, scanState: 'exhausted' });
   const normal = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: 'tok-3' }]));
   assert.equal(normal.exhausted, false);
   const replay = async () => json('refused');
@@ -135,4 +135,55 @@ test('page tokens Gmail may issue (symbols, base64-like) are kept; spaces, quote
     const resume = await resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, page_token: token }]));
     assert.equal(resume.pageToken, null, JSON.stringify(token));
   }
+});
+
+test('241 messages are read across 13 runs, each run one 20-message page, with no id read twice', async () => {
+  const ids = Array.from({ length: 241 }, (_, i) => `1a2b${String(i + 1).padStart(12, '0')}`);
+  const pages = {};
+  for (let k = 0; k * 20 < ids.length; k += 1) {
+    const slice = ids.slice(k * 20, k * 20 + 20);
+    pages[k === 0 ? 'first' : `pg-${k}`] = listOf(slice, (k + 1) * 20 < ids.length ? `pg-${k + 1}` : null);
+  }
+  const { fetchImpl, calls } = fakeGmail({ pages });
+  let token = null;
+  let runs = 0;
+  for (;;) {
+    const scan = { ok: false, nextPageToken: null };
+    await __testing.listRecentMetadata('synthetic-access', MAILBOX.external_account_label, fetchImpl, 20, null, scan, token);
+    assert.equal(scan.ok, true, `run ${runs + 1} page is whole`);
+    runs += 1;
+    token = scan.nextPageToken;
+    if (!token) break;
+    assert.ok(runs < 20, 'the scan must end');
+  }
+  assert.equal(runs, 13);
+  const reads = calls.filter((u) => /\/messages\/[^?]+\?/.test(u)).map((u) => new URL(u).pathname.split('/').pop());
+  assert.equal(reads.length, 241);
+  assert.equal(new Set(reads).size, 241, 'every message is read exactly once');
+});
+
+test('a run whose message read fails retries the same page token and advances only after a whole page', async () => {
+  const ids = ['1a2b0000000000a1', '1a2b0000000000a2'];
+  let failOnce = true;
+  const { fetchImpl } = fakeGmail({ pages: { first: listOf(ids, 'pg-1') } });
+  const flaky = async (url, init) => {
+    if (failOnce && String(url).includes('1a2b0000000000a2')) { failOnce = false; return json({ error: 'upstream' }, 500); }
+    return fetchImpl(url, init);
+  };
+  const first = { ok: false, nextPageToken: null };
+  await __testing.listRecentMetadata('synthetic-access', MAILBOX.external_account_label, flaky, 20, null, first, null);
+  assert.equal(first.ok, false, 'a failed read is not a whole page');
+  const retry = { ok: false, nextPageToken: null };
+  await __testing.listRecentMetadata('synthetic-access', MAILBOX.external_account_label, flaky, 20, null, retry, null);
+  assert.equal(retry.ok, true);
+  assert.equal(retry.nextPageToken, 'pg-1');
+});
+
+test('resume reports the three states, and only a continue state carries a token', async () => {
+  const state = (row) => resumeGmailScan(ENV, MAILBOX, async () => json([{ binding_generation: GEN, ...row }]));
+  assert.equal((await state({ page_token: 'pg-5', exhausted: false, scan_state: 'continue' })).scanState, 'continue');
+  assert.equal((await state({ page_token: null, exhausted: false, scan_state: 'fresh' })).scanState, 'fresh');
+  const exhausted = await state({ page_token: null, exhausted: true, scan_state: 'exhausted' });
+  assert.equal(exhausted.scanState, 'exhausted');
+  assert.equal(exhausted.pageToken, null);
 });

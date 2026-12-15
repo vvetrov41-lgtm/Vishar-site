@@ -282,18 +282,33 @@ create table crm_private.gmail_scan_progress (
   next_page_token text,
   chunks integer not null default 0 check (chunks >= 0),
   rows jsonb not null default '[]'::jsonb check (jsonb_typeof(rows) = 'array'),
-  updated_at timestamptz not null default now()
+  started_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  -- Set only by a terminal outcome of this generation (currently 'overflow').
+  terminal text check (terminal is null or terminal in ('overflow'))
 );
+
+-- Scan budget per generation. 60 pages x 20 messages per run = 1200 messages
+-- in 30 days, read one page per Worker run, and the whole cycle must finish
+-- inside 72 hours. Progress idle for 24 hours (a lost or abandoned run) restarts.
+create function crm_private.gmail_scan_max_pages() returns integer
+  language sql immutable as $$ select 60 $$;
+create function crm_private.gmail_scan_max_age() returns interval
+  language sql immutable as $$ select interval '72 hours' $$;
+create function crm_private.gmail_scan_idle_limit() returns interval
+  language sql immutable as $$ select interval '24 hours' $$;
 alter table crm_private.gmail_scan_progress enable row level security;
 revoke all on crm_private.gmail_scan_progress from public, anon, authenticated, service_role;
 
--- Returns the current generation and the page token to continue from.
--- * Progress of another generation, or older than 24 hours, restarts the scan.
--- * Progress that used its 12 pages is exhausted for that generation: no token
---   is returned and nothing restarts until the connection is rotated. A
---   mailbox larger than the window is therefore reported, not re-read forever.
+-- Returns the scan state for this connection:
+--   fresh     no usable progress; start at page one
+--   continue  resume at page_token (the last staged page's next token)
+--   exhausted the window is used up (pages, age or a terminal overflow) for this
+--             generation; nothing is read or published until reconnect
+-- A lost or abandoned run (progress idle 24h) returns to fresh; an exhausted
+-- cycle never restarts by itself, so the state cannot loop.
 create or replace function public.service_resume_gmail_scan(p_artist_id uuid, p_integration_key text)
-returns table (binding_generation uuid, page_token text, exhausted boolean)
+returns table (binding_generation uuid, page_token text, exhausted boolean, scan_state text)
 language plpgsql
 security definer
 set search_path = pg_catalog, public, crm_private
@@ -301,13 +316,13 @@ as $$
 declare
   v_id uuid;
   v_gen uuid;
-  v_token text := null;
   v_generation uuid;
+  v_token text := null;
   v_chunks integer;
   v_updated timestamptz;
-  v_found boolean := false;
-  v_exhausted boolean := false;
-  v_keep boolean := false;
+  v_started timestamptz;
+  v_terminal text;
+  v_state text := 'fresh';
 begin
   if not crm_private.is_service_backend() then
     raise exception 'Gmail scan resume is backend-only' using errcode = '42501';
@@ -329,22 +344,30 @@ begin
   from crm_private.gmail_connection_generation g
   where g.integration_id = v_id;
 
-  select sp.generation, sp.next_page_token, sp.chunks, sp.updated_at
-    into v_generation, v_token, v_chunks, v_updated
+  select sp.generation, sp.next_page_token, sp.chunks, sp.updated_at, sp.started_at, sp.terminal
+    into v_generation, v_token, v_chunks, v_updated, v_started, v_terminal
   from crm_private.gmail_scan_progress sp
   where sp.integration_id = v_id;
-  v_found := found;
-  if v_found and v_generation = v_gen and v_chunks >= 12 then
-    v_exhausted := true;
-    v_token := null;
-  elsif v_found then
-    v_keep := v_generation = v_gen and v_updated > now() - interval '24 hours';
-    if not v_keep then
+  if found then
+    if v_generation is distinct from v_gen then
       delete from crm_private.gmail_scan_progress where integration_id = v_id;
       v_token := null;
+    elsif v_terminal is not null
+       or v_chunks >= crm_private.gmail_scan_max_pages()
+       or v_started < now() - crm_private.gmail_scan_max_age() then
+      v_state := 'exhausted';
+      v_token := null;
+    elsif v_updated < now() - crm_private.gmail_scan_idle_limit() then
+      delete from crm_private.gmail_scan_progress where integration_id = v_id;
+      v_token := null;
+    else
+      v_state := 'continue';
     end if;
   end if;
-  return query select v_gen, case when v_keep then v_token else null end, v_exhausted;
+  return query select v_gen,
+    case when v_state = 'continue' then v_token end,
+    v_state = 'exhausted',
+    v_state;
 end;
 $$;
 
@@ -354,9 +377,12 @@ grant execute on function public.service_resume_gmail_scan(uuid, text) to servic
 
 -- Stages one page of a scan, or commits the whole scan on its final page.
 -- p_expected_token must equal the cursor the run resumed from (null for the
--- first page). A parallel, stale or replayed call therefore cannot move the
--- cursor, duplicate a page, or publish a total built from an older cursor.
+-- first page); a parallel, stale or replayed call is refused and changes nothing.
 -- Returns: 'staged' | 'committed' | 'refused' | 'overflow' | 'expired'.
+--   refused  wrong generation, cursor mismatch, malformed input or a backend
+--            fault: the run retries from the kept cursor, nothing is published
+--   expired  the window is exhausted: nothing is staged or published
+--   overflow more than 500 distinct clients: terminal for this generation
 create or replace function public.service_stage_gmail_scan_chunk(
   p_artist_id uuid,
   p_integration_key text,
@@ -378,6 +404,8 @@ declare
   v_prev_token text;
   v_prev_rows jsonb := '[]'::jsonb;
   v_prev_chunks integer := 0;
+  v_prev_started timestamptz;
+  v_prev_terminal text;
   v_merged jsonb;
   v_distinct integer;
   v_chunks integer;
@@ -417,8 +445,8 @@ begin
   end if;
 
   -- Serialises every stage of this connection; the cursor is read under the lock.
-  select sp.generation, sp.next_page_token, sp.rows, sp.chunks
-    into v_prev_gen, v_prev_token, v_prev_rows, v_prev_chunks
+  select sp.generation, sp.next_page_token, sp.rows, sp.chunks, sp.started_at, sp.terminal
+    into v_prev_gen, v_prev_token, v_prev_rows, v_prev_chunks, v_prev_started, v_prev_terminal
   from crm_private.gmail_scan_progress sp
   where sp.integration_id = v_id
   for update;
@@ -426,13 +454,16 @@ begin
     v_prev_token := null;
     v_prev_rows := '[]'::jsonb;
     v_prev_chunks := 0;
+    v_prev_started := null;
+    v_prev_terminal := null;
   end if;
   if v_prev_token is distinct from p_expected_token then
     return 'refused';
   end if;
-  -- The window holds 12 pages. A cycle that used them all can neither add a
-  -- page nor publish a total, so exhaustion is never converted into a result.
-  if v_prev_chunks >= 12 then
+  -- Exhaustion is terminal for this generation: no page, no total, no restart.
+  if v_prev_terminal is not null
+     or v_prev_chunks >= crm_private.gmail_scan_max_pages()
+     or (v_prev_started is not null and v_prev_started < now() - crm_private.gmail_scan_max_age()) then
     return 'expired';
   end if;
 
@@ -444,32 +475,43 @@ begin
   ) m;
   select count(*) into v_distinct from jsonb_array_elements(v_merged);
   if v_distinct > 500 then
-    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    insert into crm_private.gmail_scan_progress
+      (integration_id, artist_id, generation, next_page_token, chunks, rows, started_at, updated_at, terminal)
+    values (v_id, p_artist_id, p_generation, null, v_prev_chunks, '[]'::jsonb, coalesce(v_prev_started, now()), now(), 'overflow')
+    on conflict (integration_id) do update
+      set artist_id = excluded.artist_id,
+          generation = excluded.generation,
+          next_page_token = null,
+          rows = '[]'::jsonb,
+          started_at = case when crm_private.gmail_scan_progress.generation is distinct from excluded.generation
+                            then now() else crm_private.gmail_scan_progress.started_at end,
+          updated_at = now(),
+          terminal = 'overflow';
     return 'overflow';
   end if;
 
   if p_scan_done then
     v_ok := public.service_commit_gmail_inbox_reconciliation(
       p_artist_id, p_integration_key, p_generation, true, v_merged);
-    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    if v_ok then
+      delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    end if;
     return case when v_ok then 'committed' else 'refused' end;
   end if;
 
   v_chunks := v_prev_chunks + 1;
-  if v_chunks > 12 then
-    -- Unreachable through the worker (resume reports exhaustion first). Progress
-    -- is kept, so a direct caller cannot reset the window by calling again.
-    return 'expired';
-  end if;
   insert into crm_private.gmail_scan_progress
-    (integration_id, artist_id, generation, next_page_token, chunks, rows, updated_at)
-  values (v_id, p_artist_id, p_generation, p_next_page_token, v_chunks, v_merged, now())
+    (integration_id, artist_id, generation, next_page_token, chunks, rows, started_at, updated_at)
+  values (v_id, p_artist_id, p_generation, p_next_page_token, v_chunks, v_merged, now(), now())
   on conflict (integration_id) do update
     set artist_id = excluded.artist_id,
         generation = excluded.generation,
         next_page_token = excluded.next_page_token,
         chunks = excluded.chunks,
         rows = excluded.rows,
+        -- A new generation starts a new cycle clock; the same cycle keeps its start.
+        started_at = case when crm_private.gmail_scan_progress.generation is distinct from excluded.generation
+                          then now() else crm_private.gmail_scan_progress.started_at end,
         updated_at = excluded.updated_at;
   return 'staged';
 end;

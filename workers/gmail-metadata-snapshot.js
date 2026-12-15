@@ -252,6 +252,7 @@ async function resumeGmailScan(env, mailbox, fetchImpl = fetch) {
     generation: uuid(row?.binding_generation) ? row.binding_generation : null,
     pageToken: isPageToken(row?.page_token) ? row.page_token : null,
     exhausted: row?.exhausted === true,
+    scanState: ['fresh', 'continue', 'exhausted'].includes(row?.scan_state) ? row.scan_state : 'fresh',
   };
 }
 
@@ -635,7 +636,7 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
       METADATA_MESSAGES_PER_RUN, captureCandidates, scan, resume.pageToken,
     );
     if (resume.exhausted) {
-      console.log('gmail scan window exhausted', JSON.stringify({ pages: 12, reconnect_required: false }));
+      console.log('gmail scan window exhausted', JSON.stringify({ state: 'exhausted' }));
     }
     const matched = metadata.length
       ? await matchKnownClients(env, mailbox.artist_id, metadata, budgeted) : [];
