@@ -434,6 +434,62 @@ try {
   await assert.rejects(resume('key-3'));
   await assert.rejects(stage(rH.binding_generation, null, [], true));
   await db.exec('set app.service = on');
+  // ---- Envelope / RPC boundary (#1643 writes the token envelope before the RPC) ----
+  // The envelope lives in KV (outside this database). Modelled here as a plain value:
+  // callback writes it, then service_set_gmail_integration (RPC) moves the database.
+  await db.exec('set app.service = on');
+  const I5 = '10000000-0000-4000-8000-000000000005';
+  await db.exec(`insert into public.artist_integrations (id, artist_id, integration_type, provider, integration_key, external_account_label, configuration, is_enabled, connected_at, last_error_at, last_error_category)
+    values ('${I5}','${ARTIST}','email','google','key-5','fifth@example.test','{"identity_verified_at":"2026-12-01T00:00:00Z"}'::jsonb,true,now(),now(),'permission_revoked')`);
+  const configConnect = async () => val(`select configuration->>'connect_id' result from public.artist_integrations where id=$1`, [I5]);
+  const rpcConnect = (connectId) => db.exec(`update public.artist_integrations set configuration = configuration || jsonb_build_object('connect_id', '${connectId}', 'identity_verified_at', now()::text), updated_at = now() where id = '${I5}'`);
+
+  // Case 1: envelope written, RPC never lands. The database cannot see the new token,
+  // so a scan that began before it still confirms. Characterised, not fixed here: the
+  // fix needs the connect marker to be in the envelope and in the database together.
+  const [k1] = await begin(ARTIST, 'key-5');
+  let envelope = { connect_id: 'c-1' };
+  assert.equal(await commit(ARTIST, 'key-5', k1.binding_generation, true, rowsFor(C1)), true,
+    'KNOWN GAP (contract needed): a new envelope without the RPC is invisible to the database');
+  // The gap is visible in the outcome: recovery was marked for a credential the database never bound.
+  assert.equal((await state(I5)).category, 'none');
+  await db.exec(`update public.artist_integrations set last_error_category='permission_revoked', last_error_at=now() where id='${I5}'`);
+
+  // Case 2: RPC fails after the envelope write and the callback deletes the envelope (current code).
+  // The previously working credential is gone; the connection stays enabled and silent.
+  envelope = null;
+  const [k2] = await begin(ARTIST, 'key-5');
+  assert.equal(envelope, null, 'the worker has no credential to scan with');
+  assert.equal(await gen(I5), k2.binding_generation, 'and no rotation or alert is recorded');
+  assert.equal((await state(I5)).is_enabled, true, 'the connection still reads as enabled');
+
+  // Case 3 (contract): the envelope and the database carry the same connect_id.
+  // The consumer scans only when they agree; a retried callback whose RPC failed
+  // leaves envelope != database and the consumer refuses, instead of trusting the envelope.
+  const consumerMayScan = async () => envelope !== null && envelope.connect_id === (await configConnect());
+  envelope = { connect_id: 'c-2' };
+  assert.equal(await consumerMayScan(), false, 'envelope written, RPC not landed: no scan');
+  const [k3] = await begin(ARTIST, 'key-5');
+  await rpcConnect('c-2');
+  assert.equal(await consumerMayScan(), true, 'after the RPC the markers agree');
+  assert.equal(await commit(ARTIST, 'key-5', k3.binding_generation, true, rowsFor(C1)), false, 'a scan begun before the RPC is refused by rotation');
+  assert.equal((await state(I5)).category, 'permission_revoked', 'the connect itself does not clear health');
+
+  // Case 4: lost response and retry. The retried callback writes c-3, its RPC fails, and the
+  // previous envelope (c-2) is restored. Markers agree again; nothing is trusted in between.
+  const previous = envelope;
+  envelope = { connect_id: 'c-3' };
+  assert.equal(await consumerMayScan(), false, 'retry wrote c-3 but the database still holds c-2');
+  envelope = previous; // restore, not delete
+  assert.equal(await consumerMayScan(), true, 'restoring the previous envelope restores the consumer');
+
+  // Case 5: duplicate RPC delivery (lost response to the first RPC). Every RPC call rotates.
+  const [k5] = await begin(ARTIST, 'key-5');
+  const gen5 = k5.binding_generation;
+  await rpcConnect('c-2'); // duplicate delivery: identity marker changes again, so the generation rotates again (safe, one rescan)
+  assert.notEqual(await gen(I5), gen5);
+  assert.equal(await commit(ARTIST, 'key-5', gen5, true, rowsFor(C1)), false, 'the pre-duplicate scan is refused');
+  console.log('envelope boundary characterised');
   console.log('Gmail connection generation: migration, trigger and commit regressions passed.');
 } finally {
   await db.close();
