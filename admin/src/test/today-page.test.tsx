@@ -15,6 +15,7 @@ import { App } from '../App';
 import {
   CLIENT_ID,
   VLADIMIR_ARTIST_ID,
+  KRISTINA_ARTIST_ID,
   CONVERSATION_ID,
   PROJECT_ID,
   SESSION_ID,
@@ -521,6 +522,10 @@ describe('Today integration status: unknown is not clear', () => {
       </SurfaceProvider>,
     );
   }
+  async function mountWithAndWait(client: ReturnType<typeof createFakeClient>) {
+    mountWith(client, <App />);
+    return waitForToday();
+  }
   async function waitForToday() {
     const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
       .closest('section') as HTMLElement;
@@ -614,5 +619,52 @@ describe('Today integration status: unknown is not clear', () => {
     await waitForToday();
     expect(rpcCalls.some((call) => call.name === 'list_integration_status')).toBe(false);
     expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+  });
+
+  it('keeps the unknown warning visible with the server pulse on and a fresh Gmail snapshot', async () => {
+    const pulseWithFreshGmail = {
+      generated_at: '2026-09-01T08:00:00Z', enabled: true, items: [],
+      artists: [{
+        artist_id: VLADIMIR_ARTIST_ID, artist_name: 'Vladimir',
+        changes: { new_enquiries: 0, inbound_messages: 0, sessions_booked: 0, payments_received: 0 },
+        median_first_reply_hours: null, enquiries_without_reply_30d: 0,
+        sources: { gmail_snapshot: 'fresh', gmail_refreshed_at: '2026-09-01T07:55:00Z' },
+      }],
+    };
+    const client = createFakeClient({
+      role: 'owner', todayPulse: pulseWithFreshGmail, rpcCalls: [],
+      rpcHandlers: { list_integration_status: async () => ({ data: null, error: { code: 'XX000', message: 'down' } }) },
+    });
+    mountWith(client, <App />);
+    const needsYou = await waitForToday();
+    expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
+    // A fresh Gmail snapshot does not say the grant is healthy.
+    expect(screen.queryByText(/Gmail has not refreshed/)).not.toBeInTheDocument();
+  });
+
+  describe('artist switch', () => {
+    afterEach(() => window.localStorage.clear());
+
+    it('shows only the selected artist rows and clears the warning on the other artist', async () => {
+      window.localStorage.setItem('vishar-crm-artist-scope', VLADIMIR_ARTIST_ID);
+      const state: { rows?: unknown[]; fail?: boolean } = { fail: true };
+      const client = createFakeClient({
+        role: 'owner', todayPulse: null, rpcCalls: [],
+        rpcHandlers: { list_integration_status: statusHandler(state) },
+      });
+      const first = mountWith(client, <App />);
+      await waitForToday();
+      expect(screen.getByText(NOTICE)).toBeInTheDocument();
+      first.unmount();
+
+      // Switching artist changes the cache scope: Kristina's Today loads its own read.
+      window.localStorage.setItem('vishar-crm-artist-scope', KRISTINA_ARTIST_ID);
+      state.fail = false;
+      state.rows = [{ ...REVOKED, owner_id: VLADIMIR_ARTIST_ID, assigned_artist_ids: [VLADIMIR_ARTIST_ID] }];
+      const needsYou = await mountWithAndWait(client);
+      expect(screen.queryByText(NOTICE)).not.toBeInTheDocument();
+      expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
+    });
   });
 });
