@@ -1,0 +1,35 @@
+name: Gmail connection generation candidate
+on:
+  pull_request:
+    paths:
+      - 'supabase/migrations/20261216090000_gmail_connection_generation.sql'
+      - 'specs/gmail-connection-generation/**'
+      - 'workers/gmail-metadata-snapshot.js'
+      - 'workers/gmail-scan-resume.test.mjs'
+      - '.github/workflows/gmail-connection-generation-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify immutable candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install the pinned offline Postgres engine (not saved to the repository)
+        working-directory: specs/gmail-connection-generation
+        run: npm install --no-save --no-package-lock @electric-sql/pglite@0.6.2
+      - name: Generation migration regressions on PGlite
+        working-directory: specs/gmail-connection-generation
+        run: node generation.test.mjs
+      - name: Synthetic resumable scan tests
+        run: node --test workers/gmail-scan-resume.test.mjs

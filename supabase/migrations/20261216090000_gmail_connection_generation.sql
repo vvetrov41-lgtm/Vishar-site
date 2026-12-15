@@ -270,3 +270,191 @@ execute function crm_private.handle_gmail_authorization_transition();
 
 comment on function crm_private.handle_gmail_authorization_transition() is
   'On Gmail invalid_grant create one personal in-app reconnection notice per active artist-facing recipient; after successful verified OAuth dismiss it. No credentials or provider calls.';
+
+-- Resumable inbox scan. A scan may span several Worker runs, but its staged
+-- rows only ever become a receipt when the final page is read under the same
+-- generation. Limits: 500 distinct clients, 12 pages per cycle, 24 hours.
+-- Progress is never published; a reset, expiry or refusal discards it.
+create table crm_private.gmail_scan_progress (
+  integration_id uuid primary key references public.artist_integrations(id) on delete cascade,
+  artist_id uuid not null references public.artists(id) on delete cascade,
+  generation uuid not null,
+  next_page_token text,
+  chunks integer not null default 0 check (chunks >= 0),
+  rows jsonb not null default '[]'::jsonb check (jsonb_typeof(rows) = 'array'),
+  updated_at timestamptz not null default now()
+);
+alter table crm_private.gmail_scan_progress enable row level security;
+revoke all on crm_private.gmail_scan_progress from public, anon, authenticated, service_role;
+
+-- Returns the current generation and the page token to continue from. Returns
+-- no token (start from page one) when progress belongs to another generation,
+-- is older than 24 hours, or already used its 12 pages.
+create or replace function public.service_resume_gmail_scan(p_artist_id uuid, p_integration_key text)
+returns table (binding_generation uuid, page_token text)
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_id uuid;
+  v_gen uuid;
+  v_keep boolean := false;
+  v_token text;
+  v_generation uuid;
+  v_chunks integer;
+  v_updated timestamptz;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Gmail scan resume is backend-only' using errcode = '42501';
+  end if;
+  select i.id into v_id
+  from public.artist_integrations i
+  where i.artist_id = p_artist_id
+    and i.integration_type = 'email'::public.artist_integration_type
+    and i.provider = 'google'
+    and i.integration_key = p_integration_key
+    and i.is_enabled;
+  if v_id is null then
+    return;
+  end if;
+  insert into crm_private.gmail_connection_generation (integration_id, artist_id)
+  values (v_id, p_artist_id)
+  on conflict (integration_id) do nothing;
+  select g.generation into v_gen
+  from crm_private.gmail_connection_generation g
+  where g.integration_id = v_id;
+
+  select sp.generation, sp.next_page_token, sp.chunks, sp.updated_at
+    into v_generation, v_token, v_chunks, v_updated
+  from crm_private.gmail_scan_progress sp
+  where sp.integration_id = v_id;
+  if found then
+    v_keep := v_generation = v_gen
+      and v_chunks < 12
+      and v_updated > now() - interval '24 hours';
+    if not v_keep then
+      delete from crm_private.gmail_scan_progress where integration_id = v_id;
+      v_token := null;
+    end if;
+  end if;
+  return query select v_gen, case when v_keep then v_token else null end;
+end;
+$$;
+
+revoke all on function public.service_resume_gmail_scan(uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.service_resume_gmail_scan(uuid, text) to service_role;
+
+-- Stages one page of a scan, or commits the whole scan on its final page.
+-- Returns: 'staged' | 'committed' | 'refused' | 'overflow' | 'expired'.
+-- Nothing is published before the final page, and a refused generation
+-- discards any progress that belongs to it.
+create or replace function public.service_stage_gmail_scan_chunk(
+  p_artist_id uuid,
+  p_integration_key text,
+  p_generation uuid,
+  p_next_page_token text,
+  p_rows jsonb,
+  p_scan_done boolean
+)
+returns text
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_id uuid;
+  v_current uuid;
+  v_prev_gen uuid;
+  v_prev_rows jsonb := '[]'::jsonb;
+  v_prev_chunks integer := 0;
+  v_merged jsonb;
+  v_distinct integer;
+  v_chunks integer;
+  v_ok boolean;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Gmail scan staging is backend-only' using errcode = '42501';
+  end if;
+  if p_generation is null
+    or p_scan_done is null
+    or jsonb_typeof(p_rows) is distinct from 'array'
+    or jsonb_array_length(p_rows) > 500
+    or (p_next_page_token is not null and length(p_next_page_token) > 512)
+    or (p_scan_done and p_next_page_token is not null) then
+    return 'refused';
+  end if;
+
+  select i.id into v_id
+  from public.artist_integrations i
+  where i.artist_id = p_artist_id
+    and i.integration_type = 'email'::public.artist_integration_type
+    and i.provider = 'google'
+    and i.integration_key = p_integration_key
+    and i.is_enabled
+  for update;
+  if v_id is null then
+    return 'refused';
+  end if;
+  select g.generation into v_current
+  from crm_private.gmail_connection_generation g
+  where g.integration_id = v_id
+  for update;
+  if v_current is distinct from p_generation then
+    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    return 'refused';
+  end if;
+
+  select sp.generation, sp.rows, sp.chunks
+    into v_prev_gen, v_prev_rows, v_prev_chunks
+  from crm_private.gmail_scan_progress sp
+  where sp.integration_id = v_id
+  for update;
+  if v_prev_gen is distinct from p_generation then
+    v_prev_rows := '[]'::jsonb;
+    v_prev_chunks := 0;
+  end if;
+
+  select coalesce(jsonb_agg(m.r order by (m.r->>'client_id')), '[]'::jsonb) into v_merged
+  from (
+    select distinct on (x.r->>'client_id') x.r
+    from jsonb_array_elements(v_prev_rows || p_rows) as x(r)
+    order by x.r->>'client_id', (x.r->>'last_message_at')::timestamptz desc nulls last
+  ) m;
+  select count(*) into v_distinct from jsonb_array_elements(v_merged);
+  if v_distinct > 500 then
+    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    return 'overflow';
+  end if;
+
+  if p_scan_done then
+    v_ok := public.service_commit_gmail_inbox_reconciliation(
+      p_artist_id, p_integration_key, p_generation, true, v_merged);
+    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    return case when v_ok then 'committed' else 'refused' end;
+  end if;
+
+  v_chunks := v_prev_chunks + 1;
+  if v_chunks > 12 then
+    delete from crm_private.gmail_scan_progress where integration_id = v_id;
+    return 'expired';
+  end if;
+  insert into crm_private.gmail_scan_progress
+    (integration_id, artist_id, generation, next_page_token, chunks, rows, updated_at)
+  values (v_id, p_artist_id, p_generation, p_next_page_token, v_chunks, v_merged, now())
+  on conflict (integration_id) do update
+    set artist_id = excluded.artist_id,
+        generation = excluded.generation,
+        next_page_token = excluded.next_page_token,
+        chunks = excluded.chunks,
+        rows = excluded.rows,
+        updated_at = excluded.updated_at;
+  return 'staged';
+end;
+$$;
+
+revoke all on function public.service_stage_gmail_scan_chunk(uuid, text, uuid, text, jsonb, boolean)
+  from public, anon, authenticated, service_role;
+grant execute on function public.service_stage_gmail_scan_chunk(uuid, text, uuid, text, jsonb, boolean)
+  to service_role;

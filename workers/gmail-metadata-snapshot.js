@@ -184,19 +184,24 @@ function metadataCorrespondent(message, mailboxEmail) {
   return row;
 }
 
-async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, maxMessages = METADATA_MESSAGES_PER_RUN, captureCandidates = null, scan = null) {
+async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, maxMessages = METADATA_MESSAGES_PER_RUN, captureCandidates = null, scan = null, pageToken = null) {
   const query = `newer_than:${SNAPSHOT_WINDOW_DAYS}d -in:drafts -in:chats -in:spam -in:trash`;
   const params = new URLSearchParams({ maxResults: String(maxMessages), q: query });
+  if (pageToken) params.set('pageToken', pageToken);
   const listing = await gmailJson(`/gmail/v1/users/me/messages?${params}`, accessToken, fetchImpl);
   const listed = Array.isArray(listing.messages) ? listing.messages : [];
   const ids = [...new Set(listed
     .map((item) => safeProviderId(item?.id))
     .filter(Boolean))].slice(0, maxMessages);
-  // A full read is one listing page with no continuation, every listed id kept,
-  // and every message read. Anything less is a partial snapshot, never a receipt.
+  // One page is one run's budget. The page is usable only when every listed id
+  // is kept and every message is read; otherwise the page is retried, never
+  // advanced past and never published as complete.
   let failedReads = 0;
   if (scan) {
-    scan.complete = !listing.nextPageToken && ids.length === listed.length;
+    scan.ok = ids.length === listed.length;
+    scan.nextPageToken = typeof listing.nextPageToken === 'string' && isPageToken(listing.nextPageToken)
+      ? listing.nextPageToken : null;
+    if (listing.nextPageToken && !scan.nextPageToken) scan.ok = false;
   }
   const rows = [];
   for (let offset = 0; offset < ids.length; offset += METADATA_CONCURRENCY) {
@@ -227,34 +232,46 @@ async function listRecentMetadata(accessToken, mailboxEmail, fetchImpl = fetch, 
     }));
     rows.push(...values.filter(Boolean));
   }
-  if (scan && failedReads > 0) scan.complete = false;
+  if (scan && failedReads > 0) scan.ok = false;
   return rows;
 }
 
-async function beginGmailScan(env, mailbox, fetchImpl = fetch) {
-  const rows = await serviceRpc(env, 'service_begin_gmail_scan', {
+function isPageToken(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9_\-=/+]{1,512}$/.test(value);
+}
+
+// Resume point for a multi-run scan. A null generation means no enabled
+// connection; a null pageToken means start from the first page.
+async function resumeGmailScan(env, mailbox, fetchImpl = fetch) {
+  const rows = await serviceRpc(env, 'service_resume_gmail_scan', {
     p_artist_id: mailbox.artist_id,
     p_integration_key: mailbox.integration_key,
   }, fetchImpl);
   const row = Array.isArray(rows) ? rows[0] : rows;
-  return uuid(row?.binding_generation) ? row.binding_generation : null;
+  return {
+    generation: uuid(row?.binding_generation) ? row.binding_generation : null,
+    pageToken: isPageToken(row?.page_token) ? row.page_token : null,
+  };
 }
 
-async function commitGmailReconciliation(env, mailbox, generation, rows, fetchImpl = fetch) {
+// Returns one of: staged, committed, refused, overflow, expired. Anything else
+// is treated as refused.
+async function stageGmailScanChunk(env, mailbox, generation, nextPageToken, rows, scanDone, fetchImpl = fetch) {
   const payload = rows.map((row) => ({
     client_id: row.client_id,
     subject: row.subject ?? null,
     last_message_at: row.last_message_at ?? null,
     direction: row.direction ?? null,
   }));
-  const committed = await serviceRpc(env, 'service_commit_gmail_inbox_reconciliation', {
+  const status = await serviceRpc(env, 'service_stage_gmail_scan_chunk', {
     p_artist_id: mailbox.artist_id,
     p_integration_key: mailbox.integration_key,
     p_generation: generation,
-    p_scan_complete: true,
+    p_next_page_token: nextPageToken,
     p_rows: payload,
+    p_scan_done: scanDone,
   }, fetchImpl);
-  return committed === true;
+  return ['staged', 'committed', 'overflow', 'expired'].includes(status) ? status : 'refused';
 }
 
 async function serviceRpc(env, name, args, fetchImpl = fetch) {
@@ -603,27 +620,30 @@ export async function refreshGmailMetadataSnapshots(env, fetchImpl = fetch, now 
       // DB-first/Worker-first compatibility; a failed poll cannot make a
       // mailbox ready and must not interrupt the existing snapshot.
     }
+    // The resume point and generation come from the backend before any Gmail
+    // read. A reconnect or revoke rotates the generation, which refuses this
+    // page's stage, so an old connection's rows can never be published.
+    const resume = await resumeGmailScan(env, mailbox, budgeted);
     const captureCandidates = [];
-    // Bind this scan to the connection generation that is current before the
-    // first Gmail read. A reconnect or revoke during the scan rotates it, and
-    // the commit below is then refused for this scan.
-    const binding = await beginGmailScan(env, mailbox, budgeted);
-    const scan = { complete: false };
+    const scan = { ok: false, nextPageToken: null };
     const metadata = await listRecentMetadata(
       accessToken, mailbox.external_account_label, budgeted,
-      METADATA_MESSAGES_PER_RUN, captureCandidates, scan,
+      METADATA_MESSAGES_PER_RUN, captureCandidates, scan, resume.pageToken,
     );
     const matched = metadata.length
       ? await matchKnownClients(env, mailbox.artist_id, metadata, budgeted) : [];
     const refreshedAt = new Date(now).toISOString();
     const rows = latestKnownRows(mailbox.artist_id, metadata, matched, refreshedAt);
-    // Only a complete scan of the current generation may confirm recovery. A
-    // partial or stale scan still refreshes the display-only snapshot.
-    const committed = scan.complete && binding
-      ? await commitGmailReconciliation(env, mailbox, binding, rows, budgeted)
-      : false;
-    if (!committed) {
-      await persistSnapshot(env, mailbox.artist_id, rows, refreshedAt, budgeted);
+    // Only a whole scan of the current generation is published, and only by the
+    // final page. Partial pages are staged server-side and publish nothing, so
+    // the snapshot and its freshness never describe an incomplete mailbox.
+    if (resume.generation && scan.ok) {
+      const status = await stageGmailScanChunk(
+        env, mailbox, resume.generation, scan.nextPageToken, rows, !scan.nextPageToken, budgeted,
+      );
+      if (status !== 'staged' && status !== 'committed') {
+        console.log('gmail scan not staged', JSON.stringify({ status }));
+      }
     }
     // Independent backend gate selects only newly arrived known-client mail.
     // This path never invokes the legacy enquiry AI, sends a message, or changes
@@ -746,6 +766,8 @@ export const __testing = Object.freeze({
   budgetedFetch,
   listRecentMetadata,
   persistSnapshot,
+  resumeGmailScan,
+  stageGmailScanChunk,
   metadataCorrespondent,
   latestKnownRows,
   listEnabledMailboxes,
