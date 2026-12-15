@@ -10,6 +10,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import {
   CLIENT_ID,
+  VLADIMIR_ARTIST_ID,
   CONVERSATION_ID,
   PROJECT_ID,
   SESSION_ID,
@@ -106,6 +107,64 @@ describe('today workspace', () => {
       .toHaveAttribute('href', `#/projects/${PROJECT_ID}`);
     expect(within(needsYou).getByText('Follow-up overdue').closest('a'))
       .toHaveAttribute('href', expect.stringContaining('#/enquiries/'));
+  });
+
+  it('puts a revoked integration grant in Needs you even when its last sync was recent', async () => {
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: '/',
+      integrationStatuses: [{
+        integration_id: 'r1111111-1111-4111-8111-111111111111',
+        owner_kind: 'artist',
+        owner_id: VLADIMIR_ARTIST_ID,
+        owner_label: 'Vladimir Vishar',
+        integration_type: 'email',
+        provider: 'google',
+        display_label: 'studio@example.test',
+        is_enabled: false,
+        connected_at: '2026-08-01T09:00:00Z',
+        last_success_at: '2026-08-31T23:00:00Z',
+        last_error_at: '2026-08-31T23:30:00Z',
+        last_error_category: 'permission_revoked',
+        assigned_artist_ids: [],
+        is_selected_route: true,
+      }],
+    });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+
+    const row = within(needsYou).getByText('Integration needs attention').closest('a');
+    expect(row).toHaveAttribute('href', '#/integrations');
+  });
+
+  it('keeps a deliberately disabled integration out of Needs you', async () => {
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: '/',
+      integrationStatuses: [{
+        integration_id: 'd1111111-1111-4111-8111-111111111111',
+        owner_kind: 'artist',
+        owner_id: VLADIMIR_ARTIST_ID,
+        owner_label: 'Vladimir Vishar',
+        integration_type: 'telegram',
+        provider: 'telegram',
+        display_label: 'off-on-purpose',
+        is_enabled: false,
+        connected_at: null,
+        last_success_at: null,
+        last_error_at: null,
+        last_error_category: 'none',
+        assigned_artist_ids: [],
+        is_selected_route: false,
+      }],
+    });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
   });
 
   it("names the client on today's schedule and links to the appointment", async () => {

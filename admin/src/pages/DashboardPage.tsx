@@ -35,12 +35,14 @@ import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
+import type { IntegrationStatus } from '../lib/integration-health';
 import { operationalLabel } from '../lib/operational-labels';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 interface TodayData {
   appointments: Appointment[];
+  integrationStatuses: IntegrationStatus[];
   enquiries: Enquiry[];
   projects: Project[];
   followUps: FollowUp[];
@@ -63,6 +65,7 @@ interface TodayCoreData {
 }
 
 interface TodaySupplementalData {
+  integrationStatuses: IntegrationStatus[];
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
@@ -73,6 +76,7 @@ interface TodaySupplementalData {
 }
 
 const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
+  integrationStatuses: [],
   projects: [],
   followUps: [],
   candidates: [],
@@ -164,7 +168,8 @@ export function DashboardPage() {
       })()
       : Promise.resolve([]);
 
-    const [projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+    const [integrationStatuses, projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+      can(role, 'viewIntegrationJobs') ? api.listIntegrationStatus().catch(() => []) : Promise.resolve([]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
@@ -181,6 +186,7 @@ export function DashboardPage() {
     ]);
 
     return {
+      integrationStatuses,
       projects,
       followUps,
       candidates,
@@ -255,6 +261,9 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
+    // The pulse already carries server-side integration rows; do not add a second set.
+    integrationStatuses: serverPulse ? [] : data.integrationStatuses,
+    artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
   // One engine for Today and Telegram once the server pulse is switched on.
