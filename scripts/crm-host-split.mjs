@@ -339,8 +339,34 @@ async function assertDeployed(project) {
   console.log(`${project} is serving ${COMMIT.slice(0, 8)}.`);
 }
 
+async function assertCanonicalInternalDeployment(expectedId) {
+  const payload = await api(`/accounts/${ACCOUNT_ID}/pages/projects/${encodeURIComponent(INTERNAL_PROJECT)}`);
+  const project = payload?.result;
+  const deployment = project?.canonical_deployment;
+  if (payload?.success !== true || project?.name !== INTERNAL_PROJECT
+    || (project.source !== undefined && project.source !== null)
+    || project.production_branch !== 'production'
+    || !/^[0-9a-f]{40}$/.test(COMMIT)
+    || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(deployment?.id ?? '')
+    || deployment.id === '00000000-0000-0000-0000-000000000000'
+    || deployment.environment !== 'production'
+    || deployment.deployment_trigger?.metadata?.branch !== 'production'
+    || deployment.deployment_trigger?.metadata?.commit_hash !== COMMIT
+    || deployment.latest_stage?.name !== 'deploy' || deployment.latest_stage?.status !== 'success'
+    || (expectedId !== undefined && deployment.id !== expectedId)) {
+    throw new Error('Cannot prove the exact canonical production deployment for the internal CRM.');
+  }
+  return deployment.id;
+}
+
 async function afterDeployInternal(zone) {
-  await assertDeployed(INTERNAL_PROJECT);
+  const expectedId = process.env.INTERNAL_PAGES_EXPECTED_DEPLOYMENT_ID;
+  if (typeof expectedId !== 'string'
+    || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(expectedId)
+    || expectedId === '00000000-0000-0000-0000-000000000000') {
+    throw new Error('Missing same-run upload receipt for the internal CRM.');
+  }
+  const deploymentId = await assertCanonicalInternalDeployment(expectedId);
   // Both names that now serve. The subdomain is the one that caught us out.
   for (const hostname of [INTERNAL_HOST, INTERNAL_SUBDOMAIN]) {
     let gated = false;
@@ -356,6 +382,8 @@ async function afterDeployInternal(zone) {
     }
     if (!gated) throw new Error(`${hostname} did not reach an Access-gated state`);
   }
+  await assertCanonicalInternalDeployment(deploymentId);
+  console.log(`${INTERNAL_PROJECT} canonical production serves ${COMMIT.slice(0, 8)}.`);
 }
 
 async function verifyInternal(zone) {

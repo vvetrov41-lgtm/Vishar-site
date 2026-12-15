@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const read = (path) => fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const expectIncludes = (text, needle, label) => {
@@ -504,3 +506,6 @@ expectExcludes(instagram, 'supabase db push', 'Instagram isolated release');
 expectExcludes(instagram, 'wrangler pages deploy', 'Instagram isolated release');
 expectExcludes(instagram, 'wrangler.whatsapp-drain', 'Instagram isolated release');
 expectExcludes(instagram, 'wrangler.telegram-drain', 'Instagram isolated release');
+
+// Run the synthetic operator readback regression in the same protected-release validation CI step.
+execFileSync(process.execPath, ['--test', fileURLToPath(new URL('./test-crm-host-split-canonical.mjs', import.meta.url))], { stdio: 'inherit' });
