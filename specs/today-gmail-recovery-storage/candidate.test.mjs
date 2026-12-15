@@ -109,6 +109,40 @@ try {
   assert.equal(await complete(emptyBinding),true);
   assert.equal(await count(emptyBinding),0);
 
+  // Two connections of the same artist are independent recovery bindings.
+  // Completing or snapshotting one must neither clear nor fence the other.
+  const integA = 'c1c1c1c1-c1c1-c1c1-c1c1-c1c1c1c1c1c1';
+  const integB = 'c2c2c2c2-c2c2-c2c2-c2c2-c2c2c2c2c2c2';
+  const windowOf = async g => value('select recovery_window result from crm_private.today_gmail_recovery_candidate where binding_generation=$1',[g]);
+  const beginFor = (i,previous) => value('select crm_private.begin_today_gmail_recovery_candidate($1,$2,$3) result',[artist,i,previous]);
+  const recordFor = async (i,g,seq) => value('select crm_private.record_today_gmail_evidence_candidate($1,$2,$3,$4,$5,$6) result',
+    [artist,i,g,await windowOf(g),'provider_read',seq]);
+  const finalizeFor = async (i,g,seq,rows) => value('select crm_private.commit_today_gmail_snapshot_candidate($1,$2,$3,$4,$5,$6,$7::jsonb) result',
+    [artist,i,g,await windowOf(g),seq,true,JSON.stringify(rows)]);
+  const completeFor = (i,g) => value('select crm_private.today_gmail_reconciled_candidate($1,$2,$3) result',[artist,i,g]);
+  const visibleFor = i => value('select count(*) result from crm_private.today_gmail_fixture_snapshot where artist_id=$1 and integration_id=$2',[artist,i]);
+  const gA = await beginFor(integA,null);
+  const gB = await beginFor(integB,null);
+  assert.notEqual(gA,null);
+  assert.notEqual(gB,null);
+  assert.notEqual(gA,gB);
+  assert.equal(await recordFor(integA,gA,40),true);
+  assert.equal(await recordFor(integB,gB,41),true);
+  assert.equal(await finalizeFor(integA,gA,42,[reply]),true);
+  assert.equal(await completeFor(integA,gA),true);
+  // A's completion does not clear B, and B's generation cannot commit or complete A.
+  assert.equal(await completeFor(integB,gB),false);
+  assert.equal(await finalizeFor(integB,gA,43,[reply]),false);
+  assert.equal(await completeFor(integB,gA),false);
+  assert.equal(await completeFor(integA,gB),false);
+  assert.equal(await visibleFor(integA),1);
+  assert.equal(await visibleFor(integB),0);
+  // Reconnecting B starts a fresh, unrecovered binding without touching A.
+  const gB2 = await beginFor(integB,gB);
+  assert.notEqual(gB2,gB);
+  assert.equal(await completeFor(integB,gB2),false);
+  assert.equal(await completeFor(integA,gA),true);
+
   for (const role of ['anon','authenticated','service_role']) {
     for (const sig of ['begin_today_gmail_recovery_candidate(uuid,uuid,uuid)',
       'record_today_gmail_evidence_candidate(uuid,uuid,uuid,uuid,text,bigint)',
