@@ -1237,3 +1237,35 @@ for (const invalid of [
   assert.deepEqual(verifyTodayReleaseLineage(valid), ['20261010170000']);
   console.log('Manual confirmation exact ordered pair and partial readback: PASS; 11 rejected variants; legacy unchanged');
 }
+
+
+// PR #1646: the sole reviewed lifecycle evidence migration, after the
+// exact observed 465-version production prefix. No unrelated DDL.
+{
+  const pending = '20261214235153';
+  const files = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map(file => file.split('_', 1)[0]).sort()
+    .filter(version => version < pending);
+  assert.equal(predecessor.length, 465);
+  assert.equal(predecessor.at(-1), '20261214090117');
+  assert.equal(createHash('sha256').update(predecessor.join(',')).digest('hex'),
+    '40cf1ae20f5672411ce38174765ed8f434adec54128ba23f85163ce9113eb29b');
+  const ledger = predecessor.map(v => v + ' | ' + v + ' | t').join('\n');
+  const candidate = ledger + '\n' + pending + ' | | t';
+  assert.equal(verifyTodayLineage(candidate), pending);
+  assert.deepEqual(verifyTodayReleaseLineage(candidate), [pending]);
+  assert.equal(deferredTodayMigration(candidate), null);
+  assert.deepEqual(compareProductionMigrationLedger(candidate, files).pending, [pending]);
+  for (const invalid of [
+    candidate + '\n20261215000000 | | t',
+    candidate.replace(pending + ' | |', '20261214235154 | |'),
+    candidate.replace('20261214090117 | 20261214090117 |', '20261214090117 | |'),
+    candidate.replace(pending + ' | |', pending + ' | ' + pending + ' |'),
+  ]) {
+    assert.throws(() => verifyTodayReleaseLineage(invalid));
+    assert.throws(() => deferredTodayMigration(invalid));
+  }
+  assert.throws(() => compareProductionMigrationLedger(candidate.replace('0001 | 0001 |', '0001 | |'), files));
+  console.log('Lifecycle channel evidence: exact next migration and production prefix PASS');
+}
