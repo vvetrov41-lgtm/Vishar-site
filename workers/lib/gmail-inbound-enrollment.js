@@ -10,6 +10,11 @@ const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const subject=x=>typeof x==='string'&&/^[\x21-\x7e]{1,255}$/.test(x);
 const anchor=x=>typeof x==='string'&&/^[1-9][0-9]{0,39}$/.test(x);
 const review=reason=>({state:'review_required',reason});
+export async function gmailProviderSubjectDigest(value){
+ if(!subject(value))throw new Error('gmail_subject_invalid');
+ const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('google:'+value));
+ return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');
+}
 async function read(url,token,fetchImpl){
  const r=await fetchImpl(url,{method:'GET',redirect:'manual',signal:AbortSignal.timeout(5000),headers:{authorization:'Bearer '+token,accept:'application/json'}});
  if(r.status!==200){try{void r.body?.cancel().catch(()=>{});}catch{}throw Error('identity_unavailable');}
