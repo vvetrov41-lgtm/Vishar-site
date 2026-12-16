@@ -127,3 +127,6 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Implement candidate generation-bound disconnect and registered-retired immutable-key cleanup; local synthetic Worker and PostgreSQL proof.
 - [ ] Verify candidate against exact full installed schema, add real overlapping connection/disconnect transaction proof, independently review; promote via new ordered migration and regenerate manifest/ACL in coordinated slot (not a rewrite of #1595).
 - [ ] Add durable staged-key ownership/terminal reconciliation, account-erasure tombstones, rollback-safe legacy credential strategy and explicit provider-revocation semantics. Do not activate from registered-retired cleanup alone.
+
+- [x] Add four deterministic, real two-session reconnect/disconnect race cases to existing disposable hosted workflow; static/local Worker validation complete, execution evidence pending.
+- [ ] Validate real lock overlaps on current exact head; close any findings before promotion. Implement pre-write staged-key reservation and terminal reconciliation with transaction-bound CAS, positive write evidence and erasure cleanup tombstones; preserve uncertain keys until safe.

@@ -51,11 +51,16 @@ const sql=[prelude,fn(base,'crm_private.jwt_role'),fn(base,'crm_private.is_servi
  'create trigger artist_integrations_set_updated_at before update on public.artist_integrations for each row execute function public.set_updated_at();',
  fn(contacts,'crm_private.google_contacts_sync_enabled'),fn(contacts,'public.set_google_contacts_sync'),
  fn('supabase/migrations/20260921150000_shared_calendar_destination.sql','public.set_calendar_connection_metadata'),
- registry.slice(0,end),test].join('\n');
+ registry.slice(0,end)].join('\n');
+if(process.argv.includes('--bootstrap-sql')) {
+  process.stdout.write(sql);
+  process.exit(0);
+}
+const proofSql=sql+'\n'+test;
 const result=spawnSync('docker',['run','--rm','-i','--network','none','--user','postgres','--entrypoint','sh',
  'public.ecr.aws/supabase/postgres:17.6.1.143','-ec',
  'initdb -A trust -D /tmp/contacts-pg >/dev/null; pg_ctl -D /tmp/contacts-pg -o "-k /tmp -c listen_addresses= " -w start >/dev/null; psql -X -h /tmp -U postgres -d postgres -v ON_ERROR_STOP=1 -f -; pg_ctl -D /tmp/contacts-pg -m fast -w stop >/dev/null'],
- {input:sql,encoding:'utf8',timeout:90000});
+ {input:proofSql,encoding:'utf8',timeout:90000});
 process.stdout.write(result.stdout||'');
 process.stderr.write(result.stderr||'');
 assert.equal(result.status,0,result.error?.message);
