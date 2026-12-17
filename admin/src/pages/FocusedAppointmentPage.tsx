@@ -8,6 +8,7 @@ import { useLanguage } from '../lib/i18n';
 import type { Client, Enquiry, Project, SessionStatus } from '../lib/types';
 import type { Appointment } from '../lib/appointment-api';
 import { AppointmentRow } from './AppointmentsPage';
+import { ManagedScheduledCheckin } from '../components/ManagedScheduledCheckin';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 type PageData = {
@@ -19,7 +20,7 @@ type PageData = {
 
 export function FocusedAppointmentPage({ appointmentId }: { appointmentId: string }) {
   const api = useApi();
-  const { profile } = useSession();
+  const { profile, checkinHost } = useSession();
   const { language, label } = useLanguage();
   const mayManage = can(profile?.role, 'manageSessions');
   const [changing, setChanging] = useState(false);
@@ -116,6 +117,11 @@ export function FocusedAppointmentPage({ appointmentId }: { appointmentId: strin
             outcomeOpen
             onOutcomeSaved={state.reload}
           />
+          {import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true' && checkinHost && profile?.id
+            && appointment.appointment_type==='tattoo_session' ? (
+            <ManagedScheduledCheckin key={JSON.stringify([profile.id,appointment.artist_id,appointment.id,appointment.start_at,appointment.end_at,appointment.status,appointment.calendar_version])}
+              factory={checkinHost} scope={{actorId:profile.id,artistId:appointment.artist_id,sessionId:appointment.id}} language={language}/>
+          ):null}
         </div>
       )}
     </div>
