@@ -1293,5 +1293,122 @@ select ok(exists(select 1 from jsonb_array_elements(crm_private.pulse_items(arti
  where j->>'key'='reply-'||conversation_id::text),
  'Today keeps the new genuine question') from typed_card_case;
 
+
+-- Consultation with real generated card and a location question in the prior
+-- exchange. All provider delivery evidence below is simulated, local only.
+insert into crm_private.whatsapp_template_proposals(artist_id,kind,template_name,template_language,approval_status,provider_template_id,verified_at)
+values ('a1111111-1111-4111-8111-111111111111','booking_consultation_directions','booking_card_consultation_v3','en_GB','APPROVED','123456789012346',now())
+on conflict(artist_id,kind) do update set template_name=excluded.template_name,template_language=excluded.template_language,
+ approval_status=excluded.approval_status,provider_template_id=excluded.provider_template_id,verified_at=excluded.verified_at;
+insert into public.clients(id,full_name,email,phone) values
+ ('c1639500-0000-4000-8000-000000000001','Synthetic consultation','consultation-1639@example.test','+447700900639'),
+ ('c1639500-0000-4000-8000-000000000002','Synthetic checkin','checkin-1639@example.test','+447700900640');
+insert into public.communication_conversations(id,artist_id,channel,integration_key,external_contact_id,client_id,link_state,state)
+values
+ ('c1639510-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','whatsapp','vladimir-production','447700900639','c1639500-0000-4000-8000-000000000001','linked','open'),
+ ('c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','whatsapp','vladimir-production','447700900640','c1639500-0000-4000-8000-000000000002','linked','open');
+insert into public.communication_messages(conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,sent_at,created_at)
+values
+ ('c1639510-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','whatsapp','outbound','provider_app','sent','text','Tuesday at 11 works for me.',now()-interval '3 hours',now()-interval '3 hours',now()-interval '3 hours'),
+ ('c1639510-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','text','Could I have your address please?',now()-interval '1 hour',null,now()-interval '1 hour'),
+ ('c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','whatsapp','outbound','provider_app','sent','text','When would you like to start the next sleeve?',now()-interval '3 days',now()-interval '3 days',now()-interval '3 days'),
+ ('c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','text','As soon as we get the design right.',now()-interval '2 days',null,now()-interval '2 days');
+insert into public.sessions(id,artist_id,client_id,appointment_type,status,start_at,end_at,duration_hours,currency)
+values ('c1639520-0000-4000-8000-000000000001','a1111111-1111-4111-8111-111111111111','c1639500-0000-4000-8000-000000000001','in_person_consultation','confirmed',
+ date_trunc('day',now())+interval '90 days 11 hours',date_trunc('day',now())+interval '90 days 11 hours 30 minutes',0.5,'GBP');
+create temp table typed_consult_case as
+select b.id card_id,p.communication_message_id message_id,b.artist_id,b.client_id,
+ m.conversation_id,o.id outbox_id,gen_random_uuid() event_id
+from crm_private.booking_cards b join crm_private.booking_card_whatsapp_payloads p on p.booking_card_id=b.id
+join public.communication_messages m on m.id=p.communication_message_id
+join public.integration_outbox o on o.communication_message_id=m.id and o.kind='whatsapp_message'
+where b.session_id='c1639520-0000-4000-8000-000000000001' and b.superseded_at is null;
+select is((select count(*)::integer from typed_consult_case),1,'real consultation card selected WhatsApp');
+update public.communication_messages m set status='read',provider_message_id='wamid.synthetic_reply_consult_1639',
+ sent_at=now()+interval '1 minute',provider_timestamp=now()+interval '1 minute',
+ delivered_at=now()+interval '1 minute',read_at=now()+interval '1 minute'
+from typed_consult_case x where m.id=x.message_id;
+update public.integration_outbox o set status='succeeded',attempt_count=1
+from typed_consult_case x where o.id=x.outbox_id;
+update crm_private.booking_card_deliveries d set status='sent',sent_at=now()+interval '1 minute'
+from typed_consult_case x where d.booking_card_id=x.card_id and d.communication_message_id=x.message_id;
+insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,created_at)
+select event_id,conversation_id,artist_id,'whatsapp','inbound','contact','received','text',
+ 'Thank you and see you soon 👍🏽',now()+interval '2 minutes',now()+interval '2 minutes' from typed_consult_case;
+select ok(crm_private.reply_automation_no_reply_v1(conversation_id,event_id),
+ 'delivered consultation card with location resolves acknowledgement of address') from typed_consult_case;
+select is(crm_private.unanswered_waiting_since('conversation',artist_id,conversation_id),null::timestamptz,
+ 'consultation acknowledgement omitted from notifications') from typed_consult_case;
+select ok(not exists(select 1 from jsonb_array_elements(crm_private.pulse_items(artist_id,false,false,now()+interval '8 hours')) j
+ where j->>'key'='reply-'||conversation_id::text),
+ 'consultation acknowledgement omitted from Today') from typed_consult_case;
+select ok(not crm_private.unanswered_reminder_is_current(
+ jsonb_populate_record(null::public.notifications,jsonb_build_object(
+  'notification_type','client.reply_overdue','artist_id',artist_id,'entity_type','conversation','entity_id',conversation_id,
+  'dedupe_key','unanswered:conversation:'||conversation_id::text||':'||floor(extract(epoch from now()+interval '2 minutes'))::bigint||':6h:synthetic')),
+ now()+interval '8 hours'), 'consultation acknowledgement cancels queued reminder') from typed_consult_case;
+update public.communication_messages m set body='Thank you and see you soon. Can you confirm parking?' from typed_consult_case x where m.id=x.event_id;
+select ok(not crm_private.reply_automation_no_reply_v1(conversation_id,event_id),
+ 'new question in consultation acknowledgement stays actionable') from typed_consult_case;
+update public.communication_messages m set body='Thank you and see you soon 👍🏽' from typed_consult_case x where m.id=x.event_id;
+insert into crm_private.client_reply_marks(artist_id,client_id,message_at,reply_state,source)
+select artist_id,client_id,now()+interval '2 minutes','reply_required','operator' from typed_consult_case;
+select ok(not crm_private.reply_automation_no_reply_v1(conversation_id,event_id),
+ 'explicit operator request overrides consultation closure') from typed_consult_case;
+
+-- Lifecycle proof: real canonical tables and exact typed relation, with an
+-- explicitly simulated completed job and sent payload. No executor/provider call.
+insert into public.projects(id,client_id,artist_id,title,status) values
+ ('c1639530-0000-4000-8000-000000000002','c1639500-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','Synthetic checkin','active');
+insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,start_at,end_at,status)
+values ('c1639520-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','c1639500-0000-4000-8000-000000000002','c1639530-0000-4000-8000-000000000002',
+ 'tattoo_session',date_trunc('hour',now())-interval '35 hours',date_trunc('hour',now())-interval '30 hours','completed');
+insert into public.automation_rules(id,artist_id,name,trigger_event_type,action_type,action_title,action_priority,
+ schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled)
+values ('c1639540-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
+ 'Synthetic reply regression','appointment.scheduled','send_client_message','Synthetic checkin','normal',
+ 'session_end',1440,'tattoo_session','post_session_checkin','whatsapp','en',true);
+insert into public.automation_events(id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
+values ('c1639550-0000-4000-8000-000000000002','c1639551-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
+ 'appointment.scheduled','session','c1639520-0000-4000-8000-000000000002',now()-interval '4 days');
+insert into public.automation_jobs(id,rule_id,rule_version,event_id,artist_id,action_type,action_title,action_priority,
+ scheduled_at,status,attempt_count,completed_at,schedule_anchor,anchor_offset_minutes,condition_appointment_type,
+ message_purpose,message_channel,message_locale,session_id)
+select 'c1639560-0000-4000-8000-000000000002',r.id,r.version,'c1639550-0000-4000-8000-000000000002',r.artist_id,
+ 'send_client_message','Synthetic checkin','normal',now()-interval '5 hours','completed',1,now()-interval '5 hours',
+ 'session_end',1440,'tattoo_session','post_session_checkin','whatsapp','en','c1639520-0000-4000-8000-000000000002'
+from public.automation_rules r where r.id='c1639540-0000-4000-8000-000000000002';
+insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_message_id,provider_timestamp,sent_at,delivered_at,created_at)
+values ('c1639570-0000-4000-8000-000000000002','c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
+ 'whatsapp','outbound','automation','delivered','template','Automatic tattoo appointment update (post_session_checkin)',
+ 'wamid.synthetic_reply_checkin_1639',now()-interval '5 hours',now()-interval '5 hours',now()-interval '5 hours',now()-interval '5 hours');
+insert into crm_private.lifecycle_whatsapp_payloads(automation_job_id,communication_message_id,artist_id,session_id,purpose,template_name,template_language,body_parameters,members)
+values ('c1639560-0000-4000-8000-000000000002','c1639570-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111','c1639520-0000-4000-8000-000000000002',
+ 'post_session_checkin','vishar_lifecycle_checkin_v2','en_GB','["Synthetic"]'::jsonb,'[{"session_id":"c1639520-0000-4000-8000-000000000002"}]'::jsonb);
+insert into public.integration_outbox(kind,dedupe_key,artist_id,client_id,communication_message_id,status,attempt_count,payload)
+values ('whatsapp_message','whatsapp:synthetic_reply_checkin_1639','a1111111-1111-4111-8111-111111111111','c1639500-0000-4000-8000-000000000002',
+ 'c1639570-0000-4000-8000-000000000002','succeeded',1,'{"communication_message_id":"c1639570-0000-4000-8000-000000000002"}'::jsonb);
+insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,created_at)
+values ('c1639580-0000-4000-8000-000000000002','c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
+ 'whatsapp','inbound','contact','received','text','Hi mate, I was okay yesterday thank you.',now()-interval '4 hours',now()-interval '4 hours');
+select ok(crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
+ 'completed typed check-in followed by positive wellbeing answer');
+select is(crm_private.unanswered_waiting_since('conversation','a1111111-1111-4111-8111-111111111111','c1639510-0000-4000-8000-000000000002'),null::timestamptz,
+ 'check-in acknowledgement omitted from notifications');
+select ok(not exists(select 1 from jsonb_array_elements(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',false,false,now()+interval '8 hours')) j
+ where j->>'key'='reply-c1639510-0000-4000-8000-000000000002'),
+ 'check-in acknowledgement omitted from Today');
+update public.communication_messages set body='Fine thanks, but I have swelling and need help.' where id='c1639580-0000-4000-8000-000000000002';
+select ok(not crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
+ 'medical concern without question mark is never treated as positive check-in closure');
+update public.communication_messages set body='Fine thanks.' where id='c1639580-0000-4000-8000-000000000002';
+update crm_private.lifecycle_whatsapp_payloads set purpose='post_session_aftercare' where automation_job_id='c1639560-0000-4000-8000-000000000002';
+select ok(not crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
+ 'unrelated lifecycle payload cannot authorize check-in closure');
+update crm_private.lifecycle_whatsapp_payloads set purpose='post_session_checkin' where automation_job_id='c1639560-0000-4000-8000-000000000002';
+update public.artist_integrations set connected_at=now()-interval '1 hour' where artist_id='a1111111-1111-4111-8111-111111111111' and integration_key='vladimir-production';
+select ok(not crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
+ 'reconnected integration invalidates old automation evidence');
+
 select * from finish(true);
 rollback;
