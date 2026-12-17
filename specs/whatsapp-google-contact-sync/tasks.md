@@ -115,3 +115,22 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Add fenced failure acknowledgement and stale lease regressions; exact new-head CI pending.
 
 - [x] Wire the actual public production OAuth callback to the same gated persistence and recovery helper; four local synthetic regression cases.
+
+## Post-dormant-release activation follow-up (#1594)
+
+- [x] Bind both OAuth start/callback routes to the authoritative start-time generation snapshot; reject stale and incompatible-mode consent before code exchange. Preserve existing atomic connection CAS and legacy flag-off path. Four new synthetic regression cases (two entrypoints, seven stale/mode variants each) and existing OAuth/Calendar/Contacts tests.
+- [ ] Verify exact-head hosted CI and independent review of this bounded increment.
+- [ ] Implement version-bound atomic disconnect; ensure reconnect cannot lose its credential to delayed revoke or cleanup.
+- [ ] Reconcile orphan/ambiguous KV writes using positive terminal evidence, including account deletion; define retention and erasure for pseudonymous send intents without removing a live duplicate fence.
+- [ ] Establish generation availability for every affected route, integrate distinct recovery/outbox health with #1572, and complete authorized rollout and real acceptance. No activation from this increment alone.
+
+- [x] Implement candidate generation-bound disconnect and registered-retired immutable-key cleanup; local synthetic Worker and PostgreSQL proof.
+- [ ] Verify candidate against exact full installed schema, add real overlapping connection/disconnect transaction proof, independently review; promote via new ordered migration and regenerate manifest/ACL in coordinated slot (not a rewrite of #1595).
+- [ ] Add durable staged-key ownership/terminal reconciliation, account-erasure tombstones, rollback-safe legacy credential strategy and explicit provider-revocation semantics. Do not activate from registered-retired cleanup alone.
+
+- [x] Add four deterministic, real two-session reconnect/disconnect race cases to existing disposable hosted workflow; static/local Worker validation complete, execution evidence pending.
+- [ ] Validate real lock overlaps on current exact head; close any findings before promotion. Implement pre-write staged-key reservation and terminal reconciliation with transaction-bound CAS, positive write evidence and erasure cleanup tombstones; preserve uncertain keys until safe.
+
+- [x] Confirm 84240aee native installed disconnect/cleanup and 4/4 real overlapping transaction proofs; 8010/8010 full pgTAP. Shared Vite audit remains a separate release blocker.
+- [x] Candidate pre-write journal, acknowledged write, atomic finalization, terminal abandoned-key cleanup and staged-generation cascade tombstone; both OAuth entrypoints tested (137 Worker cases total).
+- [ ] Run native installed-schema stage fixture and independent review/concurrency proof; address findings. Unknown KV results remain held; implement positive reconciliation, pre-journal erasure, bounded retention/non-reuse, rollback-safe legacy projection and actual account-deletion acceptance before promotion/activation.
