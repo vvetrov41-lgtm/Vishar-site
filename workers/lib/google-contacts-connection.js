@@ -42,8 +42,23 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || (result.accountEmail!==null && typeof result.accountEmail!=='string')) throw changed();
       return result;
     },
+    async reserveCredential(expected,before) {
+      const result=await call('reserve_google_contacts_credential',{
+        ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
+        p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
+        p_expected_previous_generation:before.generation,
+      });
+      if(!result || result.state!=='reserved' || result.artistId!==expected.artistId
+        || result.generation!==expected.generation) throw changed();
+    },
+    async recordCredentialWritten(expected) {
+      const result=await call('record_google_contacts_credential_written',{
+        p_artist_id:expected.artistId,p_generation:expected.generation,
+      });
+      if(result!==true) throw changed();
+    },
     async connect(expected,before) {
-      return call('connect_google_contacts_oauth_generation',{
+      return call('finalize_google_contacts_credential',{
         ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
         p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
         p_expected_previous_generation:before.generation,
@@ -71,9 +86,9 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || !timestamp(result.bindingUpdatedAt) || !timestamp(result.observedAt)) throw changed();
       return result;
     },
-    async claimRetiredCredentials(limit=2) {
+    async claimRetiredCredentials(limit=2, staged=false) {
       if(!Number.isSafeInteger(limit)||limit<1||limit>4) throw changed();
-      const rows=await call('claim_retired_google_contacts_credentials',{p_limit:limit});
+      const rows=await call(staged?'claim_abandoned_google_contacts_credentials':'claim_retired_google_contacts_credentials',{p_limit:limit});
       if(!Array.isArray(rows)||rows.length>limit||rows.some(row=>!row
         ||typeof row.artistId!=='string'||typeof row.generation!=='string'
         ||!UUID.test(row.artistId)||!UUID.test(row.generation)
@@ -81,8 +96,8 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         ||new Set(rows.map(row=>row.generation)).size!==rows.length) throw changed();
       return rows;
     },
-    async ackRetiredCredential(row) {
-      const result=await call('ack_retired_google_contacts_credential',{
+    async ackRetiredCredential(row, staged=false) {
+      const result=await call(staged?'ack_abandoned_google_contacts_credential':'ack_retired_google_contacts_credential',{
         p_artist_id:row.artistId,p_generation:row.generation,
       });
       if(typeof result!=='boolean') throw changed();
@@ -206,12 +221,12 @@ export async function loadCalendarConnectionCredential(env, job, route, fetchImp
 // Only positive terminal-generation receipts from the database can select a
 // key. No KV listing, mutable-key deletion, credential read or Google revoke.
 // A lost delete/ack is retried by the bounded database admission schedule.
-export async function drainRetiredContactsCredentials(env,{fetchImpl=fetch,limit=2}={}) {
+export async function drainRetiredContactsCredentials(env,{fetchImpl=fetch,limit=2,staged=false}={}) {
   const result={claimed:0,deleted:0,failed:0,unrecorded:0};
   if(env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED!=='true') return result;
   if(typeof env.CALENDAR_OAUTH_TOKENS?.delete!=='function') throw changed();
   const backend=createContactsConnectionBackend(env,fetchImpl);
-  const rows=await backend.claimRetiredCredentials(limit);
+  const rows=await backend.claimRetiredCredentials(limit,staged);
   result.claimed=rows.length;
   for(const row of rows) {
     try {
@@ -221,7 +236,7 @@ export async function drainRetiredContactsCredentials(env,{fetchImpl=fetch,limit
       continue;
     }
     try {
-      if(await backend.ackRetiredCredential(row)) result.deleted++;
+      if(await backend.ackRetiredCredential(row,staged)) result.deleted++;
       else result.unrecorded++;
     } catch {
       result.unrecorded++;

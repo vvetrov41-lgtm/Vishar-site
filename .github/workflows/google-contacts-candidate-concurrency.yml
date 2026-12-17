@@ -58,6 +58,13 @@ jobs:
           set -euo pipefail
           PGPASSWORD=postgres psql -X -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 \
             -f specs/whatsapp-google-contact-sync/disconnect-lifecycle-candidate-test.sql
+      - name: Verify staged credentials and erasure on installed schema
+        if: github.event.pull_request.number == 1642
+        shell: bash
+        run: |
+          set -euo pipefail
+          PGPASSWORD=postgres psql -X -h 127.0.0.1 -p 54322 -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -f specs/whatsapp-google-contact-sync/staged-credential-candidate-test.sql
       - name: Prove overlapping reconnect and disconnect transactions
         if: github.event.pull_request.number == 1642
         env:

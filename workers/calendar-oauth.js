@@ -352,7 +352,11 @@ export async function persistCalendarConnection({config,actorEmail,tokens,accoun
     // atomically. A failed or ambiguous CAS must never revoke/delete another
     // callback's credential or disable a newer integration.
     await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
+    // Reserve before the single immutable KV put. Only a confirmed put can
+    // be marked written. An unknown response must not trigger delete/retry.
+    await contactsBackend.reserveCredential(expected,before);
     const envelope = await storeVersionedContactsCredential(env, expected, record);
+    await contactsBackend.recordCredentialWritten(expected);
     await contactsBackend.connect(expected, before);
     await contactsBackend.readBinding(expected);
     // Preserve the existing Calendar reader contract. Contacts uses only the
@@ -582,6 +586,7 @@ async function runScheduledDrain(env) {
   const recovery = await isolatedDrain('contacts_recovery', drainGoogleContactsRecoveryChecks, env, failures);
   const contacts = await isolatedDrain('contacts', drainGoogleContactsOutbox, env, failures);
   const cleanup = await isolatedDrain('contacts_credential_cleanup', drainRetiredContactsCredentials, env, failures);
+  const stagedCleanup = await isolatedDrain('contacts_staged_cleanup', e=>drainRetiredContactsCredentials(e,{staged:true}), env, failures);
   console.log('calendar outbox drain', JSON.stringify({
     appointments: {
       claimed: appointments.claimed,
@@ -603,6 +608,10 @@ async function runScheduledDrain(env) {
       failed: recovery.failed,
       stale: recovery.stale || 0,
       unrecorded: recovery.unrecorded,
+    },
+    contactsStagedCleanup: {
+      claimed: stagedCleanup.claimed, deleted: stagedCleanup.deleted || 0,
+      failed: stagedCleanup.failed, unrecorded: stagedCleanup.unrecorded,
     },
     contactsCredentialCleanup: {
       claimed: cleanup.claimed, deleted: cleanup.deleted || 0,

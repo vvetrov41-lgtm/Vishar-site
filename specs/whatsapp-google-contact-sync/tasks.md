@@ -130,3 +130,7 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 
 - [x] Add four deterministic, real two-session reconnect/disconnect race cases to existing disposable hosted workflow; static/local Worker validation complete, execution evidence pending.
 - [ ] Validate real lock overlaps on current exact head; close any findings before promotion. Implement pre-write staged-key reservation and terminal reconciliation with transaction-bound CAS, positive write evidence and erasure cleanup tombstones; preserve uncertain keys until safe.
+
+- [x] Confirm 84240aee native installed disconnect/cleanup and 4/4 real overlapping transaction proofs; 8010/8010 full pgTAP. Shared Vite audit remains a separate release blocker.
+- [x] Candidate pre-write journal, acknowledged write, atomic finalization, terminal abandoned-key cleanup and staged-generation cascade tombstone; both OAuth entrypoints tested (137 Worker cases total).
+- [ ] Run native installed-schema stage fixture and independent review/concurrency proof; address findings. Unknown KV results remain held; implement positive reconciliation, pre-journal erasure, bounded retention/non-reuse, rollback-safe legacy projection and actual account-deletion acceptance before promotion/activation.
