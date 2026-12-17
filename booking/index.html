@@ -447,8 +447,13 @@
     const PRIVACY_NOTICE_VERSION = '2026-09-09';
     let metaPixelInitialised = false;
     let metaPageViewQueued = false;
+    // A choice made on this document when browser storage is unavailable.
+    // Never treat an ephemeral grant as persisted consent for Lead/CAPI.
+    let metaConsentForPage = null;
 
     function storedConsent(key) {
+      // A failed withdrawal must take precedence over any older stored grant.
+      if (key === META_ADS_CONSENT_KEY && metaConsentForPage === 'denied') return 'denied';
       try {
         const value = localStorage.getItem(key);
         if (key === META_ADS_CONSENT_KEY && value === 'granted'
@@ -471,8 +476,12 @@
       }
     }
 
+    function metaPageConsent() {
+      return metaConsentForPage === null ? storedConsent(META_ADS_CONSENT_KEY) : metaConsentForPage;
+    }
+
     function ensureMetaPixel() {
-      if (storedConsent(META_ADS_CONSENT_KEY) !== 'granted') return false;
+      if (metaPageConsent() !== 'granted') return false;
 
       if (!window.fbq) {
         var n = window.fbq = function () {
@@ -512,7 +521,12 @@
       try {
         localStorage.setItem(META_ADS_CONSENT_KEY, value);
         localStorage.setItem(META_ADS_CONSENT_VERSION_KEY, META_ADS_CONSENT_VERSION);
-      } catch (error) { /* private browsing */ }
+        metaConsentForPage = null;
+      } catch (error) {
+        // Honor an explicit page choice without persisting or reconstructing it.
+        // Lead/CAPI still require the existing versioned stored consent.
+        metaConsentForPage = value;
+      }
       if (value === 'granted') {
         ensureMetaPixel();
       } else if (typeof window.fbq === 'function') {
@@ -522,9 +536,9 @@
 
     function applyKnownAdvertisingChoices() {
       const openAiChoice = storedConsent(OPENAI_ADS_CONSENT_KEY);
-      const metaChoice = storedConsent(META_ADS_CONSENT_KEY);
+      const metaChoice = metaPageConsent();
       if (openAiChoice === 'granted' || openAiChoice === 'denied') setOpenAiAdsConsent(openAiChoice);
-      if (metaChoice === 'granted' || metaChoice === 'denied') setMetaAdsConsent(metaChoice);
+      if (metaConsentForPage === null && (metaChoice === 'granted' || metaChoice === 'denied')) setMetaAdsConsent(metaChoice);
       return {
         openAiKnown: openAiChoice === 'granted' || openAiChoice === 'denied',
         metaKnown: metaChoice === 'granted' || metaChoice === 'denied'
@@ -533,16 +547,16 @@
 
     function setMissingAdvertisingConsent(value) {
       if (storedConsent(OPENAI_ADS_CONSENT_KEY) === null) setOpenAiAdsConsent(value);
-      if (storedConsent(META_ADS_CONSENT_KEY) === null) setMetaAdsConsent(value);
+      if (metaPageConsent() === null) setMetaAdsConsent(value);
     }
 
     function customiseSharedConsentBanner() {
       const banner = document.getElementById('cookie-consent');
       if (!banner) return false;
       const copy = banner.querySelector('p');
-      if (copy) {
-        copy.innerHTML = 'This site uses optional analytics and advertising measurement on this enquiry page. Nothing is measured unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a>';
-      }
+      if (!copy) return false;
+      copy.innerHTML = 'Optional analytics can measure site usage and remember first and latest visit sources for 30 days, linked to an enquiry if you send one. Optional Meta and ChatGPT advertising measurement can measure ad results. With your consent, Meta can also receive securely hashed email/phone matching data and later booking-status events. These purposes stay off unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a>';
+      banner.setAttribute('data-vishar-advertising-disclosure', META_ADS_CONSENT_VERSION);
       return true;
     }
 
@@ -582,6 +596,12 @@
         ? event.target.closest('#cookie-accept, #cookie-decline')
         : null;
       if (!target) return;
+      const banner = target.closest('#cookie-consent');
+      if (!banner || banner.getAttribute('data-vishar-advertising-disclosure') !== META_ADS_CONSENT_VERSION) {
+        // An analytics-only choice must never be silently promoted to advertising consent.
+        scheduleAdvertisingMeasurementConsentUi();
+        return;
+      }
       setMissingAdvertisingConsent(target.id === 'cookie-accept' ? 'granted' : 'denied');
     });
 
