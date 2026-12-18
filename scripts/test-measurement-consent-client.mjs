@@ -55,7 +55,14 @@ function tab(server, local) {
       if (server.offline) throw Error('network unavailable');
       if (options.method === 'GET') {
         server.gets += 1;
-        return new Response(JSON.stringify({ ok: true, choice: server.value && { ...server.value } }));
+        const snapshot = server.value && { ...server.value };
+        if (server.holdOneRead) {
+          const held = server.holdOneRead;
+          server.holdOneRead = null;
+          held.started();
+          await held.wait;
+        }
+        return new Response(JSON.stringify({ ok: true, choice: snapshot }));
       }
       assert.equal(options.method, 'POST');
       const next = JSON.parse(options.body);
@@ -170,4 +177,24 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(await b.update({ meta: true }), false);
 }
 
-console.log('First-party consent fail-closed tests passed: initial grant, read outage, offline withdrawal, unwritable storage, cross-tab fence.');
+// 6. An old GET must not overwrite a newer revocation if it finishes last.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local), b = tab(server, local);
+  await Promise.all([a.ready(), b.ready()]);
+  let releaseRead, observedRead;
+  const waiting = new Promise(resolve => { releaseRead = resolve; });
+  const started = new Promise(resolve => { observedRead = resolve; });
+  server.holdOneRead = { wait: waiting, started: observedRead };
+  const stale = a.window.VisharMeasurementConsent.refresh();
+  await started; // GET captured a granted cookie before the revocation.
+  assert.notEqual(a.choice(), 'granted', 'pending refresh suppresses measurement');
+  assert.equal(await b.update(denied), true);
+  assert.deepEqual(server.value, denied);
+  releaseRead();
+  await stale;
+  assert.notEqual(a.choice(), 'granted', 'stale response must not restore withdrawn grant');
+}
+
+console.log('First-party consent fail-closed tests passed: initial grant, read outage, offline withdrawal, unwritable storage, cross-tab fence, stale read.');
+
