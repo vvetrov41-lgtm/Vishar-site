@@ -14,6 +14,9 @@ assert.match(response.headers.get('Cache-Control'), /no-store/);
 assert.deepEqual(await response.json(), { ok: true, choice: null });
 response = await handle(req('GET', null, { 'Sec-Fetch-Site': 'same-origin', Cookie: writeCookie(grant) }));
 assert.deepEqual((await response.json()).choice, grant);
+response = await handle(req('POST', null, { 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' }, JSON.stringify(grant)));
+assert.equal(response.status, 200);
+assert.equal(response.headers.get('Set-Cookie'), writeCookie(grant));
 for (const origin of [booking, 'https://crm.vishartattoo.com', 'null', 'https://booking.vishartattoo.com.evil.example', null]) {
   response = await handle(req('POST', origin, { 'Content-Type': 'application/json' }, JSON.stringify(grant)));
   assert.equal(response.status, 403);
