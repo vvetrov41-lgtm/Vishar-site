@@ -11,6 +11,7 @@
   var pending = true;
   var locked = false;
   var authorityOnline = false;
+  var readWasConfirmed = false;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -56,6 +57,7 @@
     try {
       var received = await readConfirmed();
       authorityOnline = true;
+      readWasConfirmed = true;
       // A pending withdrawal must never be overwritten by the old cookie.
       result = hasPending() ? deny() : received;
     } catch (error) {
@@ -79,6 +81,7 @@
     var fullChoice = PURPOSES.every(function (key) { return Object.hasOwn(partial, key); });
     var allDenied = fullChoice && PURPOSES.every(function (key) { return partial[key] === false; });
     if ((!authorityOnline || hasPending()) && !allDenied) return false;
+    // A full denial is safe to attempt when the network cannot be read.
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
     if (partial.linkedSource === true) next.analytics = true;
