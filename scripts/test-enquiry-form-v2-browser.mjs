@@ -1201,6 +1201,28 @@ await test('18 first visit: body areas stay usable while consent is pending', as
   }
 });
 
+await test('19 Privacy Manage reopens the disclosed choice after a full withdrawal', async () => {
+  const { page, context } = await openPage({ device: 'desktop' });
+  try {
+    await page.goto(`${BASE}/privacy/`);
+    const manage = page.getByRole('button', { name: 'Manage cookie preferences' });
+    await manage.click();
+    const banner = page.locator('#cookie-consent');
+    await banner.waitFor({ state: 'visible' });
+    assert.match(await banner.textContent(), /Meta and ChatGPT advertising measurement/);
+    await banner.getByRole('button', { name: 'Accept' }).click();
+    await page.waitForFunction(() => window.VisharMeasurementConsent?.purpose('meta') === 'granted');
+    await manage.click();
+    await banner.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => window.VisharMeasurementConsent?.purpose('analytics') === 'denied');
+    const current = await page.evaluate(async () => (await (await fetch('/api/measurement-consent')).json()).choice);
+    assert.equal(current.meta, false);
+    assert.equal(current.openai, false);
+  } finally {
+    await context.close();
+  }
+});
+
 await browser.close();
 server.close();
 intakeServer.close();
