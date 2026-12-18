@@ -196,12 +196,16 @@ async function copyFiles(files, outDir, root = rootDir) {
 // inside the output. Values ending in "/" inside scripts are base paths that
 // are concatenated at runtime (e.g. BASE = '/assets/cover-ups/'), so a
 // reference is accepted when it names a directory that exists in the output.
-async function verifyReferences(outDir, files) {
+async function verifyReferences(outDir, files, sourceRoot = rootDir) {
+  // Pages Functions are deployed separately from the static output.
+  const bridgeRoute = '/api/measurement-consent-bridge';
+  const bridgeExists = await fs.stat(path.join(sourceRoot, 'functions/api/measurement-consent-bridge.js')).then(s => s.isFile(), () => false);
   const problems = [];
   const published = new Set(files);
   const resolves = (url) => {
     const clean = decodeURIComponent(url.split('#')[0].split('?')[0]);
     if (!clean.startsWith('/') || clean.startsWith('//')) return true;
+    if (clean === bridgeRoute && bridgeExists) return true;
     const p = clean.replace(/^\//, '');
     if (p === '') return published.has('index.html');
     if (published.has(p)) return true;
@@ -277,8 +281,15 @@ async function selfTest() {
 
     await write('index.html', '<a href="/new-page/">broken</a>');
     await copyFiles(ok.files, out, root);
-    const broken = await verifyReferences(out, ok.files);
+    const broken = await verifyReferences(out, ok.files, root);
     expect(broken.problems.some((p) => p.includes('/new-page/')), 'reference to an unpublished page was not reported');
+    await write('index.html', '<a href="/api/measurement-consent-bridge">bridge</a><a href="/api/unregistered">bad</a>');
+    await copyFiles(ok.files, out, root);
+    const absent = await verifyReferences(out, ok.files, root);
+    expect(absent.problems.length === 2, 'missing function must fail');
+    await write('functions/api/measurement-consent-bridge.js');
+    const present = await verifyReferences(out, ok.files, root);
+    expect(present.problems.length === 1 && present.problems[0].includes('/api/unregistered'), 'only registered bridge may resolve');
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
