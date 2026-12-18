@@ -358,10 +358,14 @@ body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
 <script src="/assets/js/vishar-measurement-consent.js"></script>
 <script src="/components.js" defer></script>
 <script>
-window.visharManageMeasurementCookies = function () {
+window.visharManageMeasurementCookies = async function () {
+  if (window.VisharMeasurementConsent) {
+    await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+  }
   try { localStorage.removeItem('vishar-openai-ads-consent'); } catch (error) { /* private browsing */ }
   try { localStorage.removeItem('vishar-meta-ads-consent'); } catch (error) { /* private browsing */ }
-  if (typeof window.visharManageCookies === 'function') window.visharManageCookies();
+  try { localStorage.removeItem('vishar-meta-ads-consent-version'); } catch (error) { /* private browsing */ }
+  if (typeof window.visharManageCookies === 'function') await window.visharManageCookies();
 };
 </script>
 
