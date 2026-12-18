@@ -448,6 +448,12 @@
     let metaConsentForPage = null;
 
     function storedConsent(key) {
+      if (window.VisharMeasurementConsent) {
+        const purpose = key === META_ADS_CONSENT_KEY ? 'meta'
+          : key === OPENAI_ADS_CONSENT_KEY ? 'openai'
+          : key === GENERIC_CONSENT_KEY ? 'analytics' : null;
+        if (purpose) return window.VisharMeasurementConsent.purpose(purpose);
+      }
       // A failed withdrawal must take precedence over any older stored grant.
       if (key === META_ADS_CONSENT_KEY && metaConsentForPage === 'denied') return 'denied';
       try {
