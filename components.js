@@ -362,10 +362,12 @@ window.gtag('consent', 'update', { analytics_storage: 'denied' });
 }
 
 function getConsent() {
+if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.purpose('analytics');
 try { return localStorage.getItem(CONSENT_KEY); } catch (e) { return null; }
 }
 
 function setConsent(value) {
+if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.setPurpose('analytics', value);
 try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* private browsing: banner will just reappear */ }
 }
 
