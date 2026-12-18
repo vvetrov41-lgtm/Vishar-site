@@ -454,7 +454,14 @@ function offerAttributionConsentUpgrade() {
   banner.setAttribute('aria-label', 'Booking source analytics consent');
   banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
   banner.innerHTML = '<p class="text-sm leading-relaxed text-white/60 mb-4">Optional booking source history: with your permission, this site can remember the first and latest known visit sources for 30 days, and link them to an enquiry if you send one. No previous visits are recovered. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a></p><div class="flex gap-3"><button type="button" id="touch-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black">Allow</button><button type="button" id="touch-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm text-white/70">No thanks</button></div>';
-  (document.getElementById('booking-consent') || document.body).appendChild(banner);
+  if (forcePrompt) {
+  const copy = banner.querySelector('p');
+  if (copy) {
+    copy.innerHTML = 'Optional analytics can measure site usage and remember visit sources for 30 days, linked to an enquiry if sent. Optional Meta and ChatGPT advertising measurement can measure ad results. With your agreement Meta may receive securely hashed email/phone matching information and subsequent booking status events. These purposes are disabled until you accept. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a>';
+    banner.setAttribute('data-vishar-advertising-disclosure', '2026-10-08-capi');
+  }
+}
+(document.getElementById('booking-consent') || document.body).appendChild(banner);
   banner.querySelector('#touch-accept').addEventListener('click', async function () {
     if (window.VisharMeasurementConsent) {
       const ok = await window.VisharMeasurementConsent.update({ linkedSource: true });
@@ -473,15 +480,15 @@ function offerAttributionConsentUpgrade() {
 }
 
 /* ── Cookie consent banner ── */
-function buildConsentBanner() {
+function buildConsentBanner(forcePrompt = false) {
 if (window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
 const stored = getConsent();
-if (stored === 'granted') {
+if (!forcePrompt && stored === 'granted') {
   if (touchConsent() === 'granted') captureTouchAttribution();
   else if (touchConsent() === null) offerAttributionConsentUpgrade();
   grantAnalyticsConsent(); return;
 }
-if (stored === 'denied') { clearTouchAttribution(); denyAnalyticsConsent(); return; }
+if (!forcePrompt && stored === 'denied') { clearTouchAttribution(); denyAnalyticsConsent(); return; }
 if (document.getElementById('cookie-consent')) return;
 
 const banner = document.createElement('div');
@@ -548,7 +555,7 @@ const extra = document.getElementById('booking-attribution-consent');
 if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
-buildConsentBanner();
+buildConsentBanner(true);
 window.dispatchEvent(new Event('vishar-measurement-consent-change'));
 };
 
