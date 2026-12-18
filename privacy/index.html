@@ -359,9 +359,8 @@ body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
 <script src="/components.js" defer></script>
 <script>
 window.visharManageMeasurementCookies = async function () {
-  if (window.VisharMeasurementConsent) {
-    await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
-  }
+  // Shared preferences manager owns the single authoritative revocation.
+  // Legacy per-vendor keys are cleared only so old UI cannot resurrect them.
   try { localStorage.removeItem('vishar-openai-ads-consent'); } catch (error) { /* private browsing */ }
   try { localStorage.removeItem('vishar-meta-ads-consent'); } catch (error) { /* private browsing */ }
   try { localStorage.removeItem('vishar-meta-ads-consent-version'); } catch (error) { /* private browsing */ }
