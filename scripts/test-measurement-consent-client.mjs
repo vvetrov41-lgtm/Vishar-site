@@ -14,7 +14,9 @@ const fetchImpl = async (url, init) => {
   }
   return Response.json({ok:true, choice:stored});
 };
-const client = createConsentClient({origin,fetchImpl});
+const entries = new Map();
+const storage = { getItem: k => entries.get(k) ?? null, setItem: (k,v) => entries.set(k,v), removeItem: k => entries.delete(k) };
+const client = createConsentClient({origin,fetchImpl,storage});
 assert.equal(client.getChoice(), null);
 assert.equal(await client.refresh(), null);
 assert.deepEqual(await client.save(grant), grant);
@@ -53,5 +55,17 @@ assert.equal(await client.revoke(), null);
 assert.equal(await client.refresh(), null);
 blocked = false;
 assert.deepEqual(await client.revoke(), denied());
+await client.save(grant);
+offline = true;
+await client.revoke();
+offline = false;
+const reopened = createConsentClient({origin,fetchImpl,storage});
+assert.equal(await reopened.refresh(), null);
+assert.equal(reopened.getChoice(), null);
+assert.deepEqual(await reopened.revoke(), denied());
+assert.deepEqual(await reopened.refresh(), denied());
+const unavailable = createConsentClient({origin,fetchImpl,storage:{getItem(){throw Error('blocked')},setItem(){throw Error('blocked')},removeItem(){throw Error('blocked')}}});
+assert.equal(await unavailable.save(grant), null);
+assert.equal(await unavailable.refresh(), null);
 assert.throws(() => createConsentClient({origin:'https://crm.vishartattoo.com',fetchImpl}));
 console.log('measurement consent client passed');
