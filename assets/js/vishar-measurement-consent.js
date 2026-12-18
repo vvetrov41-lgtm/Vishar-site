@@ -33,7 +33,7 @@
     catch (error) { return true; }
   }
   function fresh() {
-    if (hasPending() || !initialized || pending) return null;
+    if (hasPending() || !initialized || pending || !authorityOnline) return null;
     return result;
   }
   function notify() { w.dispatchEvent(new Event('vishar-measurement-consent-change')); }
