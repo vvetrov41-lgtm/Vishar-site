@@ -21,6 +21,7 @@
   }
   function revokeLocal() {
     result = deny();
+    authorityOnline = false;
     locked = true;
     try { w.localStorage.setItem(JOURNAL, 'pending'); } catch (error) { /* inaccessible: deny for this document */ }
     try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
