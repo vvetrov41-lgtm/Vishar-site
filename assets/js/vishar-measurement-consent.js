@@ -68,6 +68,7 @@
     return next;
   }
   async function save(partial) {
+    if (!initialized) await load();
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
     if (partial.linkedSource === true) next.analytics = true;
