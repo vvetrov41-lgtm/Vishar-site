@@ -70,6 +70,8 @@
   async function save(partial) {
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
+    if (partial.linkedSource === true) next.analytics = true;
+    if (partial.analytics === false) next.linkedSource = false;
     if (!valid(next)) return false;
     // A failed previous revocation cannot be overwritten by an old grant.
     if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) return false;
