@@ -379,9 +379,11 @@ const TOUCH_KEY = 'vishar.analytics.touches.v1';
 const TOUCH_VISIT_KEY = 'vishar.analytics.visit.v1';
 const TOUCH_CONSENT_KEY = 'vishar-booking-attribution-consent';
 function touchConsent() {
+  if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.purpose('linkedSource');
   try { return localStorage.getItem(TOUCH_CONSENT_KEY); } catch (error) { return null; }
 }
 function setTouchConsent(value) {
+  if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.setPurpose('linkedSource', value);
   try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* private mode */ }
 }
 const TOUCH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
