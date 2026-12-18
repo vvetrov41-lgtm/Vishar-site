@@ -635,6 +635,9 @@
     }
 
     document.addEventListener('click', function (event) {
+      // Shared components already commits the complete disclosed choice.
+      // Do not enqueue a second, partial advertising write after that click.
+      if (typeof window !== 'undefined' && window.VisharMeasurementConsent) return;
       var target = event.target && event.target.closest
         ? event.target.closest('#cookie-accept, #cookie-decline')
         : null;
