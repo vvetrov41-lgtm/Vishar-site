@@ -11,6 +11,7 @@ export const MODULES = Object.freeze([
  'measurement-consent-worker-entry',
  'measurement-consent-bridge',
  'measurement-consent-bridge-entry',
+ 'measurement-consent-booking-client',
 ]);
 export async function buildConsentAssets(root,out) {
  const target=path.join(out,'assets/js/measurement-consent');

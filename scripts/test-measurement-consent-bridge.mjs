@@ -12,6 +12,7 @@ listener({...event,ports:[]});
 assert.equal(connections,0);
 listener(event);listener(event);
 assert.equal(connections,1);
+assert.deepEqual(port.last,{type:'vishar-consent-ready-v1'});
 port.onmessage({data:{id:1,op:'refresh'}});
 assert.deepEqual(worker.last,{id:1,op:'refresh'});
 worker.onmessage({data:{id:1,choice:null}});
