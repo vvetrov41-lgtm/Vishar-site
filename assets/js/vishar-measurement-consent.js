@@ -11,7 +11,6 @@
   var pending = true;
   var locked = false;
   var authorityOnline = false;
-  var readWasConfirmed = false;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -57,7 +56,6 @@
     try {
       var received = await readConfirmed();
       authorityOnline = true;
-      readWasConfirmed = true;
       // A pending withdrawal must never be overwritten by the old cookie.
       result = hasPending() ? deny() : received;
     } catch (error) {
