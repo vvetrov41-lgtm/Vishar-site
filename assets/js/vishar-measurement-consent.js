@@ -36,6 +36,9 @@
     if (hasPending() || !initialized || pending || !authorityOnline) return null;
     return result;
   }
+  function signalSnapshot() {
+    try { return w.localStorage.getItem(SIGNAL); } catch (error) { return null; }
+  }
   function notify() { w.dispatchEvent(new Event('vishar-measurement-consent-change')); }
   async function remote(method, choice) {
     var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' } };
@@ -53,10 +56,12 @@
   async function load() {
     pending = true;
     authorityOnline = false;
+    var before = signalSnapshot();
     try {
       var received = await readConfirmed();
+      // A cross-tab withdrawal may have overtaken this GET response.
+      if (before !== signalSnapshot()) throw Error('consent changed during read');
       authorityOnline = true;
-      // A pending withdrawal must never be overwritten by the old cookie.
       result = hasPending() ? deny() : received;
     } catch (error) {
       result = null;
@@ -134,7 +139,13 @@
   w.VisharMeasurementConsent = api;
   w.addEventListener('storage', function (event) {
     if (event.key === JOURNAL && event.newValue === 'pending') revokeLocal();
-    if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) refresh();
+    if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) {
+      // Suppress optional events synchronously while a fresh read is queued.
+      result = null;
+      authorityOnline = false;
+      notify();
+      refresh();
+    }
   });
   w.addEventListener('focus', refresh);
   w.addEventListener('pageshow', refresh);
