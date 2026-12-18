@@ -36,5 +36,22 @@ const last = client.revoke();
 assert.equal(await first, null);
 assert.deepEqual(await last, denied());
 assert.deepEqual(stored, denied());
+// Failed revocation followed by a successful read of the stale grant.
+await client.save(grant);
+offline = true;
+assert.equal(await client.revoke(), null);
+offline = false;
+assert.deepEqual(stored, grant);
+assert.equal(await client.refresh(), null);
+assert.equal(client.getChoice(), null);
+assert.deepEqual(await client.revoke(), denied());
+assert.deepEqual(await client.refresh(), denied());
+// Cookie write blocked during withdrawal, then stale server read.
+await client.save(grant);
+blocked = true;
+assert.equal(await client.revoke(), null);
+assert.equal(await client.refresh(), null);
+blocked = false;
+assert.deepEqual(await client.revoke(), denied());
 assert.throws(() => createConsentClient({origin:'https://crm.vishartattoo.com',fetchImpl}));
 console.log('measurement consent client passed');
