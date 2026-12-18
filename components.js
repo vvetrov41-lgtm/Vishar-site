@@ -528,15 +528,21 @@ banner.querySelector('#cookie-decline').addEventListener('click', async function
 }
 
 /* Re-open the banner from the privacy page ("Manage cookie preferences"). */
-window.visharManageCookies = function () {
-try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
-try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
+window.visharManageCookies = async function () {
+if (window.VisharMeasurementConsent) {
+  await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+} else {
+  try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
+  try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
+}
 clearTouchAttribution();
+denyAnalyticsConsent();
 const extra = document.getElementById('booking-attribution-consent');
 if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
 buildConsentBanner();
+window.dispatchEvent(new Event('vishar-measurement-consent-change'));
 };
 
 /* ── Homepage Tablet Layout ── */
