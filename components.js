@@ -499,7 +499,11 @@ banner.innerHTML = `
 
 banner.querySelector('#cookie-accept').addEventListener('click', async function () {
   if (window.VisharMeasurementConsent) {
-    const ok = await window.VisharMeasurementConsent.update({ analytics: true, linkedSource: true, meta: true, openai: true });
+    const disclosed = banner.getAttribute('data-vishar-advertising-disclosure') === '2026-10-08-capi';
+    const ok = await window.VisharMeasurementConsent.update({
+      analytics: true, linkedSource: true,
+      meta: disclosed, openai: disclosed
+    });
     if (!ok) return;
     captureTouchAttribution();
     banner.remove();
