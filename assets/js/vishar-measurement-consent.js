@@ -11,6 +11,7 @@
   var pending = true;
   var locked = false;
   var authorityOnline = false;
+  var unreadableStorage = false;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -29,8 +30,8 @@
   }
   function hasPending() {
     if (locked) return true;
-    try { return w.localStorage.getItem(JOURNAL) === 'pending'; }
-    catch (error) { return true; }
+    try { unreadableStorage = false; return w.localStorage.getItem(JOURNAL) === 'pending'; }
+    catch (error) { unreadableStorage = true; return true; }
   }
   function fresh() {
     if (hasPending() || !initialized || pending) return null;
@@ -78,7 +79,7 @@
     // local storage are unavailable. Do not reconstruct a grant from it.
     var fullChoice = PURPOSES.every(function (key) { return Object.hasOwn(partial, key); });
     var allDenied = fullChoice && PURPOSES.every(function (key) { return partial[key] === false; });
-    if (!authorityOnline && !allDenied) return false;
+    if ((!authorityOnline || hasPending()) && !allDenied) return false;
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
     if (partial.linkedSource === true) next.analytics = true;
