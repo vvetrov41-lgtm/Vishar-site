@@ -66,16 +66,21 @@ const fetchImpl = async (url, init = {}) => {
   return new Response('missing', { status: 404 });
 };
 
-const rootResponse = await handleBookingHostRequest(
-  new Request('https://booking.vishartattoo.com/?utm_source=test'),
-  { fetchImpl }
-);
-assert.equal(rootResponse.status, 200);
-assert.equal(rootResponse.headers.get('x-robots-tag'), 'noindex, follow');
-const rootHtml = await rootResponse.text();
-assert.match(rootHtml, /booking\.vishartattoo\.com\/api\/enquiry/);
-assert.doesNotMatch(rootHtml, /tattooai\.vvetrov41\.workers\.dev/);
-assert.deepEqual(upstreamGets, ['https://vishartattoo.com/booking/']);
+const rawQuery = '?utm_source=test&fbclid=synthetic&oppref=a%2Bb&x=1&x=2&space=a+b';
+for (const path of ['/', '/booking', '/booking/']) {
+  for (const method of ['GET', 'HEAD']) {
+    const response = await handleBookingHostRequest(
+      new Request('https://booking.vishartattoo.com' + path + rawQuery, { method }),
+      { fetchImpl }
+    );
+    assert.equal(response.status, 302);
+    assert.equal(response.headers.get('location'), 'https://vishartattoo.com/booking/' + rawQuery);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(await response.text(), '');
+  }
+}
+assert.deepEqual(upstreamGets, []);
+assert.equal((await handleBookingHostRequest(new Request('https://booking.vishartattoo.com/', { method: 'POST' }), { fetchImpl })).status, 405);
 
 const multipart = new FormData();
 for (const [key, value] of Object.entries({
@@ -184,7 +189,7 @@ const redirect = await handleBookingHostRequest(
   new Request('https://booking.vishartattoo.com/booking/?utm_campaign=x'),
   { fetchImpl }
 );
-assert.equal(redirect.status, 308);
-assert.equal(redirect.headers.get('location'), 'https://booking.vishartattoo.com/?utm_campaign=x');
+assert.equal(redirect.status, 302);
+assert.equal(redirect.headers.get('location'), 'https://vishartattoo.com/booking/?utm_campaign=x');
 
 console.log('booking host Worker tests passed');
