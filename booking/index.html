@@ -484,7 +484,9 @@
     }
 
     function metaPageConsent() {
-      return metaConsentForPage === null ? storedConsent(META_ADS_CONSENT_KEY) : metaConsentForPage;
+      return window.VisharMeasurementConsent
+        ? storedConsent(META_ADS_CONSENT_KEY)
+        : metaConsentForPage === null ? storedConsent(META_ADS_CONSENT_KEY) : metaConsentForPage;
     }
 
     function ensureMetaPixel() {
