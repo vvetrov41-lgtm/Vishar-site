@@ -121,7 +121,7 @@
   w.VisharMeasurementConsent = api;
   w.addEventListener('storage', function (event) {
     if (event.key === JOURNAL && event.newValue === 'pending') revokeLocal();
-    if (event.key === JOURNAL || event.key === SIGNAL) refresh();
+    if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) refresh();
   });
   w.addEventListener('focus', refresh);
   w.addEventListener('pageshow', refresh);
