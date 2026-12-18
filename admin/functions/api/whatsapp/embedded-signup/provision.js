@@ -741,6 +741,10 @@ export async function onRequestPost(context) {
       )
       : await discoverWabaFromToken(accessToken, metaAppSecret));
     stage = 'meta_selection';
+    if (route.integrationKey === KRISTINA_COEXISTENCE_KEY
+      && wabaId !== PINNED_ARTIST_WABA_IDS[KRISTINA_COEXISTENCE_KEY]) {
+      throw Object.assign(new Error('meta_selection_not_artist_waba'), { status: 409 });
+    }
     // Coexistence may finish without a phone number id; a pinned route then
     // asks for its own number, which verifyMetaSelection still requires to
     // belong to the returned WABA.

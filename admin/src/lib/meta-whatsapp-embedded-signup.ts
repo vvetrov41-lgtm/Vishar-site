@@ -185,6 +185,11 @@ const RUSSIAN_ERROR_COPY: Record<WhatsAppEmbeddedSignupErrorCode, string> = {
 };
 
 export function describeWhatsAppEmbeddedSignupError(cause: unknown, language: 'en' | 'ru'): string {
+  if (cause instanceof Error && cause.message === 'WhatsApp provisioning failed: meta_selection_not_artist_waba.') {
+    return language === 'ru'
+      ? 'Meta вернула другой аккаунт WhatsApp Business. CRM не сохранила подключение. Проверьте бизнес-портфель и аккаунт в Meta. Если нужного аккаунта нет, обратитесь в поддержку.'
+      : 'Meta returned a different WhatsApp Business Account. The CRM did not save this connection. Check the business portfolio and account in Meta or contact support if the correct account is missing.';
+  }
   if (!(cause instanceof WhatsAppEmbeddedSignupError)) {
     return cause instanceof Error
       ? cause.message

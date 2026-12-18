@@ -104,6 +104,18 @@ describe('Meta WhatsApp Embedded Signup event boundary', () => {
     expect(describeWhatsAppEmbeddedSignupError(cause, 'ru')).toContain('[WA_META_PROVIDER_ERROR]');
   });
 
+  it('explains the different WhatsApp business account refusal without exposing account details', () => {
+    const rejected = new Error('WhatsApp provisioning failed: meta_selection_not_artist_waba.');
+    expect(describeWhatsAppEmbeddedSignupError(rejected, 'en')).toBe(
+      'Meta returned a different WhatsApp Business Account. The CRM did not save this connection. Check the business portfolio and account in Meta or contact support if the correct account is missing.',
+    );
+    expect(describeWhatsAppEmbeddedSignupError(rejected, 'ru')).toBe(
+      'Meta вернула другой аккаунт WhatsApp Business. CRM не сохранила подключение. Проверьте бизнес-портфель и аккаунт в Meta. Если нужного аккаунта нет, обратитесь в поддержку.',
+    );
+    expect(describeWhatsAppEmbeddedSignupError(new Error('meta_phone_not_in_waba'), 'en'))
+      .toBe('meta_phone_not_in_waba');
+  });
+
   it('calls FB.login synchronously after the SDK has been prepared', async () => {
     const originalFb = window.FB;
     const originalAsyncInit = window.fbAsyncInit;
