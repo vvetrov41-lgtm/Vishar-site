@@ -572,7 +572,6 @@ if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
 buildConsentBanner(true);
-window.dispatchEvent(new Event('vishar-measurement-consent-change'));
 };
 
 /* ── Homepage Tablet Layout ── */
