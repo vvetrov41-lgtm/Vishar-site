@@ -90,6 +90,7 @@
           if (w.localStorage.getItem(JOURNAL) === 'pending') throw Error('unwritable revocation journal');
         } catch (error) { throw Error('revocation journal unavailable'); }
         locked = false;
+        try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
       }
       result = observed;
       return true;
