@@ -382,8 +382,7 @@ function touchConsent() {
   try { return localStorage.getItem(TOUCH_CONSENT_KEY); } catch (error) { return null; }
 }
 function setTouchConsent(value) {
-  if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.setPurpose('linkedSource', value);
-  try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* private mode */ }
+  try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* legacy only; no server authorisation */ }
 }
 const TOUCH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
