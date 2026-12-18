@@ -546,7 +546,27 @@
       }
     }
 
+    function syncAdvertisingProviderState() {
+      const meta = storedConsent(META_ADS_CONSENT_KEY) === 'granted';
+      const openai = storedConsent(OPENAI_ADS_CONSENT_KEY) === 'granted';
+      try {
+        if (typeof window.fbq === 'function') window.fbq('consent', meta ? 'grant' : 'revoke');
+        if (meta) ensureMetaPixel();
+      } catch (error) { /* best effort; event gates still reject denial */ }
+      try {
+        if (typeof window.oaiq === 'function') window.oaiq('consent', openai);
+        if (openai && typeof window.visharLoadOpenAiAdsPixel === 'function') window.visharLoadOpenAiAdsPixel();
+      } catch (error) { /* best effort */ }
+    }
+
     function applyKnownAdvertisingChoices() {
+      if (window.VisharMeasurementConsent) {
+        syncAdvertisingProviderState();
+        return {
+          openAiKnown: storedConsent(OPENAI_ADS_CONSENT_KEY) !== null,
+          metaKnown: storedConsent(META_ADS_CONSENT_KEY) !== null
+        };
+      }
       const openAiChoice = storedConsent(OPENAI_ADS_CONSENT_KEY);
       const metaChoice = metaPageConsent();
       if (openAiChoice === 'granted' || openAiChoice === 'denied') setOpenAiAdsConsent(openAiChoice);
