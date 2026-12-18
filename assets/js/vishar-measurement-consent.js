@@ -1,0 +1,124 @@
+/* First-party consent authority. No legacy grants, identifiers, cross-origin frames or workers. */
+(function (w) {
+  'use strict';
+  var ENDPOINT = '/api/measurement-consent';
+  var VERSION = 'v1';
+  var PURPOSES = ['analytics', 'linkedSource', 'meta', 'openai'];
+  var JOURNAL = 'vishar.measurement.revocation.v1';
+  var SIGNAL = 'vishar.measurement.updated.v1';
+  var result = null;
+  var initialized = false;
+  var pending = true;
+  var locked = false;
+  var serial = Promise.resolve();
+  function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
+  function valid(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+    if (Object.keys(value).length !== PURPOSES.length + 1 || value.version !== VERSION) return false;
+    if (!PURPOSES.every(function (key) { return typeof value[key] === 'boolean'; })) return false;
+    return !value.linkedSource || value.analytics;
+  }
+  function revokeLocal() {
+    result = deny();
+    locked = true;
+    try { w.localStorage.setItem(JOURNAL, 'pending'); } catch (error) { /* inaccessible: deny for this document */ }
+    try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
+    w.dispatchEvent(new Event('vishar-measurement-consent-change'));
+  }
+  function hasPending() {
+    if (locked) return true;
+    try { return w.localStorage.getItem(JOURNAL) === 'pending'; }
+    catch (error) { return true; }
+  }
+  function fresh() {
+    if (hasPending()) return null;
+    return result;
+  }
+  function notify() { w.dispatchEvent(new Event('vishar-measurement-consent-change')); }
+  async function remote(method, choice) {
+    var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' } };
+    if (method === 'POST') options.body = JSON.stringify(choice);
+    var res = await w.fetch(ENDPOINT, options);
+    if (!res.ok) throw Error('consent endpoint unavailable');
+    var body = await res.json();
+    if (!body || body.ok !== true) throw Error('invalid consent response');
+    return body;
+  }
+  async function readConfirmed() {
+    var payload = await remote('GET');
+    return valid(payload.choice) ? payload.choice : null;
+  }
+  async function load() {
+    if (pending) return;
+    pending = true;
+    try {
+      var received = await readConfirmed();
+      // A pending withdrawal must never be overwritten by the old cookie.
+      result = hasPending() ? deny() : received;
+    } catch (error) {
+      result = null;
+    }
+    initialized = true;
+    pending = false;
+    notify();
+  }
+  function enqueue(action) {
+    var next = serial.then(action, action);
+    serial = next.catch(function () {});
+    return next;
+  }
+  async function save(partial) {
+    var base = fresh() || deny();
+    var next = Object.assign({}, base, partial, { version: VERSION });
+    if (!valid(next)) return false;
+    // Revoke before performing any I/O, including ambiguous offline failure.
+    var reducing = PURPOSES.some(function (key) { return base[key] && !next[key]; });
+    if (reducing || PURPOSES.every(function (key) { return next[key] === false; })) revokeLocal();
+    if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) return false;
+    pending = true;
+    try {
+      await remote('POST', next);
+      var observed = await readConfirmed();
+      if (!valid(observed) || PURPOSES.some(function (key) { return observed[key] !== next[key]; })) throw Error('consent readback mismatch');
+      if (hasPending()) {
+        if (PURPOSES.some(function (key) { return observed[key]; })) throw Error('pending revocation');
+        try {
+          w.localStorage.removeItem(JOURNAL);
+          if (w.localStorage.getItem(JOURNAL) === 'pending') throw Error('unwritable revocation journal');
+        } catch (error) { throw Error('revocation journal unavailable'); }
+        locked = false;
+      }
+      result = observed;
+      return true;
+    } catch (error) {
+      result = deny();
+      return false;
+    } finally {
+      pending = false;
+      initialized = true;
+      notify();
+    }
+  }
+  function update(partial) { return enqueue(function () { return save(partial); }); }
+  function refresh() { return enqueue(load); }
+  function purpose(key) {
+    if (!PURPOSES.includes(key)) return null;
+    if (!initialized || pending || hasPending()) return 'denied';
+    return result && result[key] ? 'granted' : result ? 'denied' : null;
+  }
+  var api = {
+    ready: function () { return initialized && !pending; },
+    purpose: purpose,
+    update: update,
+    refresh: refresh,
+    denied: deny
+  };
+  w.VisharMeasurementConsent = api;
+  w.addEventListener('storage', function (event) {
+    if (event.key === JOURNAL && event.newValue === 'pending') revokeLocal();
+    if (event.key === JOURNAL || event.key === SIGNAL) refresh();
+  });
+  w.addEventListener('focus', refresh);
+  w.addEventListener('pageshow', refresh);
+  refresh();
+})(window);
