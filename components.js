@@ -457,13 +457,18 @@ function offerAttributionConsentUpgrade() {
   banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
   banner.innerHTML = '<p class="text-sm leading-relaxed text-white/60 mb-4">Optional booking source history: with your permission, this site can remember the first and latest known visit sources for 30 days, and link them to an enquiry if you send one. No previous visits are recovered. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a></p><div class="flex gap-3"><button type="button" id="touch-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black">Allow</button><button type="button" id="touch-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm text-white/70">No thanks</button></div>';
   (document.getElementById('booking-consent') || document.body).appendChild(banner);
-  banner.querySelector('#touch-accept').addEventListener('click', function () {
-    setTouchConsent('granted');
+  banner.querySelector('#touch-accept').addEventListener('click', async function () {
+    if (window.VisharMeasurementConsent) {
+      const ok = await window.VisharMeasurementConsent.update({ linkedSource: true });
+      if (!ok) return;
+    } else setTouchConsent('granted');
     captureTouchAttribution();
     banner.remove();
   });
-  banner.querySelector('#touch-decline').addEventListener('click', function () {
-    setTouchConsent('denied');
+  banner.querySelector('#touch-decline').addEventListener('click', async function () {
+    if (window.VisharMeasurementConsent) {
+      await window.VisharMeasurementConsent.update({ linkedSource: false });
+    } else setTouchConsent('denied');
     clearTouchAttribution();
     banner.remove();
   });
