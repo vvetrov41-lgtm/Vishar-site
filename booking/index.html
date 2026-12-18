@@ -467,6 +467,11 @@
     }
 
     function setOpenAiAdsConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({ openai: value === 'granted' })
+          .then(function (ok) { if (ok) syncAdvertisingProviderState(); });
+        return;
+      }
       try { localStorage.setItem(OPENAI_ADS_CONSENT_KEY, value); } catch (error) { /* private browsing */ }
       try {
         if (typeof window.oaiq === 'function') window.oaiq('consent', value === 'granted');
