@@ -16,6 +16,6 @@ assert.equal(validate(null), null);
 assert.throws(() => writeCookie({}));
 assert.match(writeCookie(grant), /; Path=\/; Secure; HttpOnly; SameSite=Strict;/);
 assert.doesNotMatch(writeCookie(grant), /Domain=/i);
-for (const origin of ['https://vishartattoo.com','https://booking.vishartattoo.com']) assert.equal(allowedOrigin(origin), true);
-for (const origin of ['https://crm.vishartattoo.com','https://booking.vishartattoo.com.evil.example','http://vishartattoo.com','null',null,'https://vishar-site.pages.dev']) assert.equal(allowedOrigin(origin), false);
+for (const origin of ['https://vishartattoo.com']) assert.equal(allowedOrigin(origin), true);
+for (const origin of ['https://booking.vishartattoo.com','https://crm.vishartattoo.com','https://booking.vishartattoo.com.evil.example','http://vishartattoo.com','null',null,'https://vishar-site.pages.dev']) assert.equal(allowedOrigin(origin), false);
 console.log('measurement consent contract passed');
