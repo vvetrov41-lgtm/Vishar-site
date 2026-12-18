@@ -192,4 +192,15 @@ const redirect = await handleBookingHostRequest(
 assert.equal(redirect.status, 302);
 assert.equal(redirect.headers.get('location'), 'https://vishartattoo.com/booking/?utm_campaign=x');
 
+const clean = await handleBookingHostRequest(new Request('https://booking.vishartattoo.com/'), { fetchImpl });
+assert.equal(clean.status, 302);
+assert.equal(clean.headers.get('location'), 'https://vishartattoo.com/booking/');
+const privacy = await handleBookingHostRequest(new Request('https://booking.vishartattoo.com/privacy/'), { fetchImpl: async () => new Response('<html>Privacy</html>', { status: 200 }) });
+assert.equal(privacy.status, 200, 'Privacy route must remain available');
+assert.equal(privacy.headers.get('location'), null);
+const staticAsset = await handleBookingHostRequest(new Request('https://booking.vishartattoo.com/assets/css/tailwind.css'), { fetchImpl });
+assert.equal(staticAsset.status, 200);
+assert.equal(await staticAsset.text(), 'body{background:#000}');
+assert.equal((await handleBookingHostRequest(new Request('https://booking.vishartattoo.com/booking/?utm_source=x#fragment'), { fetchImpl })).headers.get('location'), 'https://vishartattoo.com/booking/?utm_source=x');
+
 console.log('booking host Worker tests passed');
