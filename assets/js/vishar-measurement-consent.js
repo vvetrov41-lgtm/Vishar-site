@@ -11,7 +11,6 @@
   var pending = true;
   var locked = false;
   var authorityOnline = false;
-  var lastConfirmed = null;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -58,7 +57,6 @@
       authorityOnline = true;
       // A pending withdrawal must never be overwritten by the old cookie.
       result = hasPending() ? deny() : received;
-      lastConfirmed = result;
     } catch (error) {
       result = null;
       authorityOnline = false;
@@ -100,7 +98,6 @@
         try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
       }
       result = observed;
-      lastConfirmed = observed;
       authorityOnline = true;
       return true;
     } catch (error) {
