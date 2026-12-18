@@ -367,8 +367,7 @@ try { return localStorage.getItem(CONSENT_KEY); } catch (e) { return null; }
 }
 
 function setConsent(value) {
-if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.setPurpose('analytics', value);
-try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* private browsing: banner will just reappear */ }
+try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* legacy only; never authorises server purpose */ }
 }
 
 
