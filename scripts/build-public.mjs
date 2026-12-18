@@ -27,6 +27,7 @@ import { renderPricingCopy } from './lib/pricing-copy.mjs';
 import { GUIDE_PDF_PATH, readGuidePdf, REWORK_ASSET_PATHS, readReworkAsset } from './lib/lead-magnet-asset.mjs';
 import { prepareGalleryAssets, applyPreparedGalleryMarkup } from './prepare-gallery-assets.mjs';
 import { buildStaticHtml } from './build-static-html.mjs';
+import { buildConsentAssets } from './build-measurement-consent-assets.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -302,6 +303,7 @@ async function main() {
     const prepared = await prepareGalleryAssets(outDir,{provenancePath:path.join(rootDir,'scripts','gallery-generated-sidecars.json'),persistProvenance:false});
     await buildStaticHtml({ write: true, outputRoot: outDir });
     await applyPreparedGalleryMarkup(outDir, prepared);
+    await buildConsentAssets(rootDir, outDir);
     const built = await collectPublicFiles(outDir);
     if (built.problems.length) throw Error(built.problems.join('\n'));
     for (const [file,id] of [['faq','faq'],['colour-realism-tattoo-london','colour-realism'],['black-and-grey-realism-london','black-grey']]) {
