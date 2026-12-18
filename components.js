@@ -1004,7 +1004,7 @@ window.addEventListener('vishar-measurement-consent-change', function () {
   }
   const oldBanner = document.getElementById('cookie-consent');
   if (oldBanner) oldBanner.remove();
-  if (value === null) buildConsentBanner();
+  if (value === null && !document.getElementById('advertising-measurement-consent')) buildConsentBanner();
   if (value === 'granted' && touchConsent() === 'granted') captureTouchAttribution();
 });
 populateBookingWindow();
