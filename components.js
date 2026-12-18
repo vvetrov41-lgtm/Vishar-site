@@ -25,7 +25,7 @@ if (!window.VisharMeasurementConsent) {
   const authority = document.createElement('script');
   authority.async = true;
   authority.src = '/assets/js/vishar-measurement-consent.js';
-  document.head.appendChild(authority);
+  if (document.head && typeof document.head.appendChild === 'function') document.head.appendChild(authority);
 }
 
 /* ── Config ── */
