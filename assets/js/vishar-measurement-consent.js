@@ -73,6 +73,11 @@
   }
   async function save(partial) {
     if (!initialized) await load();
+    // A stale cookie may survive a failed revocation when both network and
+    // local storage are unavailable. Do not reconstruct a grant from it.
+    var fullChoice = PURPOSES.every(function (key) { return Object.hasOwn(partial, key); });
+    var allDenied = fullChoice && PURPOSES.every(function (key) { return partial[key] === false; });
+    if (!authorityOnline && !allDenied) return false;
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
     if (partial.linkedSource === true) next.analytics = true;
