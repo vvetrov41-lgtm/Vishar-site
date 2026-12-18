@@ -24,7 +24,7 @@
     authorityOnline = false;
     locked = true;
     try { w.localStorage.setItem(JOURNAL, 'pending'); } catch (error) { /* inaccessible: deny for this document */ }
-    try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
+    try { w.localStorage.setItem(SIGNAL, String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
     w.dispatchEvent(new Event('vishar-measurement-consent-change'));
   }
   function hasPending() {
@@ -107,7 +107,7 @@
           if (w.localStorage.getItem(JOURNAL) === 'pending') throw Error('unwritable revocation journal');
         } catch (error) { throw Error('revocation journal unavailable'); }
         locked = false;
-        try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
+        try { w.localStorage.setItem(SIGNAL, String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
       }
       result = observed;
       authorityOnline = true;
