@@ -494,14 +494,31 @@ banner.innerHTML = `
   </div>`;
 (document.getElementById('booking-consent') || document.body).appendChild(banner);
 
-banner.querySelector('#cookie-accept').addEventListener('click', function () {
+banner.querySelector('#cookie-accept').addEventListener('click', async function () {
+  if (window.VisharMeasurementConsent) {
+    const ok = await window.VisharMeasurementConsent.update({ analytics: true, linkedSource: true, meta: true, openai: true });
+    if (!ok) return;
+    captureTouchAttribution();
+    banner.remove();
+    grantAnalyticsConsent();
+    window.dispatchEvent(new Event('vishar-measurement-consent-change'));
+    return;
+  }
   setConsent('granted');
   setTouchConsent('granted');
   captureTouchAttribution();
   banner.remove();
   grantAnalyticsConsent();
 });
-banner.querySelector('#cookie-decline').addEventListener('click', function () {
+banner.querySelector('#cookie-decline').addEventListener('click', async function () {
+  if (window.VisharMeasurementConsent) {
+    await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+    clearTouchAttribution();
+    banner.remove();
+    denyAnalyticsConsent();
+    window.dispatchEvent(new Event('vishar-measurement-consent-change'));
+    return;
+  }
   setConsent('denied');
   setTouchConsent('denied');
   clearTouchAttribution();
