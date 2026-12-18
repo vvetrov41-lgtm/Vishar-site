@@ -578,6 +578,13 @@
     }
 
     function setMissingAdvertisingConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({
+          openai: value === 'granted',
+          meta: value === 'granted'
+        }).then(function (ok) { if (ok || value === 'denied') syncAdvertisingProviderState(); });
+        return;
+      }
       if (storedConsent(OPENAI_ADS_CONSENT_KEY) === null) setOpenAiAdsConsent(value);
       if (metaPageConsent() === null) setMetaAdsConsent(value);
     }
