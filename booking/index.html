@@ -60,12 +60,8 @@
       first.parentNode.insertBefore(js, first);
     };
 
-    var consent = null;
-    try { consent = localStorage.getItem('vishar-openai-ads-consent'); } catch (error) { consent = null; }
-    if (consent === 'granted') {
-      w.oaiq('consent', true);
-      w.visharLoadOpenAiAdsPixel();
-    }
+    // The first-party confirmed choice is applied after consent readback.
+    // Never load an advertising SDK from a legacy localStorage grant.
   })(window, document, 'script', 'https://bzrcdn.openai.com/sdk/oaiq.min.js');
   </script>
   <!-- Staging must set its own preview Worker URL. Empty means production
@@ -620,13 +616,9 @@
 
     function trackOpenAiLead(eventId) {
       try {
+        if (storedConsent(OPENAI_ADS_CONSENT_KEY) !== 'granted') return;
         if (typeof window.oaiq !== 'function') return;
-        window.oaiq(
-          'measure',
-          'lead_created',
-          { type: 'customer_action' },
-          { event_id: eventId, opt_out: true }
-        );
+        window.oaiq('measure', 'lead_created', { type: 'customer_action' }, { event_id: eventId });
       } catch (error) {
         console.warn('OpenAI Ads conversion tracking failed', error);
       }
