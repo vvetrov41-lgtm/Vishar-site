@@ -74,7 +74,10 @@
     // Revoke before performing any I/O, including ambiguous offline failure.
     var reducing = PURPOSES.some(function (key) { return base[key] && !next[key]; });
     if (reducing || PURPOSES.every(function (key) { return next[key] === false; })) revokeLocal();
-    if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) return false;
+    if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) {
+      pending = false;
+      return false;
+    }
     pending = true;
     try {
       await remote('POST', next);
