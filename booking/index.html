@@ -525,6 +525,11 @@
     }
 
     function setMetaAdsConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({ meta: value === 'granted' })
+          .then(function (ok) { if (ok) syncAdvertisingProviderState(); });
+        return;
+      }
       try {
         localStorage.setItem(META_ADS_CONSENT_KEY, value);
         localStorage.setItem(META_ADS_CONSENT_VERSION_KEY, META_ADS_CONSENT_VERSION);
