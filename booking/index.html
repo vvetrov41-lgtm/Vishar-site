@@ -620,6 +620,7 @@
     }
 
     function syncAdvertisingMeasurementConsentUi() {
+      if (window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
       const known = applyKnownAdvertisingChoices();
       if (known.openAiKnown && known.metaKnown) return;
 
