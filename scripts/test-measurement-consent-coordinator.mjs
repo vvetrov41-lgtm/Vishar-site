@@ -3,7 +3,7 @@ import { createConsentCoordinator } from '../lib/measurement-consent-coordinator
 import { denied } from '../lib/measurement-consent.mjs';
 const grant = {...denied(),meta:true};
 let stored = null, pending = false, fail = false, quota = false, deferred = null;
-const journal = {pending:async()=>pending,begin:async()=>{if(quota)throw Error('quota');pending=true},finish:async()=>{pending=false}};
+const journal = {exclusive:async task=>task(),pending:async()=>pending,begin:async()=>{if(quota)throw Error('quota');pending=true},finish:async()=>{pending=false}};
 const coordinator = createConsentCoordinator({journal,read:async()=>{const snapshot=stored;if(deferred)await deferred;return snapshot},write:async choice=>{if(fail)throw Error('offline');stored=choice}});
 assert.equal(await coordinator.refresh(),null);
 assert.deepEqual(await coordinator.save(grant),grant);
