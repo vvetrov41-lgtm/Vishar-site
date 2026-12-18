@@ -471,6 +471,7 @@ function offerAttributionConsentUpgrade() {
 
 /* ── Cookie consent banner ── */
 function buildConsentBanner() {
+if (window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
 const stored = getConsent();
 if (stored === 'granted') {
   if (touchConsent() === 'granted') captureTouchAttribution();
