@@ -49,6 +49,9 @@ jobs:
       - name: Validate static site
         run: npm run validate:site
 
+      - name: Verify consent failure recovery and cross-tab revocation
+        run: node scripts/test-measurement-consent-client.mjs
+
       - name: Check deferred homepage 3D startup
         run: node --test scripts/test-machine-startup.mjs
 
