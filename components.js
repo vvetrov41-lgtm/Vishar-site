@@ -12,6 +12,22 @@ shared accessibility wiring.
 (function () {
 'use strict';
 
+// Every page using shared components needs the same first-party choice.
+// Until the authority script loads, deny optional measurement rather than
+// falling back to obsolete localStorage grants.
+if (!window.VisharMeasurementConsent) {
+  window.VisharMeasurementConsent = {
+    ready: function () { return false; },
+    purpose: function () { return 'denied'; },
+    update: function () { return Promise.resolve(false); },
+    refresh: function () { return Promise.resolve(); }
+  };
+  const authority = document.createElement('script');
+  authority.async = true;
+  authority.src = '/assets/js/vishar-measurement-consent.js';
+  document.head.appendChild(authority);
+}
+
 /* ── Config ── */
 const BOOKING_URL = '/booking/';
 // Single source of truth for availability. Change only this line; HTML uses a neutral fallback.
