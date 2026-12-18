@@ -646,11 +646,13 @@
     });
 
     function scheduleAdvertisingMeasurementConsentUi() {
-      // components.js also initializes on DOMContentLoaded. Run one task later
-      // so its shared cookie banner exists before deciding whether a separate
-      // advertising-measurement prompt is needed.
+      // components.js also initializes on DOMContentLoaded. Run after consent readback.
       window.setTimeout(syncAdvertisingMeasurementConsentUi, 0);
     }
+    window.addEventListener('vishar-measurement-consent-change', function () {
+      syncAdvertisingProviderState();
+      scheduleAdvertisingMeasurementConsentUi();
+    });
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', scheduleAdvertisingMeasurementConsentUi, { once: true });
