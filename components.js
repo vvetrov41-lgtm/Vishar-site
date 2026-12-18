@@ -994,6 +994,19 @@ setupBookingCircleVideo();
 setupAiIdeaLeadCapture();
 buildStickyCta();
 buildConsentBanner();
+window.addEventListener('vishar-measurement-consent-change', function () {
+  if (!window.VisharMeasurementConsent || !window.VisharMeasurementConsent.ready()) return;
+  const value = getConsent();
+  if (value === 'granted') grantAnalyticsConsent();
+  else {
+    denyAnalyticsConsent();
+    clearTouchAttribution();
+  }
+  const oldBanner = document.getElementById('cookie-consent');
+  if (oldBanner) oldBanner.remove();
+  if (value === null) buildConsentBanner();
+  if (value === 'granted' && touchConsent() === 'granted') captureTouchAttribution();
+});
 populateBookingWindow();
 refineHomepageTabletLayout();
 refineServiceFeatureCards();
