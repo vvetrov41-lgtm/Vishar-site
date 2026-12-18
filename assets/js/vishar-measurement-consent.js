@@ -11,7 +11,6 @@
   var pending = true;
   var locked = false;
   var authorityOnline = false;
-  var unreadableStorage = false;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -30,8 +29,8 @@
   }
   function hasPending() {
     if (locked) return true;
-    try { unreadableStorage = false; return w.localStorage.getItem(JOURNAL) === 'pending'; }
-    catch (error) { unreadableStorage = true; return true; }
+    try { return w.localStorage.getItem(JOURNAL) === 'pending'; }
+    catch (error) { return true; }
   }
   function fresh() {
     if (hasPending() || !initialized || pending) return null;
