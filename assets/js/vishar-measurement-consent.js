@@ -49,7 +49,6 @@
     return valid(payload.choice) ? payload.choice : null;
   }
   async function load() {
-    if (pending) return;
     pending = true;
     try {
       var received = await readConfirmed();
@@ -57,10 +56,11 @@
       result = hasPending() ? deny() : received;
     } catch (error) {
       result = null;
+    } finally {
+      initialized = true;
+      pending = false;
+      notify();
     }
-    initialized = true;
-    pending = false;
-    notify();
   }
   function enqueue(action) {
     var next = serial.then(action, action);
