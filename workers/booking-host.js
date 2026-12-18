@@ -207,6 +207,17 @@ export async function handleBookingHostRequest(request, { fetchImpl = fetch } = 
     });
   }
 
+  // Temporary, narrowly scoped migration; leave all service routes unchanged.
+  if (['/', '/booking', '/booking/'].includes(url.pathname)) {
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: UPSTREAM_ORIGIN + '/booking/' + url.search,
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
   const route = classifyBookingHostPath(url.pathname);
   if (!route) return new Response('Not found.', { status: 404, headers: { 'cache-control': 'no-store' } });
 
