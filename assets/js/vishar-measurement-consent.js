@@ -10,6 +10,8 @@
   var initialized = false;
   var pending = true;
   var locked = false;
+  var authorityOnline = false;
+  var lastConfirmed = null;
   var serial = Promise.resolve();
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
@@ -50,12 +52,16 @@
   }
   async function load() {
     pending = true;
+    authorityOnline = false;
     try {
       var received = await readConfirmed();
+      authorityOnline = true;
       // A pending withdrawal must never be overwritten by the old cookie.
       result = hasPending() ? deny() : received;
+      lastConfirmed = result;
     } catch (error) {
       result = null;
+      authorityOnline = false;
     } finally {
       initialized = true;
       pending = false;
@@ -94,9 +100,12 @@
         try { w.localStorage.setItem(SIGNAL, String(Date.now())); } catch (error) { /* best effort */ }
       }
       result = observed;
+      lastConfirmed = observed;
+      authorityOnline = true;
       return true;
     } catch (error) {
       result = deny();
+      authorityOnline = false;
       return false;
     } finally {
       pending = false;
@@ -108,7 +117,7 @@
   function refresh() { return enqueue(load); }
   function purpose(key) {
     if (!PURPOSES.includes(key)) return null;
-    if (!initialized || pending || hasPending()) return 'denied';
+    if (!initialized || pending || hasPending() || !authorityOnline) return 'denied';
     return result && result[key] ? 'granted' : result ? 'denied' : null;
   }
   var api = {
