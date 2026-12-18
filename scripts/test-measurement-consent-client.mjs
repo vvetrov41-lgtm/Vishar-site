@@ -4,6 +4,12 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const script = readFileSync(new URL('../assets/js/vishar-measurement-consent.js', import.meta.url), 'utf8');
+const components = readFileSync(new URL('../components.js', import.meta.url), 'utf8');
+assert.match(components, /authority\.src = '\/assets\/js\/vishar-measurement-consent\.js'/,
+  'every page using components must load the first-party authority');
+assert.match(components, /ready: function \(\) \{ return false; \}/,
+  'missing authority must fail closed, not trust legacy localStorage');
+
 const ALL = ['analytics', 'linkedSource', 'meta', 'openai'];
 const denied = { version: 'v1', analytics: false, linkedSource: false, meta: false, openai: false };
 const granted = { version: 'v1', analytics: true, linkedSource: true, meta: true, openai: true };
