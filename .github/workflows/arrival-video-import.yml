@@ -1,0 +1,24 @@
+name: Import arrival video
+on:
+  push:
+    branches: [docs/arrival-parking-20261219]
+    paths: [.github/workflows/arrival-video-import.yml]
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download and verify
+        run: |
+          mkdir -p assets/video
+          curl --fail --location --retry 3 'https://drive.google.com/uc?export=download&id=1uu3ozbPgdhEzvH1X-K38sf8cmRSMifGj' -o assets/video/studio-arrival.mp4
+          echo 'ec136415c3c1bafc2b4b30bc2350e4589228cbbda7bcf8ffa9789b4a6cfa4f01  assets/video/studio-arrival.mp4' | sha256sum -c -
+      - name: Commit verified video
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add assets/video/studio-arrival.mp4
+          git commit -m 'Add verified studio arrival video'
+          git push
