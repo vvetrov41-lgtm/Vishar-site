@@ -5,7 +5,7 @@ const embedded=!!body.closest("dialog");
 let view="front",mode="project",hours=7,budget=2000,started=false,combine=false,activeRegion="";
 const assetRoot=new URL("calculator3d/",document.currentScript.src);
 const HAS_3D=true; // Static checks may run without downloaded model assets.
-let modelMode=HAS_3D?"3d":"2d",modelHost=null,modelViewer=null,modelLoad=null,modelFailed=false;
+let flip=false,modelMode=HAS_3D?"3d":"2d",modelHost=null,modelViewer=null,modelLoad=null,modelFailed=false;
 const node=(tag,cls,txt)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;};
 const money=n=>"£"+n.toLocaleString("en-GB",{maximumFractionDigits:0});
 function event(name){try{if(location.hostname==="vishartattoo.com"&&localStorage.getItem("vishar-cookie-consent")==="granted")window.gtag?.("event",name,{calculator_version:3});}catch{}}
@@ -21,36 +21,38 @@ function choose(region,part,side,surface="unsure",other=""){
  if(combine){p.areas=p.areas.filter(x=>x.region!==region);p.areas.push(a);}else p.areas=[a];activeRegion=region;mode="project";start();return a;
 }
 function pickZone(area,side,facet){
+ if(facet==="palm"||facet==="sole"){modelMessage="Palm and sole tattoos are not available.";render();return;}
  const key=map[area];if(!key)return;
  const [region,part]=key,surface=["forearm","upper_arm","thigh"].includes(part)&&["front","back","inner","outer"].includes(facet)?facet:area==="inner_forearm"||area==="inner_thigh"?"inner":area==="hamstring"?"back":area==="outer_thigh"?"front":area==="outer_forearm"?(view==="front"?"front":"back"):"unsure",other=area==="armpit"?"Armpit":area==="glutes"?"Glutes":"";
- pickPlacement(region,part,side,surface,other);
+ pickPlacement(region,part,side,surface,other,["arm","leg"].includes(region)?facet:"");
 }
-function pickPlacement(region,part,side,surface="unsure",other=""){
- const existing=areaFor(region);
- if(!combine||!existing||api.large(api.regionByKey(region),part)){choose(region,part,side,surface,other);render();return;}
+function pickPlacement(region,part,side,surface="unsure",other="",facet=""){
+ const existing=areaFor(region),fk=region+"|"+part,was=facets[fk]?.f,remember=()=>{if(facet)facets[fk]={f:facet,s:side};else delete facets[fk];},refuse=m=>{modelMessage=m;render();};
+ if(!combine||!existing||api.large(api.regionByKey(region),part)){remember();choose(region,part,side,surface,other);render();return;}
  activeRegion=region;
  const isPaired=api.paired(region)||api.sidedPlacement(part);
  if(isPaired&&side&&!api.sided(existing))existing.side=side;
  // One side per region in the enquiry schema.
  if(isPaired&&side&&existing.side!==side){
-  if(existing.side!=="both"&&existing.placements.length===1&&existing.placements[0]===part){existing.side="both";render();return;}
-  modelMessage="Choose the same side or start a separate calculation for the opposite side.";render();return;
+  if(existing.side!=="both"&&existing.placements.length===1&&existing.placements[0]===part){remember();existing.side="both";render();return;}
+  refuse("Choose the same side or start a separate calculation for the opposite side.");return;
  }
  if(region==="other"||part==="other"||existing.placements.includes("other")){
-  modelMessage="This placement needs a separate calculation.";render();return;
+  refuse("This placement needs a separate calculation.");return;
  }
  const old=existing.placements;
- if(old.some(k=>api.large(api.regionByKey(region),k))){modelMessage="The existing preset covers its component zones. Change its coverage instead.";render();return;}
+ if(old.some(k=>api.large(api.regionByKey(region),k))){refuse("The existing preset covers its component zones. Change its coverage instead.");return;}
  if(old.includes(part)){
-  if(old.length===1&&part==="forearm"&&existing.surface!==surface&&surface!=="unsure"&&existing.coverage!=="wrap"){existing.coverage="wrap";existing.surface="unsure";render();return;}
-  existing.placements=old.filter(k=>k!==part);
- }else existing.placements=[...old,part];
+  if(old.length===1&&part==="forearm"&&existing.surface!==surface&&surface!=="unsure"&&existing.coverage!=="wrap"){remember();existing.coverage="wrap";existing.surface="unsure";render();return;}
+  if(facet&&was!==facet){remember();if(old.length<2&&surface!=="unsure")existing.surface=surface;render();return;}
+  remember();existing.placements=old.filter(k=>k!==part);
+ }else{remember();existing.placements=[...old,part];}
  if(!existing.placements.length){p.areas=p.areas.filter(x=>x!==existing);activeRegion=p.areas.at(-1)?.region||"";}
  else if(existing.placements.length>1){existing.scale="area";existing.coverage="unsure";existing.surface="unsure";const order=api.regionByKey(region).placements.map(x=>x[0]);existing.placements.sort((a,b)=>order.indexOf(a)-order.indexOf(b));existing.half="";}
  else if(existing.coverage==="unsure"){existing.coverage="panel";existing.surface="unsure";}
  render();
 }
-let modelMessage="",stash=null;
+let modelMessage="",stash=null,facets={};
 function group(parent,label,entries,selected,change,cls=""){
  const wrap=node("fieldset","calc-keys "+cls),row=node("div","calc-key-row");wrap.append(node("legend","calc-label",label),row);
  for(const [k,v] of entries){const b=node("button","calc-key",v);b.type="button";b.dataset.key=label+"|"+k;b.setAttribute("aria-pressed",String(selected===k));b.onclick=()=>{start();change(k);render(b.dataset.key);};row.append(b);}parent.append(wrap);
@@ -90,11 +92,12 @@ function selectedArea(area,side,a){
  }
  return a.placements.includes(key[1])||(key[0]==="other"&&a.other==="Glutes");
 }
-function coverageAt(area,side,model=false,a=areaFor(map[area]?.[0])||(area==="ribs"&&areaFor("stomach_sides"))){
+function coverageAt(area,side,model=false,a=areaFor(map[area]?.[0])||(area==="ribs"&&areaFor("stomach_sides")),facet){
  const key=map[area];if(!a)return null;
  if(api.manual?.(a)&&!api.limb(a.region)){const union=a.placements.map(part=>coverageAt(area,side,model,{...a,placements:[part]})).filter(Boolean);return union.length?{...union[0],union}:null;}
  const panel=model&&a.placements.length===1&&["panel","wrap"].includes(a.coverage)&&a.scale==="area"&&(!side||a.side===side||a.side==="both")&&((a.placements[0]==="forearm"&&["elbow","forearm","wrist"].includes(key[1]))||(a.placements[0]==="upper_arm"&&["shoulder","upper_arm","inner_bicep","elbow"].includes(key[1])));
  if(!panel&&!selectedArea(area,side,a))return null;
+ const want=["arm","leg"].includes(a.region)&&facets[a.region+"|"+key[1]]?.f;if(want&&facet&&want!==facet&&(api.manual?.(a)||["knee","ankle","elbow","wrist","shoulder"].includes(key[1])))return null;
  if(api.manual?.(a))return {region:a.region,part:"manual_limb",side:a.side,scale:"area",coverage:"wrap",surface:"unsure",single:false};
  if(model&&a.placements[0]==="hip"&&area==="pelvis")return null;
  if(model&&a.placements[0]==="inner_bicep"&&a.scale==="area")return {region:a.region,part:"inner_bicep",side:a.side,coverage:"panel",surface:"inner",scale:"area",single:true};
@@ -125,14 +128,14 @@ function load3D(){
  if(typeof revision!=="string"||!/^v4-[a-f0-9]{64}$/.test(revision))throw Error("Invalid 3D bundle revision");
  const assetBase=new URL(revision+"/",assetRoot);
  script=document.createElement("script");script.src=new URL("viewer.js",assetBase).href;
- return new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error("3D viewer unavailable"));document.head.append(script);}).then(()=>{if(!window.VisharCalculator3D.supportsUnion)throw Error("3D revision mismatch");return window.VisharCalculator3D(modelHost,{base:assetBase,isSelected:selectedArea,coverage:(area,side)=>coverageAt(area,side,true),onPick:pickZone,onError(){modelViewer=null;modelLoad=null;modelFailed=true;modelMode="2d";render();}});});
+ return new Promise((resolve,reject)=>{script.onload=resolve;script.onerror=()=>reject(Error("3D viewer unavailable"));document.head.append(script);}).then(()=>{if(!window.VisharCalculator3D.supportsUnion)throw Error("3D revision mismatch");return window.VisharCalculator3D(modelHost,{base:assetBase,isSelected:selectedArea,coverage:(area,side,facet)=>coverageAt(area,side,true,undefined,facet),onPick:pickZone,onSide(s){if(s===view)return;view=s;document.querySelectorAll(".calc-views button").forEach((b,i)=>b.setAttribute("aria-pressed",String(["front","back"][i]===s)));},onError(){modelViewer=null;modelLoad=null;modelFailed=true;modelMode="2d";render();}});});
  }).then(v=>{modelViewer=v;v.view(view);v.update();return v;}).catch(err=>{console.warn("Tattoo calculator 3D:",err);modelViewer=null;modelLoad=null;script?.remove();modelFailed=true;modelMode="2d";render();});
  return modelLoad;
 }
 function atlas(parent){
  const box=node("div","calc-atlas"),tabs=node("div","calc-views"),toolbar=node("div","calc-toolbar");
- const combineButton=node("button","calc-combine",combine?"Multiple areas: on":"Add another area");combineButton.type="button";combineButton.setAttribute("aria-pressed",String(combine));combineButton.onclick=()=>{if(combine&&(p.areas.length>1||activeArea()?.placements.length>1))stash={areas:JSON.parse(JSON.stringify(p.areas)),active:activeRegion};combine=!combine;if(!combine&&p.areas.length>1){const a=activeArea();p.areas=a?[a]:[];}if(!combine&&activeArea()?.placements.length>1){const a=activeArea();a.placements=a.placements.slice(0,1);a.coverage="panel";a.surface="unsure";}if(!combine&&stash){stash.after=JSON.stringify(p.areas);modelMessage="Multiple areas off: only "+description(activeArea())+" is kept. Turn it on again to restore the other zones.";}else if(combine&&stash){if(JSON.stringify(p.areas)===stash.after){p.areas=stash.areas;activeRegion=stash.active;modelMessage="Restored your previous zones.";}stash=null;}render();};if(modelMessage){const msg=node("p","calc-map-hint",modelMessage);msg.setAttribute("role","status");box.append(msg);modelMessage="";}
- const switches=node("div","calc-model-switch");for(const m of ["3d","2d"]){const b=node("button","",m.toUpperCase());b.type="button";b.setAttribute("aria-pressed",String(m===modelMode));b.onclick=()=>{modelMode=m;if(m==="3d"){modelFailed=false;load3D();}render();};switches.append(b);}if(HAS_3D)toolbar.append(switches);
+ const combineButton=node("button","calc-combine",combine?"Multiple areas: on":"Add another area");combineButton.type="button";combineButton.setAttribute("aria-pressed",String(combine));combineButton.onclick=()=>{if(combine&&(p.areas.length>1||activeArea()?.placements.length>1))stash={areas:JSON.parse(JSON.stringify(p.areas)),active:activeRegion,facets:JSON.parse(JSON.stringify(facets))};combine=!combine;if(!combine&&p.areas.length>1){const a=activeArea();p.areas=a?[a]:[];}if(!combine&&activeArea()?.placements.length>1){const a=activeArea();a.placements=a.placements.slice(0,1);a.coverage="panel";a.surface="unsure";}if(!combine&&stash){stash.after=JSON.stringify(p.areas);modelMessage="Multiple areas off: only "+description(activeArea())+" is kept. Turn it on again to restore the other zones.";}else if(combine&&stash){if(JSON.stringify(p.areas)===stash.after){p.areas=stash.areas;activeRegion=stash.active;facets=stash.facets;modelMessage="Restored your previous zones.";}stash=null;}render();};if(modelMessage){const msg=node("p","calc-map-hint",modelMessage);msg.setAttribute("role","status");box.append(msg);modelMessage="";}
+ const switches=node("div","calc-model-switch");for(const m of ["3d","2d"]){const b=node("button","",m.toUpperCase());b.type="button";b.setAttribute("aria-pressed",String(m===modelMode));b.onclick=()=>{modelMode=m;if(m==="3d"){modelFailed=false;load3D();if(flip){flip=false;modelViewer?.view(view);}}render();if(m==="2d"&&p.areas.length){const lit=()=>document.querySelectorAll(".calc-figure .hit.on").length,n=lit(),was=view;view=was==="front"?"back":"front";render();if(lit()>n)flip=true;else{view=was;render();}}};switches.append(b);}if(HAS_3D)toolbar.append(switches);
  for(const v of ["front","back"]){const b=node("button","",v==="front"?"Front":"Back");b.type="button";b.setAttribute("aria-pressed",String(v===view));b.onclick=()=>{view=v;modelViewer?.view(v);render();};tabs.append(b);}toolbar.append(tabs);box.append(toolbar);
  if(modelMode==="3d"){
  modelHost??=node("div","calc-model-host");box.append(modelHost);
@@ -216,7 +219,7 @@ function updateResult(){
  next.disabled=next.hidden;
  next.textContent=embedded?"Apply selection to enquiry (optional)":"Use this selection in an enquiry (optional)";
 }
-function render(focus){
+function render(focus){for(const k in facets){const a=areaFor(k.split("|")[0]);if(!a||!a.placements.includes(k.split("|")[1])||a.side!==facets[k].s)delete facets[k];}
  body.replaceChildren();
  const modeRow=node("div","calc-mode");for(const [key,label] of [["project","By tattoo"],["hours","By time"],["budget","By budget"]]){const b=node("button","",label);b.type="button";b.setAttribute("aria-pressed",String(mode===key));b.onclick=()=>{mode=key;render();};modeRow.append(b);}body.append(modeRow);
  if(mode==="budget"){
@@ -268,7 +271,7 @@ next.onclick=()=>{
  if(embedded){const root=document.getElementById("enquiry-v2");if(!root)return;const accepted=!root.dispatchEvent(new CustomEvent("vishar-calculator-apply",{detail:p,cancelable:true}));if(accepted){body.closest("dialog").close();requestAnimationFrame(()=>root.scrollIntoView({block:"start",behavior:"smooth"}));}return;}
  location.href="/booking/#"+new URLSearchParams({estimate:"2",project:JSON.stringify(p)});
 };
-$("calc-reset").onclick=()=>{stash=null;p.areas=[];p.styles=["black_grey"];view="front";modelViewer?.view(view);mode="project";hours=7;budget=2000;combine=false;activeRegion="";render();};
+$("calc-reset").onclick=()=>{stash=null;facets={};p.areas=[];p.styles=["black_grey"];view="front";modelViewer?.view(view);mode="project";hours=7;budget=2000;combine=false;activeRegion="";render();};
 body.closest(".planner").hidden=false;render();
 // Measure sticky header and result.
 const stickyOutput=$("calc-estimate").parentElement;
@@ -278,7 +281,7 @@ function stickySize(){const headerHeight=stickyHeader?.getBoundingClientRect().h
 stickySize();
 if("ResizeObserver" in window){const sizeObserver=new ResizeObserver(stickySize);sizeObserver.observe(stickyOutput);if(stickyHeader)sizeObserver.observe(stickyHeader);}
 if(embedded)scrollRoot.addEventListener("vishar-calculator-open",stickySize);
-if(embedded)body.closest("dialog").addEventListener("vishar-calculator-open",e=>{const incoming=e.detail?.project;if(api.valid(incoming)){stash=null;p.areas=JSON.parse(JSON.stringify(incoming.areas));p.styles=incoming.styles.slice();activeRegion=p.areas[0]?.region||"";combine=p.areas.length>1||p.areas.some(a=>a.placements.length>1);mode="project";view=activeRegion==="back"?"back":"front";modelViewer?.view(view);render();}if(modelMode==="3d")load3D();});
+if(embedded)body.closest("dialog").addEventListener("vishar-calculator-open",e=>{const incoming=e.detail?.project;if(api.valid(incoming)){stash=null;facets={};p.areas=JSON.parse(JSON.stringify(incoming.areas));p.styles=incoming.styles.slice();activeRegion=p.areas[0]?.region||"";combine=p.areas.length>1||p.areas.some(a=>a.placements.length>1);mode="project";view=activeRegion==="back"?"back":"front";modelViewer?.view(view);render();}if(modelMode==="3d")load3D();});
 // Defer dialog WebGL until opened.
 window.addEventListener("pagehide",e=>{if(!e.persisted)modelViewer?.dispose();});
  window.addEventListener("pageshow",e=>{if(e.persisted)modelViewer?.update();});
