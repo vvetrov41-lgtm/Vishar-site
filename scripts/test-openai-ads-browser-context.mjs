@@ -30,10 +30,10 @@ const pixelStart = booking.indexOf('trackOpenAiLead(enquiryKey);');
 assert.ok(contextStart > 0 && contextStart < fetchStart, 'server context must be attached before the Worker request');
 assert.ok(fetchStart > 0 && fetchStart < pixelStart, 'browser conversion must remain after Worker-confirmed success');
 
-assert.match(
-  booking,
-  /'measure',\s*'lead_created',[\s\S]*?\{ event_id: eventId, opt_out: true \}/
-);
+assert.match(booking, /function trackOpenAiLead\(eventId\)/);
+assert.match(booking, /storedConsent\(OPENAI_ADS_CONSENT_KEY\) !== 'granted'\) return;/);
+assert.match(booking, /window\.oaiq\('measure', 'lead_created', \{ type: 'customer_action' \}, \{ event_id: eventId \}\)/);
+assert.ok(!booking.includes('opt_out: true'), 'no OpenAI measurement invocation on denied success');
 assert.ok(!booking.includes("payload.append('openaiAdsEmail'"));
 assert.ok(!booking.includes("payload.append('openaiAdsPhone'"));
 assert.ok(!booking.includes("payload.append('openaiAdsName'"));
@@ -58,7 +58,8 @@ assert.equal((head.match(/insertBefore\(js, first\)/g) || []).length, 1, 'one SD
 const loaderStart = head.indexOf('w.visharLoadOpenAiAdsPixel = function');
 const insertAt = head.indexOf('insertBefore(js, first)');
 assert.ok(loaderStart > 0 && insertAt > loaderStart, 'the SDK is inserted only inside the consent loader');
-assert.match(head, /if \(consent === 'granted'\) \{\s*w\.oaiq\('consent', true\);\s*w\.visharLoadOpenAiAdsPixel\(\);/);
+assert.ok(!head.includes("localStorage.getItem('vishar-openai-ads-consent')"), 'legacy grant must not load SDK before readback');
+assert.match(booking, /function syncAdvertisingProviderState\(\)/);
 assert.match(booking, /if \(value === 'granted' && typeof window\.visharLoadOpenAiAdsPixel === 'function'\) \{\s*window\.visharLoadOpenAiAdsPixel\(\);/);
 assert.ok(directive('script-src').includes('https://bzrcdn.openai.com'), 'CSP script-src must allow the OpenAI Ads pixel SDK');
 assert.ok(directive('connect-src').includes('https://bzr.openai.com'), 'CSP connect-src must allow the OpenAI Ads pixel event endpoint');
