@@ -16,6 +16,7 @@
 // review.
 
 import { statusClass } from './logging.js';
+import { readableCount, isReadableFamily, readableBookingSendAllowed, readableBookingIntentMatches } from './readable-booking-contract.mjs';
 import { ProviderRouteError, resolveProviderBinding } from './provider-routing.js';
 
 export const GRAPH_API_VERSION = 'v25.0';
@@ -220,7 +221,12 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
   const language = typeof message?.language === 'string' ? message.language.trim() : '';
   const bodyParameters = Array.isArray(message?.bodyParameters) ? message.bodyParameters : null;
   const location = message?.location;
-  const reviewedBookingArity = ({
+  const readableArity=readableCount(templateName);
+  if (isReadableFamily(templateName) && (
+    !readableBookingIntentMatches(message,message?.readableIntentDeadline,message?.readableIntentAuthority)
+    || !readableBookingSendAllowed(env,route,{...message,templateName,language,bodyParameters})
+  )) return { delivered: false, errorCode: 'whatsapp_readable_preflight_refused' };
+  const reviewedBookingArity = readableArity!==null ? readableArity+4 : ({
     booking_card_tattoo_v2: 6,
     booking_card_tattoo_cash_v3: 6,
     booking_card_tattoo_cash_v4: 6,
@@ -241,7 +247,7 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
   if (
     !bodyParameters
     || bodyParameters.length < 1
-    || bodyParameters.length > 10
+    || bodyParameters.length > (readableArity!==null ? readableArity+4 : 10)
     || (reviewedBookingV2 && bodyParameters.length !== reviewedBookingArity)
     || bodyParameters.some((value) => (
       typeof value !== 'string'
@@ -387,7 +393,7 @@ export async function sendWhatsappUtilityTemplate(env, route, message, fetchImpl
     vishar_lifecycle_consultation_video_v1: { purpose: 'consultation_reminder', body: 3, actions: 1, actionStart: 0 },
     vishar_lifecycle_consultation_video_v2: { purpose: 'consultation_reminder', body: 3, actions: 1, actionStart: 0 },
   })[templateName] ?? null;
-  if (!LIFECYCLE_UTILITY_PURPOSES.has(purpose)
+  if (isReadableFamily(templateName) || !LIFECYCLE_UTILITY_PURPOSES.has(purpose)
     || !TEMPLATE_NAME.test(templateName) || !TEMPLATE_LANGUAGE.test(language)
     || !Array.isArray(params) || params.length < 1 || params.length > 10
     || params.some((value) => typeof value !== 'string' || !value.trim() || value.length > 1024)

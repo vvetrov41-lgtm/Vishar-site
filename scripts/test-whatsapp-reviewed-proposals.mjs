@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ALLOWED_RPCS } from '../workers/lib/supabase.js';
-import { __testing } from '../workers/lib/whatsapp-reviewed-proposals.js';
+import { __testing, maintainWhatsappTemplateProposals, maintainReadableBookingEvidence } from '../workers/lib/whatsapp-reviewed-proposals.js';
+import { bindingNameFor } from '../workers/lib/provider-routing.js';
 
 assert.ok(ALLOWED_RPCS.has('service_claim_whatsapp_template_proposals'));
 assert.ok(ALLOWED_RPCS.has('service_record_whatsapp_template_proposal'));
@@ -280,3 +281,156 @@ assert.throws(()=>__testing.definition({
    }
  }
  console.log('Clean WhatsApp replacement identities preserve placeholder arity, buttons and old provider contracts.');
+
+// Dormant v5 candidates. No provider submission or dispatch is exercised.
+for (const [kind,count] of [
+  ['booking_tattoo_cash_single_v5',1],
+  ['booking_tattoo_cash_pair_v5',2],
+]) {
+  const target={...cashTarget,kind,template_name:kind.replace('booking_tattoo','booking_card_tattoo')};
+  const candidate=__testing.definition(target);
+  const body=candidate.components[0];
+  const example=body.example.body_text[0];
+  assert.equal(candidate.category,'UTILITY');
+  assert.equal(candidate.language,'en_GB');
+  assert.deepEqual(candidate.components.slice(1),cashCard.components.slice(1));
+  assert.equal(body.text.match(/^• /gm).length,count);
+  assert.equal(example.length,count+4);
+  assert.deepEqual(body.text.match(/\{\{\d+\}\}/g),example.map((_,i)=>'{{'+(i+1)+'}}'));
+  assert.ok(example.every(x=>!/[\r\n\t]/.test(x)));
+  const render=params=>body.text.replace(/\{\{(\d+)\}\}/g,(_,i)=>params[Number(i)-1]);
+  const preview=render(example);
+  assert.ok(preview.includes(count===2?'Your tattoo sessions are confirmed for:':'Your tattoo session is confirmed for:'));
+  assert.ok(preview.includes('\n\nPayment details:\nTotal cost: '));
+  assert.ok(preview.includes('\nDeposit received: '));
+  assert.ok(preview.includes('\nRemaining balance: '));
+  assert.ok(preview.includes('Cash payment is preferred, if convenient for you.'));
+  assert.equal(preview.includes('per session'),count===2);
+  if(count===2) {
+    assert.ok(preview.includes('10:00–17:00\n• Sunday'));
+    assert.ok(preview.includes('Remaining balance: £1,400 (£700 per session)'));
+    const unequal=render(['Alex','Saturday, 23 January 2027, 10:00–17:00 (£650 due)','Sunday, 24 January 2027, 11:00–18:00 (£750 due)','£1,800','£400','£1,400']);
+    assert.ok(unequal.includes('£650 due)\n• Sunday'));
+    assert.ok(unequal.includes('11:00–18:00 (£750 due)'));
+    assert.ok(unequal.includes('Remaining balance: £1,400\n'));
+    assert.ok(!unequal.includes('per session'));
+  }
+  assert.ok(__testing.matches({...candidate,id:'1234567890123',status:'PENDING'},candidate));
+  assert.equal(__testing.matches(cashCard,candidate),false);
+  assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+}
+console.log('Dormant readable v5 single and paired WhatsApp proposal definitions passed.');
+
+// Larger groups use fixed numbered lines, not newline-containing values.
+for(let count=3;count<=12;count++){
+  const kind='booking_tattoo_cash_group_'+count+'_v5';
+  const target={...cashTarget,kind,template_name:kind.replace('booking_tattoo','booking_card_tattoo')};
+  const def=__testing.definition(target);
+  const body=def.components[0];
+  const example=body.example.body_text[0];
+  assert.equal(example.length,count+4);
+  assert.deepEqual(body.text.match(/\{\{\d+\}\}/g),example.map((_,i)=>'{{'+(i+1)+'}}'));
+  assert.deepEqual(def.components.slice(1),cashCard.components.slice(1));
+  assert.equal(body.text.match(/^• Session \d+: /gm).length,count);
+  assert.ok(example.every(x=>x.trim()&&!/[\r\n\t]| {5}/.test(x)));
+  const render=params=>body.text.replace(/\{\{(\d+)\}\}/g,(_,i)=>params[Number(i)-1]);
+  for(const unequal of [false,true]){
+    const params=example.slice();
+    if(unequal){
+      for(let i=1;i<=count;i++)params[i]+=' (£'+(700+i)+' due)';
+      params[count+2]='£'+(200*count-count*(count+1)/2).toLocaleString('en-GB');
+      params[count+3]='£'+(700*count+count*(count+1)/2).toLocaleString('en-GB');
+    }
+    const rendered=render(params);
+    assert.ok(new TextEncoder().encode(rendered).length<=1024);
+    assert.equal(rendered.match(/^• Session \d+: /gm).length,count);
+    assert.ok(!rendered.includes('{{'));
+  }
+  assert.ok(__testing.matches({...def,id:'1234567890123',status:'PENDING'},def));
+  assert.throws(()=>__testing.definition({...target,artist_id:artists[1][0],arrival_guide_url:artists[1][1],preparation_guide_url:artists[1][2]}));
+}
+assert.throws(()=>__testing.definition({...cashTarget,kind:'booking_tattoo_cash_group_13_v5',template_name:'booking_card_tattoo_cash_group_13_v5'}));
+console.log('All 12 dormant booking arities, static rows, byte bounds and artist boundaries passed.');
+
+// Separate, read-only authority maintenance. No real provider or DB call.
+{
+ const target={...cashTarget,integration_key:'vladimir-staging',kind:'booking_tattoo_cash_pair_v5',
+  template_name:'booking_card_tattoo_cash_pair_v5',waba_id:'10001',phone_number_id:'10002',
+  credential_generation:'11111111-1111-4111-8111-111111111111',authority_epoch:'1',
+  claim_id:'22222222-2222-4222-8222-222222222222',claim_expires_at:new Date(Date.now()+300000).toISOString()};
+ const expected={...__testing.definition(target),id:'10003',status:'APPROVED'};
+ const creds={wabaId:'10001',phoneNumberId:'10002',credentialGeneration:target.credential_generation,accessToken:'unit-test-meta-placeholder'};
+ const env={WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:'true',SUPABASE_URL:'https://synthetic.supabase.co',
+  SUPABASE_SERVICE_ROLE_KEY:'unit-test-service-role-placeholder',
+  [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify(creds)};
+ const partial=(cursor='cursor-1')=>({data:[],paging:{next:'https://untrusted.example/never-follow',cursors:{after:cursor}}});
+ const dup=structuredClone(expected);dup.components.push(dup.components[0]);
+ const cases=[
+  {label:'later page',pages:[partial(),{data:[expected]}],approved:1},
+  {label:'duplicate across pages',pages:[{...partial(),data:[expected]},{data:[expected]}],failed:1},
+  {label:'missing cursor',pages:[{data:[],paging:{next:'https://untrusted.example/'}}],failed:1},
+  {label:'repeat cursor',pages:[partial(),partial()],failed:1},
+  {label:'bounded',pages:Array.from({length:10},(_,i)=>partial('cursor-'+i)),failed:1},
+  {label:'absent never creates',pages:[{data:[]}],failed:1},
+  {label:'duplicate components',pages:[{data:[dup]}],failed:1},
+  {label:'oversized page',pages:[{data:Array(101).fill(expected)}],failed:1},
+  {label:'malformed paging',pages:[{data:[expected],paging:'bad'}],failed:1},
+  {label:'phone later page',phones:[partial(),{data:[{id:'10002'}]}],approved:1},
+  {label:'wrong phone',phones:[{data:[{id:'20002'}]}],failed:1},
+  {label:'duplicate phone',phones:[{data:[{id:'10002'},{id:'10002'}]}],failed:1},
+  {label:'pending',pages:[{data:[{...expected,status:'PENDING'}]}],checked:1},
+  {label:'paused',pages:[{data:[{...expected,status:'PAUSED'}]}],checked:1},
+  {label:'stale record',record:false,stale:1},
+  {label:'lost acknowledgement',recordError:true,failed:1},
+  {label:'wrong generation',credentials:{...creds,credentialGeneration:'33333333-3333-4333-8333-333333333333'},failed:1,noGraph:true},
+  {label:'wrong artist',target:{...target,artist_id:artists[1][0]},failed:1,noGraph:true,noRecord:true},
+  {label:'expired claim',target:{...target,claim_expires_at:new Date(0).toISOString()},failed:1,noGraph:true,noRecord:true},
+  {label:'bad epoch',target:{...target,authority_epoch:1},failed:1,noGraph:true,noRecord:true},
+  {label:'flag absent',off:true,noGraph:true,noRecord:true},
+ ];
+ for(const c of cases){
+  let phone=0,template=0,claims=0;const receipts=[];
+  const db={rpc:async(name,args)=>{
+   if(name==='service_claim_readable_booking_evidence'){claims++;return [c.target??target];}
+   assert.equal(name,'service_record_readable_booking_evidence',c.label);
+   receipts.push(args);
+   if(c.recordError)throw Error('lost response');
+   return c.record??true;
+  }};
+  const fetchImpl=async(raw,init)=>{
+   const u=new URL(raw);assert.equal(u.origin,'https://graph.facebook.com',c.label);
+   assert.equal(init.method,'GET',c.label);assert.equal(init.redirect,'manual');
+   const isPhone=u.pathname.endsWith('/phone_numbers');
+   assert.match(u.pathname,/\/10001\/(phone_numbers|message_templates)$/);
+   const pages=isPhone?(c.phones??[{data:[{id:'10002'}]}]):(c.pages??[{data:[expected]}]);
+   const n=isPhone?phone++:template++;
+   assert.ok(n<pages.length,c.label);
+   if(n>0)assert.equal(u.searchParams.get('after'),pages[n-1].paging.cursors.after);
+   return Response.json(pages[n]);
+  };
+  const result=await maintainReadableBookingEvidence({...env,
+   ...(c.off?{WHATSAPP_READABLE_BOOKING_READBACK_ENABLED:undefined}:{}),
+   [bindingNameFor('whatsapp',target.integration_key)]:JSON.stringify(c.credentials??creds)
+  },{db,fetchImpl});
+  assert.equal(claims,c.off?0:1,c.label);
+  assert.equal(result.approved,c.approved??0,c.label);
+  assert.equal(result.checked,c.checked??c.approved??0,c.label);
+  assert.equal(result.failed,c.failed??0,c.label);assert.equal(result.stale,c.stale??0,c.label);
+  if(c.noGraph)assert.equal(phone+template,0,c.label);
+  assert.equal(receipts.length,c.noRecord?0:1,c.label);
+  if(receipts.length){
+   assert.equal(receipts[0].p_claim_id,target.claim_id);
+   assert.equal(receipts[0].p_authority_epoch,'1');
+   assert.equal(receipts[0].p_credential_generation,target.credential_generation);
+   assert.ok(!JSON.stringify(receipts).includes(creds.accessToken));
+   if(c.failed&&!c.recordError)assert.equal(receipts[0].p_status,'UNKNOWN');
+  }
+ }
+ let oldCalls=0;
+ const old=await maintainWhatsappTemplateProposals(env,{fetchImpl:async(raw)=>{
+  oldCalls++;assert.match(raw,/service_claim_whatsapp_template_proposals$/);
+  return Response.json([target]);
+ }});
+ assert.equal(oldCalls,1);assert.equal(old.failed,1);
+ console.log('21 fenced readback cases and legacy v5 exclusion passed; zero real provider requests.');
+}

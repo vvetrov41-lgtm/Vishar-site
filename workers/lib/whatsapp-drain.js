@@ -8,6 +8,7 @@
 // outcome is reported as `unrecorded` instead of being claimed as a rollback.
 
 import { ProviderRouteError } from './provider-routing.js';
+import { isReadableFamily, readableAllowed, readableBookingSendAllowed } from './readable-booking-contract.mjs';
 import { createSupabaseClient } from './supabase.js';
 import { sendWhatsappMessage, sendWhatsappTemplate, sendWhatsappUtilityTemplate } from './whatsapp.js';
 
@@ -122,7 +123,14 @@ function validateBookingTemplatePayload(payload, job) {
   ) {
     throw new WhatsappDrainError('whatsapp_booking_card_payload_invalid');
   }
+  if (isReadableFamily(payload.template_name) && !readableAllowed(payload.template_name,payload.template_language,job.artist_id,payload.body_parameters)) {
+    throw new WhatsappDrainError('whatsapp_booking_card_payload_invalid');
+  }
   return {
+    ...(isReadableFamily(payload.template_name)?{
+      readableApproval: payload.readable_approval,
+      readableOptIn: payload.readable_opt_in,
+    }:{}),
     templateName: payload.template_name,
     language: payload.template_language,
     bodyParameters: payload.body_parameters,
@@ -164,6 +172,7 @@ function validateLifecycleTemplatePayload(payload, job) {
   if (payload.communication_message_id !== job.whatsapp_message_id
       || payload.artist_id !== job.artist_id
       || typeof payload.delivery_allowed !== 'boolean'
+      || isReadableFamily(payload.template_name)
       || !LIFECYCLE_PURPOSES.has(payload.purpose)
       || typeof payload.template_name !== 'string'
       || !/^[a-z0-9_]{1,512}$/.test(payload.template_name)
@@ -295,6 +304,13 @@ export async function processClaimedWhatsappJob(env, {
 
     }
 
+    // Reject v5 before durable intent unless both the deployment flag and
+    // private, account-bound resolver evidence permit this exact template.
+    if (bookingTemplate && isReadableFamily(bookingTemplate.templateName)
+        && !readableBookingSendAllowed(env,route,bookingTemplate)) {
+      return recordFailure(supabase,job.outbox_id,workerId,'whatsapp_booking_card_obsolete');
+    }
+
     // Durable send intent (audit M-2). A job that already carries one came
     // back without a recorded result: the client may have the message, so it
     // is dead-lettered for the owner instead of being sent a second time.
@@ -303,7 +319,10 @@ export async function processClaimedWhatsappJob(env, {
       p_worker_id: workerId,
     }));
     if (intent?.proceed !== true) {
-      return recordFailure(supabase, job.outbox_id, workerId, 'communication_send_result_unknown');
+      const readableIneligible=bookingTemplate && isReadableFamily(bookingTemplate.templateName)
+        && intent?.proceed===false && intent?.reason==='readable_booking_ineligible';
+      return recordFailure(supabase, job.outbox_id, workerId,
+        readableIneligible?'whatsapp_readable_preflight_refused':'communication_send_result_unknown');
     }
 
     delivery = lifecycleTemplate
@@ -330,6 +349,10 @@ export async function processClaimedWhatsappJob(env, {
           bodyParameters: bookingTemplate.bodyParameters,
           location: bookingTemplate.location,
           quickReplies: bookingTemplate.quickReplies,
+          readableApproval: bookingTemplate.readableApproval,
+          readableOptIn: bookingTemplate.readableOptIn,
+          readableIntentDeadline: intent.readable_approval_deadline,
+          readableIntentAuthority: intent.readable_authority,
         },
         fetchImpl
       )
