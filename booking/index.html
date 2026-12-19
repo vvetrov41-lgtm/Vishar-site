@@ -787,7 +787,8 @@
     function attribution() {
       const landingPage = (window.location.origin + window.location.pathname).slice(0, 500);
       let touches = null;
-      if (storedConsent(GENERIC_CONSENT_KEY) === 'granted' && window.VisharAttribution) {
+      if (storedConsent(GENERIC_CONSENT_KEY) === 'granted' && window.VisharAttribution &&
+          (!window.VisharMeasurementConsent || window.VisharMeasurementConsent.purpose('linkedSource') === 'granted')) {
         try { touches = window.VisharAttribution.read(); } catch (error) { /* fail closed */ }
       }
       let params = new URLSearchParams('');

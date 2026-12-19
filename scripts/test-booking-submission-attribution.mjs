@@ -5,9 +5,9 @@ import vm from 'node:vm';
 const booking=readFileSync(new URL('../booking/index.html',import.meta.url),'utf8');
 const block=booking.slice(booking.indexOf('    function attribution() {'),booking.indexOf('    function syncPreferredContactRequirement()'));
 assert.ok(block.startsWith('    function attribution()'));
-function run({analytics='denied',touch=null,href='https://vishartattoo.com/booking/?utm_source=ig&utm_campaign=winter&fbclid=SECRET&oppref=PRIVATE&email=private%40example.com#token',referrer='https://example.org/private/abc?fbclid=OTHER#secret'}={}) {
+function run({analytics='denied',linkedSource=analytics,touch=null,href='https://vishartattoo.com/booking/?utm_source=ig&utm_campaign=winter&fbclid=SECRET&oppref=PRIVATE&email=private%40example.com#token',referrer='https://example.org/private/abc?fbclid=OTHER#secret'}={}) {
  const loc=new URL(href);
- const window={location:loc,VisharAttribution:{read:()=>touch}};
+ const window={location:loc,VisharAttribution:{read:()=>touch},VisharMeasurementConsent:{purpose:()=>linkedSource}};
  const context={window,document:{referrer},URL,URLSearchParams,storedConsent:()=>analytics,GENERIC_CONSENT_KEY:'vishar-cookie-consent'};
  vm.runInNewContext(block+'\nthis.result=attribution();',context);
  return context.result;
@@ -21,6 +21,10 @@ assert.equal(denied.touches,null);
 const old=run({analytics:'granted'});
 assert.equal(old.utmSource,'','analytics-only grant does not allow linked source analytics');
 const touch={first:{kind:'utm'},last:{kind:'utm'}};
+const analyticsOnly=run({analytics:'granted',linkedSource:'denied',touch});
+assert.equal(analyticsOnly.touches,null);
+assert.equal(analyticsOnly.utmSource,'');
+assert.equal(analyticsOnly.referrer,'');
 const granted=run({analytics:'granted',touch});
 assert.equal(granted.landingPage,'https://vishartattoo.com/booking/');
 assert.equal(granted.referrer,'https://example.org');

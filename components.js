@@ -490,7 +490,7 @@ function offerAttributionConsentUpgrade() {
 
 /* ── Cookie consent banner ── */
 function buildConsentBanner(forcePrompt = false) {
-if (window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
+if (!forcePrompt && window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
 const stored = getConsent();
 if (!forcePrompt && stored === 'granted') {
   if (touchConsent() === 'granted') captureTouchAttribution();
@@ -560,19 +560,21 @@ banner.querySelector('#cookie-decline').addEventListener('click', async function
 
 /* Re-open the banner from the privacy page ("Manage cookie preferences"). */
 window.visharManageCookies = async function () {
+clearTouchAttribution();
+denyAnalyticsConsent();
+let persistence;
 if (window.VisharMeasurementConsent) {
-  await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+  persistence = window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
 } else {
   try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
   try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
 }
-clearTouchAttribution();
-denyAnalyticsConsent();
 const extra = document.getElementById('booking-attribution-consent');
 if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
 buildConsentBanner(true);
+await persistence;
 };
 
 /* ── Homepage Tablet Layout ── */

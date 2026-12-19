@@ -12,6 +12,8 @@
   var locked = false;
   var authorityOnline = false;
   var serial = Promise.resolve();
+  var epoch = 0;
+  var PROBE = 'vishar.measurement.storage-probe.v1';
   function deny() { return { version: VERSION, analytics: false, linkedSource: false, meta: false, openai: false }; }
   function valid(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -20,6 +22,7 @@
     return !value.linkedSource || value.analytics;
   }
   function revokeLocal() {
+    epoch++;
     result = deny();
     authorityOnline = false;
     locked = true;
@@ -32,6 +35,17 @@
     try { return w.localStorage.getItem(JOURNAL) === 'pending' || String(w.localStorage.getItem(SIGNAL)).startsWith('pending:'); }
     catch (error) { return true; }
   }
+  function writable() {
+    try {
+      var token = String(Math.random());
+      w.localStorage.setItem(PROBE, token);
+      if (w.localStorage.getItem(PROBE) !== token) return false;
+      w.localStorage.removeItem(PROBE);
+      return w.localStorage.getItem(PROBE) === null;
+    } catch (error) { return false; }
+  }
+  function bits(value) { return PURPOSES.map(function (key) { return value[key] ? '1' : '0'; }).join(''); }
+  function grants(value) { return value && PURPOSES.some(function (key) { return value[key]; }); }
   function fresh() {
     if (hasPending() || !initialized || pending || !authorityOnline) return null;
     return result;
@@ -58,12 +72,19 @@
     authorityOnline = false;
     notify();
     var before = signalSnapshot();
+    var generation = epoch;
     try {
       var received = await readConfirmed();
       // A cross-tab withdrawal may have overtaken this GET response.
-      if (before !== signalSnapshot()) throw Error('consent changed during read');
-      authorityOnline = true;
-      result = hasPending() ? deny() : received;
+      if (before !== signalSnapshot() || generation !== epoch) throw Error('consent changed during read');
+      if (grants(received) && (!writable() || String(before).startsWith('denied:') ||
+          (String(before).startsWith('accepted:') && !String(before).startsWith('accepted:' + bits(received) + ':')))) {
+        result = deny();
+        authorityOnline = false;
+      } else {
+        authorityOnline = true;
+        result = hasPending() ? deny() : received;
+      }
     } catch (error) {
       result = null;
       authorityOnline = false;
@@ -91,29 +112,53 @@
     if (partial.linkedSource === true) next.analytics = true;
     if (partial.analytics === false) next.linkedSource = false;
     if (!valid(next)) return false;
+    if (grants(next) && !writable()) return false;
     // A failed previous revocation cannot be overwritten by an old grant.
     if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) return false;
     // Revoke before performing any I/O, including ambiguous offline failure.
     var reducing = PURPOSES.some(function (key) { return base[key] && !next[key]; });
-    if (reducing || PURPOSES.every(function (key) { return next[key] === false; })) revokeLocal();
+    if (reducing || PURPOSES.every(function (key) { return next[key] === false; })) {
+      if (!locked) revokeLocal();
+    }
+    var before = signalSnapshot();
+    var generation = epoch;
     pending = true;
+    notify();
     try {
       await remote('POST', next);
       var observed = await readConfirmed();
+      if (generation !== epoch || before !== signalSnapshot()) {
+        // A later withdrawal wins even when this POST sets the cookie last.
+        if (grants(next)) {
+          revokeLocal();
+          await remote('POST', deny());
+          // Leave the pending fence intact until a user retry verifies denial.
+        }
+        throw Error('consent changed during write');
+      }
       if (!valid(observed) || PURPOSES.some(function (key) { return observed[key] !== next[key]; })) throw Error('consent readback mismatch');
       if (hasPending()) {
-        if (PURPOSES.some(function (key) { return observed[key]; })) throw Error('pending revocation');
+        if (grants(observed) && !(reducing && locked)) throw Error('pending revocation');
         try {
           w.localStorage.removeItem(JOURNAL);
           if (w.localStorage.getItem(JOURNAL) === 'pending') throw Error('unwritable revocation journal');
         } catch (error) { throw Error('revocation journal unavailable'); }
+        var cleared = (grants(observed) ? 'accepted:' + bits(observed) + ':' : 'denied:') + String(Date.now()) + ':' + String(Math.random());
+        w.localStorage.setItem(SIGNAL, cleared);
+        if (signalSnapshot() !== cleared) throw Error('revocation signal unavailable');
         locked = false;
-        try { w.localStorage.setItem(SIGNAL, String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
+        if (hasPending()) throw Error('revocation fence retained');
+      } else if (grants(observed)) {
+        if (!writable()) throw Error('grant storage unavailable');
+        var accepted = 'accepted:' + bits(observed) + ':' + String(Date.now()) + ':' + String(Math.random());
+        w.localStorage.setItem(SIGNAL, accepted);
+        if (signalSnapshot() !== accepted) throw Error('grant signal unavailable');
       }
       result = observed;
       authorityOnline = true;
       return true;
     } catch (error) {
+      if (grants(next) && !locked) revokeLocal();
       result = deny();
       authorityOnline = false;
       return false;
@@ -123,7 +168,17 @@
       notify();
     }
   }
-  function update(partial) { return enqueue(function () { return save(partial); }); }
+  function update(partial) {
+    // Full explicit withdrawal takes effect immediately, before queued I/O.
+    var allDenied = PURPOSES.every(function (key) { return partial[key] === false; });
+    if (allDenied) revokeLocal();
+    var generation = epoch;
+    var before = signalSnapshot();
+    return enqueue(function () {
+      if (!allDenied && (generation !== epoch || before !== signalSnapshot())) return false;
+      return save(partial);
+    });
+  }
   function refresh() { return enqueue(load); }
   function purpose(key) {
     if (!PURPOSES.includes(key)) return null;

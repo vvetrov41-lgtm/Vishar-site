@@ -14,6 +14,7 @@ const ALL = ['analytics', 'linkedSource', 'meta', 'openai'];
 const denied = { version: 'v1', analytics: false, linkedSource: false, meta: false, openai: false };
 const granted = { version: 'v1', analytics: true, linkedSource: true, meta: true, openai: true };
 const JOURNAL = 'vishar.measurement.revocation.v1';
+const SIGNAL = 'vishar.measurement.updated.v1';
 
 function backend(initial = null) {
   return { value: initial ? { ...initial } : null, offline: false, posts: [], gets: 0 };
@@ -26,7 +27,7 @@ function storage(data = new Map()) {
       return data.get(k) ?? null;
     },
     setItem(k, v) {
-      if (this.noWrite) throw Error('storage write blocked');
+      if (this.noWrite || (this.rejectWrite && this.rejectWrite(k, v))) throw Error('storage write blocked');
       data.set(k, String(v));
     },
     removeItem(k) {
@@ -68,6 +69,12 @@ function tab(server, local) {
       const next = JSON.parse(options.body);
       assert.deepEqual(Object.keys(next).sort(), Object.keys(denied).sort());
       server.posts.push(next);
+      if (server.holdOnePost) {
+        const held = server.holdOnePost;
+        server.holdOnePost = null;
+        held.started();
+        await held.wait;
+      }
       server.value = { ...next };
       return new Response(JSON.stringify({ ok: true }));
     },
@@ -152,7 +159,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   server.offline = true;
   assert.equal(await a.update(denied), false);
   for (const k of ALL) assert.equal(a.choice(k), 'denied');
-  local.noRead = true;
+  // Reads remain available; only writes are blocked.
   server.offline = false;
   const b = tab(server, local);
   await b.ready();
@@ -196,5 +203,95 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.notEqual(a.choice(), 'granted', 'stale response must not restore withdrawn grant');
 }
 
-console.log('First-party consent fail-closed tests passed: initial grant, read outage, offline withdrawal, unwritable storage, cross-tab fence, stale read.');
+
+// 7. The pending marker must work even when the journal write alone fails.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local), b = tab(server, local);
+  await Promise.all([a.ready(), b.ready()]);
+  local.rejectWrite = (k) => k === JOURNAL;
+  server.offline = true;
+  assert.equal(await a.update(denied), false);
+  server.offline = false;
+  assert.equal(local.getItem(JOURNAL), null);
+  b.broadcast(SIGNAL, local.getItem(SIGNAL));
+  await b.ready();
+  assert.equal(b.choice(), 'denied');
+  assert.equal(await a.update(denied), true);
+  assert.equal(await a.update(granted), true);
+}
+// 8. Withdrawal fences other tabs synchronously, even behind a held read.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local), b = tab(server, local);
+  await Promise.all([a.ready(), b.ready()]);
+  let release, started;
+  const held = new Promise(r => { release = r; });
+  const entered = new Promise(r => { started = r; });
+  server.holdOneRead = { wait: held, started };
+  const refreshing = a.window.VisharMeasurementConsent.refresh();
+  await entered;
+  const withdrawal = a.update(denied);
+  assert.equal(local.getItem(JOURNAL), 'pending');
+  assert.equal(b.choice(), 'denied');
+  const c = tab(server, local);
+  await c.ready();
+  assert.equal(c.choice(), 'denied');
+  release();
+  await refreshing;
+  assert.equal(await withdrawal, true);
+}
+// 9. A delayed granting POST must not resurrect a newer denial.
+{
+  const server = backend(denied), local = storage();
+  const a = tab(server, local), b = tab(server, local);
+  await Promise.all([a.ready(), b.ready()]);
+  let release, started;
+  const held = new Promise(r => { release = r; });
+  const entered = new Promise(r => { started = r; });
+  server.holdOnePost = { wait: held, started };
+  const acceptance = a.update(granted);
+  await entered;
+  assert.equal(await b.update(denied), true);
+  a.broadcast(SIGNAL, local.getItem(SIGNAL));
+  release();
+  assert.equal(await acceptance, false);
+  assert.deepEqual(server.value, denied);
+  await b.focus();
+  assert.equal(b.choice(), 'denied');
+  assert.equal(await a.update(denied), true);
+  assert.equal(await a.update(granted), true);
+}
+// 10. A failed pending-signal clear is a retryable failure, never success.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  local.rejectWrite = (k, v) => k === SIGNAL && String(v).startsWith('denied:');
+  assert.equal(await a.update(denied), false);
+  assert.equal(a.choice(), 'denied');
+  assert.match(local.getItem(SIGNAL), /^pending:/);
+  local.rejectWrite = null;
+  assert.equal(await a.update(denied), true);
+  assert.equal(await a.update(granted), true);
+}
+// 11. A verified partial withdrawal preserves only the remaining purposes.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  assert.equal(await a.update({ meta: false, openai: false }), true);
+  assert.equal(a.choice('analytics'), 'granted');
+  assert.equal(a.choice('meta'), 'denied');
+  const b = tab(server, local);
+  await b.ready();
+  assert.equal(b.choice('analytics'), 'granted');
+  assert.equal(b.choice('meta'), 'denied');
+  // A stale full grant cannot be reimported against the recorded choice.
+  server.value = granted;
+  await b.focus();
+  assert.equal(b.choice('meta'), 'denied');
+}
+console.log('First-party consent fail-closed tests passed: 11 scenarios.');
+
 
