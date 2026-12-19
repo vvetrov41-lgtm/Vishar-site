@@ -41,6 +41,13 @@ function tab(server, local) {
   const changes = [];
   const window = {
     localStorage: local,
+    document: {
+      get cookie() { return server.fenceCookie || ''; },
+      set cookie(value) {
+        if (server.blockCookieWrites) return;
+        server.fenceCookie = value.includes('Max-Age=0') ? '' : value.split(';')[0];
+      },
+    },
     addEventListener(name, callback) {
       if (!callbacks.has(name)) callbacks.set(name, []);
       callbacks.get(name).push(callback);
@@ -351,6 +358,41 @@ for (const fail of [false, true]) {
   assert.equal(local.getItem(JOURNAL), null);
   assert.deepEqual(server.value, granted);
 }
-console.log('First-party consent fail-closed tests passed: 14 scenarios.');
+// 15. Independent cookie preserves an offline withdrawal when localStorage
+// writes fail, including after both network and localStorage recover.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  local.noWrite = true;
+  server.offline = true;
+  assert.equal(await a.update(denied), false);
+  assert.equal(server.fenceCookie, '__Host-vishar-revocation=pending');
+  local.noWrite = false;
+  server.offline = false;
+  const b = tab(server, local);
+  await b.ready();
+  assert.equal(b.choice(), 'denied');
+  assert.equal(await b.update(granted), false);
+  assert.equal(await b.update(denied), true);
+  assert.equal(server.fenceCookie, '');
+  assert.equal(await b.update(granted), true);
+}
+// 16. A failed cookie clear cannot authorize subsequent acceptance.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  server.offline = true;
+  await a.update(denied);
+  server.offline = false;
+  server.blockCookieWrites = true;
+  assert.equal(await a.update(denied), false);
+  assert.equal(await a.update(granted), false);
+  server.blockCookieWrites = false;
+  assert.equal(await a.update(denied), true);
+  assert.equal(await a.update(granted), true);
+}
+console.log('First-party consent fail-closed tests passed: 16 scenarios.');
 
 

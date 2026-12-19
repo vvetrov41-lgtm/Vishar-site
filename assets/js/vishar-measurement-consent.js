@@ -21,17 +21,37 @@
     if (!PURPOSES.every(function (key) { return typeof value[key] === 'boolean'; })) return false;
     return !value.linkedSource || value.analytics;
   }
+  var REVOCATION_COOKIE = '__Host-vishar-revocation';
+  function cookieFence() {
+    try {
+      if (!w.document) return null;
+      var matches = w.document.cookie.split(';').map(function (part) { return part.trim(); })
+        .filter(function (part) { return part.startsWith(REVOCATION_COOKIE + '='); });
+      return matches.length ? matches.join(';') : null;
+    } catch (error) { return 'unreadable'; }
+  }
+  function markCookieFence() {
+    try {
+      if (w.document) w.document.cookie = REVOCATION_COOKIE + '=pending; Path=/; Secure; SameSite=Strict; Max-Age=15552000';
+    } catch (error) { /* independent best effort; never grants consent */ }
+  }
+  function clearCookieFence() {
+    if (!cookieFence()) return;
+    w.document.cookie = REVOCATION_COOKIE + '=; Path=/; Secure; SameSite=Strict; Max-Age=0';
+    if (cookieFence()) throw Error('revocation cookie retained');
+  }
   function revokeLocal() {
     epoch++;
     result = deny();
     authorityOnline = false;
     locked = true;
+    markCookieFence();
     try { w.localStorage.setItem(JOURNAL, 'pending'); } catch (error) { /* inaccessible: deny for this document */ }
     try { w.localStorage.setItem(SIGNAL, 'pending:' + String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
     w.dispatchEvent(new Event('vishar-measurement-consent-change'));
   }
   function hasPending() {
-    if (locked) return true;
+    if (locked || cookieFence()) return true;
     try { return w.localStorage.getItem(JOURNAL) === 'pending' || String(w.localStorage.getItem(SIGNAL)).startsWith('pending:'); }
     catch (error) { return true; }
   }
@@ -73,10 +93,11 @@
     notify();
     var before = signalSnapshot();
     var generation = epoch;
+    var cookieBefore = cookieFence();
     try {
       var received = await readConfirmed();
       // A cross-tab withdrawal may have overtaken this GET response.
-      if (before !== signalSnapshot() || generation !== epoch) throw Error('consent changed during read');
+      if (before !== signalSnapshot() || generation !== epoch || cookieBefore !== cookieFence()) throw Error('consent changed during read');
       if (grants(received) && (!writable() || String(before).startsWith('denied:') ||
           (String(before).startsWith('accepted:') && !String(before).startsWith('accepted:' + bits(received) + ':')))) {
         result = deny();
@@ -122,12 +143,13 @@
     }
     var before = signalSnapshot();
     var generation = epoch;
+    var cookieBefore = cookieFence();
     pending = true;
     notify();
     try {
       await remote('POST', next);
       var observed = await readConfirmed();
-      if (generation !== epoch || before !== signalSnapshot()) {
+      if (generation !== epoch || before !== signalSnapshot() || cookieBefore !== cookieFence()) {
         // A later withdrawal wins even when this POST sets the cookie last.
         if (grants(next)) {
           // An already queued local withdrawal owns its fence. Do not
@@ -150,6 +172,7 @@
         var cleared = (grants(observed) ? 'accepted:' + bits(observed) + ':' : 'denied:') + String(Date.now()) + ':' + String(Math.random());
         w.localStorage.setItem(SIGNAL, cleared);
         if (signalSnapshot() !== cleared) throw Error('revocation signal unavailable');
+        clearCookieFence();
         locked = false;
         if (hasPending()) throw Error('revocation fence retained');
       } else if (grants(observed)) {
