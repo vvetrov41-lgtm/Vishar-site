@@ -1022,7 +1022,11 @@ setupAiIdeaLeadCapture();
 buildStickyCta();
 buildConsentBanner();
 window.addEventListener('vishar-measurement-consent-change', function () {
-  if (!window.VisharMeasurementConsent || !window.VisharMeasurementConsent.ready()) return;
+  if (!window.VisharMeasurementConsent) return;
+  if (!window.VisharMeasurementConsent.ready()) {
+    denyAnalyticsConsent();
+    return;
+  }
   const value = getConsent();
   if (value === 'granted') grantAnalyticsConsent();
   else {
@@ -1030,6 +1034,7 @@ window.addEventListener('vishar-measurement-consent-change', function () {
     clearTouchAttribution();
   }
   const oldBanner = document.getElementById('cookie-consent');
+  if (oldBanner && oldBanner.getAttribute('data-vishar-manage-open') === 'true') return;
   if (oldBanner) oldBanner.remove();
   if (value === null && !document.getElementById('advertising-measurement-consent')) buildConsentBanner();
   if (value === 'granted' && touchConsent() === 'granted') captureTouchAttribution();
