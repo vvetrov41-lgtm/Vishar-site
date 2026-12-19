@@ -292,6 +292,44 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
   await b.focus();
   assert.equal(b.choice('meta'), 'denied');
 }
-console.log('First-party consent fail-closed tests passed: 11 scenarios.');
+// 12. Explicit acceptance after our own queued withdrawal must work once,
+// without a second click, but only after verified denial.
+for (const fail of [false, true]) {
+  const server = backend(granted), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  let release, started;
+  const held = new Promise(r => { release = r; });
+  const entered = new Promise(r => { started = r; });
+  server.holdOnePost = { wait: held, started };
+  const withdrawal = a.update(denied);
+  await entered;
+  const acceptance = a.update(granted);
+  if (fail) local.rejectWrite = (k, v) => k === SIGNAL && String(v).startsWith('denied:');
+  release();
+  assert.equal(await withdrawal, !fail);
+  assert.equal(await acceptance, !fail);
+  assert.equal(a.choice(), fail ? 'denied' : 'granted');
+  assert.equal(server.posts.length, fail ? 1 : 2);
+}
+// 13. A newer cross-tab withdrawal must invalidate the queued acceptance.
+{
+  const server = backend(granted), local = storage();
+  const a = tab(server, local), b = tab(server, local);
+  await Promise.all([a.ready(), b.ready()]);
+  let release, started;
+  const held = new Promise(r => { release = r; });
+  const entered = new Promise(r => { started = r; });
+  server.holdOnePost = { wait: held, started };
+  const withdrawal = a.update(denied);
+  await entered;
+  const acceptance = a.update(granted);
+  assert.equal(await b.update(denied), true);
+  release();
+  assert.equal(await withdrawal, false);
+  assert.equal(await acceptance, false);
+  assert.deepEqual(server.value, denied);
+}
+console.log('First-party consent fail-closed tests passed: 13 scenarios.');
 
 

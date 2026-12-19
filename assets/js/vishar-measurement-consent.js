@@ -168,14 +168,37 @@
       notify();
     }
   }
+  var ownWithdrawal = null;
   function update(partial) {
-    // Full explicit withdrawal takes effect immediately, before queued I/O.
+    // Snapshot the caller's intent; never reinterpret a stale queued grant.
+    partial = Object.assign({}, partial);
     var allDenied = PURPOSES.every(function (key) { return partial[key] === false; });
-    if (allDenied) revokeLocal();
+    if (allDenied) {
+      revokeLocal();
+      var receipt = { generation: epoch, pendingSignal: signalSnapshot(), verifiedSignal: null };
+      ownWithdrawal = receipt;
+      return enqueue(async function () {
+        if (receipt.generation !== epoch || receipt.pendingSignal !== signalSnapshot()) return false;
+        var ok = await save(partial);
+        if (ok && receipt.generation === epoch) {
+          var confirmed = signalSnapshot();
+          if (String(confirmed).startsWith('denied:')) receipt.verifiedSignal = confirmed;
+        }
+        return ok;
+      });
+    }
     var generation = epoch;
     var before = signalSnapshot();
+    var preceding = ownWithdrawal;
+    var followsOwnWithdrawal = preceding && preceding.generation === generation &&
+      preceding.pendingSignal === before && String(before).startsWith('pending:');
     return enqueue(function () {
-      if (!allDenied && (generation !== epoch || before !== signalSnapshot())) return false;
+      if (generation !== epoch) return false;
+      if (followsOwnWithdrawal) {
+        // Only the exact successful transition of our own withdrawal is allowed.
+        // A failed denial or a newer cross-tab signal cannot authorize this grant.
+        if (!preceding.verifiedSignal || preceding.verifiedSignal !== signalSnapshot() || hasPending()) return false;
+      } else if (before !== signalSnapshot()) return false;
       return save(partial);
     });
   }
