@@ -23,6 +23,7 @@
   }
   var REVOCATION_COOKIE = '__Host-vishar-revocation';
   var observedCookieFence = null;
+  var localCookieFence = null;
   function cookieFence() {
     try {
       if (!w.document) return null;
@@ -33,13 +34,17 @@
   }
   function markCookieFence() {
     try {
-      if (w.document) w.document.cookie = REVOCATION_COOKIE + '=pending:' + String(Date.now()) + ':' + String(Math.random()).slice(2) + '; Path=/; Secure; SameSite=Strict; Max-Age=15552000';
+      if (w.document) {
+        w.document.cookie = REVOCATION_COOKIE + '=pending:' + String(Date.now()) + ':' + String(Math.random()).slice(2) + '; Path=/; Secure; SameSite=Strict; Max-Age=15552000';
+        localCookieFence = cookieFence();
+      }
     } catch (error) { /* independent best effort; never grants consent */ }
   }
   function clearCookieFence() {
     if (!cookieFence()) return;
     w.document.cookie = REVOCATION_COOKIE + '=; Path=/; Secure; SameSite=Strict; Max-Age=0';
     if (cookieFence()) throw Error('revocation cookie retained');
+    localCookieFence = null;
   }
   function revokeLocal() {
     epoch++;
@@ -81,6 +86,7 @@
     var previous = observedCookieFence;
     observedCookieFence = current;
     if (current && current !== previous) {
+      if (current === localCookieFence) return;
       epoch++;
       locked = true;
       result = deny();
@@ -89,7 +95,10 @@
       notify();
       return;
     }
-    if (!current && previous) refresh();
+    if (!current && previous) {
+      if (!signalSnapshot() || (!String(signalSnapshot()).startsWith('pending:') && !hasPending())) locked = false;
+      refresh();
+    }
   }
   async function remote(method, choice) {
     var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' } };
