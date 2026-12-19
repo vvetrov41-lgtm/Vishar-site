@@ -220,10 +220,10 @@
     var allDenied = PURPOSES.every(function (key) { return partial[key] === false; });
     if (allDenied) {
       revokeLocal();
-      var receipt = { generation: epoch, pendingSignal: signalSnapshot(), verifiedSignal: null };
+      var receipt = { generation: epoch, pendingSignal: signalSnapshot(), pendingCookie: cookieFence(), verifiedSignal: null };
       ownWithdrawal = receipt;
       return enqueue(async function () {
-        if (receipt.generation !== epoch || receipt.pendingSignal !== signalSnapshot()) return false;
+        if (receipt.generation !== epoch || receipt.pendingSignal !== signalSnapshot() || receipt.pendingCookie !== cookieFence()) return false;
         var ok = await save(partial);
         if (ok && receipt.generation === epoch) {
           var confirmed = signalSnapshot();
@@ -236,12 +236,12 @@
     var before = signalSnapshot();
     var preceding = ownWithdrawal;
     var followsOwnWithdrawal = preceding && preceding.generation === generation &&
-      preceding.pendingSignal === before && String(before).startsWith('pending:');
+      preceding.pendingSignal === before && preceding.pendingCookie === cookieFence() && String(before).startsWith('pending:');
     return enqueue(function () {
       if (generation !== epoch) return false;
       if (followsOwnWithdrawal) {
         if (!preceding.verifiedSignal || preceding.verifiedSignal !== signalSnapshot() || hasPending()) return false;
-      } else if (before !== signalSnapshot()) return false;
+      } else if (before !== signalSnapshot() || cookieFence() !== null) return false;
       return save(partial);
     });
   }
@@ -267,6 +267,7 @@
     if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) {
       result = null;
       authorityOnline = false;
+      pending = true;
       notify();
       refresh();
     }
