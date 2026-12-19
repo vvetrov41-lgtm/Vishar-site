@@ -367,7 +367,7 @@ for (const fail of [false, true]) {
   local.noWrite = true;
   server.offline = true;
   assert.equal(await a.update(denied), false);
-  assert.equal(server.fenceCookie, '__Host-vishar-revocation=pending');
+  assert.match(server.fenceCookie, /^__Host-vishar-revocation=pending:[^;]+$/);
   local.noWrite = false;
   server.offline = false;
   const b = tab(server, local);
