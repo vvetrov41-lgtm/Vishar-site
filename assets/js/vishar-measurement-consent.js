@@ -130,7 +130,11 @@
       if (generation !== epoch || before !== signalSnapshot()) {
         // A later withdrawal wins even when this POST sets the cookie last.
         if (grants(next)) {
-          revokeLocal();
+          // An already queued local withdrawal owns its fence. Do not
+          // invalidate its receipt while compensating for this older POST.
+          if (!(ownWithdrawal && ownWithdrawal.generation === epoch &&
+              ownWithdrawal.pendingSignal === signalSnapshot() && locked &&
+              String(signalSnapshot()).startsWith('pending:'))) revokeLocal();
           await remote('POST', deny());
           // Leave the pending fence intact until a user retry verifies denial.
         }

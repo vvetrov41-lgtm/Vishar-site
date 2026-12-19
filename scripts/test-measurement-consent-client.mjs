@@ -330,6 +330,27 @@ for (const fail of [false, true]) {
   assert.equal(await acceptance, false);
   assert.deepEqual(server.value, denied);
 }
-console.log('First-party consent fail-closed tests passed: 13 scenarios.');
+// 14. Compensation for an older grant must preserve the newer local
+// withdrawal receipt and the explicit acceptance queued after it.
+{
+  const server = backend(denied), local = storage();
+  const a = tab(server, local);
+  await a.ready();
+  let release, started;
+  const held = new Promise(r => { release = r; });
+  const entered = new Promise(r => { started = r; });
+  server.holdOnePost = { wait: held, started };
+  const stale = a.update(granted);
+  await entered;
+  const withdrawal = a.update(denied);
+  const acceptance = a.update(granted);
+  release();
+  assert.equal(await stale, false);
+  assert.equal(await withdrawal, true);
+  assert.equal(await acceptance, true);
+  assert.equal(local.getItem(JOURNAL), null);
+  assert.deepEqual(server.value, granted);
+}
+console.log('First-party consent fail-closed tests passed: 14 scenarios.');
 
 
