@@ -24,12 +24,12 @@
     authorityOnline = false;
     locked = true;
     try { w.localStorage.setItem(JOURNAL, 'pending'); } catch (error) { /* inaccessible: deny for this document */ }
-    try { w.localStorage.setItem(SIGNAL, String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
+    try { w.localStorage.setItem(SIGNAL, 'pending:' + String(Date.now()) + ':' + String(Math.random())); } catch (error) { /* best effort */ }
     w.dispatchEvent(new Event('vishar-measurement-consent-change'));
   }
   function hasPending() {
     if (locked) return true;
-    try { return w.localStorage.getItem(JOURNAL) === 'pending'; }
+    try { return w.localStorage.getItem(JOURNAL) === 'pending' || String(w.localStorage.getItem(SIGNAL)).startsWith('pending:'); }
     catch (error) { return true; }
   }
   function fresh() {
@@ -56,6 +56,7 @@
   async function load() {
     pending = true;
     authorityOnline = false;
+    notify();
     var before = signalSnapshot();
     try {
       var received = await readConfirmed();
@@ -138,7 +139,10 @@
   };
   w.VisharMeasurementConsent = api;
   w.addEventListener('storage', function (event) {
-    if (event.key === JOURNAL && event.newValue === 'pending') revokeLocal();
+    if ((event.key === JOURNAL && event.newValue === 'pending') || (event.key === SIGNAL && String(event.newValue).startsWith('pending:'))) {
+      result = deny();
+      authorityOnline = false;
+    }
     if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) {
       // Suppress optional events synchronously while a fresh read is queued.
       result = null;
