@@ -90,6 +90,7 @@ export const PUBLIC_ASSET_DIRS = [
   'assets/og',
   'assets/portfolio',
   'assets/studio-arrival',
+  'assets/video',
   'assets/portraits',
   'assets/vendor',
 ];
