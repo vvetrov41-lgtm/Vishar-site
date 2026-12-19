@@ -131,6 +131,10 @@
         result = deny();
         authorityOnline = false;
       } else {
+        var journal = null;
+        var signal = null;
+        try { journal = w.localStorage.getItem(JOURNAL); signal = w.localStorage.getItem(SIGNAL); } catch (error) { /* remain locked when storage is unavailable */ }
+        if (!cookieFence() && journal !== 'pending' && !String(signal).startsWith('pending:')) locked = false;
         authorityOnline = true;
         result = hasPending() ? deny() : received;
       }
