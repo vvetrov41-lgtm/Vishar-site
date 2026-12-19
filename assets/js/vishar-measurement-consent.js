@@ -96,7 +96,10 @@
       return;
     }
     if (!current && previous) {
-      if (!signalSnapshot() || (!String(signalSnapshot()).startsWith('pending:') && !hasPending())) locked = false;
+      var journal = null;
+      var signal = null;
+      try { journal = w.localStorage.getItem(JOURNAL); signal = w.localStorage.getItem(SIGNAL); } catch (error) { /* remain locked when storage is unavailable */ }
+      if (journal !== 'pending' && !String(signal).startsWith('pending:')) locked = false;
       refresh();
     }
   }
