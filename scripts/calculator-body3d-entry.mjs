@@ -4,17 +4,17 @@ import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 // TattooBodyMap canonical surface taxonomy, from src/lib/body3d/regionAreas.ts.
 const BASES={"head":{"label":"Head","sides":"c","facets":["all"],"area":"head"},"neck":{"label":"Neck","sides":"c","facets":["front","back"],"area":{"front":"throat","back":"nape"}},"chest":{"label":"Chest","sides":"c","facets":["all"],"area":"chest"},"abdomen":{"label":"Stomach","sides":"c","facets":["all"],"area":"stomach"},"pelvis":{"label":"Pelvis","sides":"c","facets":["all"],"area":"pelvis"},"upper_back":{"label":"Upper back","sides":"c","facets":["all"],"area":"shoulder_blade"},"lower_back":{"label":"Lower back","sides":"c","facets":["all"],"area":"lower_back"},"ribs":{"label":"Ribs","sides":"lr","facets":["all"],"area":"ribs"},"hip":{"label":"Hip","sides":"lr","facets":["all"],"area":"hip"},"glutes":{"label":"Glute","sides":"lr","facets":["all"],"area":"glutes"},"shoulder":{"label":"Shoulder","sides":"lr","facets":["front","back"],"area":"shoulder"},"armpit":{"label":"Armpit","sides":"lr","facets":["all"],"area":"armpit"},"upper_arm":{"label":"Upper arm","sides":"lr","facets":["front","back","inner","outer"],"area":{"inner":"inner_bicep","back":"triceps","*":"outer_upper_arm"}},"elbow":{"label":"Elbow","sides":"lr","facets":["front","back","inner","outer"],"area":"elbow"},"forearm":{"label":"Forearm","sides":"lr","facets":["front","back","inner","outer"],"area":{"inner":"inner_forearm","*":"outer_forearm"}},"hand":{"label":"Hand","sides":"lr","facets":["palm","back","fingers"],"area":{"fingers":"fingers","*":"hand"}},"thigh":{"label":"Thigh","sides":"lr","facets":["front","back","inner","outer"],"area":{"inner":"inner_thigh","back":"hamstring","*":"outer_thigh"}},"knee":{"label":"Knee","sides":"lr","facets":["front","back","inner","outer"],"area":"knee"},"calf":{"label":"Lower leg","sides":"lr","facets":["front","back","inner","outer"],"area":{"front":"shin","inner":"inner_lower_leg","*":"calf"}},"foot":{"label":"Foot","sides":"lr","facets":["top","sole"],"area":"foot"},"nipple":{"label":"Nipple / areola","sides":"lr","facets":["all"],"area":"areola"},"collarbone":{"label":"Collarbone","sides":"lr","facets":["all"],"area":"collarbone"},"sternum":{"label":"Sternum","sides":"c","facets":["all"],"area":"sternum"},"spine":{"label":"Spine","sides":"c","facets":["all"],"area":"spine"},"wrist":{"label":"Wrist","sides":"lr","facets":["front","back","inner","outer"],"area":"wrist"},"ankle":{"label":"Ankle","sides":"lr","facets":["front","back","inner","outer"],"area":"ankle"}};
-window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,coverage,onError}){
- let renderer,controls,observer,visibleObserver,mesh,geometry,material,dead=false,frame=0,visible=true;
+window.VisharCalculator3D=async function mount(host,{base,onPick,onSide,isSelected,coverage,onError}){
+ let renderer,controls,observer,visibleObserver,mesh,geometry,material,ownTouch,dead=false,frame=0,visible=true;
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(34,1,.05,30);
  const invalidate=()=>{if(!dead&&visible&&!frame)frame=requestAnimationFrame(()=>{frame=0;if(!dead&&visible){controls.update();renderer.render(scene,camera);}});};
- function dispose(){if(dead)return;dead=true;cancelAnimationFrame(frame);observer?.disconnect();visibleObserver?.disconnect();controls?.dispose();geometry?.dispose();material?.dispose();renderer?.dispose();renderer?.domElement.remove();}
+ function dispose(){if(dead)return;dead=true;cancelAnimationFrame(frame);observer?.disconnect();visibleObserver?.disconnect();controls?.dispose();renderer?.domElement.removeEventListener("touchmove",ownTouch);geometry?.dispose();material?.dispose();renderer?.dispose();renderer?.domElement.remove();}
  try{
  renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,powerPreference:"low-power"});
  renderer.setPixelRatio(Math.min(devicePixelRatio||1,1.5));renderer.setClearColor(0,0);
  renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;
  const canvas=renderer.domElement;canvas.setAttribute("aria-hidden","true");canvas.className="calc-webgl";host.replaceChildren(canvas);
- camera.position.set(0,.85,3.65);controls=new OrbitControls(camera,canvas);controls.target.set(0,.84,0);controls.enablePan=false;controls.enableDamping=false;controls.minDistance=.75;controls.maxDistance=4.8;controls.minPolarAngle=.35;controls.maxPolarAngle=Math.PI-.35;controls.update();controls.addEventListener("change",invalidate);
+ camera.position.set(0,.85,3.65);controls=new OrbitControls(camera,canvas);controls.target.set(0,.84,0);controls.enablePan=true;controls.panSpeed=1.15;controls.screenSpacePanning=true;controls.cursor.set(0,.84,0);controls.maxTargetRadius=.98;controls.touches={ONE:THREE.TOUCH.ROTATE,TWO:THREE.TOUCH.DOLLY_PAN};controls.enableDamping=false;controls.minDistance=.75;controls.maxDistance=4.8;controls.minPolarAngle=.35;controls.maxPolarAngle=Math.PI-.35;controls.update();controls.addEventListener("change",()=>{canvas.dataset.cameraTarget=controls.target.toArray().map(v=>v.toFixed(3)).join(",");const side=camera.position.z>=controls.target.z?"front":"back";if(side!==currentView){currentView=side;recolor();onSide?.(side);}invalidate();});ownTouch=e=>{if(e.cancelable)e.preventDefault();};canvas.addEventListener("touchmove",ownTouch,{passive:false});
  scene.add(new THREE.HemisphereLight(0xffffff,0x454545,2.1));const key=new THREE.DirectionalLight(0xffffff,3);key.position.set(2,3,3);scene.add(key);const rim=new THREE.DirectionalLight(0xffffff,1.9);rim.position.set(-2,2,-2);scene.add(rim);
  const manifest=await fetch(new URL("male.regions.json",base)).then(r=>{if(!r.ok)throw Error("Region manifest unavailable");return r.json();});
  const groups=new Map(manifest.groups.map(g=>[g.id,g]));
@@ -30,7 +30,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  const signedHalf=(face,x,z,outer)=>face==="inner"?-x*outer:face==="outer"?x*outer:face==="back"?-z:z;
  function sideFor(region,i){if(region.side)return region.side;if(["chest","upper_back","neck","head","abdomen","pelvis"].includes(region.base))return worldPoints[i*3]>0?"left":"right";return null;}
  function cacheGeometry(){
- worldPoints=new Float32Array(ids.count*3);worldNormals=new Float32Array(ids.count*3);selectedMask=new Uint8Array(ids.count);backBounds={};forearmBounds={};armSections={};legSections={};
+ const sizes={};for(let i=0;i<ids.count;i++){const id=Math.round(ids.getX(i));sizes[id]=(sizes[id]||0)+1;}canvas.dataset.regionSizes=JSON.stringify(sizes);worldPoints=new Float32Array(ids.count*3);worldNormals=new Float32Array(ids.count*3);selectedMask=new Uint8Array(ids.count);backBounds={};forearmBounds={};armSections={};legSections={};
  const normal=geometry.attributes.normal,normalMatrix=new THREE.Matrix3().getNormalMatrix(world),n=new THREE.Vector3();
  if(!normal)throw Error("Model normals unavailable");
  for(let i=0;i<ids.count;i++){vec.fromBufferAttribute(positions,i).applyMatrix4(world);worldPoints.set([vec.x,vec.y,vec.z],i*3);n.fromBufferAttribute(normal,i).applyNormalMatrix(normalMatrix);worldNormals.set([n.x,n.y,n.z],i*3);
@@ -56,7 +56,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  function recolor(){
  if(!geometry||!ids||!worldPoints)return;
  const patches=new Map(),candidates=new Map(),panels=new Map(),coverageCache=new Map();
- const cached=(area,side)=>{const k=area+"|"+side;if(!coverageCache.has(k))coverageCache.set(k,coverage(area,side));return coverageCache.get(k);};
+ const cached=(area,side,facet)=>{const k=area+"|"+side+"|"+facet;if(!coverageCache.has(k))coverageCache.set(k,coverage(area,side,facet));return coverageCache.get(k);};
  const keyFor=(info,side)=>info.region+"|"+(side||"centre");
  const broadPanel=info=>info?.scale==="area"&&info.single&&info.coverage==="panel"&&["forearm","upper_arm","inner_bicep","thigh"].includes(info.part);
  const onePanel=info=>info?.scale==="area"&&info.single&&info.coverage==="panel"&&["calf","shin"].includes(info.part);
@@ -68,7 +68,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  }
  // Choose one anatomical surface for a small design, preferring the last tapped surface.
  for(let i=0;i<ids.count;i++){
- const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side);
+ const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side,region.facet);
  if(info?.scale!=="small"&&!onePanel(info))continue;
  const k=keyFor(info,side),score=(lastPick?.id===region.id&&lastPick.side===side?100:0)+(info.part==="forearm"&&info.surface===region.facet?10:0)+(currentView==="front"?region.normal[2]:-region.normal[2]);
  const before=candidates.get(k);if(!before||score>before.score)candidates.set(k,{region,side,score,info});
@@ -80,19 +80,19 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  patches.set(k,{id:region.id,center,radius,min:Infinity});
  }
  for(let i=0;i<ids.count;i++){
- const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side);
+ const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=cached(region.area,side,region.facet);
  if(info?.scale!=="small")continue;
  const patch=patches.get(keyFor(info,side));if(!patch||patch.id!==region.id)continue;
  const d=Math.hypot(worldPoints[i*3]-patch.center[0],worldPoints[i*3+1]-patch.center[1],worldPoints[i*3+2]-patch.center[2]);
  patch.min=Math.min(patch.min,d);
  }
- let count=0,shoulderTrimmed=0;const highlighted={};
+ let count=0,shoulderTrimmed=0;const highlighted={},litIds={};
  // Region membership is categorical and exact: a cut triangle belongs to one
  // region, as in TattooBodyMap. Extra calculator-only cuts use a signed
  // distance in world units, not black/white values interpolated at vertices.
  for(let i=0;i<ids.count;i++){
  const region=regions.get(Math.round(ids.getX(i))),j=i*3,px=worldPoints[j],x=Math.abs(px),y=worldPoints[j+1],z=worldPoints[j+2],g=groups.get(region.group);
- const natural=sideFor(region,i),local=cached(region.area,natural),other=natural&&!region.side?(natural==="left"?"right":"left"):null,remote=other?cached(region.area,other):null;
+ const natural=sideFor(region,i),local=cached(region.area,natural,region.facet),other=natural&&!region.side?(natural==="left"?"right":"left"):null,remote=other?cached(region.area,other,region.facet):null;
  let side=local?natural:other,field=-1,bestField=-1;
  // Evaluate each placement independently before taking the signed union.
  // One-sided cuts remain clipped even when a different placement spans both sides.
@@ -140,10 +140,10 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  }
  }
  field=bestField;
- const active=field>=0;selectedMask[i]=active?1:0;if(active){count++;const key=region.base+"|"+(side||"centre");highlighted[key]=(highlighted[key]||0)+1;}
+ const active=field>=0;selectedMask[i]=active?1:0;if(active){count++;const key=region.base+"|"+(side||"centre");highlighted[key]=(highlighted[key]||0)+1;litIds[region.id]=(litIds[region.id]||0)+1;}
  selectionField.setX(i,field);const c=active?light:dark;color.setXYZ(i,c.r,c.g,c.b);
  }
- canvas.dataset.shoulderTrimmed=String(shoulderTrimmed);canvas.dataset.highlightedRegions=JSON.stringify(highlighted);canvas.dataset.selectedVertices=String(count);canvas.dataset.vertexCount=String(ids.count);selectionField.needsUpdate=true;color.needsUpdate=true;invalidate();
+ canvas.dataset.shoulderTrimmed=String(shoulderTrimmed);canvas.dataset.highlightedRegions=JSON.stringify(highlighted);canvas.dataset.litRegionIds=JSON.stringify(litIds);canvas.dataset.selectedVertices=String(count);canvas.dataset.vertexCount=String(ids.count);selectionField.needsUpdate=true;color.needsUpdate=true;invalidate();
  }
  async function load(file){const gltf=await loader.loadAsync(new URL(file,base).href);if(dead){gltf.scene.traverse(o=>{if(o.isMesh){o.geometry.dispose();o.material.dispose();}});return;}
  let src;gltf.scene.traverse(o=>{if(o.isMesh&&!src)src=o;});if(!src||!src.geometry.attributes._data)throw Error("Missing region-labelled mesh");src.updateWorldMatrix(true,false);const next=src.geometry,nextIds=next.attributes._data;
@@ -164,9 +164,12 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  mesh=new THREE.Mesh(geometry,material);mesh.matrixAutoUpdate=false;mesh.matrix.copy(world);scene.add(mesh);mesh.updateMatrixWorld(true);cacheGeometry();recolor();invalidate();
  }
  const ray=new THREE.Raycaster(),ndc=new THREE.Vector2();let down=null,multi=false;
- canvas.addEventListener("pointerdown",e=>{if(!e.isPrimary){multi=true;down=null;return;}multi=false;down={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};});
- canvas.addEventListener("pointercancel",()=>{down=null;multi=true;});
- canvas.addEventListener("pointerup",e=>{const d=down;down=null;if(!d||multi||d.id!==e.pointerId||Math.hypot(e.clientX-d.x,e.clientY-d.y)>8||performance.now()-d.t>500||!mesh)return;const b=canvas.getBoundingClientRect();ndc.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(ndc,camera);const hit=ray.intersectObject(mesh,false)[0];if(!hit)return;const region=regions.get(Math.round(ids.getX(hit.face.a)));if(region){const side=region.side||(region.area==="chest"?(hit.point.x>0?"left":"right"):null);lastPick={id:region.id,side,point:hit.point.toArray()};onPick(region.area,side||(hit.point.x>0?"left":"right"),region.facet);}});
+ const tapMax=8;
+ canvas.addEventListener("pointerdown",e=>{if(!e.isPrimary||e.button>0){multi=!e.isPrimary||multi;down=null;return;}multi=false;down={id:e.pointerId,x:e.clientX,y:e.clientY,t:performance.now()};});
+ canvas.addEventListener("pointermove",e=>{if(down&&e.pointerId===down.id&&Math.hypot(e.clientX-down.x,e.clientY-down.y)>tapMax)down=null;});
+ const cancel=()=>{down=null;multi=true;};
+ canvas.addEventListener("pointercancel",cancel);canvas.addEventListener("touchcancel",cancel);canvas.addEventListener("lostpointercapture",e=>{if(down?.id===e.pointerId)down=null;});
+ canvas.addEventListener("pointerup",e=>{const d=down;down=null;if(!d||multi||d.id!==e.pointerId||Math.hypot(e.clientX-d.x,e.clientY-d.y)>tapMax||performance.now()-d.t>450||!mesh)return;const b=canvas.getBoundingClientRect();ndc.set((e.clientX-b.left)/b.width*2-1,-((e.clientY-b.top)/b.height)*2+1);ray.setFromCamera(ndc,camera);const hit=ray.intersectObject(mesh,false)[0];if(!hit)return;const region=regions.get(Math.round(ids.getX(hit.face.a)));if(region){const side=region.side||(region.area==="chest"?(hit.point.x>0?"left":"right"):null);lastPick={id:region.id,side,point:hit.point.toArray()};canvas.dataset.lastPick=region.id;canvas.dataset.lastPick=region.id;onPick(region.area,side||(hit.point.x>0?"left":"right"),region.facet);}});
  function resize(){const w=host.clientWidth,h=host.clientHeight;if(!w||!h)return;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false);invalidate();}
  observer=new ResizeObserver(resize);observer.observe(host);
  visibleObserver=new IntersectionObserver(entries=>{visible=entries[0].isIntersecting;if(visible){resize();invalidate();}});visibleObserver.observe(host);
@@ -175,7 +178,7 @@ window.VisharCalculator3D=async function mount(host,{base,onPick,isSelected,cove
  if(!navigator.connection?.saveData)load("male_lod0.glb").then(()=>{if(!dead)canvas.dataset.detail="high";}).catch(err=>console.warn("High-detail model unavailable",err));
  return {update:recolor,selectionMask:()=>selectedMask?.slice(),focus(regionKey,part,side,half){
  if(!mesh||!worldPoints||!regionKey)return;
- const bounds=new THREE.Box3();for(let i=0;i<ids.count;i++){const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side);if(info?.region===regionKey&&selectedMask?.[i])bounds.expandByPoint(vec.fromArray(worldPoints,i*3));}
+ const bounds=new THREE.Box3();for(let i=0;i<ids.count;i++){const region=regions.get(Math.round(ids.getX(i))),side=sideFor(region,i),info=coverage(region.area,side,region.facet);if(info?.region===regionKey&&selectedMask?.[i])bounds.expandByPoint(vec.fromArray(worldPoints,i*3));}
  if(bounds.isEmpty())return;const center=bounds.getCenter(new THREE.Vector3()),size=bounds.getSize(new THREE.Vector3()),radius=Math.max(["hand","foot","neck_head"].includes(regionKey)?.11:.19,size.length()/2);const delta=camera.position.clone().sub(controls.target).normalize();const sign=side==="right"?-1:1;if(regionKey==="foot")delta.set(part==="side_of_foot"?sign:.25*sign,.65,.8).normalize();else if(["side_neck","behind_ear","side","ribs","hip","side_of_hand"].includes(part))delta.set(sign,.12,part==="behind_ear"?-.45:.45).normalize();else if(half==="outer")delta.set(sign,.08,.45).normalize();else if(half==="inner")delta.set(-sign*.45,.08,.9).normalize();const halfFov=THREE.MathUtils.degToRad(camera.fov/2),horizontal=Math.atan(Math.tan(halfFov)*camera.aspect);const distance=Math.max(controls.minDistance,Math.min(controls.maxDistance,1.35*radius/Math.sin(Math.min(halfFov,horizontal))));controls.target.copy(center);camera.position.copy(center).addScaledVector(delta,distance);controls.update();canvas.dataset.focusedArea=regionKey;invalidate();
  },view(v){delete canvas.dataset.focusedArea;currentView=v;camera.position.set(0,.85,v==="back"?-3.65:3.65);controls.target.set(0,.84,0);controls.update();recolor();invalidate();},zoom(f){const delta=camera.position.clone().sub(controls.target);delta.multiplyScalar(f);delta.clampLength(controls.minDistance,controls.maxDistance);camera.position.copy(controls.target).add(delta);controls.update();invalidate();},dispose};
  }catch(err){dispose();throw err;}
