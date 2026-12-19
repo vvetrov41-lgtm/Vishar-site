@@ -22,6 +22,7 @@
     return !value.linkedSource || value.analytics;
   }
   var REVOCATION_COOKIE = '__Host-vishar-revocation';
+  var observedCookieFence = null;
   function cookieFence() {
     try {
       if (!w.document) return null;
@@ -32,7 +33,7 @@
   }
   function markCookieFence() {
     try {
-      if (w.document) w.document.cookie = REVOCATION_COOKIE + '=pending; Path=/; Secure; SameSite=Strict; Max-Age=15552000';
+      if (w.document) w.document.cookie = REVOCATION_COOKIE + '=pending:' + String(Date.now()) + ':' + String(Math.random()).slice(2) + '; Path=/; Secure; SameSite=Strict; Max-Age=15552000';
     } catch (error) { /* independent best effort; never grants consent */ }
   }
   function clearCookieFence() {
@@ -74,6 +75,22 @@
     try { return w.localStorage.getItem(SIGNAL); } catch (error) { return null; }
   }
   function notify() { w.dispatchEvent(new Event('vishar-measurement-consent-change')); }
+  function reconcileCookieFence() {
+    var current = cookieFence();
+    if (current === observedCookieFence) return;
+    var previous = observedCookieFence;
+    observedCookieFence = current;
+    if (current && current !== previous) {
+      epoch++;
+      locked = true;
+      result = deny();
+      authorityOnline = false;
+      pending = false;
+      notify();
+      return;
+    }
+    if (!current && previous) refresh();
+  }
   async function remote(method, choice) {
     var options = { method: method, credentials: 'same-origin', cache: 'no-store', headers: { 'Content-Type': 'application/json' } };
     if (method === 'POST') options.body = JSON.stringify(choice);
@@ -96,7 +113,6 @@
     var cookieBefore = cookieFence();
     try {
       var received = await readConfirmed();
-      // A cross-tab withdrawal may have overtaken this GET response.
       if (before !== signalSnapshot() || generation !== epoch || cookieBefore !== cookieFence()) throw Error('consent changed during read');
       if (grants(received) && (!writable() || String(before).startsWith('denied:') ||
           (String(before).startsWith('accepted:') && !String(before).startsWith('accepted:' + bits(received) + ':')))) {
@@ -122,21 +138,16 @@
   }
   async function save(partial) {
     if (!initialized) await load();
-    // A stale cookie may survive a failed revocation when both network and
-    // local storage are unavailable. Do not reconstruct a grant from it.
     var fullChoice = PURPOSES.every(function (key) { return Object.hasOwn(partial, key); });
     var allDenied = fullChoice && PURPOSES.every(function (key) { return partial[key] === false; });
     if ((!authorityOnline || hasPending()) && !allDenied) return false;
-    // A full denial is safe to attempt when the network cannot be read.
     var base = fresh() || deny();
     var next = Object.assign({}, base, partial, { version: VERSION });
     if (partial.linkedSource === true) next.analytics = true;
     if (partial.analytics === false) next.linkedSource = false;
     if (!valid(next)) return false;
     if (grants(next) && !writable()) return false;
-    // A failed previous revocation cannot be overwritten by an old grant.
     if (hasPending() && PURPOSES.some(function (key) { return next[key]; })) return false;
-    // Revoke before performing any I/O, including ambiguous offline failure.
     var reducing = PURPOSES.some(function (key) { return base[key] && !next[key]; });
     if (reducing || PURPOSES.every(function (key) { return next[key] === false; })) {
       if (!locked) revokeLocal();
@@ -150,15 +161,11 @@
       await remote('POST', next);
       var observed = await readConfirmed();
       if (generation !== epoch || before !== signalSnapshot() || cookieBefore !== cookieFence()) {
-        // A later withdrawal wins even when this POST sets the cookie last.
         if (grants(next)) {
-          // An already queued local withdrawal owns its fence. Do not
-          // invalidate its receipt while compensating for this older POST.
           if (!(ownWithdrawal && ownWithdrawal.generation === epoch &&
               ownWithdrawal.pendingSignal === signalSnapshot() && locked &&
               String(signalSnapshot()).startsWith('pending:'))) revokeLocal();
           await remote('POST', deny());
-          // Leave the pending fence intact until a user retry verifies denial.
         }
         throw Error('consent changed during write');
       }
@@ -197,7 +204,6 @@
   }
   var ownWithdrawal = null;
   function update(partial) {
-    // Snapshot the caller's intent; never reinterpret a stale queued grant.
     partial = Object.assign({}, partial);
     var allDenied = PURPOSES.every(function (key) { return partial[key] === false; });
     if (allDenied) {
@@ -222,8 +228,6 @@
     return enqueue(function () {
       if (generation !== epoch) return false;
       if (followsOwnWithdrawal) {
-        // Only the exact successful transition of our own withdrawal is allowed.
-        // A failed denial or a newer cross-tab signal cannot authorize this grant.
         if (!preceding.verifiedSignal || preceding.verifiedSignal !== signalSnapshot() || hasPending()) return false;
       } else if (before !== signalSnapshot()) return false;
       return save(partial);
@@ -249,7 +253,6 @@
       authorityOnline = false;
     }
     if (event.key === JOURNAL || event.key === SIGNAL || event.key === null) {
-      // Suppress optional events synchronously while a fresh read is queued.
       result = null;
       authorityOnline = false;
       notify();
@@ -258,5 +261,7 @@
   });
   w.addEventListener('focus', refresh);
   w.addEventListener('pageshow', refresh);
+  observedCookieFence = cookieFence();
+  if (w.setInterval) w.setInterval(reconcileCookieFence, 1000);
   refresh();
 })(window);
