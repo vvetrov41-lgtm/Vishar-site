@@ -29,7 +29,10 @@ export async function handleLeadMagnetDownload(request, { issue, rateLimit }) {
     200, { 'Content-Type': 'text/html; charset=utf-8' });
   }
   if (request.method !== 'POST') return reply('Method not allowed', 405, { Allow: 'GET, HEAD, POST' });
-  if (request.headers.get('Origin') !== url.origin) return reply('Open the link again to download the PDF', 403);
+  // Email webviews may omit Origin or serialize it as null. The UUID capability,
+  // rate limiter and server-owned PDF destination still gate this public route.
+  const origin = request.headers.get('Origin');
+  if (origin !== null && origin !== 'null' && origin !== url.origin) return reply('Open the link again to download the PDF', 403);
 
   try {
     const address = request.headers.get('CF-Connecting-IP');
