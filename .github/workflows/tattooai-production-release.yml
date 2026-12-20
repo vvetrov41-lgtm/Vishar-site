@@ -1,9 +1,16 @@
-name: TattooAI production release
+name: TattooAI PDF-only emergency release #1660
 
 on:
   push:
     branches:
-      - 'release/private-crm-rc*-tattooai-worker'
+      - 'release/private-crm-rc1660-pdf-preserve-live-tattooai-worker'
+
+env:
+  RELEASE_SHA: 'abf8e6991fabd0c2db635908bcf28732dd26a684'
+  LIVE_PARENT_SHA: '5b75746c7e5ba21a20a75ac8ba8111f4b21f99a2'
+  EXPECTED_RELEASE_REF: 'release/private-crm-rc1660-pdf-preserve-live-tattooai-worker'
+  PREVIOUS_VERSION: '8c99db88-cf4f-4c5b-a911-4d496b129267'
+  PREVIOUS_DEPLOYMENT: 'db9a17ee-1f19-4b95-b7e2-234661b479fe'
 
 permissions:
   actions: read
@@ -15,25 +22,32 @@ concurrency:
 
 jobs:
   validate:
+    if: github.actor == github.repository_owner && github.run_attempt == '1'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify immutable canonical release snapshot
+          ref: ${{ env.RELEASE_SHA }}
+      - name: Verify approved immutable PDF-only release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          case "$GITHUB_REF_NAME" in release/private-crm-rc*-tattooai-worker) ;; *) exit 1 ;; esac
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_REF_NAME" = "$EXPECTED_RELEASE_REF"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" --jq '.workflow_runs[] | {name,status,conclusion,head_sha}' | jq -s . > "$RUNNER_TEMP/tattooai-ci.json"
+          git merge-base --is-ancestor "$LIVE_PARENT_SHA" "$RELEASE_SHA"
+          test "$(git diff --name-status "$LIVE_PARENT_SHA" "$RELEASE_SHA")" = "$(printf 'M\tadmin/package-lock.json\nM\tadmin/package.json\nM\tpackage-lock.json\nM\tworkers/lib/lead-magnets/download.mjs\nM\tworkers/lib/lead-magnets/download.test.mjs')"
+          test "$(git rev-parse "$GITHUB_SHA^")" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.mjs)" = '27c34e63a0c3a2330c3ed3b9d8df9d8746c1d219'
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.test.mjs)" = '70f7d6cbf7517e0825e8210bf0230d3189ec991f'
+          test "$(git diff --name-status "$RELEASE_SHA" "$GITHUB_SHA")" = "$(printf 'M\t.github/workflows/tattooai-production-release.yml')"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$RELEASE_SHA&per_page=100" --jq '.workflow_runs[] | {name,status,conclusion,head_sha}' | jq -s . > "$RUNNER_TEMP/tattooai-ci.json"
           for workflow in 'Static Validation' 'CRM and booking validation'; do
-            jq -e --arg name "$workflow" --arg sha "$GITHUB_SHA" 'any(.[]; .name == $name and .head_sha == $sha and .status == "completed" and .conclusion == "success")' "$RUNNER_TEMP/tattooai-ci.json" >/dev/null
+            jq -e --arg name "$workflow" --arg sha "$RELEASE_SHA" 'any(.[]; .name == $name and .head_sha == $sha and .status == "completed" and .conclusion == "success")' "$RUNNER_TEMP/tattooai-ci.json" >/dev/null
           done
       - uses: actions/setup-node@v4
         with:
@@ -69,6 +83,7 @@ jobs:
 
 
   deploy:
+    if: github.actor == github.repository_owner && github.run_attempt == '1'
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -80,13 +95,19 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ env.RELEASE_SHA }}
       - name: Re-verify immutable target
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$RELEASE_SHA"
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$LIVE_PARENT_SHA" "$RELEASE_SHA"
+          test "$(git diff --name-status "$LIVE_PARENT_SHA" "$RELEASE_SHA")" = "$(printf 'M\tadmin/package-lock.json\nM\tadmin/package.json\nM\tpackage-lock.json\nM\tworkers/lib/lead-magnets/download.mjs\nM\tworkers/lib/lead-magnets/download.test.mjs')"
+          test "$(git rev-parse "$GITHUB_SHA^")" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.mjs)" = '27c34e63a0c3a2330c3ed3b9d8df9d8746c1d219'
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.test.mjs)" = '70f7d6cbf7517e0825e8210bf0230d3189ec991f'
+          test "$(git diff --name-status "$RELEASE_SHA" "$GITHUB_SHA")" = "$(printf 'M\t.github/workflows/tattooai-production-release.yml')"
           grep -Fxq 'name = "tattooai"' wrangler.toml
           grep -Fxq 'main = "workers/tattooai-entry.js"' wrangler.toml
           grep -Fxq 'CRM_AGENT_ENABLED = "true"' wrangler.toml
@@ -112,76 +133,23 @@ jobs:
           # Abort before deploying if any tracked setting changed in Cloudflare.
           # Only the exact previous values listed in PENDING_CHANGES pass here.
           # Generate only the history flag from verified live state and explicit release intent.
+          test "$CRM_PRODUCTION_DEPLOY_ENABLED" = true
           node scripts/verify-tattooai-variable-reconciliation.mjs --prepare-history "$RUNNER_TEMP/tattooai-settings-before.json"
+          node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-before.json"
+          node --input-type=module -e 'import fs from "node:fs"; import {execFileSync} from "node:child_process"; import assert from "node:assert/strict"; const stock=execFileSync("git",["show","HEAD:wrangler.toml"],{encoding:"utf8"}); const live=JSON.parse(fs.readFileSync(process.argv[1],"utf8")).result.bindings.find(x=>x.name==="MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED"); const expected=live ? stock.replace(/^\[vars\]\s*$/m,()=>"[vars]\n"+live.name+" = "+JSON.stringify(live.text)) : stock; assert.equal(fs.readFileSync("wrangler.toml","utf8"),expected);' "$RUNNER_TEMP/tattooai-settings-before.json"
           curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/deployments" > "$RUNNER_TEMP/tattooai-deployments-before.json"
-          node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json"
-      - name: Verify audited dashboard secret transition
-        # Version promotion does not change the origin of a dashboard-uploaded
-        # script. Audit the exact v197 -> v204 transition and reconcile only
-        # the explicitly tracked preview setting. Keep Wrangler's strict
-        # comparison of the real remote configuration; do not fake provenance.
+          jq -e --arg id "$PREVIOUS_DEPLOYMENT" '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end).id == $id' "$RUNNER_TEMP/tattooai-deployments-before.json" >/dev/null
+          version="$(node scripts/verify-tattooai-variable-reconciliation.mjs --sole-serving-version "$RUNNER_TEMP/tattooai-deployments-before.json")"
+          test "$version" = "$PREVIOUS_VERSION"
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/versions/$version" | jq -e --arg sha "$LIVE_PARENT_SHA" '.success == true and .result.annotations["workers/tag"] == $sha' >/dev/null
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/schedules" | jq -e '.success == true and ((if (.result|type)=="array" then .result else .result.schedules end) | type == "array" and length == 0)' >/dev/null
+      - name: Check current deployment ownership and preview policy
         shell: bash
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers"
-          auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
-          service="$(curl -fsS "${auth[@]}" "$api/services/tattooai")"
-          origin="$(jq -r '.result.default_environment.script.last_deployed_from' <<<"$service")"
-          if [ "$origin" = 'wrangler' ]; then
-            echo 'TattooAI was last deployed by Wrangler; no transition to verify.'
-            exit 0
-          fi
-          deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) as $d
-            | $d.source == "wrangler"
-            and $d.id == "e375346e-2498-4936-9365-e545a792706c"
-            and $d.annotations["workers/message"] == "Re-promote audited marketing secret dashboard version with Wrangler"
-            and ($d.versions | length) == 1
-            and $d.versions[0].version_id == "7e0d07af-30d9-42a5-85b3-918126989718"
-            and $d.versions[0].percentage == 100' <<<"$deployments" >/dev/null || {
-            echo "TattooAI live deployment ($origin) is not the audited dashboard secret transition." >&2
-            exit 1
-          }
-          prior="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/versions/410d123c-bccf-40bc-a7ae-920f7048bea8")"
-          current="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/versions/7e0d07af-30d9-42a5-85b3-918126989718")"
-          jq -e '.success == true and .result.number == 197 and .result.metadata.source == "wrangler"
-            and .result.annotations["workers/tag"] == "4dad5b31d40929553e138ad4ae2d710c4d15f23f"
-            and .result.resources.script.etag == "e23ee5e689e5b4ea60a4a4801fd2d7cb94e566f3726be655284fbabca711f60b"' <<<"$prior" >/dev/null
-          jq -e '.success == true and .result.number == 204 and .result.metadata.source == "dash"
-            and .result.annotations["workers/message"] == "Add secret: CRM_MARKETING_SPEND_KEYS"
-            and .result.resources.script.etag == "e23ee5e689e5b4ea60a4a4801fd2d7cb94e566f3726be655284fbabca711f60b"' <<<"$current" >/dev/null
-          jq -en --argjson old "$prior" --argjson new "$current" '
-            $old.result as $o | $new.result as $n |
-            $o.metadata.author_id == $n.metadata.author_id and
-            $o.resources.script_runtime == $n.resources.script_runtime and
-            $o.resources.script.handlers == $n.resources.script.handlers and
-            ($n.resources.bindings | map(select(.name == "MARKETING_SPEND_KEYS") | {name,type})) == [{"name":"MARKETING_SPEND_KEYS","type":"secret_text"}] and
-            ($n.resources.bindings | map(select(.name == "CRM_MARKETING_SPEND_KEYS") | {name,type})) == [{"name":"CRM_MARKETING_SPEND_KEYS","type":"secret_text"}] and
-            ($n.resources.bindings | map(select(.name == "MARKETING_SPEND_RECEIVE_ENABLED") | {name,type,text})) == [{"name":"MARKETING_SPEND_RECEIVE_ENABLED","type":"plain_text","text":"true"}] and
-            ($o.resources.bindings | map(select(.name == "MARKETING_SPEND_KEYS" or .name == "CRM_MARKETING_SPEND_KEYS" or .name == "MARKETING_SPEND_RECEIVE_ENABLED")) | length) == 0 and
-            ($n.resources.bindings | map(select(.name != "MARKETING_SPEND_KEYS" and .name != "CRM_MARKETING_SPEND_KEYS" and .name != "MARKETING_SPEND_RECEIVE_ENABLED")) | sort_by(.name)) == ($o.resources.bindings | sort_by(.name))
-          ' >/dev/null
-          git merge-base --is-ancestor '4dad5b31d40929553e138ad4ae2d710c4d15f23f' "$GITHUB_SHA"
-          grep -Fxq 'MARKETING_SPEND_RECEIVE_ENABLED = "true"' wrangler.toml
-          # Recheck immutable canonical source and exact live deployment immediately before mutation.
-          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          fresh_deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "e375346e-2498-4936-9365-e545a792706c" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$fresh_deployments" >/dev/null
-          grep -Fxq 'preview_urls = false' wrangler.toml
-          subdomain="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/subdomain")"
-          jq -e '.success == true and .result.enabled == true and (.result.previews_enabled | type) == "boolean"' <<<"$subdomain" >/dev/null
-          if jq -e '.result.previews_enabled == true' <<<"$subdomain" >/dev/null; then
-            # Disable version preview URLs to match tracked production policy.
-            # Keep the compatibility workers.dev URL enabled.
-            curl -fsS -X POST "${auth[@]}" -H 'Content-Type: application/json' "$api/scripts/tattooai/subdomain" --data '{"enabled":true,"previews_enabled":false}' | jq -e '.success == true' >/dev/null
-          fi
-          curl -fsS "${auth[@]}" "$api/scripts/tattooai/subdomain" | jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null
-          deployments="$(curl -fsS "${auth[@]}" "$api/scripts/tattooai/deployments")"
-          jq -e '(if (.result|type)=="array" then .result[0] else .result.deployments[0] end) | .id == "e375346e-2498-4936-9365-e545a792706c" and .versions == [{"version_id":"7e0d07af-30d9-42a5-85b3-918126989718","percentage":100}]' <<<"$deployments" >/dev/null
-          test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
-          echo 'Audited v204 retained; tracked preview policy reconciled. Strict code deployment remains mandatory.'
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/services/tattooai" | jq -e '.success == true and .result.default_environment.script.last_deployed_from == "wrangler"' >/dev/null
+          curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$api/scripts/tattooai/subdomain" | jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null
       - name: Recheck unchanged live state before strict deployment
         shell: bash
         run: |
@@ -193,7 +161,12 @@ jobs:
           jq -e '.success == true' "$RUNNER_TEMP/tattooai-deployments-fresh.json" >/dev/null
           cmp -s <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-before.json") <(jq -S '.result.bindings | sort_by(.name)' "$RUNNER_TEMP/tattooai-settings-fresh.json")
           node scripts/verify-tattooai-variable-reconciliation.mjs --verify-deployments "$RUNNER_TEMP/tattooai-deployments-before.json" "$RUNNER_TEMP/tattooai-deployments-fresh.json"
-          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$LIVE_PARENT_SHA" "$RELEASE_SHA"
+          test "$(git diff --name-status "$LIVE_PARENT_SHA" "$RELEASE_SHA")" = "$(printf 'M\tadmin/package-lock.json\nM\tadmin/package.json\nM\tpackage-lock.json\nM\tworkers/lib/lead-magnets/download.mjs\nM\tworkers/lib/lead-magnets/download.test.mjs')"
+          test "$(git rev-parse "$GITHUB_SHA^")" = "$RELEASE_SHA"
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.mjs)" = '27c34e63a0c3a2330c3ed3b9d8df9d8746c1d219'
+          test "$(git rev-parse HEAD:workers/lib/lead-magnets/download.test.mjs)" = '70f7d6cbf7517e0825e8210bf0230d3189ec991f'
+          test "$(git diff --name-status "$RELEASE_SHA" "$GITHUB_SHA")" = "$(printf 'M\t.github/workflows/tattooai-production-release.yml')"
           test "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
       - name: Deploy exact code snapshot
         uses: cloudflare/wrangler-action@9acf94ace14e7dc412b076f2c5c20b8ce93c79cd # v3
@@ -201,17 +174,7 @@ jobs:
           apiToken: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
           wranglerVersion: "4.153.0"
-          # All 39 plaintext vars are pinned in wrangler.toml and verified above.
-          # Avoid --keep-vars so the one retired DeepSeek var is removed. Secrets
-          # are preserved by Wrangler; the after-deploy inventory guard checks.
-          command: deploy --config wrangler.toml --env="" --strict --tag ${{ github.sha }}
-      - name: Remove legacy standalone TattooAI schedules
-        shell: bash
-        run: |
-          set -euo pipefail
-          api="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/tattooai/schedules"
-          curl -fsS -X PUT "$api" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' --data '[]' > "$RUNNER_TEMP/tattooai-schedules-write.json"
-          jq -e '.success == true' "$RUNNER_TEMP/tattooai-schedules-write.json" >/dev/null
+          command: deploy --config wrangler.toml --env="" --strict --keep-vars --tag ${{ env.RELEASE_SHA }}
       - name: Read back exact production state
         shell: bash
         run: |
@@ -220,7 +183,7 @@ jobs:
           auth=(-H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
           curl -fsS "${auth[@]}" "$api/deployments" > "$RUNNER_TEMP/tattooai-after.json"
           version="$(node scripts/verify-tattooai-variable-reconciliation.mjs --sole-serving-version "$RUNNER_TEMP/tattooai-after.json")"
-          curl -fsS "${auth[@]}" "$api/versions/$version" | jq -e --arg sha "$GITHUB_SHA" '.success == true and .result.annotations["workers/tag"] == $sha' >/dev/null
+          curl -fsS "${auth[@]}" "$api/versions/$version" | jq -e --arg sha "$RELEASE_SHA" '.success == true and .result.annotations["workers/tag"] == $sha' >/dev/null
           curl -fsS "${auth[@]}" "$api/settings" > "$RUNNER_TEMP/tattooai-settings-after.json"
           node scripts/verify-tattooai-variable-reconciliation.mjs --check "$RUNNER_TEMP/tattooai-settings-after.json" --compare-before "$RUNNER_TEMP/tattooai-settings-before.json"
           curl -fsS "${auth[@]}" "$api/schedules" > "$RUNNER_TEMP/tattooai-schedules-after.json"
@@ -233,7 +196,7 @@ jobs:
             and ([.result.bindings[]? | select((.name // "") | startswith("AI_ROUTE_")) | (.text // "") | contains("deepseek")] | any | not)' "$RUNNER_TEMP/tattooai-settings-after.json" >/dev/null
           jq -e '.success == true and ((if (.result|type)=="array" then .result else .result.schedules end) | length == 0)' "$RUNNER_TEMP/tattooai-schedules-after.json" >/dev/null
           curl -fsS "${auth[@]}" "$api/subdomain" | jq -e '.success == true and .result.enabled == true and .result.previews_enabled == false' >/dev/null
-          echo "TattooAI exact source $GITHUB_SHA is active with CRM AI enabled, no DeepSeek binding/routes and zero standalone schedules."
+          echo "TattooAI exact source $RELEASE_SHA is active with CRM AI enabled, no DeepSeek binding/routes and zero standalone schedules."
       - name: Read back live HTTP boundary without persistence
         shell: bash
         run: |
@@ -276,3 +239,10 @@ jobs:
           echo 'api.vishartattoo.com serves the production TattooAI Worker with the expected CORS boundary.'
       - name: Verify Kristina public booking contract after deployment
         run: node scripts/probe-kristina-live-booking-contract.mjs
+      - name: Verify public PDF fallback with a synthetic request
+        shell: bash
+        run: |
+          set -euo pipefail
+          asset='https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf'
+          curl -fsSI --max-time 20 "$asset" | grep -Eiq '^content-type:[[:space:]]*application/pdf'
+          curl -fsS --max-time 20 'https://api.vishartattoo.com/api/lead-magnets/download?channel=email&id=00000000-0000-4000-8000-000000000000' | grep -Fq "$asset"
