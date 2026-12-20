@@ -18,6 +18,7 @@ test('email previews never record an issue or follow a PDF redirect', async () =
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('Location'), null);
     assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+    if (method === 'GET') assert.ok((await response.text()).includes(`href="${pdf}"`));
   }
 });
 
@@ -44,6 +45,8 @@ test('cross-origin forms, unapproved destinations and outage do not redirect', a
   assert.equal(invalid.status, 404);
   const failed = await handleLeadMagnetDownload(submit(), { rateLimit, issue: async () => { throw Error('unavailable'); } });
   assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get('Location'), null);
+  assert.ok((await failed.text()).includes(`href="${pdf}"`));
 });
 
 
