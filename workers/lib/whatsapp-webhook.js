@@ -473,8 +473,13 @@ async function ingestEchoes(value, route, supabase) {
       });
       // Unknown-contact echoes deliberately have no stored message. For a
       // newly recorded echo, ambiguous caption persistence demands a retry.
+      // changed=false also means a duplicate provider id, not just an
+      // intentionally ignored unknown contact. A missing caption is only
+      // harmless when there is no stored message id at all.
+      const ignoredUnknownContact = echoReceipt?.changed === false
+        && echoReceipt?.message_id === null;
       if (captionReceipt?.recorded !== true
-          && !(captionReceipt?.recorded === false && echoReceipt?.changed === false)) {
+          && !(captionReceipt?.recorded === false && ignoredUnknownContact)) {
         throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
       }
     }
