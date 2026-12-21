@@ -1,0 +1,99 @@
+-- Synthetic pgTAP candidate. Run ONLY in disposable Supabase after candidate.sql.
+-- Does not send messages or touch production data; test rolls back.
+begin;
+select no_plan();
+
+select ok(not has_function_privilege('anon',
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'anon cannot set caption');
+select ok(not has_function_privilege('authenticated',
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'authenticated cannot set caption');
+select ok(has_function_privilege('service_role',
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'service_role has bounded caption grant');
+
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.communication_conversations
+  (id, artist_id, channel, integration_key, external_contact_id)
+values
+  ('c6650000-0000-4000-8000-000000000001', 'a1111111-1111-4111-8111-111111111111',
+   'whatsapp', 'vladimir-production', '447700900665'),
+  ('c6650000-0000-4000-8000-000000000002', 'a2222222-2222-4222-8222-222222222222',
+   'whatsapp', 'other-production', '447700900666');
+
+insert into public.communication_messages
+  (id, conversation_id, artist_id, channel, direction, origin, status,
+   message_type, attachments, provider_message_id)
+values
+  ('e6650000-0000-4000-8000-000000000001', 'c6650000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact',
+   'received', 'video', '[]', 'wamid.SYNTHETIC665VIDEO'),
+  ('e6650000-0000-4000-8000-000000000002', 'c6650000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact',
+   'received', 'document', '[]', 'wamid.SYNTHETIC665DOCUMENT'),
+  ('e6650000-0000-4000-8000-000000000003', 'c6650000-0000-4000-8000-000000000001',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app',
+   'sent', 'video', '[]', 'wamid.SYNTHETIC665ECHO'),
+  ('e6650000-0000-4000-8000-000000000004', 'c6650000-0000-4000-8000-000000000002',
+   'a2222222-2222-4222-8222-222222222222', 'whatsapp', 'inbound', 'contact',
+   'received', 'video', '[]', 'wamid.SYNTHETIC665OTHER');
+
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
+  true, 'first inbound video caption updates body');
+select is((select body from public.communication_messages
+  where provider_message_id = 'wamid.SYNTHETIC665VIDEO'),
+  'Placement details', 'video caption persisted');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
+  false, 'identical retry is idempotent');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665DOCUMENT', 'document', 'inbound', 'Drawing notes')->>'recorded')::boolean,
+  true, 'document caption persisted');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665ECHO', 'video', 'outbound', 'Artist video note')->>'recorded')::boolean,
+  true, 'Business-app echo caption persisted');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665OTHER', 'video', 'inbound', 'Wrong artist')->>'recorded')::boolean,
+  false, 'artist id cannot read or mutate another artist message');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665ECHO', 'video', 'inbound', 'Wrong direction')->>'recorded')::boolean,
+  false, 'inbound receipt cannot mutate outgoing provider-app echo');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665MISSING', 'video', 'outbound', 'Unknown')->>'recorded')::boolean,
+  false, 'ignored echo cannot create a message');
+
+select throws_ok($$select public.service_record_whatsapp_media_caption(
+  'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Changed on replay')$$,
+  '23514', null, 'different caption cannot overwrite existing');
+select throws_ok($$select public.service_record_whatsapp_media_caption(
+  'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  'wamid.SYNTHETIC665VIDEO', 'image', 'inbound', 'Wrong type')$$,
+  '22023', null, 'only video/document captions are accepted');
+select throws_ok($$select public.service_record_whatsapp_media_caption(
+  'a1111111-1111-4111-8111-111111111111', 'wrong-production',
+  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Wrong integration')$$,
+  '23503', null, 'inactive or wrong integration cannot mutate message');
+select throws_ok($$select public.service_record_whatsapp_media_caption(
+  'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', repeat('x', 4097))$$,
+  '22023', null, 'oversized captions are rejected');
+
+select * from finish();
+rollback;
