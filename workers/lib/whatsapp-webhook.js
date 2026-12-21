@@ -471,15 +471,13 @@ async function ingestEchoes(value, route, supabase) {
         p_direction: 'outbound',
         p_caption: normalised.caption,
       });
-      // Unknown-contact echoes deliberately have no stored message. For a
-      // newly recorded echo, ambiguous caption persistence demands a retry.
+      // The legacy echo RPC returns the same null message_id for both
+      // duplicate provider IDs and ignored unknown contacts. Never treat
+      // that ambiguity as proof a caption may be discarded.
       // changed=false also means a duplicate provider id, not just an
       // intentionally ignored unknown contact. A missing caption is only
       // harmless when there is no stored message id at all.
-      const ignoredUnknownContact = echoReceipt?.changed === false
-        && echoReceipt?.message_id === null;
-      if (captionReceipt?.recorded !== true
-          && !(captionReceipt?.recorded === false && ignoredUnknownContact)) {
+      if (captionReceipt?.recorded !== true) {
         throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
       }
     }
