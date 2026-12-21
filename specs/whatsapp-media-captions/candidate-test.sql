@@ -14,6 +14,18 @@ select ok(has_function_privilege('service_role',
   'service_role has bounded caption grant');
 
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+-- Canonical migrations do not provision an enabled WhatsApp integration.
+-- Keep this synthetic fixture scoped to the rollback transaction.
+insert into public.artist_integrations (
+  id, artist_id, integration_type, provider, integration_key,
+  external_account_label, configuration, is_enabled
+) values (
+  'da665000-0000-4000-8000-000000000001',
+  'a1111111-1111-4111-8111-111111111111',
+  'whatsapp', 'meta_cloud_api', 'vladimir-production',
+  'Synthetic caption test integration', '{"coexistence":true}'::jsonb, true
+);
+
 insert into public.communication_conversations
   (id, artist_id, channel, integration_key, external_contact_id)
 values
