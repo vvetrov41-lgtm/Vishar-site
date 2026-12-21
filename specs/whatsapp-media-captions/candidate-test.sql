@@ -1,6 +1,8 @@
 -- Synthetic pgTAP candidate. Run ONLY in disposable Supabase after candidate.sql.
 -- Does not send messages or touch production data; test rolls back.
 begin;
+create extension if not exists pgtap with schema extensions;
+set local search_path = public, extensions, pg_catalog;
 select no_plan();
 
 select ok(not has_function_privilege('anon',
