@@ -9,6 +9,7 @@ create or replace function public.service_record_whatsapp_media_caption(
   p_artist_id uuid,
   p_integration_key text,
   p_provider_message_id text,
+  p_external_contact_id text,
   p_message_type text,
   p_direction text,
   p_caption text
@@ -29,6 +30,7 @@ begin
   if p_artist_id is null
      or coalesce(p_integration_key, '') !~ '^[a-z][a-z0-9_-]{2,79}$'
      or coalesce(p_provider_message_id, '') !~ '^[A-Za-z0-9_=./-]{8,255}$'
+     or coalesce(p_external_contact_id, '') !~ '^[0-9]{6,20}$'
      or coalesce(p_message_type, '') not in ('video', 'document')
      or coalesce(p_direction, '') not in ('inbound', 'outbound')
      or v_caption = '' or char_length(v_caption) > 4096 then
@@ -53,7 +55,11 @@ begin
   where m.artist_id = p_artist_id and c.artist_id = p_artist_id
     and m.channel = 'whatsapp'::public.communication_channel
     and c.channel = 'whatsapp'::public.communication_channel
-    and c.integration_key = p_integration_key
+    and c.external_contact_id = p_external_contact_id
+    -- Existing outbound echo ingestion preserves an older conversation key.
+    -- The independently validated active route and signed contact ID govern
+    -- the echo, without relying on that stale conversation value.
+    and (p_direction = 'outbound' or c.integration_key = p_integration_key)
     and m.provider_message_id = p_provider_message_id
     and m.message_type = p_message_type
     and m.direction::text = p_direction
@@ -62,7 +68,27 @@ begin
   for update of m;
 
   if not found then
-    return jsonb_build_object('recorded', false, 'changed', false);
+    -- The existing echo RPC reports (changed=false,message_id=null) for both
+    -- unknown contacts and duplicate provider IDs. Explicitly distinguish
+    -- an absent unknown contact from a stored message whose shape changed.
+    if p_direction = 'outbound'
+       and not exists (
+         select 1 from public.communication_conversations c
+         where c.artist_id = p_artist_id
+           and c.channel = 'whatsapp'::public.communication_channel
+           and c.external_contact_id = p_external_contact_id
+       )
+       and not exists (
+         select 1 from public.communication_messages m
+         where m.artist_id = p_artist_id
+           and m.channel = 'whatsapp'::public.communication_channel
+           and m.provider_message_id = p_provider_message_id
+       ) then
+      return jsonb_build_object('recorded', false, 'changed', false,
+                                'reason', 'unknown_contact');
+    end if;
+    return jsonb_build_object('recorded', false, 'changed', false,
+                              'reason', 'message_not_found');
   end if;
   if v_existing_body is not null and v_existing_body <> v_caption then
     raise exception 'provider media caption conflicts with saved body' using errcode = '23514';
@@ -77,12 +103,12 @@ end;
 $function$;
 
 revoke all on function public.service_record_whatsapp_media_caption(
-  uuid, text, text, text, text, text
+  uuid, text, text, text, text, text, text
 ) from public, anon, authenticated, service_role;
 grant execute on function public.service_record_whatsapp_media_caption(
-  uuid, text, text, text, text, text
+  uuid, text, text, text, text, text, text
 ) to service_role;
 comment on function public.service_record_whatsapp_media_caption(
-  uuid, text, text, text, text, text
+  uuid, text, text, text, text, text, text
 ) is 'Service-only retention of video/document captions on artist/route/id-matched WhatsApp messages, without downloading media.';
 commit;
