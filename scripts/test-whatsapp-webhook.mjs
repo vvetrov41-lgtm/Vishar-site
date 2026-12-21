@@ -560,7 +560,7 @@ await test('video and document captions are retained without a binary download',
     assert.equal(db.calls[0].args.p_body, null);
     assert.deepEqual(db.calls[1].args, {
       p_artist_id: V_ID, p_integration_key: 'vladimir-production',
-      p_provider_message_id: message.id, p_message_type: kind,
+      p_provider_message_id: message.id, p_external_contact_id: '447700900001', p_message_type: kind,
       p_direction: 'inbound', p_caption: 'Placement notes 🎬',
     });
   }
@@ -688,6 +688,7 @@ await test('Business-app video and document captions are stored on recorded echo
     assert.deepEqual(db.calls.map(x => x.name),
       ['record_communication_outbound_echo', 'service_record_whatsapp_media_caption']);
     assert.equal(db.calls[0].args.p_body, null);
+    assert.equal(db.calls[1].args.p_external_contact_id, echo.to);
     assert.equal(db.calls[1].args.p_direction, 'outbound');
     assert.equal(db.calls[1].args.p_caption, 'From the artist');
   }
@@ -700,7 +701,7 @@ await test('ignored unknown-contact Business-app echoes stay ignored', async () 
   const db = { async rpc(name) {
     calls.push(name);
     return name === 'record_communication_outbound_echo'
-      ? { changed: false, message_id: null } : { recorded: false, changed: false };
+      ? { changed: false, message_id: null } : { recorded: false, changed: false, reason: 'unknown_contact' };
   } };
   assert.equal((await handleWhatsappWebhook(
     postRequest(payloadFor({ field: 'smb_message_echoes', messageEchoes: [echo] })), env(), db
@@ -719,7 +720,7 @@ await test('duplicate stored Business-app echo with missing caption must keep re
       return { changed: false, message_id: null };
     }
     if (name === 'service_record_whatsapp_media_caption') {
-      return { recorded: false, changed: false };
+      return { recorded: false, changed: false, reason: 'message_not_found' };
     }
     throw new Error('Unexpected RPC');
   } };
