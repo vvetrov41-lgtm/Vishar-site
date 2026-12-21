@@ -32,7 +32,11 @@ values
   ('c6650000-0000-4000-8000-000000000001', 'a1111111-1111-4111-8111-111111111111',
    'whatsapp', 'vladimir-production', '447700900665'),
   ('c6650000-0000-4000-8000-000000000002', 'a2222222-2222-4222-8222-222222222222',
-   'whatsapp', 'other-production', '447700900666');
+   'whatsapp', 'other-production', '447700900666'),
+  -- The signed echo route is current, but this existing conversation retains
+  -- the key that was active when the client was first linked.
+  ('c6650000-0000-4000-8000-000000000005', 'a1111111-1111-4111-8111-111111111111',
+   'whatsapp', 'legacy-production', '447700900667');
 
 insert into public.communication_messages
   (id, conversation_id, artist_id, channel, direction, origin, status,
@@ -49,7 +53,10 @@ values
    'sent', 'video', '[]', 'wamid.SYNTHETIC665ECHO'),
   ('e6650000-0000-4000-8000-000000000004', 'c6650000-0000-4000-8000-000000000002',
    'a2222222-2222-4222-8222-222222222222', 'whatsapp', 'inbound', 'contact',
-   'received', 'video', '[]', 'wamid.SYNTHETIC665OTHER');
+   'received', 'video', '[]', 'wamid.SYNTHETIC665OTHER'),
+  ('e6650000-0000-4000-8000-000000000005', 'c6650000-0000-4000-8000-000000000005',
+   'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app',
+   'sent', 'video', '[]', 'wamid.SYNTHETIC665STALEROUTE');
 
 select is(
   (public.service_record_whatsapp_media_caption(
@@ -77,6 +84,16 @@ select is(
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665STALEROUTE', '447700900667', 'video',
+   'outbound', 'Stale conversation routing retained')->>'recorded')::boolean,
+  true, 'outbound echo retains caption on a conversation with a legacy integration key');
+select is(
+  (select body from public.communication_messages
+   where provider_message_id = 'wamid.SYNTHETIC665STALEROUTE'),
+  'Stale conversation routing retained', 'stale-route echo caption actually stored');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
    'wamid.SYNTHETIC665OTHER', '447700900665', 'video', 'inbound', 'Wrong artist')->>'recorded')::boolean,
   false, 'artist id cannot read or mutate another artist message');
 select is(
@@ -84,6 +101,12 @@ select is(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
    'wamid.SYNTHETIC665ECHO', '447700900665', 'video', 'inbound', 'Wrong direction')->>'recorded')::boolean,
   false, 'inbound receipt cannot mutate outgoing provider-app echo');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665ECHO', '447700900999', 'video', 'outbound',
+   'Incorrect recipient')->>'reason'),
+  'message_not_found', 'a reused provider ID with a mismatching contact is never ignored');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
