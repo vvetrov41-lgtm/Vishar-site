@@ -353,6 +353,7 @@ async function ingestMessages(value, route, supabase) {
         p_artist_id: route.artistId,
         p_integration_key: route.integrationKey,
         p_provider_message_id: providerMessageId,
+        p_external_contact_id: contactWaId,
         p_message_type: messageType,
         p_direction: 'inbound',
         p_caption: mediaCaption,
@@ -467,17 +468,19 @@ async function ingestEchoes(value, route, supabase) {
         p_artist_id: route.artistId,
         p_integration_key: route.integrationKey,
         p_provider_message_id: normalised.providerMessageId,
+        p_external_contact_id: normalised.contactWaId,
         p_message_type: normalised.messageType,
         p_direction: 'outbound',
         p_caption: normalised.caption,
       });
-      // The legacy echo RPC returns the same null message_id for both
-      // duplicate provider IDs and ignored unknown contacts. Never treat
-      // that ambiguity as proof a caption may be discarded.
-      // changed=false also means a duplicate provider id, not just an
-      // intentionally ignored unknown contact. A missing caption is only
-      // harmless when there is no stored message id at all.
-      if (captionReceipt?.recorded !== true) {
+      // The legacy echo RPC returns the same null message_id both for
+      // duplicate provider IDs and ignored unknown contacts. Only an
+      // explicit artist-scoped SQL "unknown_contact" result may be ACKed.
+      const explicitlyIgnored = echoReceipt?.changed === false
+        && echoReceipt?.message_id === null
+        && captionReceipt?.recorded === false
+        && captionReceipt?.reason === 'unknown_contact';
+      if (captionReceipt?.recorded !== true && !explicitlyIgnored) {
         throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
       }
     }
