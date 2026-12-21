@@ -708,6 +708,32 @@ await test('ignored unknown-contact Business-app echoes stay ignored', async () 
   assert.deepEqual(calls, ['record_communication_outbound_echo', 'service_record_whatsapp_media_caption']);
 });
 
+await test('duplicate stored Business-app echo with missing caption must keep retrying', async () => {
+  const echo = { ...appEcho({ id: 'wamid.SYNTHDUPLICATEECHO1' }), type: 'video',
+    video: { caption: 'Persist this caption' } };
+  delete echo.text;
+  let attempts = 0;
+  const db = { async rpc(name) {
+    if (name === 'record_communication_outbound_echo') {
+      attempts++;
+      return { changed: false, message_id: null };
+    }
+    if (name === 'service_record_whatsapp_media_caption') {
+      return { recorded: false, changed: false };
+    }
+    throw new Error('Unexpected RPC');
+  } };
+  const payload = payloadFor({ field: 'smb_message_echoes', messageEchoes: [echo] });
+  // The old echo receipt cannot distinguish an ignored contact from a
+  // duplicate. This needs an explicit ignored-contact signal from SQL.
+  // Until the RPC contract is upgraded, fail closed instead of ACKing loss.
+  for (let i = 0; i < 2; i++) {
+    const response = await handleWhatsappWebhook(postRequest(payload), env(), db);
+    assert.equal(response.status, 503);
+  }
+  assert.equal(attempts, 2);
+});
+
 await test('newly recorded Business-app echo must receive caption acknowledgement', async () => {
   const echo = { ...appEcho(), type: 'video', video: { caption: 'Needs receipt' } };
   delete echo.text;
