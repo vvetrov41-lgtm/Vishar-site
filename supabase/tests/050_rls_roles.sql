@@ -1000,6 +1000,7 @@ insert into expected_function_acl values
   ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
   ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
   ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+  ('public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', false, false, true),
 
   -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
   ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
