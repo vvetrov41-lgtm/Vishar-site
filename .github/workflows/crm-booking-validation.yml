@@ -478,29 +478,6 @@ jobs:
         shell: bash
         run: bash specs/marketing-hub/muse-joint-migration-ci.sh
 
-      # Caption storage is deliberately a separate, not-yet-promoted SQL
-      # candidate. Exercise it ONLY on this PR's ephemeral canonical stack;
-      # this is not a migration and must never touch a remote database.
-      - name: Exercise WhatsApp caption SQL candidate on disposable database
-        if: github.event_name == 'pull_request' && github.event.pull_request.number == 1665
-        shell: bash
-        run: |
-          set -euo pipefail
-          test ! -e supabase/.temp/project-ref
-          export PGPASSWORD=postgres
-          psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres \
-            -f specs/whatsapp-media-captions/candidate.sql
-          psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres \
-            -f scripts/function-manifest.sql | grep -F "public.service_record_whatsapp_media_caption("
-          psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres \
-            -f specs/whatsapp-media-captions/candidate-test.sql \
-            | tee "$RUNNER_TEMP/whatsapp-caption-candidate.tap"
-          grep -Eq '^1[.][.][0-9]+' "$RUNNER_TEMP/whatsapp-caption-candidate.tap"
-          if grep -q '^not ok' "$RUNNER_TEMP/whatsapp-caption-candidate.tap"; then
-            echo "::error::WhatsApp caption SQL candidate pgTAP found failing assertions"
-            exit 1
-          fi
-
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
