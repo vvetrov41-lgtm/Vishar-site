@@ -4,13 +4,13 @@ begin;
 select no_plan();
 
 select ok(not has_function_privilege('anon',
-  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', 'EXECUTE'),
   'anon cannot set caption');
 select ok(not has_function_privilege('authenticated',
-  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', 'EXECUTE'),
   'authenticated cannot set caption');
 select ok(has_function_privilege('service_role',
-  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text)', 'EXECUTE'),
+  'public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', 'EXECUTE'),
   'service_role has bounded caption grant');
 
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
@@ -54,7 +54,7 @@ values
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
+   'wamid.SYNTHETIC665VIDEO', '447700900665', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
   true, 'first inbound video caption updates body');
 select is((select body from public.communication_messages
   where provider_message_id = 'wamid.SYNTHETIC665VIDEO'),
@@ -62,49 +62,54 @@ select is((select body from public.communication_messages
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
+   'wamid.SYNTHETIC665VIDEO', '447700900665', 'video', 'inbound', 'Placement details')->>'changed')::boolean,
   false, 'identical retry is idempotent');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665DOCUMENT', 'document', 'inbound', 'Drawing notes')->>'recorded')::boolean,
+   'wamid.SYNTHETIC665DOCUMENT', '447700900665', 'document', 'inbound', 'Drawing notes')->>'recorded')::boolean,
   true, 'document caption persisted');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665ECHO', 'video', 'outbound', 'Artist video note')->>'recorded')::boolean,
+   'wamid.SYNTHETIC665ECHO', '447700900665', 'video', 'outbound', 'Artist video note')->>'recorded')::boolean,
   true, 'Business-app echo caption persisted');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665OTHER', 'video', 'inbound', 'Wrong artist')->>'recorded')::boolean,
+   'wamid.SYNTHETIC665OTHER', '447700900665', 'video', 'inbound', 'Wrong artist')->>'recorded')::boolean,
   false, 'artist id cannot read or mutate another artist message');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665ECHO', 'video', 'inbound', 'Wrong direction')->>'recorded')::boolean,
+   'wamid.SYNTHETIC665ECHO', '447700900665', 'video', 'inbound', 'Wrong direction')->>'recorded')::boolean,
   false, 'inbound receipt cannot mutate outgoing provider-app echo');
 select is(
   (public.service_record_whatsapp_media_caption(
    'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-   'wamid.SYNTHETIC665MISSING', 'video', 'outbound', 'Unknown')->>'recorded')::boolean,
+   'wamid.SYNTHETIC665MISSING', '447700900999', 'video', 'outbound', 'Unknown')->>'recorded')::boolean,
   false, 'ignored echo cannot create a message');
+select is(
+  (public.service_record_whatsapp_media_caption(
+   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+   'wamid.SYNTHETIC665MISSING', '447700900999', 'video', 'outbound', 'Unknown')->>'reason'),
+  'unknown_contact', 'only an unrecorded unknown contact receives explicit ignore reason');
 
 select throws_ok($$select public.service_record_whatsapp_media_caption(
   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Changed on replay')$$,
+  'wamid.SYNTHETIC665VIDEO', '447700900665', 'video', 'inbound', 'Changed on replay')$$,
   '23514', null, 'different caption cannot overwrite existing');
 select throws_ok($$select public.service_record_whatsapp_media_caption(
   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-  'wamid.SYNTHETIC665VIDEO', 'image', 'inbound', 'Wrong type')$$,
+  'wamid.SYNTHETIC665VIDEO', '447700900665', 'image', 'inbound', 'Wrong type')$$,
   '22023', null, 'only video/document captions are accepted');
 select throws_ok($$select public.service_record_whatsapp_media_caption(
   'a1111111-1111-4111-8111-111111111111', 'wrong-production',
-  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', 'Wrong integration')$$,
+  'wamid.SYNTHETIC665VIDEO', '447700900665', 'video', 'inbound', 'Wrong integration')$$,
   '23503', null, 'inactive or wrong integration cannot mutate message');
 select throws_ok($$select public.service_record_whatsapp_media_caption(
   'a1111111-1111-4111-8111-111111111111', 'vladimir-production',
-  'wamid.SYNTHETIC665VIDEO', 'video', 'inbound', repeat('x', 4097))$$,
+  'wamid.SYNTHETIC665VIDEO', '447700900665', 'video', 'inbound', repeat('x', 4097))$$,
   '22023', null, 'oversized captions are rejected');
 
 select * from finish();
