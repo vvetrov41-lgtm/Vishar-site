@@ -493,8 +493,7 @@ jobs:
           psql -X -A -t -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres \
             -f specs/whatsapp-media-captions/candidate-test.sql \
             | tee "$RUNNER_TEMP/whatsapp-caption-candidate.tap"
-          grep -Eq '^1\.\.[0-9]+
- "$RUNNER_TEMP/whatsapp-caption-candidate.tap"
+          grep -Eq '^1[.][.][0-9]+' "$RUNNER_TEMP/whatsapp-caption-candidate.tap"
           if grep -q '^not ok' "$RUNNER_TEMP/whatsapp-caption-candidate.tap"; then
             echo "::error::WhatsApp caption SQL candidate pgTAP found failing assertions"
             exit 1
