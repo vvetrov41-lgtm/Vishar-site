@@ -1028,6 +1028,7 @@ await test('13 UTM attribution and Meta/OpenAI consent handoff; Lead only after 
     query: '&utm_source=meta&utm_medium=paid&utm_campaign=autumn&oppref=abc123',
     init: () => {
       localStorage.setItem('vishar-cookie-consent', 'granted');
+      localStorage.setItem('vishar-booking-attribution-consent', 'granted');
       localStorage.setItem('vishar-meta-ads-consent', 'granted');
       localStorage.setItem('vishar-meta-ads-consent-version', '2026-10-08-capi');
       localStorage.setItem('vishar-openai-ads-consent', 'granted');
@@ -1058,10 +1059,13 @@ await test('13 UTM attribution and Meta/OpenAI consent handoff; Lead only after 
   assert.ok(leads.every((call) => call[4] && call[4].eventID === fields.idempotencyKey), 'Lead uses the enquiry key for dedup');
   await context.close();
 
-  const declined = await openPage({ init: () => { localStorage.setItem('vishar-cookie-consent', 'denied'); localStorage.setItem('vishar-meta-ads-consent', 'denied'); localStorage.setItem('vishar-openai-ads-consent', 'denied'); } });
+  const declined = await openPage({ query: '&utm_source=meta&utm_campaign=autumn&fbclid=synthetic&oppref=synthetic', init: () => { localStorage.setItem('vishar-cookie-consent', 'denied'); localStorage.setItem('vishar-meta-ads-consent', 'denied'); localStorage.setItem('vishar-openai-ads-consent', 'denied'); } });
   await fillProject(declined.page, { areas: [{ region: 'Arm', placements: ['Shoulder'], work: ['No existing tattoo'] }], design: [fixture('design.jpg')] });
   await send(declined.page);
   const declinedFields = finalSubmission(declined.log).fields;
+  assert.ok(!declinedFields.utmSource);
+  assert.ok(!declinedFields.utmCampaign);
+  assert.ok(!String(declinedFields.landingPage || '').includes('?'));
   assert.equal(declinedFields.metaAdsMeasurementConsent, undefined);
   assert.equal(declinedFields.openaiAdsMeasurementConsent, undefined);
   await declined.context.close();
