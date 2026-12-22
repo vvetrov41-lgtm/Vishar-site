@@ -92,7 +92,12 @@ export function calendarSyncLabel(
 ): string {
   const state = STATUS[language][appointment.calendar_sync_status];
   if (appointment.calendar_sync_status !== 'failed') return state;
-  return `${state} — ${REMEDY_COPY[language][remedyFor(appointment.calendar_last_error_code)]}`;
+  return `${state} — ${calendarRemedy(appointment.calendar_last_error_code, language)}`;
+}
+
+/** What the operator can do about one drain code. */
+export function calendarRemedy(code: string | null | undefined, language: Language): string {
+  return REMEDY_COPY[language][remedyFor(code)];
 }
 
 export function remedyFor(code: string | null | undefined): Remedy {
