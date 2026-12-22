@@ -18,9 +18,15 @@
 -- * Only calendar_create is replayed. Its stable event id makes a repeat against
 --   the same calendar harmless. calendar_update needs a provider read first, and
 --   calendar_cancel needs proof of which calendar holds the event.
+-- * The requeue binds the job to that receipt. A bound job is leased only by
+--   service_claim_calendar_recovery_outbox, and only while the route still
+--   matches. The same comparison runs again before the Worker asks Google for a
+--   token. A moved route, or a missing receipt, ends the job as dead with
+--   calendar_recovery_route_changed.
 --
--- Rollout order does not matter. The old Worker writes no receipts, and the new
--- one carries on syncing if these functions are not there yet.
+-- Rollout order does not matter. The old Worker writes no receipts and cannot
+-- lease a bound job, and the new one carries on syncing if these functions are
+-- not there yet.
 
 create table crm_private.calendar_attempt_receipts (
   id uuid primary key default gen_random_uuid(),
@@ -59,6 +65,12 @@ create table crm_private.calendar_oauth_recovery_sweeps (
   primary key (artist_id, integration_id)
 );
 
+-- No foreign key on purpose: a receipt that has gone missing must stop the job,
+-- and "on delete set null" would quietly turn it back into an ordinary one.
+alter table public.integration_outbox add column calendar_recovery_receipt_id uuid;
+comment on column public.integration_outbox.calendar_recovery_receipt_id is
+  'Set when a dead calendar job is requeued: the only destination it may use.';
+
 alter table crm_private.calendar_attempt_receipts enable row level security;
 alter table crm_private.calendar_oauth_dead_proofs enable row level security;
 alter table crm_private.calendar_oauth_recovery_sweeps enable row level security;
@@ -86,8 +98,69 @@ create trigger calendar_attempt_receipts_immutable
 before update on crm_private.calendar_attempt_receipts
 for each row execute function crm_private.refuse_calendar_receipt_change();
 
--- Recorded = false means this attempt can never be replayed. It is not an error:
--- the Worker carries on with the attempt either way.
+-- True only while the route is still the one the bound receipt names.
+create or replace function crm_private.calendar_recovery_route_holds(p_outbox_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  select exists (
+    select 1
+    from public.integration_outbox o
+    join crm_private.calendar_attempt_receipts r
+      on r.id = o.calendar_recovery_receipt_id
+     and r.outbox_id = o.id
+     and r.artist_id = o.artist_id
+    join public.sessions s on s.id = o.session_id and s.artist_id = o.artist_id
+    join public.artists a on a.id = o.artist_id and a.is_active
+    join crm_private.artist_state t on t.artist_id = o.artist_id and t.is_active
+    join public.artist_integrations i
+      on i.id = r.integration_id
+     and i.artist_id = r.artist_id
+     and i.integration_type = 'calendar'::public.artist_integration_type
+     and i.provider = 'google'
+     and i.integration_key = 'google_calendar_' || a.slug
+     and i.is_enabled
+    where o.id = p_outbox_id
+      and r.calendar_version = s.calendar_version
+      and r.appointment_type = s.appointment_type::text
+      and r.account_label = lower(btrim(i.external_account_label))
+      and r.calendar_id = case
+        when s.appointment_type::text = 'video_consultation' then 'primary'
+        else btrim(i.configuration ->> 'calendar_id')
+      end
+  );
+$$;
+
+revoke all on function crm_private.calendar_recovery_route_holds(uuid)
+  from public, anon, authenticated, service_role;
+
+-- The caller holds the job's row lock and has seen that the appointment is still
+-- at the job's version.
+create or replace function crm_private.hold_calendar_recovery(p_outbox_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  perform crm_private.dead_letter_calendar_outbox(p_outbox_id, 'calendar_recovery_route_changed');
+  perform public.record_calendar_sync_result(
+    s.id, s.calendar_version, false, 'google', null, 'calendar_recovery_route_changed')
+  from public.integration_outbox o
+  join public.sessions s on s.id = o.session_id
+  where o.id = p_outbox_id;
+end;
+$$;
+
+revoke all on function crm_private.hold_calendar_recovery(uuid)
+  from public, anon, authenticated, service_role;
+
+-- Recorded = false means this attempt can never be replayed. For an ordinary job
+-- it is not an error and the Worker carries on. For a requeued job it is a
+-- refusal: nothing may be sent to Google.
 create or replace function public.service_record_calendar_attempt(
   p_outbox_id uuid,
   p_worker_id text,
@@ -108,6 +181,7 @@ declare
   v_account text;
   v_epoch bigint;
   v_recorded boolean;
+  v_matched boolean;
 begin
   if not crm_private.is_service_backend() then
     raise exception 'calendar attempt receipts are backend-only'
@@ -150,8 +224,21 @@ begin
       when s.appointment_type::text = 'video_consultation' then 'primary'
       else btrim(i.configuration ->> 'calendar_id')
     end;
+  v_matched := found;
 
-  if not found then
+  if v_job.calendar_recovery_receipt_id is not null
+     and not (v_matched and crm_private.calendar_recovery_route_holds(v_job.id)) then
+    if exists (
+      select 1 from public.sessions s
+      where s.id = v_job.session_id and s.calendar_version = p_calendar_version
+    ) then
+      perform crm_private.hold_calendar_recovery(v_job.id);
+      return jsonb_build_object('recorded', false, 'held', true);
+    end if;
+    return jsonb_build_object('recorded', false);
+  end if;
+
+  if not v_matched then
     return jsonb_build_object('recorded', false);
   end if;
 
@@ -248,7 +335,7 @@ execute function crm_private.capture_calendar_oauth_dead_proof();
 create view crm_private.calendar_oauth_recoverable
 with (security_invoker = true)
 as
-select o.id as outbox_id, r.artist_id, r.integration_id
+select o.id as outbox_id, r.artist_id, r.integration_id, p.receipt_id
 from crm_private.calendar_oauth_dead_proofs p
 join crm_private.calendar_attempt_receipts r on r.id = p.receipt_id
 join crm_private.calendar_oauth_recovery_sweeps w
@@ -356,7 +443,7 @@ begin
 
     for v_job in
       select o.id, o.kind, o.client_id, o.enquiry_id, o.project_id, o.session_id,
-             o.attempt_count
+             o.attempt_count, c.receipt_id
       from crm_private.calendar_oauth_recoverable c
       join public.integration_outbox o on o.id = c.outbox_id
       where c.artist_id = v_sweep.artist_id and c.integration_id = v_sweep.integration_id
@@ -371,6 +458,7 @@ begin
           leased_at = null,
           lease_expires_at = null,
           last_error_code = null,
+          calendar_recovery_receipt_id = v_job.receipt_id,
           updated_at = now()
       where o.id = v_job.id
         and o.status = 'dead'
@@ -425,6 +513,285 @@ $$;
 revoke all on function public.service_run_calendar_oauth_recovery(integer)
   from public, anon, authenticated, service_role;
 grant execute on function public.service_run_calendar_oauth_recovery(integer)
+  to service_role;
+
+-- Lease admission. The body is the 0029 claim; the two additions are the
+-- recovery filters. Ordinary claims never see a requeued job.
+create or replace function crm_private.claim_calendar_outbox_rows(
+  p_worker_id text,
+  p_limit integer,
+  p_lease_seconds integer,
+  p_recovery boolean
+)
+returns table (
+  outbox_id uuid,
+  artist_id uuid,
+  kind public.outbox_kind,
+  session_id uuid,
+  calendar_version integer,
+  current_calendar_version integer,
+  attempt_count integer,
+  max_attempts integer,
+  appointment_type public.appointment_type,
+  appointment_status public.session_status,
+  start_at timestamptz,
+  end_at timestamptz,
+  calendar_event_id text,
+  client_display_name text,
+  job_valid boolean,
+  obsolete boolean
+)
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_held record;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'calendar outbox leasing is backend-only'
+      using errcode = '42501';
+  end if;
+
+  if coalesce(p_worker_id, '') !~ '^[a-z][a-z0-9_-]{2,127}$' then
+    raise exception 'calendar worker id is invalid'
+      using errcode = '22023';
+  end if;
+
+  if p_limit is null or p_limit < 1 or p_limit > 20 then
+    raise exception 'calendar claim limit must be between 1 and 20'
+      using errcode = '22023';
+  end if;
+
+  if p_lease_seconds is null or p_lease_seconds < 30 or p_lease_seconds > 600 then
+    raise exception 'calendar lease must be between 30 and 600 seconds'
+      using errcode = '22023';
+  end if;
+
+  if p_recovery then
+    for v_held in
+      select o.id
+      from public.integration_outbox o
+      join public.sessions s on s.id = o.session_id
+      where o.calendar_recovery_receipt_id is not null
+        and o.kind in ('calendar_create', 'calendar_update', 'calendar_cancel')
+        and (
+          (o.status in ('pending', 'failed') and o.next_attempt_at <= now())
+          or (o.status = 'leased' and o.lease_expires_at <= now())
+        )
+        and o.payload ->> 'calendar_version' = s.calendar_version::text
+        and not crm_private.calendar_recovery_route_holds(o.id)
+      order by o.next_attempt_at, o.created_at, o.id
+      limit p_limit
+      for update of o skip locked
+    loop
+      perform crm_private.hold_calendar_recovery(v_held.id);
+    end loop;
+  end if;
+
+  return query
+  with candidates as (
+    select o.id
+    from public.integration_outbox o
+    where o.kind in ('calendar_create', 'calendar_update', 'calendar_cancel')
+      and (
+        (o.status in ('pending', 'failed') and o.next_attempt_at <= now())
+        or (o.status = 'leased' and o.lease_expires_at <= now())
+      )
+      and (o.calendar_recovery_receipt_id is not null) = p_recovery
+      -- A job whose appointment has moved on is still leased, to be retired
+      -- without a provider call.
+      and (
+        not p_recovery
+        or crm_private.calendar_recovery_route_holds(o.id)
+        or exists (
+          select 1 from public.sessions m
+          where m.id = o.session_id
+            and m.calendar_version::text <> o.payload ->> 'calendar_version'
+        )
+      )
+    order by o.next_attempt_at, o.created_at, o.id
+    for update of o skip locked
+    limit p_limit
+  ),
+  leased as (
+    update public.integration_outbox o
+    set status = 'leased',
+        leased_by = p_worker_id,
+        leased_at = now(),
+        lease_expires_at = now() + make_interval(secs => p_lease_seconds),
+        updated_at = now()
+    from candidates c
+    where o.id = c.id
+    returning o.*
+  ),
+  parsed as (
+    select
+      l.*,
+      s.id as session_row_id,
+      s.calendar_version as session_calendar_version,
+      s.appointment_type as session_appointment_type,
+      s.status as session_status,
+      s.start_at as session_start_at,
+      s.end_at as session_end_at,
+      s.calendar_event_id as session_calendar_event_id,
+      s.artist_id as session_artist_id,
+      c.full_name as client_name,
+      case
+        when coalesce(l.payload ->> 'calendar_version', '') ~ '^[0-9]{1,9}$'
+          then (l.payload ->> 'calendar_version')::integer
+        else null
+      end as payload_calendar_version
+    from leased l
+    left join public.sessions s on s.id = l.session_id
+    left join public.clients c on c.id = s.client_id
+  ),
+  marked_retrying as (
+    update public.sessions s
+    set calendar_sync_status = 'retrying',
+        calendar_last_error_code = null,
+        updated_at = now()
+    from parsed p
+    where s.id = p.session_row_id
+      and p.payload_calendar_version = p.session_calendar_version
+      and p.payload ->> 'session_id' = p.session_row_id::text
+      and p.payload ->> 'appointment_type' = p.session_appointment_type::text
+      and p.artist_id = p.session_artist_id
+      and (
+        (p.kind = 'calendar_create'
+          and p.session_status = 'confirmed'
+          and p.session_calendar_event_id is null)
+        or (p.kind = 'calendar_update'
+          and p.session_status = 'confirmed'
+          and p.session_calendar_event_id is not null)
+        or (p.kind = 'calendar_cancel'
+          and p.session_status = 'cancelled'
+          and p.session_calendar_event_id is not null)
+      )
+    returning s.id
+  )
+  select
+    p.id,
+    p.artist_id,
+    p.kind,
+    p.session_id,
+    p.payload_calendar_version,
+    p.session_calendar_version,
+    p.attempt_count,
+    p.max_attempts,
+    p.session_appointment_type,
+    p.session_status,
+    p.session_start_at,
+    p.session_end_at,
+    p.session_calendar_event_id,
+    p.client_name,
+    (
+      p.session_row_id is not null
+      and p.payload_calendar_version is not null
+      and p.payload ->> 'session_id' = p.session_row_id::text
+      and p.payload ->> 'appointment_type' = p.session_appointment_type::text
+      and p.artist_id = p.session_artist_id
+      and (
+        p.payload_calendar_version < p.session_calendar_version
+        or (
+          p.payload_calendar_version = p.session_calendar_version
+          and (
+            (p.kind = 'calendar_create'
+              and p.session_status = 'confirmed'
+              and p.session_calendar_event_id is null)
+            or (p.kind = 'calendar_update'
+              and p.session_status = 'confirmed'
+              and p.session_calendar_event_id is not null)
+            or (p.kind = 'calendar_cancel'
+              and p.session_status = 'cancelled'
+              and p.session_calendar_event_id is not null)
+          )
+        )
+      )
+    ) as job_valid,
+    (
+      p.payload_calendar_version is not null
+      and p.session_calendar_version is not null
+      and p.payload_calendar_version < p.session_calendar_version
+    ) as obsolete
+  from parsed p
+  left join marked_retrying mr on mr.id = p.session_row_id
+  order by p.next_attempt_at, p.created_at, p.id;
+end;
+$$;
+
+revoke all on function crm_private.claim_calendar_outbox_rows(text,integer,integer,boolean)
+  from public, anon, authenticated, service_role;
+
+create or replace function public.claim_calendar_outbox(
+  p_worker_id text,
+  p_limit integer default 10,
+  p_lease_seconds integer default 120
+)
+returns table (
+  outbox_id uuid,
+  artist_id uuid,
+  kind public.outbox_kind,
+  session_id uuid,
+  calendar_version integer,
+  current_calendar_version integer,
+  attempt_count integer,
+  max_attempts integer,
+  appointment_type public.appointment_type,
+  appointment_status public.session_status,
+  start_at timestamptz,
+  end_at timestamptz,
+  calendar_event_id text,
+  client_display_name text,
+  job_valid boolean,
+  obsolete boolean
+)
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  return query
+  select * from crm_private.claim_calendar_outbox_rows(p_worker_id, p_limit, p_lease_seconds, false);
+end;
+$$;
+
+create or replace function public.service_claim_calendar_recovery_outbox(
+  p_worker_id text,
+  p_limit integer default 10,
+  p_lease_seconds integer default 120
+)
+returns table (
+  outbox_id uuid,
+  artist_id uuid,
+  kind public.outbox_kind,
+  session_id uuid,
+  calendar_version integer,
+  current_calendar_version integer,
+  attempt_count integer,
+  max_attempts integer,
+  appointment_type public.appointment_type,
+  appointment_status public.session_status,
+  start_at timestamptz,
+  end_at timestamptz,
+  calendar_event_id text,
+  client_display_name text,
+  job_valid boolean,
+  obsolete boolean
+)
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  return query
+  select * from crm_private.claim_calendar_outbox_rows(p_worker_id, p_limit, p_lease_seconds, true);
+end;
+$$;
+
+revoke all on function public.service_claim_calendar_recovery_outbox(text,integer,integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.service_claim_calendar_recovery_outbox(text,integer,integer)
   to service_role;
 
 -- Same definition as 20260921150000, plus the one recovery request.

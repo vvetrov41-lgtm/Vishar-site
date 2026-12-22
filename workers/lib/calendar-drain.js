@@ -72,11 +72,12 @@ async function recordResult(supabase, job, workerId, result) {
 }
 
 // Proof of the destination this attempt is about to use, so that a later
-// reconnect cannot mistake it for whatever the route says by then. Best effort:
-// without it the job stays dead if the grant has expired, and sync goes on.
+// reconnect cannot mistake it for whatever the route says by then. For an
+// ordinary job it is best effort: without it the job stays dead if the grant has
+// expired, and sync goes on. For a requeued job it is the permission to send.
 async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId) {
   try {
-    await supabase.rpc('service_record_calendar_attempt', {
+    return await supabase.rpc('service_record_calendar_attempt', {
       p_outbox_id: job.outbox_id,
       p_worker_id: workerId,
       p_calendar_version: job.calendar_version,
@@ -86,6 +87,7 @@ async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId)
     });
   } catch (error) {
     console.warn('calendar attempt receipt skipped', JSON.stringify({ code: safeErrorCode(error) }));
+    return null;
   }
 }
 
@@ -96,6 +98,18 @@ async function requeueAfterReconnect(supabase) {
     await supabase.rpc('service_run_calendar_oauth_recovery', { p_limit: 50 });
   } catch (error) {
     console.warn('calendar reconnect recovery skipped', JSON.stringify({ code: safeErrorCode(error) }));
+  }
+}
+
+// Requeued jobs have their own lease, so a Worker that does not check the bound
+// destination never receives one.
+async function claimRequeued(supabase, args) {
+  try {
+    const rows = await supabase.rpc('service_claim_calendar_recovery_outbox', args);
+    return Array.isArray(rows) ? rows.map((row) => ({ ...row, requeued: true })) : [];
+  } catch (error) {
+    console.warn('calendar recovery claim skipped', JSON.stringify({ code: safeErrorCode(error) }));
+    return [];
   }
 }
 
@@ -167,7 +181,14 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     eventDisplayName,
     eventColorId,
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
-  await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+  const receipt = await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+  if (claimed.requeued && receipt?.recorded !== true) {
+    // The database has already closed the job if the destination moved.
+    if (receipt?.held === true) {
+      return { outboxId: claimed.outbox_id, outcome: 'failed', errorCode: 'calendar_recovery_route_changed' };
+    }
+    throw new CalendarConnectorError('calendar_recovery_unverified');
+  }
   const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
   if (verifyAfterRefresh) {
     const latest = await resolveCalendarRoute(supabase, claimed);
@@ -209,12 +230,20 @@ export async function drainCalendarOutbox(env, {
 } = {}) {
   const supabase = createSupabaseClient(env, fetchImpl);
   await requeueAfterReconnect(supabase);
+  const claimLimit = safeLimit(limit);
   const claimed = await supabase.rpc('claim_calendar_outbox', {
     p_worker_id: workerId,
-    p_limit: safeLimit(limit),
+    p_limit: claimLimit,
     p_lease_seconds: leaseSeconds,
   });
-  const jobs = Array.isArray(claimed) ? claimed : [];
+  const jobs = Array.isArray(claimed) ? claimed.map((row) => ({ ...row, requeued: false })) : [];
+  if (jobs.length < claimLimit) {
+    jobs.push(...await claimRequeued(supabase, {
+      p_worker_id: workerId,
+      p_limit: claimLimit - jobs.length,
+      p_lease_seconds: leaseSeconds,
+    }));
+  }
   const results = [];
 
   for (const rawJob of jobs) {

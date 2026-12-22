@@ -339,6 +339,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
     // Template maintenance is backend-only and provider credentials stay in Worker bindings.
     'service_claim_booking_card_template_targets',
     // Photos and remaining voice notes (specs/messages-media), private leased queue.
+    'service_claim_calendar_recovery_outbox',
     'service_claim_communication_media',
     'service_claim_lifecycle_whatsapp_template_targets',
     'service_claim_video_booking_template_targets',

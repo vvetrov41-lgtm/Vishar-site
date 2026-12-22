@@ -14,17 +14,22 @@ select ok(
   not has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
 from unnest(array['anon','authenticated']) as r,
      unnest(array['public.service_record_calendar_attempt(uuid,text,integer,text,text,text)',
-                  'public.service_run_calendar_oauth_recovery(integer)']) as f;
+                  'public.service_run_calendar_oauth_recovery(integer)',
+                  'public.service_claim_calendar_recovery_outbox(text,integer,integer)']) as f;
 select ok(
   has_function_privilege('service_role', f, 'EXECUTE'), 'service_role can execute ' || f)
 from unnest(array['public.service_record_calendar_attempt(uuid,text,integer,text,text,text)',
-                  'public.service_run_calendar_oauth_recovery(integer)']) as f;
+                  'public.service_run_calendar_oauth_recovery(integer)',
+                  'public.service_claim_calendar_recovery_outbox(text,integer,integer)']) as f;
 select ok(
   not has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
 from unnest(array['anon','authenticated','service_role']) as r,
      unnest(array['crm_private.request_calendar_oauth_recovery(uuid,uuid,boolean)',
                   'crm_private.capture_calendar_oauth_dead_proof()',
-                  'crm_private.refuse_calendar_receipt_change()']) as f;
+                  'crm_private.refuse_calendar_receipt_change()',
+                  'crm_private.calendar_recovery_route_holds(uuid)',
+                  'crm_private.hold_calendar_recovery(uuid)',
+                  'crm_private.claim_calendar_outbox_rows(text,integer,integer,boolean)']) as f;
 select ok(
   not has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' has no access to ' || t)
 from unnest(array['anon','authenticated','service_role']) as r,
@@ -105,6 +110,13 @@ create function pg_temp.claim(p_worker text default 'calendar-worker-one') retur
 begin
   perform pg_temp.as_backend();
   return (select count(*) from public.claim_calendar_outbox(p_worker, 20, 120));
+end;
+$$;
+create function pg_temp.claim_requeued(p_worker text default 'calendar-worker-one') returns int
+language plpgsql as $$
+begin
+  perform pg_temp.as_backend();
+  return (select count(*) from public.service_claim_calendar_recovery_outbox(p_worker, 20, 120));
 end;
 $$;
 -- What the Worker would send: the destination it has just validated.
@@ -229,7 +241,10 @@ select pg_temp.reconnect();
 select is(pg_temp.sweep(), 0, 'a consumed proof is not reused');
 update public.integration_outbox set status = 'pending', last_error_code = null
   where id = (pg_temp.job(pg_temp.id('create'))).id;
-select is(pg_temp.claim(), 1, 'the revived job is claimable');
+select isnt((pg_temp.job(pg_temp.id('create'))).calendar_recovery_receipt_id, null,
+  'the requeued job is bound to the receipt');
+select is(pg_temp.claim(), 0, 'an ordinary claim, as an old Worker makes it, does not see it');
+select is(pg_temp.claim_requeued(), 1, 'the recovery claim leases it');
 select pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id);
 select pg_temp.finish((pg_temp.job(pg_temp.id('create'))).id, null);
 select is((select calendar_sync_status::text from public.sessions where id = pg_temp.id('create')),
@@ -401,7 +416,7 @@ select pg_temp.finish((pg_temp.job(pg_temp.id('epoch-held'))).id);
 select pg_temp.reconnect();
 select is(pg_temp.sweep(1), 1, 'one of two, sweep stays open');
 select is(pg_temp.state(), 'pending', 'still pending');
-select pg_temp.claim();
+select pg_temp.claim_requeued();
 select pg_temp.receipt((pg_temp.job(pg_temp.id('epoch'))).id);
 select pg_temp.finish((pg_temp.job(pg_temp.id('epoch'))).id);
 select is(pg_temp.sweep(), 1, 'only the job from the earlier epoch is taken');
@@ -449,6 +464,165 @@ select is(pg_temp.die(pg_temp.id('cancel'), 'calendar_cancel'), 'dead', 'the can
 select pg_temp.reconnect();
 select is(pg_temp.sweep(), 0, 'a cancel waits for proof of where the event is');
 select pg_temp.retire(pg_temp.id('cancel'));
+
+-- 15. A requeued job goes only where the failed attempt was going.
+create function pg_temp.requeue(
+  p_day int, p_type public.appointment_type default 'tattoo_session'
+) returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  v_id := pg_temp.book(p_day, p_type);
+  perform pg_temp.die(v_id);
+  perform pg_temp.reconnect();
+  perform pg_temp.sweep();
+  return v_id;
+end;
+$$;
+create function pg_temp.outcome(p_session uuid) returns text language sql as $$
+  select o.status::text || coalesce(' ' || o.last_error_code, '')
+  from pg_temp.job(p_session) as o;
+$$;
+create function pg_temp.account(p_label text) returns void language sql as $$
+  update public.artist_integrations set external_account_label = p_label
+  where integration_key = 'google_calendar_vladimir';
+$$;
+
+insert into s values ('normal', pg_temp.book(46));
+select is(pg_temp.claim_requeued(), 0, 'a new job is not a recovery job');
+select is(pg_temp.claim(), 1, 'it syncs through the ordinary claim');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('normal'))).id), true, 'with an ordinary receipt');
+select pg_temp.retire(pg_temp.id('normal'));
+
+-- Route moves after the sweep, before the claim.
+insert into s values ('moved-before', pg_temp.requeue(47));
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.claim_requeued(), 0, 'a moved route is not leased');
+select is(pg_temp.outcome(pg_temp.id('moved-before')), 'dead calendar_recovery_route_changed',
+  'it is closed with its reason');
+select results_eq(
+  $$ select calendar_sync_status::text, calendar_last_error_code from public.sessions
+     where id = pg_temp.id('moved-before') $$,
+  $$ values ('failed', 'calendar_recovery_route_changed') $$,
+  'and the appointment shows it');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'it is not requeued again');
+select pg_temp.retire(pg_temp.id('moved-before'));
+
+-- Route moves after the claim, before Google.
+insert into s values ('moved-after', pg_temp.requeue(48));
+select is(pg_temp.claim_requeued(), 1, 'leased while the route holds');
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('moved-after'))).id), false,
+  'the new route is refused');
+select is(pg_temp.outcome(pg_temp.id('moved-after')), 'dead calendar_recovery_route_changed',
+  'and the job is closed');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('moved-after'));
+
+insert into s values ('resolved-old', pg_temp.requeue(49));
+select pg_temp.claim_requeued();
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('resolved-old'))).id,
+  p_calendar => 'studio-a@example.test'), false, 'a route read before the move is refused too');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('resolved-old'));
+
+-- Video stays on primary, and primary belongs to one account.
+insert into s values ('video-studio', pg_temp.requeue(50, 'video_consultation'));
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.claim_requeued(), 1, 'a studio change does not stop a video job');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('video-studio'))).id), true, 'it is admitted to primary');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('video-studio'));
+
+insert into s values ('video-account', pg_temp.requeue(51, 'video_consultation'));
+select pg_temp.account('someone-else@example.test');
+select is(pg_temp.claim_requeued(), 0, 'another account''s primary is not leased');
+select is(pg_temp.outcome(pg_temp.id('video-account')), 'dead calendar_recovery_route_changed',
+  'and the video job is closed');
+select pg_temp.account('recovery-artist@example.test');
+select pg_temp.retire(pg_temp.id('video-account'));
+
+insert into s values ('video-late', pg_temp.requeue(52, 'video_consultation'));
+select pg_temp.claim_requeued();
+select pg_temp.account('someone-else@example.test');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('video-late'))).id,
+  p_account => 'someone-else@example.test'), false, 'nor admitted after the claim');
+select is(pg_temp.outcome(pg_temp.id('video-late')), 'dead calendar_recovery_route_changed',
+  'and it is closed');
+select pg_temp.account('recovery-artist@example.test');
+select pg_temp.retire(pg_temp.id('video-late'));
+
+insert into s values ('disabled', pg_temp.requeue(53));
+update public.artist_integrations set is_enabled = false where integration_key = 'google_calendar_vladimir';
+select is(pg_temp.claim_requeued(), 0, 'a disabled connection is not leased');
+update public.artist_integrations set is_enabled = true where integration_key = 'google_calendar_vladimir';
+select pg_temp.retire(pg_temp.id('disabled'));
+
+-- A claim limit smaller than the backlog must not let the rest through.
+insert into s values ('backlog-one', pg_temp.requeue(58));
+insert into s values ('backlog-two', pg_temp.requeue(59));
+select pg_temp.studio('studio-b@example.test');
+select pg_temp.as_backend();
+select is((select count(*)::int
+           from public.service_claim_calendar_recovery_outbox('calendar-worker-one', 1, 120)), 0,
+  'nothing beyond the limit is leased either');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('backlog-one'));
+select pg_temp.retire(pg_temp.id('backlog-two'));
+
+-- Missing provenance fails closed, at either step.
+insert into s values ('lost', pg_temp.requeue(54));
+delete from crm_private.calendar_attempt_receipts
+  where id = (pg_temp.job(pg_temp.id('lost'))).calendar_recovery_receipt_id;
+select is(pg_temp.claim_requeued(), 0, 'no receipt, no lease');
+select is(pg_temp.claim(), 0, 'and it never becomes an ordinary job');
+select is(pg_temp.outcome(pg_temp.id('lost')), 'dead calendar_recovery_route_changed', 'it is closed');
+select pg_temp.retire(pg_temp.id('lost'));
+
+insert into s values ('lost-late', pg_temp.requeue(55));
+select pg_temp.claim_requeued();
+delete from crm_private.calendar_attempt_receipts
+  where id = (pg_temp.job(pg_temp.id('lost-late'))).calendar_recovery_receipt_id;
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('lost-late'))).id), false, 'no receipt, no send');
+select is(pg_temp.outcome(pg_temp.id('lost-late')), 'dead calendar_recovery_route_changed', 'closed too');
+select pg_temp.retire(pg_temp.id('lost-late'));
+
+-- A stale lease can neither send nor close the job.
+insert into s values ('stale', pg_temp.requeue(56));
+select pg_temp.claim_requeued();
+update public.integration_outbox set lease_expires_at = now() - interval '1 second'
+  where id = (pg_temp.job(pg_temp.id('stale'))).id;
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('stale'))).id), false, 'an expired lease is not admitted');
+select is(pg_temp.claim_requeued('calendar-worker-two'), 1, 'another worker takes it over');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('stale'))).id,
+  p_calendar => 'studio-b@example.test'), false, 'the old worker is refused');
+select is(pg_temp.outcome(pg_temp.id('stale')), 'leased', 'without touching the new lease');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('stale'))).id, 'calendar-worker-two'), true,
+  'the current lease is admitted');
+-- It fails on the new grant: only a later epoch may bring it back.
+select pg_temp.finish((pg_temp.job(pg_temp.id('stale'))).id, p_worker => 'calendar-worker-two');
+select is(pg_temp.sweep(), 0, 'not on the grant it just failed with');
+create temporary table first_binding as
+  select (pg_temp.job(pg_temp.id('stale'))).calendar_recovery_receipt_id as id;
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 1, 'the next epoch requeues it');
+select isnt((pg_temp.job(pg_temp.id('stale'))).calendar_recovery_receipt_id,
+  (select id from first_binding), 'bound to the latest attempt');
+select pg_temp.retire(pg_temp.id('stale'));
+
+-- Rescheduled after the sweep: retired as obsolete, not reported as a route change.
+insert into s values ('obsolete', pg_temp.requeue(57));
+update public.sessions set calendar_version = calendar_version + 1 where id = pg_temp.id('obsolete');
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.claim_requeued(), 1, 'the superseded job is still leased');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('obsolete'))).id), false, 'but not admitted');
+select is(pg_temp.outcome(pg_temp.id('obsolete')), 'leased', 'and not closed as a route change');
+select pg_temp.finish((pg_temp.job(pg_temp.id('obsolete'))).id, 'calendar_recovery_unverified');
+select is((pg_temp.job(pg_temp.id('obsolete'))).status::text, 'succeeded', 'it is retired');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('obsolete'));
 
 -- 12. 121 jobs: bounded batches, and an interrupted batch loses nothing.
 create temporary table bulk as

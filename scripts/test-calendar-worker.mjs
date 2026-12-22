@@ -739,6 +739,10 @@ async function drainOnce({
   calendarIdAfterResolve = null,
   brokenRpcs = [],
   tokenError = null,
+  // Jobs requeued after a reconnect come from their own lease.
+  requeued = false,
+  receipt = { recorded: true },
+  receiptDown = false,
 } = {}) {
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-vladimir',
@@ -756,7 +760,10 @@ async function drainOnce({
       if (brokenRpcs.includes(name)) return Response.json({ message: 'no function' }, { status: 404 });
       if (name === 'service_run_calendar_oauth_recovery') return Response.json({ recovered: 0 });
       if (name === 'claim_calendar_outbox') {
-        return Response.json([job({ appointment_type: appointmentType })]);
+        return Response.json(requeued ? [] : [job({ appointment_type: appointmentType })]);
+      }
+      if (name === 'service_claim_calendar_recovery_outbox') {
+        return Response.json(requeued ? [job({ appointment_type: appointmentType })] : []);
       }
       if (name === 'resolve_outbox_route') {
         const route = routeFor(vladimirId, args.p_outbox_id, 'calendar_create', {
@@ -766,7 +773,9 @@ async function drainOnce({
         if (calendarIdAfterResolve) configuredCalendar = calendarIdAfterResolve;
         return Response.json([route]);
       }
-      if (name === 'service_record_calendar_attempt') return Response.json({ recorded: true });
+      if (name === 'service_record_calendar_attempt') {
+        return receiptDown ? Response.json({ message: 'down' }, { status: 503 }) : Response.json(receipt);
+      }
       if (name === 'record_calendar_outbox_result') return Response.json({ status: 'succeeded' });
       throw new Error(`unexpected RPC ${name}`);
     }
@@ -802,6 +811,7 @@ await test('the attempt receipt is written for the validated route before the to
   assert.deepEqual(run.order, [
     'service_run_calendar_oauth_recovery',
     'claim_calendar_outbox',
+    'service_claim_calendar_recovery_outbox',
     'resolve_outbox_route',
     'service_record_calendar_attempt',
     'token',
@@ -835,12 +845,47 @@ await test('a route change during the attempt does not change what the receipt s
 
 await test('sync carries on when the receipt and recovery functions are unavailable', async () => {
   const run = await drainOnce({
-    brokenRpcs: ['service_record_calendar_attempt', 'service_run_calendar_oauth_recovery'],
+    brokenRpcs: [
+      'service_record_calendar_attempt',
+      'service_run_calendar_oauth_recovery',
+      'service_claim_calendar_recovery_outbox',
+    ],
   });
   assert.equal(run.result.succeeded, 1);
   assert.equal(run.find('record_calendar_outbox_result').args.p_succeeded, true);
-  assert.equal(run.warnings.length, 2);
+  assert.equal(run.warnings.length, 3);
   assert.ok(run.warnings.every((line) => !line.includes('vvetrov41') && !line.includes('outbox-1')));
+});
+
+await test('a requeued job is sent only after the database confirms its destination', async () => {
+  const run = await drainOnce({ requeued: true });
+  assert.ok(run.order.indexOf('service_record_calendar_attempt') < run.order.indexOf('token'));
+  assert.equal(run.result.succeeded, 1);
+});
+
+await test('a requeued job whose destination moved makes no Google call', async () => {
+  for (const appointmentType of ['tattoo_session', 'video_consultation']) {
+    const run = await drainOnce({ appointmentType, requeued: true, receipt: { recorded: false, held: true } });
+    assert.ok(!run.order.includes('token') && !run.order.includes('google'), appointmentType);
+    // The database has closed the job already, so there is nothing to record.
+    assert.ok(!run.order.includes('record_calendar_outbox_result'), appointmentType);
+    assert.equal(run.result.results[0].errorCode, 'calendar_recovery_route_changed');
+  }
+});
+
+await test('a requeued job without a confirmation makes no Google call', async () => {
+  for (const options of [{ receipt: { recorded: false } }, { receipt: {} }, { receiptDown: true }]) {
+    const run = await drainOnce({ requeued: true, ...options });
+    assert.ok(!run.order.includes('token') && !run.order.includes('google'), JSON.stringify(options));
+    const recorded = run.find('record_calendar_outbox_result').args;
+    assert.equal(recorded.p_succeeded, false);
+    assert.equal(recorded.p_error_code, 'calendar_recovery_unverified');
+  }
+});
+
+await test('an ordinary job still syncs when the database declines its receipt', async () => {
+  const run = await drainOnce({ receipt: { recorded: false } });
+  assert.equal(run.result.succeeded, 1);
 });
 
 if (failures) {
