@@ -9,7 +9,7 @@
 
 import { useBlockingLoad } from '../lib/detail-loading';
 import { ApiError } from '../lib/api';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { DetailHeader } from '../components/DetailContext';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
@@ -21,7 +21,8 @@ import {
   clearMoneyIntent,
   moneyIntentSlot,
   readMoneyIntent,
-  writeMoneyIntent,
+  sendMoneyIntent,
+  wasSentOnce,
   type MoneyKind,
 } from '../lib/money-intent';
 import type { ProjectPaymentRequest } from '../lib/payment-api';
@@ -60,6 +61,9 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
   // what became of it. A record found frees the key; none keeps it, because the
   // first request may still be on its way.
   const [recovered, setRecovered] = useState<{ kind: MoneyKind; amount: number | null }[]>([]);
+  // Slots this page has sent for since it opened. Its forms may still hold that
+  // entry, so a read-back must not retire the key under them.
+  const sentHere = useRef(new Set<string>());
   const userId = profile?.id;
   const loaded = data?.document.invoice.id === invoiceId ? data.document.invoice : null;
   const artistId = loaded?.artist_id;
@@ -73,7 +77,8 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
       if (!key) continue;
       api.findMoneyRecord(kind, invoiceId, key)
         .then((found) => {
-          if (cancelled) return;
+          // Sent again meanwhile: that attempt's own answer decides.
+          if (cancelled || sentHere.current.has(slot)) return;
           setRecovered((all) => [...all, { kind, amount: found?.amount ?? null }]);
           if (!found) return;
           clearMoneyIntent(slot, key);
@@ -126,10 +131,8 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
     notice: string
   ): Promise<boolean> {
     const slot = moneyIntentSlot(profile?.id ?? '', invoice.artist_id, invoiceId, kind);
-    const unresolved = readMoneyIntent(slot);
-    const key = unresolved ?? crypto.randomUUID();
-    // Written before the request leaves: the tab may not live to see the answer.
-    writeMoneyIntent(slot, key);
+    const key = sendMoneyIntent(slot);
+    sentHere.current.add(slot);
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
@@ -143,8 +146,8 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
     } catch (cause) {
       // Only an attempt of ours that landed can have used this key.
       const landed = usedForOtherTerms(cause);
-      // A first attempt the database refused wrote nothing and never will.
-      if (landed || (!unresolved && refusedByDatabase(cause))) clearMoneyIntent(slot, key);
+      // A key sent once and refused by the database wrote nothing and never will.
+      if (landed || (refusedByDatabase(cause) && wasSentOnce(key))) clearMoneyIntent(slot, key);
       setActionError(landed ? copy.earlierRecorded : cause instanceof Error ? cause.message : copy.failed);
       reload();
       return landed;

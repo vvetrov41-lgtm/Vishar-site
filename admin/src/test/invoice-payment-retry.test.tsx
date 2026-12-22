@@ -5,6 +5,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { forgetMoneyIntentMemory } from '../lib/money-intent';
 import { CLIENT_ID, INVOICE_ID, PROJECT_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 
 const document = (status = 'issued') => ({
@@ -54,7 +55,16 @@ async function payment(amount: string) {
 
 const settle = () => waitFor(() => expect(screen.getByRole('button', { name: 'Record payment' })).toBeInTheDocument());
 
-beforeEach(() => window.localStorage.clear());
+beforeEach(() => {
+  window.localStorage.clear();
+  forgetMoneyIntentMemory();
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
 
 /** The page as a reload or a later visit finds it: new tree, same browser. */
 function leaveAndReturn(answers: { data: unknown; error: unknown }[], server: Record<string, Record<string, unknown>[]> = {}) {
@@ -80,6 +90,7 @@ async function lostPayment() {
   form.submit();
   await screen.findByRole('alert');
   view.unmount();
+  forgetMoneyIntentMemory();
   return view.keys[0];
 }
 
@@ -121,6 +132,7 @@ describe('leaving the page before a lost answer is resolved', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Issue it' }));
     await screen.findByRole('alert');
     view.unmount();
+    forgetMoneyIntentMemory();
     expect(stored().map(([name]) => name.split(':').pop())).toEqual(['credit']);
 
     leaveAndReturn([LOST], { credit_notes: [{ invoice_id: INVOICE_ID, idempotency_key: view.keys[0], amount: 40 }] });
@@ -133,6 +145,77 @@ describe('leaving the page before a lost answer is resolved', () => {
     (await payment('100')).submit();
     await screen.findByRole('alert');
     expect(stored()).toEqual([]);
+  });
+});
+
+describe('a key another reader tries to retire', () => {
+  async function creditNote() {
+    const form = await screen.findByRole('form', { name: 'Issue credit note' });
+    fireEvent.change(within(form).getByLabelText(/^Amount/), { target: { value: '40' } });
+    fireEvent.change(within(form).getByLabelText(/^Reason/), { target: { value: 'synthetic correction' } });
+    return async () => {
+      await waitFor(() => expect(within(form).getByRole('button', { name: 'Issue credit note' })).toBeEnabled());
+      fireEvent.click(within(form).getByRole('button', { name: 'Issue credit note' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Issue it' }));
+    };
+  }
+
+  it('stays with a retry sent while the read-back was still pending', async () => {
+    const first = scripted('create_credit_note', [LOST]);
+    await (await creditNote())();
+    await screen.findByRole('alert');
+    first.unmount();
+    forgetMoneyIntentMemory();
+    const key = first.keys[0];
+
+    const read = deferred();
+    const reply = deferred<typeof LOST>();
+    const keys: string[] = [];
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: `/invoices/${INVOICE_ID}`,
+      tableRows: { credit_notes: [{ invoice_id: INVOICE_ID, idempotency_key: key, amount: 40 }] },
+      tableBarrier: { credit_notes: read.promise },
+      rpcHandlers: {
+        get_invoice: () => answered(document()),
+        create_credit_note: (args) => {
+          keys.push(String(args?.p_idempotency_key));
+          return keys.length === 1 ? reply.promise : answered({ replayed: true });
+        },
+      },
+    });
+
+    const issue = await creditNote();
+    await issue();
+    await waitFor(() => expect(keys).toEqual([key]));
+    read.resolve();
+    // Let the read-back land while the retry is still out.
+    await new Promise((done) => setTimeout(done, 0));
+    expect(stored().map(([, value]) => value)).toEqual([key]);
+    expect(screen.queryByText(/earlier credit note was issued/)).not.toBeInTheDocument();
+
+    reply.resolve(LOST);
+    await screen.findByRole('alert');
+    await issue();
+    await waitFor(() => expect(keys).toEqual([key, key]));
+  });
+
+  it('is still sent by this tab after another tab removed or replaced it', async () => {
+    const view = scripted('record_invoice_payment', [LOST, LOST, answered({ replayed: true })]);
+    const form = await payment('100');
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await settle();
+      form.submit();
+      await waitFor(() => expect(view.keys).toHaveLength(attempt));
+      if (attempt < 3) await screen.findByRole('alert');
+      if (attempt === 3) break;
+      const [[slot]] = stored();
+      // The other tab reads the record back, then leaves a payment of its own unanswered.
+      if (attempt === 1) window.localStorage.removeItem(slot);
+      else window.localStorage.setItem(slot, 'other-tab-key');
+    }
+    expect(new Set(view.keys).size).toBe(1);
+    expect(stored().map(([, value]) => value)).toEqual(['other-tab-key']);
   });
 });
 
