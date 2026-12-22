@@ -69,6 +69,17 @@ describe('a reply whose answer was lost', () => {
     expect(view.ids[2]).toBe(view.ids[0]);
   });
 
+  it('keeps it after a different reply went through', async () => {
+    const view = await composer([LOST, queued(), queued({ replayed: true })]);
+    await view.send('Friday at 3.');
+    await screen.findByRole('alert');
+    await view.send('Bring a reference photo.');
+    await waitFor(() => expect(view.box.value).toBe(''));
+    await view.send('Friday at 3.');
+    expect(view.ids[2]).toBe(view.ids[0]);
+    expect(view.ids[1]).not.toBe(view.ids[0]);
+  });
+
   it('does not treat a replay of a failed message as sent', async () => {
     const view = await composer([LOST, queued({ replayed: true, status: 'failed' }), queued()]);
     await view.send('See you on Friday.');

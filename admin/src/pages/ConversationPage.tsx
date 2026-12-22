@@ -483,11 +483,12 @@ export function ConversationPage({ conversationId }: { conversationId: string })
       if (result?.replayed && result.status === 'failed') {
         unanswered.current.delete(text);
         setActionError(copy.earlierFailed);
+        // The thread only, so the composer keeps the words to send again.
         history.refreshLatest({ stickToBottom: true });
-        reload();
         return;
       }
-      unanswered.current.clear();
+      // Only these words are answered. Another reply may still be waiting.
+      unanswered.current.delete(text);
       // Channel and outcome only. The reply text, the conversation id and the
       // recipient are never analytics data.
       captureEvent('crm_conversation_reply_outcome', {
