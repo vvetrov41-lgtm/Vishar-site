@@ -743,6 +743,9 @@ async function drainOnce({
   requeued = false,
   receipt = { recorded: true },
   receiptDown = false,
+  // The answer to the second admission, asked after the token has come back.
+  // 'down' is an RPC failure.
+  recheck = null,
 } = {}) {
   const tokenEnvelope = await encryptTokenRecord({
     refreshToken: 'refresh-vladimir',
@@ -750,6 +753,7 @@ async function drainOnce({
     accountEmail: 'vvetrov41@gmail.com',
   }, encryptionKey);
   const events = [];
+  let admissions = 0;
   let configuredCalendar = calendarId;
   const fetchImpl = async (url, init = {}) => {
     const value = String(url);
@@ -774,7 +778,9 @@ async function drainOnce({
         return Response.json([route]);
       }
       if (name === 'service_record_calendar_attempt') {
-        return receiptDown ? Response.json({ message: 'down' }, { status: 503 }) : Response.json(receipt);
+        admissions += 1;
+        const answer = admissions > 1 && recheck ? recheck : receiptDown ? 'down' : receipt;
+        return answer === 'down' ? Response.json({ message: 'down' }, { status: 503 }) : Response.json(answer);
       }
       if (name === 'record_calendar_outbox_result') return Response.json({ status: 'succeeded' });
       throw new Error(`unexpected RPC ${name}`);
@@ -857,10 +863,37 @@ await test('sync carries on when the receipt and recovery functions are unavaila
   assert.ok(run.warnings.every((line) => !line.includes('vvetrov41') && !line.includes('outbox-1')));
 });
 
-await test('a requeued job is sent only after the database confirms its destination', async () => {
-  const run = await drainOnce({ requeued: true });
-  assert.ok(run.order.indexOf('service_record_calendar_attempt') < run.order.indexOf('token'));
-  assert.equal(run.result.succeeded, 1);
+await test('a requeued job is confirmed before the token request and again before the write', async () => {
+  for (const appointmentType of ['tattoo_session', 'video_consultation']) {
+    const run = await drainOnce({ appointmentType, requeued: true });
+    assert.deepEqual(run.order.slice(run.order.indexOf('resolve_outbox_route') + 1), [
+      'service_record_calendar_attempt',
+      'token',
+      'service_record_calendar_attempt',
+      'google',
+      'record_calendar_outbox_result',
+    ], appointmentType);
+    const [first, second] = run.events.filter((event) => event.type === 'service_record_calendar_attempt');
+    assert.deepEqual(second.args, first.args);
+    assert.ok(run.find('google').url.includes(encodeURIComponent(first.args.p_calendar_id)));
+    assert.equal(run.result.succeeded, 1);
+  }
+});
+
+await test('a requeued job refused during the token request is never written', async () => {
+  for (const appointmentType of ['tattoo_session', 'video_consultation']) {
+    // Route moved or disconnected: the database has closed the job.
+    const held = await drainOnce({ appointmentType, requeued: true, recheck: { recorded: false, held: true } });
+    assert.ok(held.order.includes('token') && !held.order.includes('google'), appointmentType);
+    assert.ok(!held.order.includes('record_calendar_outbox_result'), appointmentType);
+    assert.equal(held.result.results[0].errorCode, 'calendar_recovery_route_changed');
+    // Rescheduled, cancelled, lease gone, or the answer never arrived.
+    for (const recheck of [{ recorded: false }, {}, 'down']) {
+      const run = await drainOnce({ appointmentType, requeued: true, recheck });
+      assert.ok(run.order.includes('token') && !run.order.includes('google'), JSON.stringify(recheck));
+      assert.equal(run.find('record_calendar_outbox_result').args.p_error_code, 'calendar_recovery_unverified');
+    }
+  }
 });
 
 await test('a requeued job whose destination moved makes no Google call', async () => {
@@ -886,6 +919,7 @@ await test('a requeued job without a confirmation makes no Google call', async (
 await test('an ordinary job still syncs when the database declines its receipt', async () => {
   const run = await drainOnce({ receipt: { recorded: false } });
   assert.equal(run.result.succeeded, 1);
+  assert.equal(run.order.filter((type) => type === 'service_record_calendar_attempt').length, 1);
 });
 
 if (failures) {

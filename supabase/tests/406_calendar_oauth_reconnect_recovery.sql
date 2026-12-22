@@ -624,6 +624,82 @@ select is((pg_temp.job(pg_temp.id('obsolete'))).status::text, 'succeeded', 'it i
 select pg_temp.studio('studio-a@example.test');
 select pg_temp.retire(pg_temp.id('obsolete'));
 
+-- 16. The same admission is asked again after the token request. Whatever
+-- changed in between must turn the first yes into a no.
+create function pg_temp.admitted(p_day int, p_type public.appointment_type default 'tattoo_session')
+returns uuid language plpgsql as $$
+declare v_id uuid;
+begin
+  v_id := pg_temp.requeue(p_day, p_type);
+  perform pg_temp.claim_requeued();
+  if not pg_temp.receipt((pg_temp.job(v_id)).id) then
+    raise exception 'first admission refused';
+  end if;
+  return v_id;
+end;
+$$;
+-- The Worker repeats what it validated before the token request.
+create function pg_temp.again(p_session uuid, p_calendar text default 'studio-a@example.test')
+returns boolean language sql as $$
+  select pg_temp.receipt((pg_temp.job(p_session)).id, p_calendar => p_calendar,
+    p_version => ((pg_temp.job(p_session)).payload ->> 'calendar_version')::int);
+$$;
+
+insert into s values ('unchanged', pg_temp.admitted(60));
+select is(pg_temp.again(pg_temp.id('unchanged')), true, 'nothing changed: admitted again');
+select is((select count(*)::int from crm_private.calendar_attempt_receipts
+           where outbox_id = (pg_temp.job(pg_temp.id('unchanged'))).id), 2,
+  'still one receipt per attempt');
+select pg_temp.retire(pg_temp.id('unchanged'));
+
+insert into s values ('mid-route', pg_temp.admitted(61));
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.again(pg_temp.id('mid-route')), false, 'route moved during the token request');
+select is(pg_temp.outcome(pg_temp.id('mid-route')), 'dead calendar_recovery_route_changed', 'closed');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('mid-route'));
+
+insert into s values ('mid-disconnect', pg_temp.admitted(62));
+select pg_temp.reconnect(false);
+select is(pg_temp.again(pg_temp.id('mid-disconnect')), false, 'disconnected during the token request');
+select is(pg_temp.outcome(pg_temp.id('mid-disconnect')), 'dead calendar_recovery_route_changed', 'closed');
+select pg_temp.reconnect();
+select pg_temp.retire(pg_temp.id('mid-disconnect'));
+
+insert into s values ('mid-video', pg_temp.admitted(63, 'video_consultation'));
+select pg_temp.account('someone-else@example.test');
+select is(pg_temp.again(pg_temp.id('mid-video'), 'primary'), false, 'primary of another account');
+select pg_temp.account('recovery-artist@example.test');
+select pg_temp.retire(pg_temp.id('mid-video'));
+
+insert into s values ('mid-reschedule', pg_temp.admitted(64));
+select pg_temp.as_owner();
+select public.reschedule_appointment(pg_temp.id('mid-reschedule'),
+  date_trunc('day', now()) + interval '66 days 9 hours', date_trunc('day', now()) + interval '66 days 16 hours');
+select pg_temp.as_backend();
+select is((select public.service_record_calendar_attempt(o.id, 'calendar-worker-one',
+    (o.payload ->> 'calendar_version')::int, 'google_calendar_vladimir', 'recovery-artist@example.test',
+    'studio-a@example.test') ->> 'recorded'
+  from public.integration_outbox o
+  where o.session_id = pg_temp.id('mid-reschedule') and o.calendar_recovery_receipt_id is not null),
+  'false', 'rescheduled during the token request');
+select pg_temp.retire(pg_temp.id('mid-reschedule'));
+
+insert into s values ('mid-cancel', pg_temp.admitted(68));
+select pg_temp.as_owner();
+select public.set_appointment_status(pg_temp.id('mid-cancel'), 'cancelled');
+select is(pg_temp.again(pg_temp.id('mid-cancel')), false, 'cancelled during the token request');
+select pg_temp.retire(pg_temp.id('mid-cancel'));
+
+insert into s values ('mid-lease', pg_temp.admitted(69));
+update public.integration_outbox set lease_expires_at = now() - interval '1 second'
+  where id = (pg_temp.job(pg_temp.id('mid-lease'))).id;
+select is(pg_temp.again(pg_temp.id('mid-lease')), false, 'lease expired during the token request');
+select is(pg_temp.claim_requeued('calendar-worker-two'), 1, 'another worker takes over');
+select is(pg_temp.again(pg_temp.id('mid-lease')), false, 'and the first one stays refused');
+select is(pg_temp.outcome(pg_temp.id('mid-lease')), 'leased', 'without closing the new lease');
+select pg_temp.retire(pg_temp.id('mid-lease'));
+
 -- 12. 121 jobs: bounded batches, and an interrupted batch loses nothing.
 create temporary table bulk as
   select pg_temp.book(100 + n) as id from generate_series(0, 120) as n;

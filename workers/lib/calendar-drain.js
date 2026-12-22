@@ -74,7 +74,7 @@ async function recordResult(supabase, job, workerId, result) {
 // Proof of the destination this attempt is about to use, so that a later
 // reconnect cannot mistake it for whatever the route says by then. For an
 // ordinary job it is best effort: without it the job stays dead if the grant has
-// expired, and sync goes on. For a requeued job it is the permission to send.
+// expired, and sync goes on. For a requeued job it is the permission to proceed.
 async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId) {
   try {
     return await supabase.rpc('service_record_calendar_attempt', {
@@ -89,6 +89,17 @@ async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId)
     console.warn('calendar attempt receipt skipped', JSON.stringify({ code: safeErrorCode(error) }));
     return null;
   }
+}
+
+// A requeued job proceeds only on an explicit yes. Returns the outcome to report
+// when the database has closed the job itself, or null when admitted.
+async function admitRequeued(supabase, job, workerId, artist, calendarId) {
+  const receipt = await recordAttemptReceipt(supabase, job, workerId, artist, calendarId);
+  if (receipt?.recorded === true) return null;
+  if (receipt?.held === true) {
+    return { outboxId: job.outbox_id, outcome: 'failed', errorCode: 'calendar_recovery_route_changed' };
+  }
+  throw new CalendarConnectorError('calendar_recovery_unverified');
 }
 
 // Requeues jobs that died on an expired grant, after a verified reconnect. The
@@ -181,18 +192,24 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     eventDisplayName,
     eventColorId,
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
-  const receipt = await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
-  if (claimed.requeued && receipt?.recorded !== true) {
-    // The database has already closed the job if the destination moved.
-    if (receipt?.held === true) {
-      return { outboxId: claimed.outbox_id, outcome: 'failed', errorCode: 'calendar_recovery_route_changed' };
-    }
-    throw new CalendarConnectorError('calendar_recovery_unverified');
+  // Before the token request: a moved route costs no call to Google at all.
+  if (claimed.requeued) {
+    const refused = await admitRequeued(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+    if (refused) return refused;
+  } else {
+    await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
   }
   const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
   if (verifyAfterRefresh) {
     const latest = await resolveCalendarRoute(supabase, claimed);
     await verifyAfterRefresh(firstRow(latest));
+  }
+  // The route, appointment or lease can change while Google answers, so ask
+  // again with the same calendar and account, right before the write. A change
+  // after this answer cannot be caught: there is no transaction with Google.
+  if (claimed.requeued) {
+    const refused = await admitRequeued(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+    if (refused) return refused;
   }
   const provider = createGoogleCalendarProvider({
     accessToken,
