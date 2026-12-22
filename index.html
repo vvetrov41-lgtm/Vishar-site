@@ -113,9 +113,6 @@
 
     <!-- Fonts -->
     <link rel="stylesheet" href="/assets/css/fonts.css">
-    <link rel="preload" as="image" href="/assets/hero/hero.webp" type="image/webp" fetchpriority="high">
-
-    <!-- Tailwind CDN -->
     <link rel="stylesheet" href="/assets/css/tailwind.css">
     <link rel="stylesheet" href="/assets/css/homepage-machine-assembly.css?v=20261009g">
     <style>
@@ -125,22 +122,11 @@
     :focus:not(:focus-visible){outline:none}
     ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:0 0}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:10px}
     .glass{background:rgba(29,29,31,.72);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px)}
-    .hero-title{letter-spacing:-.025em}
-    @media (max-width: 639px) and (max-height: 680px) {
-        main > header.flex { align-items: flex-start; padding: 4rem 1rem 0; }
-        .hero-title { font-size: 1.875rem; line-height: 1.2; margin-bottom: .5rem; }
-        .hero-specialty { font-size: .875rem; line-height: 1.5; margin-bottom: .5rem; }
-        .hero-rate { margin-bottom: .5rem; }
-        #cookie-consent { padding: 1rem; }
-        #cookie-consent > p { line-height: 1.5; margin-bottom: .75rem; }
-    }
 .sticky-cta{position:fixed;bottom:0;left:0;right:0;z-index:90;padding:12px 16px;padding-bottom:max(12px,env(safe-area-inset-bottom));background:rgba(0,0,0,.85);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-top:1px solid rgba(255,255,255,.08);transform:translateY(0);transition:transform .35s cubic-bezier(.4,0,.2,1),opacity .35s ease;opacity:1}
     .sticky-cta.hidden-cta{transform:translateY(100%);opacity:0;pointer-events:none}
     .sticky-cta a{display:block;width:100%;text-align:center;padding:14px 24px;background:#fff;color:#000;border-radius:9999px;font-weight:600;font-size:.875rem;transition:background .2s,transform .15s}
     .sticky-cta a:active{transform:scale(.97)}
     @media(min-width:769px){.sticky-cta{display:none}}
-    .fade-in{animation:fadeIn 1s ease-out forwards}
-    @keyframes fadeIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
     .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s cubic-bezier(.4,0,.2,1),transform .7s cubic-bezier(.4,0,.2,1)}
     .reveal.visible{opacity:1;transform:translateY(0)}
     .card-lift{transition:transform .35s cubic-bezier(.4,0,.2,1),box-shadow .35s ease}
@@ -150,12 +136,13 @@
     @media print{body{background:#fff!important;color:#000!important}nav,.sticky-cta,#lightbox,.lb-nav,.lb-counter,footer,.glass{display:none!important}.faq-content{max-height:none!important;overflow:visible!important;visibility:visible!important}}
     </style>
 
+    <link rel="stylesheet" href="/assets/css/homepage.css">
     <script>window.PAGE_ID = 'home';</script>
 </head>
 <body class="antialiased">
     <a class="skip-link" href="#main-content">Skip to main content</a>
 
-    <!-- Nav (injected by components.js) -->
+    <!-- Static navigation, enhanced by components.js -->
     <div id="site-nav">
       <!-- build:nav -->
       <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
@@ -277,35 +264,39 @@
           </div>
         </nav>
       <!-- /build:nav -->
+      <a class="mobile-enquiry" href="/booking/">Enquire <span aria-hidden="true">↗</span></a>
     </div>
 
     <!-- Hero -->
     <main id="main-content" tabindex="-1" style="position:relative;z-index:1">
-    <header class="relative h-[95vh] flex items-center justify-center text-center px-6 overflow-hidden">
-        <div class="absolute inset-0 z-0">
-            <picture class="block w-full h-full">
-                <source srcset="/assets/hero/hero.webp" type="image/webp">
-                <img src="/assets/hero/hero.jpg" alt="Black and grey realism hannya demon artwork by Vladimir Vishar, London tattoo artist" loading="eager" fetchpriority="high" width="1500" height="1024" class="w-full h-full object-cover scale-105 opacity-60">
-            </picture>
-            <div class="absolute inset-0 bg-gradient-to-b from-black/20 via-black/40 to-black"></div>
-        </div>
-        <div class="relative z-10 max-w-4xl fade-in">
-            <h1 class="hero-title text-5xl md:text-8xl font-semibold mb-6 tracking-tight">Realism, made to last.</h1>
-            <p class="hero-specialty text-xl md:text-2xl text-white/60 mb-4 font-light">Custom colour and black-and-grey tattoos.</p>
-            <p class="hero-rate text-sm leading-relaxed text-white/80 mb-6">
-                <span class="block sm:inline">Private studio in West Kensington, London</span>
-                <span class="hidden sm:inline" aria-hidden="true"> · </span><span>£140/hour · £980 for 7 hours</span>
-            </p>
-            <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
-                <a href="/booking/" class="px-8 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-all active:scale-95">Send a tattoo enquiry</a>
-                <a href="#portfolio" class="px-8 py-3 text-white font-medium hover:underline flex items-center gap-2">View Work →</a>
+    <header class="showcase" aria-label="Featured tattoos">
+        <div class="showcase-copy">
+            <p class="studio-location">West Kensington, London</p>
+            <h1>Realism <em>tattoos</em></h1>
+            <p class="studio-intro">Custom colour and black-and-grey work<br> by Vladimir Vishar in a private studio.</p>
+            <div class="studio-actions">
+                <a href="/booking/" class="enquiry-link">Send a tattoo enquiry <span aria-hidden="true">↗</span></a>
+                <a href="#portfolio">View portfolio <span aria-hidden="true">↓</span></a>
             </div>
-            <p class="hero-featured text-white/50" aria-label="Recognition">Featured in Global Tattoo Mag · Ink Legends Magazine · Big London Tattoo Show 2025</p>
+            <p class="studio-rate">£140/hour · £980 for 7 hours</p>
+        </div>
+        <div class="featured-work" role="group" aria-label="Selected work">
+            <a class="work-photo" href="/assets/portfolio/09.jpg" aria-label="Enlarge full back tattoo with a horned mask and face">
+                <img src="/assets/portfolio/thumbs/09-960.webp"
+                     srcset="/assets/portfolio/thumbs/09-480.webp 480w, /assets/portfolio/thumbs/09-720.webp 720w, /assets/portfolio/thumbs/09-960.webp 960w"
+                     sizes="(max-width: 767px) 100vw, 66vw" width="960" height="1200" fetchpriority="high"
+                     alt="Full back tattoo with a horned mask and face by Vladimir Vishar">
+                <svg class="work-expand" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg>
+            </a>
+            <div class="work-controls" hidden>
+                <p aria-live="polite" aria-atomic="true"><span class="work-number"></span> <span class="work-title"></span></p>
+                <button type="button" aria-label="Previous featured tattoo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+                <button type="button" aria-label="Next featured tattoo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
+            </div>
         </div>
     </header>
 
-    <!-- Machine assembly sequence. The stage is sticky; the section starts inside
-         the hero's bottom gradient (negative margin) so the parts rise out of it. -->
+    <!-- Scroll-driven machine assembly leads into the two cinematic close-ups. -->
     <section id="machine-seq" class="machine-seq" aria-label="Tattoo machine assembly animation">
         <div class="machine-stage">
             <div class="machine-glow" aria-hidden="true"></div>
@@ -329,12 +320,14 @@
         </figure>
     </section>
 
-    <!-- Portfolio (20 photos) -->
-    <section id="portfolio" class="py-20 md:py-24 px-4 border-y border-violet-400/10">
-        <div class="max-w-[1200px] mx-auto text-center mb-12 md:mb-16">
-            <p class="text-xs uppercase tracking-[0.35em] text-violet-200/50 mb-4">Selected Realism Work</p>
-            <h2 class="text-4xl md:text-5xl font-semibold tracking-tight">Colour, black-and-grey, and cover-up realism</h2>
-            <p class="max-w-2xl mx-auto text-white/50 mt-5 leading-relaxed">Custom realism built around contrast, placement, and how the image will age on skin — from vivid colour work to black-and-grey depth and considered cover-up solutions.</p>
+    <!-- Selected work and links to the six collections. -->
+    <section id="portfolio" aria-labelledby="portfolio-title">
+        <div class="portfolio-heading">
+            <div>
+                <p class="section-label">Colour, black-and-grey and cover-up realism</p>
+                <h2 id="portfolio-title">Selected work</h2>
+            </div>
+            <a href="#portfolio-collections">Browse by style ↓</a>
         </div>
         <div id="portfolio-grid" class="max-w-[1400px] mx-auto grid grid-cols-2 md:grid-cols-4 gap-2">
             <!-- build:portfolio-grid -->
@@ -421,11 +414,9 @@
           </div>
         </div>
         <!-- /build:portfolio-collections -->
-        <div class="max-w-[1400px] mx-auto mt-6 text-center">
-            <p class="text-xs uppercase tracking-[0.28em] text-white/60">More recent work</p>
-            <a href="https://www.instagram.com/vladimir_vishar/" target="_blank" rel="noopener noreferrer" class="inline-block mt-2 text-sm text-white/65 hover:text-white underline underline-offset-4">
-                View Instagram
-            </a>
+        <div class="portfolio-end">
+            <a href="/booking/" class="enquiry-link">Send a tattoo enquiry <span aria-hidden="true">↗</span></a>
+            <a href="https://www.instagram.com/vladimir_vishar/" target="_blank" rel="noopener noreferrer">More work on Instagram ↗</a>
         </div>
     </section>
 
@@ -433,7 +424,7 @@
     <section id="reviews" class="py-16 px-6">
         <div class="max-w-[1000px] mx-auto">
             <div class="rounded-[32px] border border-white/10 bg-black/80 p-8 md:p-10 shadow-2xl">
-                <div class="w-full text-left flex flex-col md:flex-row md:items-center md:justify-between gap-6"><div><p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-2">Reviews</p><h2 class="text-4xl md:text-5xl font-semibold text-white">Client feedback.</h2><p class="text-white/50 mt-3 text-lg">Verified Google reviews from clients I’ve tattooed — every one links to the original on Google Maps.</p></div><div class="flex items-center gap-3 shrink-0"><span class="text-yellow-300 text-lg" aria-hidden="true">★★★★★</span><span class="text-white/60 text-sm"><span id="reviews-count"></span> five-star reviews on Google</span></div></div>
+                <div class="w-full text-left flex flex-col md:flex-row md:items-center md:justify-between gap-6"><div><p class="section-label mb-4">Reviews</p><h2>Client feedback.</h2><p class="text-white/50 mt-3 text-lg">Verified Google reviews from clients I’ve tattooed — every one links to the original on Google Maps.</p></div><div class="flex items-center gap-3 shrink-0"><span class="text-yellow-300 text-lg" aria-hidden="true">★★★★★</span><span class="text-white/60 text-sm"><span id="reviews-count"></span> five-star reviews on Google</span></div></div>
                 <div id="reviews-content" class="mt-10"><div id="reviews-grid" class="grid gap-6 md:grid-cols-2"></div></div>
                 <div class="mt-8 flex justify-center"><button type="button" class="inline-flex items-center gap-3 text-white/70 text-sm font-medium" onclick="toggleReviews()" aria-expanded="false" aria-controls="reviews-content" id="reviews-toggle"><span id="reviews-toggle-label">Show more</span><span id="reviews-toggle-icon" class="transition-transform">⌄</span></button></div>
                 <p class="mt-6 text-center text-sm text-white/40">Tattooed by me? My personal Google profile is new — <a href="https://g.page/r/CRBB4T36uQ6wEBI/review" target="_blank" rel="noopener noreferrer" class="text-white/70 underline decoration-white/30 underline-offset-4 hover:text-white transition-colors">a review there genuinely helps</a>.</p>
@@ -450,8 +441,8 @@
                 <img src="/assets/gallery/03.jpg" alt="Vladimir Vishar featured in Ink Legends Magazine" width="900" height="900" loading="lazy" decoding="async" class="w-full aspect-square object-cover rounded-2xl">
             </div>
             <div>
-                <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">About the artist</p>
-                <h2 class="text-3xl md:text-5xl font-semibold tracking-tight mb-6">Realism built around you.</h2>
+                <p class="section-label mb-4">About the artist</p>
+                <h2 class="mb-6">Realism built around you.</h2>
                 <p class="text-base md:text-lg text-white/60 leading-relaxed mb-6">I'm Vladimir Vishar, a tattoo artist specialising in Colour Realism and Black &amp; Grey. I create custom portraits, large-scale projects and cover-ups.</p>
                 <div class="space-y-3 text-sm leading-relaxed text-white/60 mb-8">
                     <p><span class="text-white font-medium">Designed for your body.</span> Placement, scale and flow come first.</p>
@@ -462,6 +453,7 @@
                     <a href="/about/" class="text-white underline underline-offset-4 decoration-white/30 hover:decoration-white/60">More about me &amp; the studio →</a>
                     <a href="/about/#recognition" class="text-white/70 underline underline-offset-4 decoration-white/20 hover:text-white">Press &amp; awards →</a>
                 </div>
+                <p class="recognition">Featured in Global Tattoo Mag · Ink Legends Magazine · Big London Tattoo Show 2025</p>
             </div>
         </div>
     </section>
@@ -470,8 +462,8 @@
     <section id="booking-process" class="py-16 px-6 border-y border-white/5" aria-labelledby="inquiry-process-title">
         <div class="max-w-[1100px] mx-auto">
             <div class="max-w-2xl mb-8">
-                <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Your next step</p>
-                <h2 id="inquiry-process-title" class="text-3xl md:text-4xl font-semibold tracking-tight">How booking works</h2>
+                <p class="section-label mb-4">Your next step</p>
+                <h2 id="inquiry-process-title">How booking works</h2>
             </div>
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
@@ -490,13 +482,14 @@
                     <p class="text-sm leading-relaxed text-white/60">Once the project is agreed, I'll explain availability, session costs and the deposit before you decide to book. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront.</p>
                 </div>
             </div>
+            <a class="enquiry-link" href="/booking/">Discuss your tattoo <span aria-hidden="true">↗</span></a>
         </div>
     </section>
 
     <!-- FAQ -->
     <section id="faq" class="py-16 px-6 bg-apple-darkGray/10">
         <div class="max-w-[800px] mx-auto">
-            <h2 class="text-3xl md:text-4xl font-semibold mb-8 text-center tracking-tight">Questions. Answered.</h2>
+            <h2 class="mb-8">Questions. Answered.</h2>
             <div class="space-y-2" id="faq-list"></div>
             <div class="text-center mt-8"><a href="/faq/" class="inline-flex items-center gap-2 text-white/60 hover:text-white transition-colors text-sm font-medium">View all FAQ →</a></div>
         </div>
@@ -507,10 +500,10 @@
         <div class="max-w-[1000px] mx-auto">
             <div class="grid md:grid-cols-2 gap-16">
                 <div>
-                    <h2 class="text-5xl font-semibold mb-8 tracking-tighter leading-tight">Let's build your piece.</h2>
+                    <h2 class="mb-8">Let's build your piece.</h2>
                     <div class="space-y-8">
                         <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Location</p><p class="text-2xl font-light">West Kensington, London. I’ll confirm the exact address with your appointment.</p></div>
-                        <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Inquiries</p><a href="mailto:info@vishartattoo.com" class="text-2xl font-light hover:text-white transition-colors">info@vishartattoo.com</a></div>
+                        <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Enquiries</p><a href="mailto:info@vishartattoo.com" class="text-2xl font-light hover:text-white transition-colors">info@vishartattoo.com</a></div>
                         <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Social</p><a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="text-2xl font-light hover:text-white transition-colors">Instagram</a></div>
                     </div>
                 </div>
@@ -527,7 +520,7 @@
 
     <div id="machine-debug" hidden></div>
 
-    <!-- Footer (injected by components.js) -->
+    <!-- Static footer -->
     <div id="site-footer">
       <!-- build:footer -->
       <footer class="py-20 border-t border-white/5 px-6">
@@ -603,6 +596,8 @@
     <!-- Components.js (nav, footer, sticky CTA, scroll-reveal) -->
     <script src="/components.js" defer></script>
     <script src="/assets/machine-assembly/machine-assembly.js?v=20261127a" defer></script>
+
+    <script src="/assets/js/homepage.js" defer></script>
 
     <!-- Page scripts -->
     <script>
