@@ -484,7 +484,8 @@ jobs:
         env:
           CALENDAR_RECOVERY_DISPOSABLE: '1'
           # Local Supabase stack's well-known development login, not a secret.
-          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
         run: timeout 300 bash scripts/test-calendar-recovery-concurrency.sh
 
       - name: Stop local Supabase stack
