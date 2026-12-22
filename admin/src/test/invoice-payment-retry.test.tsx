@@ -3,7 +3,7 @@
 // the same idempotency key, or the retry records the money a second time.
 
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
 import { CLIENT_ID, INVOICE_ID, PROJECT_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 
@@ -53,6 +53,88 @@ async function payment(amount: string) {
 }
 
 const settle = () => waitFor(() => expect(screen.getByRole('button', { name: 'Record payment' })).toBeInTheDocument());
+
+beforeEach(() => window.localStorage.clear());
+
+/** The page as a reload or a later visit finds it: new tree, same browser. */
+function leaveAndReturn(answers: { data: unknown; error: unknown }[], server: Record<string, Record<string, unknown>[]> = {}) {
+  const keys: string[] = [];
+  const view = renderWithSession(<App />, {
+    role: 'owner',
+    path: `/invoices/${INVOICE_ID}`,
+    tableRows: server,
+    rpcHandlers: {
+      get_invoice: () => answered(document()),
+      record_invoice_payment: (args) => {
+        keys.push(String(args?.p_idempotency_key));
+        return answers.length > 1 ? answers.shift()! : answers[0];
+      },
+    },
+  });
+  return { ...view, keys };
+}
+
+async function lostPayment() {
+  const view = scripted('record_invoice_payment', [LOST]);
+  const form = await payment('100');
+  form.submit();
+  await screen.findByRole('alert');
+  view.unmount();
+  return view.keys[0];
+}
+
+const stored = () => Object.entries({ ...window.localStorage }).filter(([name]) => name.includes('money-intent'));
+
+describe('leaving the page before a lost answer is resolved', () => {
+  it('keeps only the key, and repeats it when the server has no record', async () => {
+    const key = await lostPayment();
+    expect(stored()).toEqual([[
+      expect.stringMatching(new RegExp(`:${VLADIMIR_ARTIST_ID}:${INVOICE_ID}:payment$`)), key,
+    ]]);
+
+    const again = leaveAndReturn([answered({ replayed: false })], { payment_requests: [] });
+    expect(await screen.findByText(/is not recorded on this invoice/)).toBeInTheDocument();
+    (await payment('100')).submit();
+    await waitFor(() => expect(again.keys).toEqual([key]));
+    await waitFor(() => expect(stored()).toEqual([]));
+  });
+
+  it('reads the record back, so a new payment of the same amount is not refused', async () => {
+    const key = await lostPayment();
+    const again = leaveAndReturn([answered({ replayed: false })], {
+      payment_requests: [{ invoice_id: INVOICE_ID, idempotency_key: key, amount: 100 }],
+    });
+    expect(await screen.findByText(/earlier payment entry was recorded: £100\.00/)).toBeInTheDocument();
+    expect(stored()).toEqual([]);
+
+    (await payment('100')).submit();
+    await waitFor(() => expect(again.keys).toHaveLength(1));
+    expect(again.keys[0]).not.toBe(key);
+  });
+
+  it('reads a credit note back from its own table', async () => {
+    const view = scripted('create_credit_note', [LOST]);
+    const form = await screen.findByRole('form', { name: 'Issue credit note' });
+    fireEvent.change(within(form).getByLabelText(/^Amount/), { target: { value: '40' } });
+    fireEvent.change(within(form).getByLabelText(/^Reason/), { target: { value: 'synthetic correction' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Issue credit note' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Issue it' }));
+    await screen.findByRole('alert');
+    view.unmount();
+    expect(stored().map(([name]) => name.split(':').pop())).toEqual(['credit']);
+
+    leaveAndReturn([LOST], { credit_notes: [{ invoice_id: INVOICE_ID, idempotency_key: view.keys[0], amount: 40 }] });
+    expect(await screen.findByText(/earlier credit note was issued: £40\.00/)).toBeInTheDocument();
+    expect(stored()).toEqual([]);
+  });
+
+  it('forgets a first attempt the database refused outright', async () => {
+    scripted('record_invoice_payment', [{ data: null, error: { code: '23514', message: 'that payment is more than the invoice still asks for' } }]);
+    (await payment('100')).submit();
+    await screen.findByRole('alert');
+    expect(stored()).toEqual([]);
+  });
+});
 
 describe('a payment whose answer was lost', () => {
   it('keeps the form and repeats the same key, then says it was already recorded', async () => {
