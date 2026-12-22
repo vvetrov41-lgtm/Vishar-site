@@ -114,6 +114,13 @@ function claimsLookValid(claims, env, nowSeconds = Math.floor(Date.now() / 1000)
   return true;
 }
 
+// The sign-in check could not be completed (Supabase Auth did not answer, or answered with a server
+// fault). This is not a statement about the token: it must never be reported as an invalid or expired
+// authorization, and it must not send the operator through a new OAuth sign-in.
+class AuthLookupUnavailableError extends Error {}
+
+// Returns the actor when Supabase Auth confirms the token, null when the token is rejected (bad claims,
+// a 401 or 403 answer, another user's id) and throws AuthLookupUnavailableError when no verdict was obtained.
 async function validateActorToken(token, env, fetchImpl) {
   const claims = decodeJwtPayload(token);
   if (!claimsLookValid(claims, env)) return null;
@@ -129,12 +136,20 @@ async function validateActorToken(token, env, fetchImpl) {
       redirect: 'manual',
     });
   } catch {
-    return null;
+    throw new AuthLookupUnavailableError();
   }
-  if (!upstream.ok) return null;
+  // Only a definite 401 or 403 from Supabase Auth rejects the token. Any other non-ok answer (a redirect,
+  // another 4xx, 5xx, 408, 429) is no verdict about the token.
+  if (!upstream.ok) {
+    if (upstream.status === 401 || upstream.status === 403) return null;
+    throw new AuthLookupUnavailableError();
+  }
   let user;
-  try { user = await upstream.json(); } catch { return null; }
-  if (!user || user.id !== claims.sub) return null;
+  try { user = await upstream.json(); } catch { throw new AuthLookupUnavailableError(); }
+  // A 200 without a usable user id (empty object, null, non-string, blank) is not a confirmation and not a
+  // rejection either. Only an id that is present and differs from the token subject rejects the token.
+  if (!user || typeof user.id !== 'string' || !user.id.trim()) throw new AuthLookupUnavailableError();
+  if (user.id !== claims.sub) return null;
   return { userId: claims.sub, clientId: claims.client_id };
 }
 
@@ -270,6 +285,15 @@ function authenticationToolResult(env, message = 'CRM authentication is required
     true,
     { 'mcp/www_authenticate': [challenge] },
   );
+}
+
+// No OAuth challenge on purpose: the token was not found invalid. Auth runs before any tool dispatch, so
+// nothing reached the CRM and nothing was queued.
+function authUnavailableToolResult() {
+  return toolResult({
+    error: 'auth_service_unavailable',
+    message: 'CRM sign-in could not be verified right now. The request was not submitted. Try again shortly.',
+  }, true);
 }
 
 function safeToolError(error) {
@@ -483,7 +507,12 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
     if (reason === 'invalid_request') {
       const token = bearer(request);
       if (!token) return response(401, { error: 'oauth_token_required' }, { 'www-authenticate': authenticateHeader(env, 'invalid_token') });
-      const actor = await validateActorToken(token, env, fetchImpl);
+      let actor;
+      try { actor = await validateActorToken(token, env, fetchImpl); }
+      catch (lookupError) {
+        if (lookupError instanceof AuthLookupUnavailableError) return response(503, { error: 'auth_service_unavailable' }, { 'retry-after': '5' });
+        throw lookupError;
+      }
       if (!actor) return response(401, { error: 'oauth_token_invalid' }, { 'www-authenticate': authenticateHeader(env, 'invalid_token') });
     }
     if (reason === 'body_too_large') return response(413, { error: reason });
@@ -505,7 +534,12 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
     const token = bearer(request);
     if (!token) return rpcResult(body.id, authenticationToolResult(env));
     const authStart = started === null ? 0 : performance.now();
-    const actor = await validateActorToken(token, env, fetchImpl);
+    let actor;
+    try { actor = await validateActorToken(token, env, fetchImpl); }
+    catch (lookupError) {
+      if (lookupError instanceof AuthLookupUnavailableError) return rpcResult(body.id, authUnavailableToolResult());
+      throw lookupError;
+    }
     if (!actor) return rpcResult(body.id, authenticationToolResult(env, 'CRM authentication is invalid or expired.'));
     const authMs = started === null ? 0 : durationSince(authStart);
     const rateStart = started === null ? 0 : performance.now();
