@@ -731,6 +731,118 @@ await test('a backend outage while resolving the route stays database_unavailabl
   assert.equal(failure.args.p_error_code, 'database_unavailable');
 });
 
+// #1596: the attempt receipt records the destination this attempt is about to
+// use, before Google is asked for anything.
+async function drainOnce({
+  appointmentType = 'tattoo_session',
+  calendarId = sharedCalendarId,
+  calendarIdAfterResolve = null,
+  brokenRpcs = [],
+  tokenError = null,
+} = {}) {
+  const tokenEnvelope = await encryptTokenRecord({
+    refreshToken: 'refresh-vladimir',
+    scope: 'https://www.googleapis.com/auth/calendar.events',
+    accountEmail: 'vvetrov41@gmail.com',
+  }, encryptionKey);
+  const events = [];
+  let configuredCalendar = calendarId;
+  const fetchImpl = async (url, init = {}) => {
+    const value = String(url);
+    if (value.includes('/rest/v1/rpc/')) {
+      const name = value.split('/').pop();
+      const args = JSON.parse(init.body || '{}');
+      events.push({ type: name, args });
+      if (brokenRpcs.includes(name)) return Response.json({ message: 'no function' }, { status: 404 });
+      if (name === 'service_run_calendar_oauth_recovery') return Response.json({ recovered: 0 });
+      if (name === 'claim_calendar_outbox') {
+        return Response.json([job({ appointment_type: appointmentType })]);
+      }
+      if (name === 'resolve_outbox_route') {
+        const route = routeFor(vladimirId, args.p_outbox_id, 'calendar_create', {
+          configuration: { calendar_id: configuredCalendar },
+        });
+        // The route moves on while this attempt is in flight.
+        if (calendarIdAfterResolve) configuredCalendar = calendarIdAfterResolve;
+        return Response.json([route]);
+      }
+      if (name === 'service_record_calendar_attempt') return Response.json({ recorded: true });
+      if (name === 'record_calendar_outbox_result') return Response.json({ status: 'succeeded' });
+      throw new Error(`unexpected RPC ${name}`);
+    }
+    if (value === 'https://oauth2.googleapis.com/token') {
+      events.push({ type: 'token' });
+      if (tokenError) return Response.json({ error: tokenError }, { status: 400 });
+      return Response.json({ access_token: 'access-token' });
+    }
+    // A shared destination also clears the old copy in `primary`, with no body.
+    if (!init.body) return new Response(null, { status: 404 });
+    events.push({ type: 'google', url: value });
+    return Response.json({ id: JSON.parse(init.body).id });
+  };
+  const warn = console.warn;
+  const warnings = [];
+  console.warn = (...parts) => warnings.push(parts.join(' '));
+  try {
+    const result = await drainCalendarOutbox({
+      ...env,
+      SUPABASE_URL: 'https://example.supabase.co',
+      SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
+      CALENDAR_OAUTH_TOKENS: { get: async () => tokenEnvelope },
+    }, { fetchImpl, workerId: 'calendar-worker-test' });
+    const find = (type) => events.find((event) => event.type === type);
+    return { result, events, warnings, find, order: events.map((event) => event.type) };
+  } finally {
+    console.warn = warn;
+  }
+}
+
+await test('the attempt receipt is written for the validated route before the token refresh', async () => {
+  const run = await drainOnce();
+  assert.deepEqual(run.order, [
+    'service_run_calendar_oauth_recovery',
+    'claim_calendar_outbox',
+    'resolve_outbox_route',
+    'service_record_calendar_attempt',
+    'token',
+    'google',
+    'record_calendar_outbox_result',
+  ]);
+  assert.deepEqual(run.find('service_record_calendar_attempt').args, {
+    p_outbox_id: 'outbox-1',
+    p_worker_id: 'calendar-worker-test',
+    p_calendar_version: 2,
+    p_integration_key: 'google_calendar_vladimir',
+    p_account_label: 'vvetrov41@gmail.com',
+    p_calendar_id: sharedCalendarId,
+  });
+  assert.deepEqual(run.find('service_run_calendar_oauth_recovery').args, { p_limit: 50 });
+  assert.equal(run.result.succeeded, 1);
+});
+
+await test('a video consultation receipt names the primary calendar', async () => {
+  const run = await drainOnce({ appointmentType: 'video_consultation' });
+  assert.equal(run.find('service_record_calendar_attempt').args.p_calendar_id, 'primary');
+});
+
+await test('a route change during the attempt does not change what the receipt says', async () => {
+  const run = await drainOnce({ calendarIdAfterResolve: 'studio-b@example.test', tokenError: 'invalid_grant' });
+  assert.equal(run.find('service_record_calendar_attempt').args.p_calendar_id, sharedCalendarId);
+  assert.equal(run.order.filter((type) => type === 'service_record_calendar_attempt').length, 1);
+  assert.ok(run.order.indexOf('service_record_calendar_attempt') < run.order.indexOf('token'));
+  assert.equal(run.find('record_calendar_outbox_result').args.p_error_code, 'calendar_oauth_expired');
+});
+
+await test('sync carries on when the receipt and recovery functions are unavailable', async () => {
+  const run = await drainOnce({
+    brokenRpcs: ['service_record_calendar_attempt', 'service_run_calendar_oauth_recovery'],
+  });
+  assert.equal(run.result.succeeded, 1);
+  assert.equal(run.find('record_calendar_outbox_result').args.p_succeeded, true);
+  assert.equal(run.warnings.length, 2);
+  assert.ok(run.warnings.every((line) => !line.includes('vvetrov41') && !line.includes('outbox-1')));
+});
+
 if (failures) {
   console.error(`\n${failures} calendar Worker test(s) failed, ${passes} passed.`);
   process.exit(1);

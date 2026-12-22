@@ -1,28 +1,35 @@
 -- 406_calendar_oauth_reconnect_recovery.sql
 --
--- #1596: calendar jobs that died on an expired grant return to the queue after a
--- reconnect, and only when artist, account, destination, appointment version and
--- appointment state still match. Synthetic data; no Google API is called.
+-- #1596: a calendar_create that died on an expired grant returns to the queue
+-- after a reconnect only when the receipt of the failed attempt still matches the
+-- route and the appointment. Synthetic data; no Google API is called.
+--
+-- One transaction, so now() is constant. Lock contention between two sessions is
+-- covered by scripts/test-calendar-recovery-concurrency.sh.
 
 begin;
 select no_plan();
 
 select ok(
-  not has_function_privilege(r, 'crm_private.recover_calendar_outbox_after_reconnect(uuid)', 'EXECUTE'),
-  r || ' cannot call the recovery helper directly')
-from unnest(array['anon','authenticated','service_role']) as r;
+  not has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
+from unnest(array['anon','authenticated']) as r,
+     unnest(array['public.service_record_calendar_attempt(uuid,text,integer,text,text,text)',
+                  'public.service_run_calendar_oauth_recovery(integer)']) as f;
 select ok(
-  not has_function_privilege(r, 'crm_private.snapshot_calendar_oauth_dead_job()', 'EXECUTE'),
-  r || ' cannot call the snapshot trigger function')
-from unnest(array['anon','authenticated','service_role']) as r;
+  has_function_privilege('service_role', f, 'EXECUTE'), 'service_role can execute ' || f)
+from unnest(array['public.service_record_calendar_attempt(uuid,text,integer,text,text,text)',
+                  'public.service_run_calendar_oauth_recovery(integer)']) as f;
 select ok(
-  not has_table_privilege(r, 'crm_private.calendar_oauth_dead_jobs', 'SELECT,INSERT,UPDATE,DELETE'),
-  r || ' has no access to the recorded destinations')
-from unnest(array['anon','authenticated','service_role']) as r;
+  not has_function_privilege(r, f, 'EXECUTE'), r || ' cannot execute ' || f)
+from unnest(array['anon','authenticated','service_role']) as r,
+     unnest(array['crm_private.request_calendar_oauth_recovery(uuid,uuid,boolean)',
+                  'crm_private.capture_calendar_oauth_dead_proof()',
+                  'crm_private.refuse_calendar_receipt_change()']) as f;
 select ok(
-  has_function_privilege('service_role','public.set_calendar_connection_metadata(uuid,text,text,boolean)','EXECUTE')
-  and not has_function_privilege('authenticated','public.set_calendar_connection_metadata(uuid,text,text,boolean)','EXECUTE'),
-  'reconnect metadata stays backend-only');
+  not has_table_privilege(r, t, 'SELECT,INSERT,UPDATE,DELETE'), r || ' has no access to ' || t)
+from unnest(array['anon','authenticated','service_role']) as r,
+     unnest(array['crm_private.calendar_attempt_receipts','crm_private.calendar_oauth_dead_proofs',
+                  'crm_private.calendar_oauth_recovery_sweeps','crm_private.calendar_oauth_recoverable']) as t;
 
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 
@@ -62,7 +69,6 @@ insert into public.projects (id, client_id, enquiry_id, artist_id, title, status
   'Recovery project', 'active', 'GBP'
 );
 
--- Helpers. Each scenario leaves at most one due calendar job behind it.
 create function pg_temp.as_owner() returns void language sql as $$
   select set_config('request.jwt.claims',
     '{"sub":"c4060000-0000-4000-8000-000000000001","role":"authenticated"}', true)::text::void;
@@ -70,42 +76,24 @@ $$;
 create function pg_temp.as_backend() returns void language sql as $$
   select set_config('request.jwt.claims', '{"role":"service_role"}', true)::text::void;
 $$;
-create function pg_temp.book(p_day int) returns uuid language plpgsql as $$
-declare v_id uuid;
+create function pg_temp.book(p_day int, p_type public.appointment_type default 'tattoo_session')
+returns uuid language plpgsql as $$
+declare v_id uuid; v_start timestamptz := date_trunc('day', now()) + make_interval(days => p_day, hours => 9);
 begin
   perform pg_temp.as_owner();
   v_id := (public.schedule_appointment(
-    'a1111111-1111-4111-8111-111111111111', 'c4060000-0000-4000-8000-000000000002', 'tattoo_session',
-    date_trunc('day', now()) + make_interval(days => p_day, hours => 9),
-    date_trunc('day', now()) + make_interval(days => p_day, hours => 16),
+    'a1111111-1111-4111-8111-111111111111', 'c4060000-0000-4000-8000-000000000002', p_type,
+    v_start, v_start + case when p_type = 'tattoo_session' then interval '7 hours' else interval '30 minutes' end,
     'confirmed', 'c4060000-0000-4000-8000-000000000003', 'c4060000-0000-4000-8000-000000000005',
     'Synthetic recovery test') ->> 'appointment_id')::uuid;
   perform pg_temp.as_backend();
   return v_id;
 end;
 $$;
--- Lease everything due and report one result for each leased job.
-create function pg_temp.drain(p_succeeded boolean, p_error text default null) returns int language plpgsql as $$
-declare r record; v_count int := 0;
-begin
-  perform pg_temp.as_backend();
-  for r in select * from public.claim_calendar_outbox('calendar-worker-recovery', 20, 120) loop
-    perform public.record_calendar_outbox_result(
-      r.outbox_id, 'calendar-worker-recovery', r.calendar_version, p_succeeded,
-      case when p_succeeded and r.kind <> 'calendar_cancel' then 'evt' || replace(r.session_id::text, '-', '') end,
-      p_error);
-    v_count := v_count + 1;
-  end loop;
-  return v_count;
-end;
-$$;
-create function pg_temp.reconnect() returns int language plpgsql as $$
-begin
-  perform pg_temp.as_backend();
-  return (public.set_calendar_connection_metadata(
-    'a1111111-1111-4111-8111-111111111111', 'google_calendar_vladimir',
-    'recovery-artist@example.test', true) ->> 'recovered_calendar_jobs')::int;
-end;
+create function pg_temp.studio(p_calendar text) returns void language sql as $$
+  update public.artist_integrations
+  set configuration = jsonb_set(configuration, '{calendar_id}', to_jsonb(p_calendar))
+  where integration_key = 'google_calendar_vladimir';
 $$;
 create function pg_temp.job(p_session uuid, p_kind text default 'calendar_create')
 returns public.integration_outbox language sql as $$
@@ -113,222 +101,417 @@ returns public.integration_outbox language sql as $$
   where o.session_id = p_session and o.kind::text = p_kind
   order by (o.payload ->> 'calendar_version')::int desc limit 1;
 $$;
--- Take a finished scenario's job out of later counts.
+create function pg_temp.claim(p_worker text default 'calendar-worker-one') returns int language plpgsql as $$
+begin
+  perform pg_temp.as_backend();
+  return (select count(*) from public.claim_calendar_outbox(p_worker, 20, 120));
+end;
+$$;
+-- What the Worker would send: the destination it has just validated.
+create function pg_temp.receipt(
+  p_outbox uuid, p_worker text default 'calendar-worker-one', p_calendar text default null,
+  p_account text default 'recovery-artist@example.test', p_version int default null
+) returns boolean language plpgsql as $$
+declare v_calendar text := p_calendar; v_version int := p_version;
+begin
+  perform pg_temp.as_backend();
+  if v_calendar is null then
+    select case when o.payload ->> 'appointment_type' = 'video_consultation' then 'primary'
+                else i.configuration ->> 'calendar_id' end
+      into v_calendar
+    from public.integration_outbox o
+    join public.artist_integrations i on i.artist_id = o.artist_id and i.integration_type = 'calendar'
+    where o.id = p_outbox;
+  end if;
+  if v_version is null then
+    select (o.payload ->> 'calendar_version')::int into v_version
+    from public.integration_outbox o where o.id = p_outbox;
+  end if;
+  return (public.service_record_calendar_attempt(
+    p_outbox, p_worker, v_version, 'google_calendar_vladimir', p_account, v_calendar) ->> 'recorded')::boolean;
+end;
+$$;
+create function pg_temp.finish(
+  p_outbox uuid, p_error text default 'calendar_oauth_expired', p_worker text default 'calendar-worker-one'
+) returns void language plpgsql as $$
+declare v_job public.integration_outbox%rowtype;
+begin
+  perform pg_temp.as_backend();
+  select * into v_job from public.integration_outbox where id = p_outbox;
+  perform public.record_calendar_outbox_result(
+    p_outbox, p_worker, (v_job.payload ->> 'calendar_version')::int, p_error is null,
+    case when p_error is null and v_job.kind <> 'calendar_cancel'
+      then 'evt' || replace(v_job.session_id::text, '-', '') end,
+    p_error);
+end;
+$$;
+-- Claim the one due job, leave a receipt, end it on an expired grant.
+create function pg_temp.die(p_session uuid, p_kind text default 'calendar_create') returns text
+language plpgsql as $$
+declare v_id uuid;
+begin
+  perform pg_temp.claim();
+  v_id := (pg_temp.job(p_session, p_kind)).id;
+  perform pg_temp.receipt(v_id);
+  perform pg_temp.finish(v_id);
+  return (pg_temp.job(p_session, p_kind)).status::text;
+end;
+$$;
+create function pg_temp.reconnect(p_enabled boolean default true) returns void language plpgsql as $$
+begin
+  perform pg_temp.as_backend();
+  perform public.set_calendar_connection_metadata(
+    'a1111111-1111-4111-8111-111111111111', 'google_calendar_vladimir',
+    'recovery-artist@example.test', p_enabled);
+end;
+$$;
+create function pg_temp.sweep(p_limit int default 50) returns int language plpgsql as $$
+begin
+  perform pg_temp.as_backend();
+  update crm_private.calendar_oauth_recovery_sweeps set next_run_at = now() where state = 'pending';
+  return (public.service_run_calendar_oauth_recovery(p_limit) ->> 'recovered')::int;
+end;
+$$;
+create function pg_temp.state() returns text language sql as $$
+  select w.state from crm_private.calendar_oauth_recovery_sweeps w
+  where w.artist_id = 'a1111111-1111-4111-8111-111111111111';
+$$;
 create function pg_temp.retire(p_session uuid) returns void language sql as $$
   delete from public.integration_outbox where session_id = p_session;
 $$;
 create temporary table s (name text primary key, id uuid);
+create function pg_temp.id(p_name text) returns uuid language sql as $$
+  select id from s where name = p_name;
+$$;
 
--- 1. The confirmed incident: create dies on the first attempt, reconnect revives it.
+-- 1. The receipt is accepted only for this lease and the route on record.
 insert into s values ('create', pg_temp.book(30));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'the create job is leased and fails on the grant');
-select is((pg_temp.job((select id from s where name='create'))).status::text, 'dead', 'an expired grant is terminal');
-select results_eq(
-  $$ select calendar_id, account_label, recovery_count from crm_private.calendar_oauth_dead_jobs
-     where outbox_id = (pg_temp.job((select id from s where name='create'))).id $$,
-  $$ values ('studio-a@example.test', 'recovery-artist@example.test', 0) $$,
-  'the destination it failed against is recorded');
+select is(pg_temp.claim(), 1, 'the create job is leased');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id, 'calendar-worker-other'), false,
+  'another worker cannot write a receipt for this lease');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id, p_calendar => 'studio-b@example.test'), false,
+  'a calendar that is not on record is refused');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id, p_account => 'other@example.test'), false,
+  'another Google account is refused');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id, p_version => 999), false,
+  'another appointment version is refused');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id), true, 'the validated route is recorded');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id), true, 'recording it again changes nothing');
+select is((select count(*)::int from crm_private.calendar_attempt_receipts), 1, 'one receipt per attempt');
+select throws_ok($$ update crm_private.calendar_attempt_receipts set calendar_id = 'x' $$,
+  '55000', null, 'a receipt cannot be changed');
+select pg_temp.finish((pg_temp.job(pg_temp.id('create'))).id);
+select is((pg_temp.job(pg_temp.id('create'))).status::text, 'dead', 'an expired grant is terminal');
+select is((select count(*)::int from crm_private.calendar_oauth_dead_proofs where consumed_at is null), 1,
+  'the dead job has proof');
+select is(pg_temp.sweep(), 0, 'nothing is replayed without a reconnect');
 create temporary table before_recovery as
-  select * from public.integration_outbox where session_id = (select id from s where name='create');
-
-select is(pg_temp.reconnect(), 1, 'reconnect returns the job to the queue');
+  select * from public.integration_outbox where session_id = (select id from s where name = 'create');
+select pg_temp.reconnect();
+select is((pg_temp.job(pg_temp.id('create'))).status::text, 'dead', 'the reconnect itself requeues nothing');
+select is(pg_temp.sweep(), 1, 'the sweep returns the job to the queue');
 select results_eq(
   $$ select id, dedupe_key, payload, attempt_count, status::text, last_error_code
-     from public.integration_outbox where session_id = (select id from s where name='create') $$,
+     from public.integration_outbox where session_id = (select id from s where name = 'create') $$,
   $$ select id, dedupe_key, payload, attempt_count, 'pending', null::text from before_recovery $$,
   'same row, dedupe key, payload and attempt count');
-select is(
-  (select count(*)::int from public.activity_log
-   where event_type = 'outbox.calendar_oauth_recovered'
-     and outbox_id = (pg_temp.job((select id from s where name='create'))).id),
-  1, 'the recovery is audited once');
-select is(pg_temp.reconnect(), 0, 'a duplicate reconnect changes nothing');
-select is(pg_temp.drain(true), 1, 'the revived job is claimable and valid');
-select is(
-  (select calendar_sync_status::text from public.sessions where id = (select id from s where name='create')),
+select is((select count(*)::int from public.activity_log
+           where event_type = 'outbox.calendar_oauth_recovered'), 1, 'audited once');
+select is((select count(*)::int from crm_private.calendar_oauth_dead_proofs where consumed_at is not null), 1,
+  'the proof is consumed with the requeue');
+select is(pg_temp.state(), 'done', 'nothing is left');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'a duplicate reconnect replays nothing');
+-- Dead again without a lease: the spent proof must not be used twice.
+update public.integration_outbox set status = 'dead', last_error_code = 'calendar_oauth_expired'
+  where id = (pg_temp.job(pg_temp.id('create'))).id;
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'a consumed proof is not reused');
+update public.integration_outbox set status = 'pending', last_error_code = null
+  where id = (pg_temp.job(pg_temp.id('create'))).id;
+select is(pg_temp.claim(), 1, 'the revived job is claimable');
+select pg_temp.receipt((pg_temp.job(pg_temp.id('create'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('create'))).id, null);
+select is((select calendar_sync_status::text from public.sessions where id = pg_temp.id('create')),
   'synced', 'the appointment ends synced');
-select is(pg_temp.reconnect(), 0, 'a succeeded job is never replayed');
 
--- 2. Other terminal codes stay dead.
-insert into s values ('code', pg_temp.book(31));
-select is(pg_temp.drain(false, 'calendar_token_invalid'), 1, 'another terminal code');
-select is(pg_temp.reconnect(), 0, 'only an expired grant is recovered');
-select pg_temp.retire((select id from s where name='code'));
+-- 2. The reviewed repro: attempt on A, route moves to B before the job dies.
+insert into s values ('a-to-b', pg_temp.book(31));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('a-to-b'))).id);
+select pg_temp.studio('studio-b@example.test');
+select pg_temp.finish((pg_temp.job(pg_temp.id('a-to-b'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'reconnecting on B does not replay an attempt made on A');
+select is((pg_temp.job(pg_temp.id('a-to-b'))).status::text, 'dead', 'it stays dead and visible');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 1, 'back on A the same attempt can be replayed');
+select pg_temp.retire(pg_temp.id('a-to-b'));
 
--- 3. A job with no recorded destination (one that died before this migration).
-insert into s values ('legacy', pg_temp.book(32));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'legacy shape fails');
-delete from crm_private.calendar_oauth_dead_jobs
-  where outbox_id = (pg_temp.job((select id from s where name='legacy'))).id;
-select is(pg_temp.reconnect(), 0, 'without a recorded destination nothing is replayed');
-select pg_temp.retire((select id from s where name='legacy'));
+-- 3. Route moves between resolve and receipt: no receipt, so no proof.
+insert into s values ('raced', pg_temp.book(32));
+select pg_temp.claim();
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('raced'))).id, p_calendar => 'studio-a@example.test'), false,
+  'a route that changed under the Worker is not recorded');
+select pg_temp.finish((pg_temp.job(pg_temp.id('raced'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'without proof nothing is replayed');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'and reverting the route does not create proof');
+select pg_temp.retire(pg_temp.id('raced'));
 
--- 4. Destination calendar or account changed since the failure.
-insert into s values ('destination', pg_temp.book(33));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'destination scenario fails');
-update public.artist_integrations
-  set configuration = jsonb_set(configuration, '{calendar_id}', '"studio-b@example.test"')
-  where integration_key = 'google_calendar_vladimir';
-select is(pg_temp.reconnect(), 0, 'a different destination calendar is not written to');
-update public.artist_integrations
-  set configuration = jsonb_set(configuration, '{calendar_id}', '"studio-a@example.test"')
-  where integration_key = 'google_calendar_vladimir';
-update crm_private.calendar_oauth_dead_jobs set account_label = 'someone-else@example.test'
-  where outbox_id = (pg_temp.job((select id from s where name='destination'))).id;
-select is(pg_temp.reconnect(), 0, 'a different Google account is not written to');
-update crm_private.calendar_oauth_dead_jobs set account_label = 'recovery-artist@example.test'
-  where outbox_id = (pg_temp.job((select id from s where name='destination'))).id;
+-- 4. An old Worker, or a job that died before this migration.
+insert into s values ('old-worker', pg_temp.book(33));
+select pg_temp.claim();
+select pg_temp.finish((pg_temp.job(pg_temp.id('old-worker'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'no receipt, no replay');
+select is((select count(*)::int from crm_private.calendar_oauth_dead_proofs
+           where outbox_id = (pg_temp.job(pg_temp.id('old-worker'))).id), 0, 'no proof is invented');
+select pg_temp.retire(pg_temp.id('old-worker'));
 
-update public.sessions set calendar_provider = 'google', calendar_event_id = 'evtalreadythere'
-  where id = (select id from s where name='destination');
-select is(pg_temp.reconnect(), 0, 'a create is not replayed once the appointment has an event id');
-update public.sessions set calendar_provider = 'none', calendar_event_id = null
-  where id = (select id from s where name='destination');
-update public.integration_outbox set payload = jsonb_set(payload, '{appointment_type}', '"video_consultation"')
-  where id = (pg_temp.job((select id from s where name='destination'))).id;
-select is(pg_temp.reconnect(), 0, 'a job for another appointment type is not replayed');
+-- 5. A receipt belongs to its own lease only.
+insert into s values ('lease', pg_temp.book(34));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('lease'))).id);
+update public.integration_outbox set lease_expires_at = now() - interval '1 second'
+  where id = (pg_temp.job(pg_temp.id('lease'))).id;
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('lease'))).id), false, 'an expired lease writes no receipt');
+select is(pg_temp.claim('calendar-worker-two'), 1, 'another worker takes the job over');
+select pg_temp.finish((pg_temp.job(pg_temp.id('lease'))).id, p_worker => 'calendar-worker-two');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'the earlier lease''s receipt proves nothing about this one');
+select pg_temp.retire(pg_temp.id('lease'));
+
+insert into s values ('retry', pg_temp.book(44));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('retry'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('retry'))).id, 'calendar_provider_unavailable');
+update public.integration_outbox set next_attempt_at = now()
+  where id = (pg_temp.job(pg_temp.id('retry'))).id;
+select pg_temp.claim();
+select pg_temp.finish((pg_temp.job(pg_temp.id('retry'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'the previous attempt''s receipt proves nothing about the retry');
+select pg_temp.retire(pg_temp.id('retry'));
+
+insert into s values ('re-lease', pg_temp.book(45));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('re-lease'))).id);
+update public.integration_outbox set leased_at = leased_at + interval '1 second'
+  where id = (pg_temp.job(pg_temp.id('re-lease'))).id;
+select pg_temp.finish((pg_temp.job(pg_temp.id('re-lease'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'nor does a receipt from an earlier lease of the same worker');
+select pg_temp.retire(pg_temp.id('re-lease'));
+
+-- 6. An earlier attempt on another calendar may have left an event there.
+insert into s values ('mixed', pg_temp.book(35));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('mixed'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('mixed'))).id, 'calendar_provider_unavailable');
+update public.integration_outbox set next_attempt_at = now()
+  where id = (pg_temp.job(pg_temp.id('mixed'))).id;
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.die(pg_temp.id('mixed')), 'dead', 'the second attempt, on B, dies');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'attempts on two destinations are not replayed');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('mixed'));
+
+-- 7. A video consultation goes to primary whatever the studio calendar is.
+insert into s values ('video', pg_temp.book(36, 'video_consultation'));
+select is(pg_temp.die(pg_temp.id('video')), 'dead', 'the video job dies');
+select is((select calendar_id from crm_private.calendar_attempt_receipts
+           where outbox_id = (pg_temp.job(pg_temp.id('video'))).id), 'primary', 'recorded as primary');
+select pg_temp.studio('studio-b@example.test');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 1, 'a studio calendar change does not affect it');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.retire(pg_temp.id('video'));
+
+-- 8. Appointment and route state are rechecked before replay.
+insert into s values ('state', pg_temp.book(37));
+select is(pg_temp.die(pg_temp.id('state')), 'dead', 'state scenario dies');
+select pg_temp.reconnect();
+update public.sessions set calendar_version = calendar_version + 1 where id = pg_temp.id('state');
+select is(pg_temp.sweep(), 0, 'stale version');
+update public.sessions set calendar_version = calendar_version - 1 where id = pg_temp.id('state');
+select pg_temp.reconnect();
+update public.integration_outbox set payload = jsonb_set(payload, '{appointment_type}', '"touch_up"')
+  where id = (pg_temp.job(pg_temp.id('state'))).id;
+select is(pg_temp.sweep(), 0, 'another appointment type');
 update public.integration_outbox set payload = jsonb_set(payload, '{appointment_type}', '"tattoo_session"')
-  where id = (pg_temp.job((select id from s where name='destination'))).id;
-update public.artist_integrations set is_enabled = false where integration_key = 'google_calendar_vladimir';
-select is(
-  crm_private.recover_calendar_outbox_after_reconnect('a1111111-1111-4111-8111-111111111111'),
-  0, 'a disabled integration recovers nothing');
-update public.artist_integrations set is_enabled = true where integration_key = 'google_calendar_vladimir';
-
-update public.integration_outbox set last_error_code = 'calendar_not_configured'
-  where id = (pg_temp.job((select id from s where name='destination'))).id;
-select is(pg_temp.reconnect(), 0, 'calendar_not_configured is not revived before a first recovery');
-update public.integration_outbox set last_error_code = 'calendar_provider_rejected'
-  where id = (pg_temp.job((select id from s where name='destination'))).id;
-select is(pg_temp.reconnect(), 0, 'a later non-OAuth failure is not revived despite the recorded destination');
-update public.integration_outbox set last_error_code = 'calendar_oauth_expired'
-  where id = (pg_temp.job((select id from s where name='destination'))).id;
-select is(
-  (select crm_private.recover_calendar_outbox_after_reconnect(a.id)
-   from public.artists a where a.slug = 'kristina'),
-  0, 'another artist cannot recover this job while its own connection is healthy');
-select is((pg_temp.job((select id from s where name='destination'))).status::text, 'dead',
-  'the other artist left it dead');
-
--- 5. Disconnect recovers nothing.
-select is(
-  (public.set_calendar_connection_metadata('a1111111-1111-4111-8111-111111111111',
-     'google_calendar_vladimir', 'recovery-artist@example.test', false) ->> 'recovered_calendar_jobs')::int,
-  0, 'a disconnect recovers nothing');
-select is((pg_temp.job((select id from s where name='destination'))).status::text, 'dead', 'still dead');
-select is(pg_temp.reconnect(), 1, 'matching destination and account recover it');
-select pg_temp.retire((select id from s where name='destination'));
-
--- 6. Stale version, cancelled appointment and past appointment.
-insert into s values ('stale', pg_temp.book(34));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'stale scenario fails');
-update public.sessions set calendar_version = calendar_version + 1
-  where id = (select id from s where name='stale');
-select is(pg_temp.reconnect(), 0, 'an older appointment version is not replayed');
-select pg_temp.retire((select id from s where name='stale'));
-
-insert into s values ('cancelled-create', pg_temp.book(35));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'cancelled scenario fails');
-update public.sessions set status = 'cancelled', cancelled_at = now()
-  where id = (select id from s where name='cancelled-create');
-select is(pg_temp.reconnect(), 0, 'a create for a cancelled appointment is not replayed');
-select pg_temp.retire((select id from s where name='cancelled-create'));
-
-insert into s values ('past', pg_temp.book(36));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'past scenario fails');
+  where id = (pg_temp.job(pg_temp.id('state'))).id;
+select pg_temp.reconnect();
+update public.sessions set status = 'cancelled', cancelled_at = now() where id = pg_temp.id('state');
+select is(pg_temp.sweep(), 0, 'cancelled appointment');
+update public.sessions set status = 'confirmed', cancelled_at = null where id = pg_temp.id('state');
+select pg_temp.reconnect();
+update public.sessions set calendar_provider = 'google', calendar_event_id = 'evtalreadythere'
+  where id = pg_temp.id('state');
+select is(pg_temp.sweep(), 0, 'an event already exists');
+update public.sessions set calendar_provider = 'none', calendar_event_id = null where id = pg_temp.id('state');
+select pg_temp.reconnect();
 update public.sessions
-  set start_at = date_trunc('day', now()) - interval '3 days' + interval '9 hours',
-      end_at = date_trunc('day', now()) - interval '3 days' + interval '16 hours'
-  where id = (select id from s where name='past');
-select is(pg_temp.reconnect(), 0, 'a finished appointment is not created after the fact');
-select pg_temp.retire((select id from s where name='past'));
+  set start_at = start_at - interval '400 days', end_at = end_at - interval '400 days'
+  where id = pg_temp.id('state');
+select is(pg_temp.sweep(), 0, 'finished appointment');
+update public.sessions
+  set start_at = start_at + interval '400 days', end_at = end_at + interval '400 days'
+  where id = pg_temp.id('state');
+select pg_temp.reconnect();
+update public.artist_integrations set external_account_label = 'someone-else@example.test'
+  where integration_key = 'google_calendar_vladimir';
+select is(pg_temp.sweep(), 0, 'another Google account on the route');
+update public.artist_integrations set external_account_label = 'recovery-artist@example.test'
+  where integration_key = 'google_calendar_vladimir';
+select pg_temp.reconnect();
+update public.artist_integrations set is_enabled = false where integration_key = 'google_calendar_vladimir';
+select is(pg_temp.sweep(), 0, 'disabled integration');
+update public.artist_integrations set is_enabled = true where integration_key = 'google_calendar_vladimir';
+select pg_temp.reconnect();
+update public.integration_outbox set last_error_code = 'calendar_provider_rejected'
+  where id = (pg_temp.job(pg_temp.id('state'))).id;
+select is(pg_temp.sweep(), 0, 'a different terminal code');
+select is(pg_temp.state(), 'done', 'and it does not hold the sweep open');
+update public.integration_outbox set last_error_code = 'calendar_oauth_expired'
+  where id = (pg_temp.job(pg_temp.id('state'))).id;
+select pg_temp.reconnect(false);
+select is(pg_temp.state(), 'disconnected', 'a disconnect closes the sweep');
+select is(pg_temp.sweep(), 0, 'and replays nothing');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 1, 'the next verified connect replays it');
+select pg_temp.retire(pg_temp.id('state'));
 
--- 7. calendar_update waits for provider proof; calendar_cancel is safe to repeat.
-insert into s values ('synced', pg_temp.book(37));
-select is(pg_temp.drain(true), 1, 'appointment synced first');
+-- 9. Epoch fencing: the grant in use when an attempt failed cannot revive it.
+insert into s values ('epoch', pg_temp.book(38));
+insert into s values ('epoch-held', pg_temp.book(39));
+-- Both were created at the same now(); fix the order the sweep takes them in.
+update public.integration_outbox set created_at = created_at - interval '1 minute'
+  where id = (pg_temp.job(pg_temp.id('epoch'))).id;
+select is(pg_temp.claim(), 2, 'two jobs leased');
+select pg_temp.receipt((pg_temp.job(pg_temp.id('epoch'))).id);
+select pg_temp.receipt((pg_temp.job(pg_temp.id('epoch-held'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('epoch'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('epoch-held'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(1), 1, 'one of two, sweep stays open');
+select is(pg_temp.state(), 'pending', 'still pending');
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('epoch'))).id);
+select pg_temp.finish((pg_temp.job(pg_temp.id('epoch'))).id);
+select is(pg_temp.sweep(), 1, 'only the job from the earlier epoch is taken');
+select is((pg_temp.job(pg_temp.id('epoch'))).status::text, 'dead',
+  'the job that just failed on the current grant is not retried');
+select is(pg_temp.state(), 'done', 'and it does not hold the sweep open');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 1, 'a later reconnect revives it');
+select pg_temp.retire(pg_temp.id('epoch'));
+select pg_temp.retire(pg_temp.id('epoch-held'));
+
+-- 10. Google is reconnected while an attempt is still in flight.
+insert into s values ('in-flight', pg_temp.book(40));
+select pg_temp.claim();
+select pg_temp.receipt((pg_temp.job(pg_temp.id('in-flight'))).id);
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'nothing is dead yet');
+select is(pg_temp.state(), 'done', 'the sweep finishes');
+select pg_temp.finish((pg_temp.job(pg_temp.id('in-flight'))).id);
+select is(pg_temp.state(), 'pending', 'the late failure on the old grant reopens it');
+select is(pg_temp.sweep(), 1, 'and it is replayed without another reconnect');
+select pg_temp.retire(pg_temp.id('in-flight'));
+
+-- 11. Updates and cancellations are never replayed.
+insert into s values ('update', pg_temp.book(41));
+select pg_temp.claim();
+select pg_temp.finish((pg_temp.job(pg_temp.id('update'))).id, null);
 select pg_temp.as_owner();
-select public.reschedule_appointment((select id from s where name='synced'),
-  date_trunc('day', now()) + interval '38 days 9 hours',
-  date_trunc('day', now()) + interval '38 days 16 hours');
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'the update fails on the grant');
-select ok(
-  exists(select 1 from crm_private.calendar_oauth_dead_jobs
-         where outbox_id = (pg_temp.job((select id from s where name='synced'), 'calendar_update')).id),
-  'the update destination is recorded for a later, proof-based slice');
-select is(pg_temp.reconnect(), 0, 'an update is not replayed without provider proof');
-select is((pg_temp.job((select id from s where name='synced'), 'calendar_update')).status::text,
-  'dead', 'the update stays visible as dead');
-select pg_temp.retire((select id from s where name='synced'));
+select public.reschedule_appointment(pg_temp.id('update'),
+  date_trunc('day', now()) + interval '42 days 9 hours', date_trunc('day', now()) + interval '42 days 16 hours');
+select is(pg_temp.die(pg_temp.id('update'), 'calendar_update'), 'dead', 'the update dies');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'an update waits for provider proof');
+update public.sessions set calendar_provider = 'none', calendar_event_id = null where id = pg_temp.id('update');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'even if the appointment has since lost its event id');
+select pg_temp.retire(pg_temp.id('update'));
 
-insert into s values ('cancel', pg_temp.book(39));
-select is(pg_temp.drain(true), 1, 'appointment synced before cancelling');
+insert into s values ('cancel', pg_temp.book(43));
+select pg_temp.claim();
+select pg_temp.finish((pg_temp.job(pg_temp.id('cancel'))).id, null);
 select pg_temp.as_owner();
-select public.set_appointment_status((select id from s where name='cancel'), 'cancelled');
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'the cancel fails on the grant');
-select is(pg_temp.reconnect(), 1, 'the cancel is replayed');
-select is(pg_temp.drain(true), 1, 'and completes');
-select is(
-  (select calendar_event_id from public.sessions where id = (select id from s where name='cancel')),
-  null, 'the projection is cleared');
+select public.set_appointment_status(pg_temp.id('cancel'), 'cancelled');
+select is(pg_temp.die(pg_temp.id('cancel'), 'calendar_cancel'), 'dead', 'the cancel dies');
+select pg_temp.reconnect();
+select is(pg_temp.sweep(), 0, 'a cancel waits for proof of where the event is');
+select pg_temp.retire(pg_temp.id('cancel'));
 
--- 8. A repeated expired grant does not loop; only the next reconnect revives it.
-insert into s values ('repeat', pg_temp.book(40));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'first failure');
-select is(pg_temp.reconnect(), 1, 'first recovery');
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'the grant fails again');
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 0, 'nothing is leased while dead');
-select is(pg_temp.reconnect(), 1, 'the next reconnect revives it once');
-select is(
-  (select recovery_count from crm_private.calendar_oauth_dead_jobs
-   where outbox_id = (pg_temp.job((select id from s where name='repeat'))).id),
-  2, 'two recoveries recorded');
+-- 12. 121 jobs: bounded batches, and an interrupted batch loses nothing.
+create temporary table bulk as
+  select pg_temp.book(100 + n) as id from generate_series(0, 120) as n;
+do $$
+declare v_row record;
+begin
+  loop
+    exit when pg_temp.claim() = 0;
+    for v_row in select id from public.integration_outbox where status = 'leased' loop
+      perform pg_temp.receipt(v_row.id);
+      perform pg_temp.finish(v_row.id);
+    end loop;
+  end loop;
+end;
+$$;
+select is((select count(*)::int from public.integration_outbox
+           where session_id in (select id from bulk) and status = 'dead'), 121, '121 dead jobs');
+select pg_temp.reconnect();
+savepoint interrupted;
+select is(pg_temp.sweep(), 50, 'a batch inside a transaction that will fail');
+rollback to savepoint interrupted;
+select is((select count(*)::int from public.integration_outbox
+           where session_id in (select id from bulk) and status = 'dead'), 121, 'rolled back whole');
+select is((select count(*)::int from crm_private.calendar_oauth_dead_proofs p
+           join public.integration_outbox o on o.id = p.outbox_id
+           where o.session_id in (select id from bulk) and p.consumed_at is null), 121, 'no proof consumed');
+select is(pg_temp.sweep(), 50, 'first batch');
+select is(pg_temp.state(), 'pending', 'more to do');
+select is(pg_temp.sweep(), 50, 'second batch');
+select is(pg_temp.state(), 'pending', 'more to do');
+select is(pg_temp.sweep(), 21, 'third batch');
+select is(pg_temp.state(), 'done', 'finished');
+select is(pg_temp.sweep(), 0, 'nothing twice');
+select is((select count(*)::int from public.integration_outbox
+           where session_id in (select id from bulk) and status = 'pending'), 121, 'all requeued');
 
--- 9. The OAuth callback rolls the connection back after the RPC: the revived job
---    dies as calendar_not_configured and the next good reconnect revives it.
-update public.integration_outbox set status = 'dead', last_error_code = 'calendar_not_configured'
-  where id = (pg_temp.job((select id from s where name='repeat'))).id;
-select is(pg_temp.reconnect(), 1, 'a previously revived job survives a rolled back reconnect');
-select pg_temp.retire((select id from s where name='repeat'));
+-- 13. Entry checks.
+select pg_temp.as_backend();
+select throws_ok($$ select public.service_run_calendar_oauth_recovery(0) $$, '22023', null, 'limit below 1');
+select throws_ok($$ select public.service_run_calendar_oauth_recovery(51) $$, '22023', null, 'limit above 50');
+select pg_temp.as_owner();
+select throws_ok($$ select public.service_run_calendar_oauth_recovery(1) $$, '42501', null,
+  'an owner session is not the backend');
+select throws_ok(
+  $$ select public.service_record_calendar_attempt(gen_random_uuid(), 'calendar-worker-one', 1, 'k', 'a', 'c') $$,
+  '42501', null, 'receipts are backend-only');
 
-insert into s values ('never-oauth', pg_temp.book(41));
-select is(pg_temp.drain(true), 1, 'sync before the unrelated failure');
-update public.integration_outbox set status = 'dead', last_error_code = 'calendar_not_configured'
-  where id = (pg_temp.job((select id from s where name='never-oauth'))).id;
-update public.sessions set calendar_provider = 'none', calendar_event_id = null, calendar_sync_status = 'failed'
-  where id = (select id from s where name='never-oauth');
-select is(pg_temp.reconnect(), 0, 'calendar_not_configured alone is not recovered');
-select pg_temp.retire((select id from s where name='never-oauth'));
-
--- 10. The fenced Contacts connect path reaches the same recovery.
-insert into s values ('fenced', pg_temp.book(42));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'fenced scenario fails');
+-- 14. The fenced Contacts connect path opens a recovery epoch too.
+select pg_temp.as_backend();
 create temporary table before_fenced as
   select public.inspect_google_contacts_oauth_connection(
-    'a1111111-1111-4111-8111-111111111111', 'google_calendar_vladimir') as b;
+    'a1111111-1111-4111-8111-111111111111', 'google_calendar_vladimir') as b,
+    (select epoch from crm_private.calendar_oauth_recovery_sweeps) as epoch;
 select lives_ok($$
   select public.connect_google_contacts_oauth_generation(
     'a1111111-1111-4111-8111-111111111111', 'google_calendar_vladimir', 'recovery-artist@example.test',
     (b->>'integrationId')::uuid, (b->>'bindingUpdatedAt')::timestamptz, (b->>'generation')::uuid,
     'c4060000-0000-4000-8000-0000000000aa') from before_fenced
 $$, 'the fenced connect succeeds');
-select is((pg_temp.job((select id from s where name='fenced'))).status::text, 'pending',
-  'the fenced connect path requeues the job');
-select pg_temp.retire((select id from s where name='fenced'));
-
--- 11. A fault inside recovery must not roll the connection back.
-insert into s values ('fault', pg_temp.book(43));
-select is(pg_temp.drain(false, 'calendar_oauth_expired'), 1, 'fault scenario fails');
-update public.artist_integrations set is_enabled = false where integration_key = 'google_calendar_vladimir';
-create function pg_temp.refuse() returns trigger language plpgsql as $$
-begin raise exception 'synthetic recovery fault'; end;
-$$;
-create trigger zz_refuse_requeue before update of status on public.integration_outbox
-  for each row when (new.status = 'pending') execute function pg_temp.refuse();
-select is(pg_temp.reconnect(), null, 'a recovery fault is reported as null');
-select ok(
-  (select is_enabled from public.artist_integrations where integration_key = 'google_calendar_vladimir'),
-  'the connection itself stays committed');
-select is((pg_temp.job((select id from s where name='fault'))).status::text, 'dead', 'the job stays dead and visible');
+select is((select epoch from crm_private.calendar_oauth_recovery_sweeps),
+  (select epoch + 1 from before_fenced), 'one new epoch');
+select is(pg_temp.state(), 'pending', 'and a pending sweep');
 
 select * from finish();
 rollback;

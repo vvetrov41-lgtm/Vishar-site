@@ -71,6 +71,34 @@ async function recordResult(supabase, job, workerId, result) {
   });
 }
 
+// Proof of the destination this attempt is about to use, so that a later
+// reconnect cannot mistake it for whatever the route says by then. Best effort:
+// without it the job stays dead if the grant has expired, and sync goes on.
+async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId) {
+  try {
+    await supabase.rpc('service_record_calendar_attempt', {
+      p_outbox_id: job.outbox_id,
+      p_worker_id: workerId,
+      p_calendar_version: job.calendar_version,
+      p_integration_key: artist.integrationKey,
+      p_account_label: artist.expectedEmail,
+      p_calendar_id: calendarId,
+    });
+  } catch (error) {
+    console.warn('calendar attempt receipt skipped', JSON.stringify({ code: safeErrorCode(error) }));
+  }
+}
+
+// Requeues jobs that died on an expired grant, after a verified reconnect. The
+// database decides which; at most 50 per call.
+async function requeueAfterReconnect(supabase) {
+  try {
+    await supabase.rpc('service_run_calendar_oauth_recovery', { p_limit: 50 });
+  } catch (error) {
+    console.warn('calendar reconnect recovery skipped', JSON.stringify({ code: safeErrorCode(error) }));
+  }
+}
+
 // `resolve_outbox_route` raises (PostgREST 400) when the artist has no enabled
 // Google Calendar integration, and the shared Supabase client labels every
 // non-2xx `database_unavailable`. That told an artist who had simply never
@@ -139,6 +167,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
     eventDisplayName,
     eventColorId,
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
+  await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
   const accessToken = await refreshGoogleAccessToken(env, tokenRecord.refreshToken, fetchImpl);
   if (verifyAfterRefresh) {
     const latest = await resolveCalendarRoute(supabase, claimed);
@@ -179,6 +208,7 @@ export async function drainCalendarOutbox(env, {
   workerId = randomWorkerId(),
 } = {}) {
   const supabase = createSupabaseClient(env, fetchImpl);
+  await requeueAfterReconnect(supabase);
   const claimed = await supabase.rpc('claim_calendar_outbox', {
     p_worker_id: workerId,
     p_limit: safeLimit(limit),

@@ -478,6 +478,15 @@ jobs:
         shell: bash
         run: bash specs/marketing-hub/muse-joint-migration-ci.sh
 
+      # Last on purpose: it commits synthetic rows to the disposable database.
+      - name: Exercise calendar reconnect recovery across two sessions
+        shell: bash
+        env:
+          CALENDAR_RECOVERY_DISPOSABLE: '1'
+          # Local Supabase stack's well-known development login, not a secret.
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: timeout 300 bash scripts/test-calendar-recovery-concurrency.sh
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
