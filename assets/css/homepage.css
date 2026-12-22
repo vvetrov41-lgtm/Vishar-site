@@ -38,34 +38,23 @@ body { color: var(--paper); }
 }
 .showcase-copy { position: relative; z-index: 1; width: fit-content; }
 .studio-location, .section-label {
-  display: flex;
-  align-items: center;
-  gap: .9rem;
   font-size: .7rem;
   text-transform: uppercase;
   letter-spacing: .18em;
   font-weight: 500;
   color: #dbd8d4;
 }
-.studio-location::before, .section-label::before {
-  content: "";
-  width: 2.5rem;
-  height: 2px;
-  background: #ce5245;
-}
 /* Keep size stable when the shared script adds its tablet title rule. */
 .showcase h1 {
   font-size: clamp(5rem, min(9.7vw, 16svh), 11rem) !important;
-  line-height: .94 !important;
-  letter-spacing: -.065em;
+  line-height: .96 !important;
+  letter-spacing: -.035em;
   font-weight: 500;
-  margin: 1.9rem 0 1.6rem -.055em;
+  margin: 1.9rem 0 1.6rem -.01em;
+  text-indent: -.07em;
 }
-.showcase h1 em {
-  display: block;
-  font: italic 1.08em/.92 Georgia, 'Times New Roman', serif;
-  letter-spacing: -.055em;
-  padding-left: .045em;
+@media (min-width: 768px) {
+  .showcase h1 { width: min-content; }
 }
 .studio-intro { font-size: clamp(1rem, 1.35vw, 1.375rem); line-height: 1.5; color: #cfcdcb; letter-spacing: -.025em; }
 .studio-actions, .studio-actions a, .enquiry-link {
@@ -174,9 +163,8 @@ body { color: var(--paper); }
   .work-number { padding-right: .6rem; margin-right: .45rem; font-size: .6875rem; }
   .showcase-copy { padding: 1rem var(--gutter) 0; width: 100%; }
   .studio-location { font-size: .625rem; }
-  .studio-location::before { width: 1.75rem; }
-  .showcase h1 { font-size: clamp(2.55rem, 12.2vw, 5rem) !important; margin: 1rem 0; }
-  .showcase h1 em { display: inline; }
+  .section-label { text-wrap: balance; }
+  .showcase h1 { font-size: clamp(2.375rem, 12.2vw, 5rem) !important; margin: 1rem 0; }
   .studio-intro { font-size: 1rem; }
   .studio-actions { margin: 1.35rem 0 .875rem; gap: 1.25rem; }
   .studio-actions a { font-size: .875rem; gap: .4rem; }

@@ -99,16 +99,6 @@
     opacity: var(--title-in);
     transform: translateY(calc((1 - var(--title-in)) * 28px));
   }
-  #portfolio.opening .portfolio-heading::after {
-    content: "";
-    position: absolute;
-    inset: auto 0 -14px;
-    height: 1px;
-    background: #ce5245;
-    transform: scaleX(var(--title-in));
-    transform-origin: left;
-    opacity: calc(1 - var(--prints-in));
-  }
   /* One moving edge per column. Keep the joins inside the column gaps
      so the second row only appears after the first has opened. */
   #portfolio.opening #portfolio-grid {
