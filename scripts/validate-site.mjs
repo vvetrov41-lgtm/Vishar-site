@@ -626,14 +626,17 @@ async function checkHomepageReferencesLocalVendorPaths() {
     }
     for (const reference of [
       'id="machine-seq"',
-      'id="portfolio-intro"',
-      '/assets/portfolio/cinematic/mask-hand.webp',
-      '/assets/portfolio/cinematic/black-grey-portrait.webp',
+      'id="portfolio"',
+      'id="portfolio-grid"',
+      'href="#portfolio"',
       '/assets/css/homepage-machine-assembly.css',
     ]) {
       if (!contents.includes(reference)) {
         fail(`Cinematic homepage missing required reference: ${reference}.`);
       }
+    }
+    if (contents.includes('id="portfolio-intro"') || contents.includes('/assets/portfolio/cinematic/')) {
+      fail('The homepage must reveal the gallery directly after the machine, without standalone close-ups.');
     }
     if (contents.includes('id="machine-section"') || contents.includes('id="machine-bg"')) {
       fail('Legacy machine renderer markup remains alongside the cinematic runtime.');

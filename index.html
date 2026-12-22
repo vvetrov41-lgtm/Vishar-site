@@ -114,7 +114,7 @@
     <!-- Fonts -->
     <link rel="stylesheet" href="/assets/css/fonts.css">
     <link rel="stylesheet" href="/assets/css/tailwind.css">
-    <link rel="stylesheet" href="/assets/css/homepage-machine-assembly.css?v=20261009g">
+    <link rel="stylesheet" href="/assets/css/homepage-machine-assembly.css?v=20261222a">
     <style>
     body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
     ::selection{background:rgba(0,113,227,.35);color:#fff}
@@ -137,6 +137,7 @@
     </style>
 
     <link rel="stylesheet" href="/assets/css/homepage.css">
+    <noscript><style>#machine-seq { display: none; } #portfolio { margin-top: 0; }</style></noscript>
     <script>window.PAGE_ID = 'home';</script>
 </head>
 <body class="antialiased">
@@ -296,7 +297,7 @@
         </div>
     </header>
 
-    <!-- Scroll-driven machine assembly leads into the two cinematic close-ups. -->
+    <!-- The final machine pose reveals the portfolio in place. -->
     <section id="machine-seq" class="machine-seq" aria-label="Tattoo machine assembly animation">
         <div class="machine-stage">
             <div class="machine-glow" aria-hidden="true"></div>
@@ -307,21 +308,8 @@
         </div>
     </section>
 
-    <!-- Cinematic tattoo intro, in normal document flow (no sticky panels).
-         It overlaps the last viewport of the machine section, so the first
-         work fades in out of the black close-up and then scrolls away with the
-         page; the second, smaller work follows below, then the grid. -->
-    <section id="portfolio-intro" class="portfolio-intro" aria-label="Featured tattoo close-ups">
-        <figure class="portfolio-feature portfolio-feature--lead">
-            <img src="/assets/portfolio/cinematic/mask-hand.webp" alt="Colour realism horror portrait tattoo by Vladimir Vishar" loading="lazy" decoding="async" width="1920" height="2400">
-        </figure>
-        <figure class="portfolio-feature portfolio-feature--follow">
-            <img src="/assets/portfolio/cinematic/black-grey-portrait.webp" alt="Black and grey realism tattoo portrait with hands and crown of thorns by Vladimir Vishar" loading="lazy" decoding="async" width="1600" height="2400">
-        </figure>
-    </section>
-
     <!-- Selected work and links to the six collections. -->
-    <section id="portfolio" aria-labelledby="portfolio-title">
+    <section id="portfolio" tabindex="-1" aria-labelledby="portfolio-title">
         <div class="portfolio-heading">
             <div>
                 <p class="section-label">Colour, black-and-grey and cover-up realism</p>
@@ -595,7 +583,7 @@
 
     <!-- Components.js (nav, footer, sticky CTA, scroll-reveal) -->
     <script src="/components.js" defer></script>
-    <script src="/assets/machine-assembly/machine-assembly.js?v=20261127a" defer></script>
+    <script src="/assets/machine-assembly/machine-assembly.js?v=20261222a" defer></script>
 
     <script src="/assets/js/homepage.js" defer></script>
 
