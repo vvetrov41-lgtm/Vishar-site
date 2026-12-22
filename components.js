@@ -12,6 +12,22 @@ shared accessibility wiring.
 (function () {
 'use strict';
 
+// Every page using shared components needs the same first-party choice.
+// Until the authority script loads, deny optional measurement rather than
+// falling back to obsolete localStorage grants.
+if (!window.VisharMeasurementConsent) {
+  window.VisharMeasurementConsent = {
+    ready: function () { return false; },
+    purpose: function () { return 'denied'; },
+    update: function () { return Promise.resolve(false); },
+    refresh: function () { return Promise.resolve(); }
+  };
+  const authority = document.createElement('script');
+  authority.async = true;
+  authority.src = '/assets/js/vishar-measurement-consent.js';
+  if (document.head && typeof document.head.appendChild === 'function') document.head.appendChild(authority);
+}
+
 /* ── Config ── */
 const BOOKING_URL = '/booking/';
 // Single source of truth for availability. Change only this line; HTML uses a neutral fallback.
@@ -362,11 +378,12 @@ window.gtag('consent', 'update', { analytics_storage: 'denied' });
 }
 
 function getConsent() {
+if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.purpose('analytics');
 try { return localStorage.getItem(CONSENT_KEY); } catch (e) { return null; }
 }
 
 function setConsent(value) {
-try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* private browsing: banner will just reappear */ }
+try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* legacy only; never authorises server purpose */ }
 }
 
 
@@ -377,10 +394,11 @@ const TOUCH_KEY = 'vishar.analytics.touches.v1';
 const TOUCH_VISIT_KEY = 'vishar.analytics.visit.v1';
 const TOUCH_CONSENT_KEY = 'vishar-booking-attribution-consent';
 function touchConsent() {
+  if (window.VisharMeasurementConsent) return window.VisharMeasurementConsent.purpose('linkedSource');
   try { return localStorage.getItem(TOUCH_CONSENT_KEY); } catch (error) { return null; }
 }
 function setTouchConsent(value) {
-  try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* private mode */ }
+  try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* legacy only; no server authorisation */ }
 }
 const TOUCH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -452,28 +470,34 @@ function offerAttributionConsentUpgrade() {
   banner.setAttribute('aria-label', 'Booking source analytics consent');
   banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
   banner.innerHTML = '<p class="text-sm leading-relaxed text-white/60 mb-4">Optional booking source history: with your permission, this site can remember the first and latest known visit sources for 30 days, and link them to an enquiry if you send one. No previous visits are recovered. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a></p><div class="flex gap-3"><button type="button" id="touch-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black">Allow</button><button type="button" id="touch-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm text-white/70">No thanks</button></div>';
-  (document.getElementById('booking-consent') || document.body).appendChild(banner);
-  banner.querySelector('#touch-accept').addEventListener('click', function () {
-    setTouchConsent('granted');
+(document.getElementById('booking-consent') || document.body).appendChild(banner);
+  banner.querySelector('#touch-accept').addEventListener('click', async function () {
+    if (window.VisharMeasurementConsent) {
+      const ok = await window.VisharMeasurementConsent.update({ linkedSource: true });
+      if (!ok) return;
+    } else setTouchConsent('granted');
     captureTouchAttribution();
     banner.remove();
   });
-  banner.querySelector('#touch-decline').addEventListener('click', function () {
-    setTouchConsent('denied');
+  banner.querySelector('#touch-decline').addEventListener('click', async function () {
+    if (window.VisharMeasurementConsent) {
+      await window.VisharMeasurementConsent.update({ linkedSource: false });
+    } else setTouchConsent('denied');
     clearTouchAttribution();
     banner.remove();
   });
 }
 
 /* ── Cookie consent banner ── */
-function buildConsentBanner() {
+function buildConsentBanner(forcePrompt = false) {
+if (!forcePrompt && window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
 const stored = getConsent();
-if (stored === 'granted') {
+if (!forcePrompt && stored === 'granted') {
   if (touchConsent() === 'granted') captureTouchAttribution();
   else if (touchConsent() === null) offerAttributionConsentUpgrade();
   grantAnalyticsConsent(); return;
 }
-if (stored === 'denied') { clearTouchAttribution(); denyAnalyticsConsent(); return; }
+if (!forcePrompt && stored === 'denied') { clearTouchAttribution(); denyAnalyticsConsent(); return; }
 if (document.getElementById('cookie-consent')) return;
 
 const banner = document.createElement('div');
@@ -487,16 +511,45 @@ banner.innerHTML = `
     <button type="button" id="cookie-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Accept</button>
     <button type="button" id="cookie-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-white/70 transition-colors hover:text-white hover:border-white/30">Decline</button>
   </div>`;
+  if (forcePrompt) {
+  banner.setAttribute('data-vishar-manage-open', 'true');
+  const copy = banner.querySelector('p');
+  if (copy) {
+    copy.innerHTML = 'Optional analytics can measure site usage and remember visit sources for 30 days, linked to an enquiry if sent. Optional Meta and ChatGPT advertising measurement can measure ad results. With your agreement Meta may receive securely hashed email/phone matching information and subsequent booking status events. These purposes are disabled until you accept. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a>';
+    banner.setAttribute('data-vishar-advertising-disclosure', '2026-10-08-capi');
+  }
+}
 (document.getElementById('booking-consent') || document.body).appendChild(banner);
 
-banner.querySelector('#cookie-accept').addEventListener('click', function () {
+banner.querySelector('#cookie-accept').addEventListener('click', async function () {
+  if (window.VisharMeasurementConsent) {
+    const disclosed = banner.getAttribute('data-vishar-advertising-disclosure') === '2026-10-08-capi';
+    const ok = await window.VisharMeasurementConsent.update({
+      analytics: true, linkedSource: true,
+      meta: disclosed, openai: disclosed
+    });
+    if (!ok) return;
+    captureTouchAttribution();
+    banner.remove();
+    grantAnalyticsConsent();
+    window.dispatchEvent(new Event('vishar-measurement-consent-change'));
+    return;
+  }
   setConsent('granted');
   setTouchConsent('granted');
   captureTouchAttribution();
   banner.remove();
   grantAnalyticsConsent();
 });
-banner.querySelector('#cookie-decline').addEventListener('click', function () {
+banner.querySelector('#cookie-decline').addEventListener('click', async function () {
+  if (window.VisharMeasurementConsent) {
+    await window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+    clearTouchAttribution();
+    banner.remove();
+    denyAnalyticsConsent();
+    window.dispatchEvent(new Event('vishar-measurement-consent-change'));
+    return;
+  }
   setConsent('denied');
   setTouchConsent('denied');
   clearTouchAttribution();
@@ -506,15 +559,22 @@ banner.querySelector('#cookie-decline').addEventListener('click', function () {
 }
 
 /* Re-open the banner from the privacy page ("Manage cookie preferences"). */
-window.visharManageCookies = function () {
-try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
-try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
+window.visharManageCookies = async function () {
 clearTouchAttribution();
+denyAnalyticsConsent();
+let persistence;
+if (window.VisharMeasurementConsent) {
+  persistence = window.VisharMeasurementConsent.update({ analytics: false, linkedSource: false, meta: false, openai: false });
+} else {
+  try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
+  try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
+}
 const extra = document.getElementById('booking-attribution-consent');
 if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
-buildConsentBanner();
+buildConsentBanner(true);
+await persistence;
 };
 
 /* ── Homepage Tablet Layout ── */
@@ -963,6 +1023,24 @@ setupBookingCircleVideo();
 setupAiIdeaLeadCapture();
 buildStickyCta();
 buildConsentBanner();
+window.addEventListener('vishar-measurement-consent-change', function () {
+  if (!window.VisharMeasurementConsent) return;
+  if (!window.VisharMeasurementConsent.ready()) {
+    denyAnalyticsConsent();
+    return;
+  }
+  const value = getConsent();
+  if (value === 'granted') grantAnalyticsConsent();
+  else {
+    denyAnalyticsConsent();
+    clearTouchAttribution();
+  }
+  const oldBanner = document.getElementById('cookie-consent');
+  if (oldBanner && oldBanner.getAttribute('data-vishar-manage-open') === 'true') return;
+  if (oldBanner) oldBanner.remove();
+  if (value === null && !document.getElementById('advertising-measurement-consent')) buildConsentBanner();
+  if (value === 'granted' && touchConsent() === 'granted') captureTouchAttribution();
+});
 populateBookingWindow();
 refineHomepageTabletLayout();
 refineServiceFeatureCards();

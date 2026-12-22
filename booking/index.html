@@ -60,12 +60,8 @@
       first.parentNode.insertBefore(js, first);
     };
 
-    var consent = null;
-    try { consent = localStorage.getItem('vishar-openai-ads-consent'); } catch (error) { consent = null; }
-    if (consent === 'granted') {
-      w.oaiq('consent', true);
-      w.visharLoadOpenAiAdsPixel();
-    }
+    // The first-party confirmed choice is applied after consent readback.
+    // Never load an advertising SDK from a legacy localStorage grant.
   })(window, document, 'script', 'https://bzrcdn.openai.com/sdk/oaiq.min.js');
   </script>
   <!-- Staging must set its own preview Worker URL. Empty means production
@@ -389,6 +385,7 @@
       </footer>
     <!-- /build:footer -->
   </div>
+  <script src="/assets/js/vishar-measurement-consent.js"></script>
   <script src="/components.js" defer></script>
   <script src="/assets/js/tattoo-pricing.js?v=17"></script>
   <script src="/assets/js/intake-preflight.js"></script>
@@ -447,8 +444,19 @@
     const PRIVACY_NOTICE_VERSION = '2026-09-09';
     let metaPixelInitialised = false;
     let metaPageViewQueued = false;
+    // A choice made on this document when browser storage is unavailable.
+    // Never treat an ephemeral grant as persisted consent for Lead/CAPI.
+    let metaConsentForPage = null;
 
     function storedConsent(key) {
+      if (window.VisharMeasurementConsent) {
+        const purpose = key === META_ADS_CONSENT_KEY ? 'meta'
+          : key === OPENAI_ADS_CONSENT_KEY ? 'openai'
+          : key === GENERIC_CONSENT_KEY ? 'analytics' : null;
+        if (purpose) return window.VisharMeasurementConsent.purpose(purpose);
+      }
+      // A failed withdrawal must take precedence over any older stored grant.
+      if (key === META_ADS_CONSENT_KEY && metaConsentForPage === 'denied') return 'denied';
       try {
         const value = localStorage.getItem(key);
         if (key === META_ADS_CONSENT_KEY && value === 'granted'
@@ -460,6 +468,11 @@
     }
 
     function setOpenAiAdsConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({ openai: value === 'granted' })
+          .then(function (ok) { if (ok) syncAdvertisingProviderState(); });
+        return;
+      }
       try { localStorage.setItem(OPENAI_ADS_CONSENT_KEY, value); } catch (error) { /* private browsing */ }
       try {
         if (typeof window.oaiq === 'function') window.oaiq('consent', value === 'granted');
@@ -471,8 +484,14 @@
       }
     }
 
+    function metaPageConsent() {
+      return window.VisharMeasurementConsent
+        ? storedConsent(META_ADS_CONSENT_KEY)
+        : metaConsentForPage === null ? storedConsent(META_ADS_CONSENT_KEY) : metaConsentForPage;
+    }
+
     function ensureMetaPixel() {
-      if (storedConsent(META_ADS_CONSENT_KEY) !== 'granted') return false;
+      if (metaPageConsent() !== 'granted') return false;
 
       if (!window.fbq) {
         var n = window.fbq = function () {
@@ -509,10 +528,20 @@
     }
 
     function setMetaAdsConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({ meta: value === 'granted' })
+          .then(function (ok) { if (ok) syncAdvertisingProviderState(); });
+        return;
+      }
       try {
         localStorage.setItem(META_ADS_CONSENT_KEY, value);
         localStorage.setItem(META_ADS_CONSENT_VERSION_KEY, META_ADS_CONSENT_VERSION);
-      } catch (error) { /* private browsing */ }
+        metaConsentForPage = null;
+      } catch (error) {
+        // Honor an explicit page choice without persisting or reconstructing it.
+        // Lead/CAPI still require the existing versioned stored consent.
+        metaConsentForPage = value;
+      }
       if (value === 'granted') {
         ensureMetaPixel();
       } else if (typeof window.fbq === 'function') {
@@ -520,11 +549,31 @@
       }
     }
 
+    function syncAdvertisingProviderState() {
+      const meta = storedConsent(META_ADS_CONSENT_KEY) === 'granted';
+      const openai = storedConsent(OPENAI_ADS_CONSENT_KEY) === 'granted';
+      try {
+        if (typeof window.fbq === 'function') window.fbq('consent', meta ? 'grant' : 'revoke');
+        if (meta) ensureMetaPixel();
+      } catch (error) { /* best effort; event gates still reject denial */ }
+      try {
+        if (typeof window.oaiq === 'function') window.oaiq('consent', openai);
+        if (openai && typeof window.visharLoadOpenAiAdsPixel === 'function') window.visharLoadOpenAiAdsPixel();
+      } catch (error) { /* best effort */ }
+    }
+
     function applyKnownAdvertisingChoices() {
+      if (window.VisharMeasurementConsent) {
+        syncAdvertisingProviderState();
+        return {
+          openAiKnown: storedConsent(OPENAI_ADS_CONSENT_KEY) !== null,
+          metaKnown: storedConsent(META_ADS_CONSENT_KEY) !== null
+        };
+      }
       const openAiChoice = storedConsent(OPENAI_ADS_CONSENT_KEY);
-      const metaChoice = storedConsent(META_ADS_CONSENT_KEY);
+      const metaChoice = metaPageConsent();
       if (openAiChoice === 'granted' || openAiChoice === 'denied') setOpenAiAdsConsent(openAiChoice);
-      if (metaChoice === 'granted' || metaChoice === 'denied') setMetaAdsConsent(metaChoice);
+      if (metaConsentForPage === null && (metaChoice === 'granted' || metaChoice === 'denied')) setMetaAdsConsent(metaChoice);
       return {
         openAiKnown: openAiChoice === 'granted' || openAiChoice === 'denied',
         metaKnown: metaChoice === 'granted' || metaChoice === 'denied'
@@ -532,17 +581,24 @@
     }
 
     function setMissingAdvertisingConsent(value) {
+      if (window.VisharMeasurementConsent) {
+        window.VisharMeasurementConsent.update({
+          openai: value === 'granted',
+          meta: value === 'granted'
+        }).then(function (ok) { if (ok || value === 'denied') syncAdvertisingProviderState(); });
+        return;
+      }
       if (storedConsent(OPENAI_ADS_CONSENT_KEY) === null) setOpenAiAdsConsent(value);
-      if (storedConsent(META_ADS_CONSENT_KEY) === null) setMetaAdsConsent(value);
+      if (metaPageConsent() === null) setMetaAdsConsent(value);
     }
 
     function customiseSharedConsentBanner() {
       const banner = document.getElementById('cookie-consent');
       if (!banner) return false;
       const copy = banner.querySelector('p');
-      if (copy) {
-        copy.innerHTML = 'This site uses optional analytics and advertising measurement on this enquiry page. Nothing is measured unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a>';
-      }
+      if (!copy) return false;
+      copy.innerHTML = 'Optional analytics can measure site usage and remember first and latest visit sources for 30 days, linked to an enquiry if you send one. Optional Meta and ChatGPT advertising measurement can measure ad results. With your consent, Meta can also receive securely hashed email/phone matching data and later booking-status events. These purposes stay off unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a>';
+      banner.setAttribute('data-vishar-advertising-disclosure', META_ADS_CONSENT_VERSION);
       return true;
     }
 
@@ -567,6 +623,7 @@
     }
 
     function syncAdvertisingMeasurementConsentUi() {
+      if (window.VisharMeasurementConsent && !window.VisharMeasurementConsent.ready()) return;
       const known = applyKnownAdvertisingChoices();
       if (known.openAiKnown && known.metaKnown) return;
 
@@ -578,19 +635,30 @@
     }
 
     document.addEventListener('click', function (event) {
+      // Shared components already commits the complete disclosed choice.
+      // Do not enqueue a second, partial advertising write after that click.
+      if (typeof window !== 'undefined' && window.VisharMeasurementConsent) return;
       var target = event.target && event.target.closest
         ? event.target.closest('#cookie-accept, #cookie-decline')
         : null;
       if (!target) return;
+      const banner = target.closest('#cookie-consent');
+      if (!banner || banner.getAttribute('data-vishar-advertising-disclosure') !== META_ADS_CONSENT_VERSION) {
+        // An analytics-only choice must never be silently promoted to advertising consent.
+        scheduleAdvertisingMeasurementConsentUi();
+        return;
+      }
       setMissingAdvertisingConsent(target.id === 'cookie-accept' ? 'granted' : 'denied');
     });
 
     function scheduleAdvertisingMeasurementConsentUi() {
-      // components.js also initializes on DOMContentLoaded. Run one task later
-      // so its shared cookie banner exists before deciding whether a separate
-      // advertising-measurement prompt is needed.
+      // components.js also initializes on DOMContentLoaded. Run after consent readback.
       window.setTimeout(syncAdvertisingMeasurementConsentUi, 0);
     }
+    window.addEventListener('vishar-measurement-consent-change', function () {
+      syncAdvertisingProviderState();
+      scheduleAdvertisingMeasurementConsentUi();
+    });
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', scheduleAdvertisingMeasurementConsentUi, { once: true });
@@ -600,13 +668,9 @@
 
     function trackOpenAiLead(eventId) {
       try {
+        if (storedConsent(OPENAI_ADS_CONSENT_KEY) !== 'granted') return;
         if (typeof window.oaiq !== 'function') return;
-        window.oaiq(
-          'measure',
-          'lead_created',
-          { type: 'customer_action' },
-          { event_id: eventId, opt_out: true }
-        );
+        window.oaiq('measure', 'lead_created', { type: 'customer_action' }, { event_id: eventId });
       } catch (error) {
         console.warn('OpenAI Ads conversion tracking failed', error);
       }
@@ -717,21 +781,38 @@
       try { sessionStorage.removeItem(IDEMPOTENCY_STORAGE_KEY); } catch (error) { /* private mode */ }
     }
 
-    // Attribution is read at submit time rather than kept in hidden inputs, so
-    // there is nothing on the page for a visitor to edit and nothing extra to
-    // maintain in the markup.
+    // Ordinary enquiry attribution must never contain advertising click IDs,
+    // arbitrary URL query strings, fragments or full referring URLs.
+    // Keep campaign fields only with the explicit linked-source analytics grant.
     function attribution() {
-      var params;
-      try { params = new URLSearchParams(window.location.search); } catch (error) { params = new URLSearchParams(''); }
+      const landingPage = (window.location.origin + window.location.pathname).slice(0, 500);
+      let touches = null;
+      if (storedConsent(GENERIC_CONSENT_KEY) === 'granted' && window.VisharAttribution &&
+          (!window.VisharMeasurementConsent || window.VisharMeasurementConsent.purpose('linkedSource') === 'granted')) {
+        try { touches = window.VisharAttribution.read(); } catch (error) { /* fail closed */ }
+      }
+      let params = new URLSearchParams('');
+      let referrer = '';
+      if (touches) {
+        try { params = new URLSearchParams(window.location.search); } catch (error) { /* invalid query */ }
+        try {
+          const ref = new URL(document.referrer);
+          if (ref.protocol === 'https:' || ref.protocol === 'http:') referrer = ref.origin.slice(0, 500);
+        } catch (error) { /* direct or invalid referrer */ }
+      }
+      function campaignValue(key, max) {
+        const value = params.get(key) || '';
+        return /^[a-zA-Z0-9 _.-]*$/.test(value) ? value.slice(0, max) : '';
+      }
       return {
-        landingPage: String(window.location.href).slice(0, 500),
-        referrer: String(document.referrer || '').slice(0, 500),
-        utmSource: (params.get('utm_source') || '').slice(0, 120),
-        utmMedium: (params.get('utm_medium') || '').slice(0, 120),
-        utmCampaign: (params.get('utm_campaign') || '').slice(0, 160),
-        utmContent: (params.get('utm_content') || '').slice(0, 160),
-        utmTerm: (params.get('utm_term') || '').slice(0, 160),
-        touches: window.VisharAttribution ? window.VisharAttribution.read() : null
+        landingPage,
+        referrer,
+        utmSource: campaignValue('utm_source', 120),
+        utmMedium: campaignValue('utm_medium', 120),
+        utmCampaign: campaignValue('utm_campaign', 160),
+        utmContent: campaignValue('utm_content', 160),
+        utmTerm: campaignValue('utm_term', 160),
+        touches
       };
     }
 

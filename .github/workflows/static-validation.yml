@@ -49,6 +49,22 @@ jobs:
       - name: Validate static site
         run: npm run validate:site
 
+      - name: Verify consent failure recovery and cross-tab revocation
+        run: node scripts/test-measurement-consent-client.mjs
+
+      - name: Verify pinned legacy booking-host redirect candidate
+        run: |
+          git fetch --no-tags --depth=1 origin refs/heads/chatgpt/1650-booking-host-assets
+          test "$(git rev-parse FETCH_HEAD)" = "a754410eea531f2d81c3bbeed80ef75c0553facb"
+          mkdir -p "$RUNNER_TEMP/booking-host-candidate/workers" "$RUNNER_TEMP/booking-host-candidate/scripts"
+          git show FETCH_HEAD:workers/booking-host.js > "$RUNNER_TEMP/booking-host-candidate/workers/booking-host.js"
+          git show FETCH_HEAD:workers/booking-host-production.js > "$RUNNER_TEMP/booking-host-candidate/workers/booking-host-production.js"
+          git show FETCH_HEAD:scripts/test-booking-host-worker.mjs > "$RUNNER_TEMP/booking-host-candidate/scripts/test-booking-host-worker.mjs"
+          git show FETCH_HEAD:scripts/test-booking-host-hosted-forms.mjs > "$RUNNER_TEMP/booking-host-candidate/scripts/test-booking-host-hosted-forms.mjs"
+          printf '{"type":"module"}\n' > "$RUNNER_TEMP/booking-host-candidate/package.json"
+          node "$RUNNER_TEMP/booking-host-candidate/scripts/test-booking-host-worker.mjs"
+          node "$RUNNER_TEMP/booking-host-candidate/scripts/test-booking-host-hosted-forms.mjs"
+
       - name: Check deferred homepage 3D startup
         run: node --test scripts/test-machine-startup.mjs
 

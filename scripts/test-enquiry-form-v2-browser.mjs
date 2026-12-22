@@ -46,6 +46,25 @@ execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days
 const tls = { key: await readFile(path.join(certDir, 'key.pem')), cert: await readFile(path.join(certDir, 'cert.pem')) };
 const server = createHttpsServer(tls, async (req, res) => {
   try {
+    if (new URL(req.url, 'http://x').pathname === '/api/measurement-consent') {
+      const { validate, readCookie, writeCookie } = await import('../lib/measurement-consent.mjs');
+      const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+      if (req.method === 'GET') {
+        res.writeHead(200, headers);
+        res.end(JSON.stringify({ ok: true, choice: readCookie(req.headers.cookie || '') }));
+        return;
+      }
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const choice = validate(JSON.parse(Buffer.concat(chunks).toString()));
+        if (!choice) { res.writeHead(400, headers); res.end('{}'); return; }
+        res.writeHead(200, { ...headers, 'Set-Cookie': writeCookie(choice) });
+        res.end(JSON.stringify({ ok: true }));
+        return;
+      }
+      res.writeHead(405, headers); res.end('{}'); return;
+    }
     let file = path.join(rootDir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
     if (!file.startsWith(rootDir)) throw new Error('outside');
     if ((await stat(file)).isDirectory()) file = path.join(file, 'index.html');
@@ -174,8 +193,9 @@ function fixture(name) {
   return path.join(fixturesDir, name);
 }
 
-async function openPage({ device = 'iPhone 13', query = '', init = null, intercept = null } = {}) {
+async function openPage({ device = 'iPhone 13', query = '', init = null, intercept = null, consent = null } = {}) {
   const context = await browser.newContext({ ...(device === 'desktop' ? { viewport: { width: 1280, height: 900 } } : devices[device]), ignoreHTTPSErrors: true });
+  if (consent) await context.addCookies([{ name: '__Host-vishar-measurement', value: encodeURIComponent(JSON.stringify({ version: 'v1', ...consent })), url: BASE + '/', secure: true, httpOnly: true, sameSite: 'Strict' }]);
   if (init) await context.addInitScript(init);
   const page = await context.newPage();
   const log = { requests: [], forms: [], rpc: [], uploads: 0, keys: new Set(), errors: [] };
@@ -1026,8 +1046,10 @@ await test('12b large iPhone photo is resized; unreadable file is refused', asyn
 await test('13 UTM attribution and Meta/OpenAI consent handoff; Lead only after save', async () => {
   const { page, context, log } = await openPage({
     query: '&utm_source=meta&utm_medium=paid&utm_campaign=autumn&oppref=abc123',
+    consent: { analytics: true, linkedSource: true, meta: true, openai: true },
     init: () => {
       localStorage.setItem('vishar-cookie-consent', 'granted');
+      localStorage.setItem('vishar-booking-attribution-consent', 'granted');
       localStorage.setItem('vishar-meta-ads-consent', 'granted');
       localStorage.setItem('vishar-meta-ads-consent-version', '2026-10-08-capi');
       localStorage.setItem('vishar-openai-ads-consent', 'granted');
@@ -1058,10 +1080,13 @@ await test('13 UTM attribution and Meta/OpenAI consent handoff; Lead only after 
   assert.ok(leads.every((call) => call[4] && call[4].eventID === fields.idempotencyKey), 'Lead uses the enquiry key for dedup');
   await context.close();
 
-  const declined = await openPage({ init: () => { localStorage.setItem('vishar-cookie-consent', 'denied'); localStorage.setItem('vishar-meta-ads-consent', 'denied'); localStorage.setItem('vishar-openai-ads-consent', 'denied'); } });
+  const declined = await openPage({ query: '&utm_source=meta&utm_campaign=autumn&fbclid=synthetic&oppref=synthetic', init: () => { localStorage.setItem('vishar-cookie-consent', 'denied'); localStorage.setItem('vishar-meta-ads-consent', 'denied'); localStorage.setItem('vishar-openai-ads-consent', 'denied'); } });
   await fillProject(declined.page, { areas: [{ region: 'Arm', placements: ['Shoulder'], work: ['No existing tattoo'] }], design: [fixture('design.jpg')] });
   await send(declined.page);
   const declinedFields = finalSubmission(declined.log).fields;
+  assert.ok(!declinedFields.utmSource);
+  assert.ok(!declinedFields.utmCampaign);
+  assert.ok(!String(declinedFields.landingPage || '').includes('?'));
   assert.equal(declinedFields.metaAdsMeasurementConsent, undefined);
   assert.equal(declinedFields.openaiAdsMeasurementConsent, undefined);
   await declined.context.close();
@@ -1167,10 +1192,34 @@ await test('18 first visit: body areas stay usable while consent is pending', as
       assert.equal(await banner.isVisible(), true, 'a choice is optional to continue');
       await banner.getByRole('button', { name: 'Decline' }).click();
       await banner.waitFor({ state: 'detached' });
-      assert.equal(await page.evaluate(() => localStorage.getItem('vishar-cookie-consent')), 'denied');
+      await page.waitForFunction(() => window.VisharMeasurementConsent?.ready() && window.VisharMeasurementConsent.purpose('analytics') === 'denied');
+      const choice = await page.evaluate(async () => (await (await fetch('/api/measurement-consent')).json()).choice);
+      assert.deepEqual(choice, { version: 'v1', analytics: false, linkedSource: false, meta: false, openai: false });
     } finally {
       await context.close();
     }
+  }
+});
+
+await test('19 Privacy Manage reopens the disclosed choice after a full withdrawal', async () => {
+  const { page, context } = await openPage({ device: 'desktop' });
+  try {
+    await page.goto(`${BASE}/privacy/`);
+    const manage = page.getByRole('button', { name: 'Manage cookie preferences' });
+    await manage.click();
+    const banner = page.locator('#cookie-consent');
+    await banner.waitFor({ state: 'visible' });
+    assert.match(await banner.textContent(), /Meta and ChatGPT advertising measurement/);
+    await banner.getByRole('button', { name: 'Accept' }).click();
+    await page.waitForFunction(() => window.VisharMeasurementConsent?.purpose('meta') === 'granted');
+    await manage.click();
+    await banner.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => window.VisharMeasurementConsent?.purpose('analytics') === 'denied');
+    const current = await page.evaluate(async () => (await (await fetch('/api/measurement-consent')).json()).choice);
+    assert.equal(current.meta, false);
+    assert.equal(current.openai, false);
+  } finally {
+    await context.close();
   }
 });
 
