@@ -65,7 +65,7 @@ import { WorkspaceDetailPage } from './pages/WorkspaceDetailPage';
 import { WorkspacesPage } from './pages/WorkspacesPage';
 
 export function App() {
-  const { state, signOut } = useSession();
+  const { state, profile, signOut } = useSession();
   const { t } = useLanguage();
 
   if (state === 'unconfigured') {
@@ -100,8 +100,10 @@ export function App() {
     );
   }
 
+  // Keyed by profile: a session replaced in place (another tab signing in
+  // without signing out) must not keep what was loaded for the previous one.
   return (
-    <ArtistScopeProvider>
+    <ArtistScopeProvider key={profile?.id}>
       <ControlPlaneAccessProvider>
         <AppShell>
           <LanguageSync />
