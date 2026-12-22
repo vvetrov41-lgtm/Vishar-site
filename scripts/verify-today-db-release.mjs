@@ -239,6 +239,8 @@ export function verifyTodayLineage(source) {
     ['20261212213017', '20261212213019'],
     // PR #1646: trusted lifecycle channel evidence, after both manual-confirmation migrations.
     ['20261214090117', '20261214235153'],
+    // PR #1665: service-only WhatsApp media caption RPC; the matching webhook Worker follows the database.
+    ['20261214235153', '20261221083000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.

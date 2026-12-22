@@ -1269,3 +1269,51 @@ for (const invalid of [
   assert.throws(() => compareProductionMigrationLedger(candidate.replace('0001 | 0001 |', '0001 | |'), files));
   console.log('Lifecycle channel evidence: exact next migration and production prefix PASS');
 }
+
+
+// PR #1665: the sole caption RPC migration, after the 466-version prefix that
+// ends at the lifecycle release. The gate admits by version; the SQL pin here
+// keeps the reviewed bytes from changing under that version.
+{
+  const pending = '20261221083000';
+  const head = '20261214235153';
+  const files = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map(file => file.split('_', 1)[0]).sort()
+    .filter(version => version < pending);
+  assert.equal(predecessor.length, 466);
+  assert.equal(predecessor.at(-1), head);
+  assert.equal(createHash('sha256').update(predecessor.join(',')).digest('hex'),
+    '84a6cbbe0e374ba40c107256a9946e269aba3d22144ead04361c1e04db737c7f');
+  assert.equal(createHash('sha256').update(readFileSync(
+    'supabase/migrations/' + pending + '_whatsapp_media_captions.sql')).digest('hex'),
+    'e946b4802398fe5fe6fedf83cd0ce8b7a9ded06b13e523a27db3f5e2c696244e');
+  const applied = predecessor.map(v => v + ' | ' + v + ' | t').join('\n');
+  const candidate = applied + '\n' + pending + ' | | t';
+  assert.equal(verifyTodayLineage(candidate), pending);
+  assert.deepEqual(verifyTodayReleaseLineage(candidate), [pending]);
+  assert.equal(deferredTodayMigration(candidate), null);
+  assert.deepEqual(compareProductionMigrationLedger(candidate, files).pending, [pending]);
+  // After the apply the ledger is complete and nothing may be admitted again.
+  const done = applied + '\n' + pending + ' | ' + pending + ' | t';
+  assert.deepEqual(compareProductionMigrationLedger(done, files).pending, []);
+  for (const invalid of [
+    done,
+    done + '\n20261222090000 | | t',
+    // Two pending: a later migration may not travel with this one.
+    candidate + '\n20261222090000 | | t',
+    // A different migration in its place.
+    applied + '\n20261221083001 | | t',
+    // Head or an older version still unapplied.
+    candidate.replace(head + ' | ' + head + ' |', head + ' | |'),
+    candidate.replace('20261214090117 | 20261214090117 |', '20261214090117 | |'),
+    // Production holds a version the source does not have.
+    candidate + '\n | 20261221000000 | t',
+    candidate.replace(head + ' | ' + head, head + ' | 20261214235154'),
+    applied,
+  ]) {
+    assert.throws(() => verifyTodayReleaseLineage(invalid));
+    assert.throws(() => deferredTodayMigration(invalid));
+  }
+  console.log('WhatsApp media captions: exact next migration and production prefix PASS');
+}

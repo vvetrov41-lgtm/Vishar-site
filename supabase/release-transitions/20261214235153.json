@@ -1,0 +1,6 @@
+{
+  "from": "20261214235153",
+  "to": "20261221083000",
+  "reason": "PR #1665: service-only WhatsApp media caption RPC; the matching webhook Worker follows the database.",
+  "pr": 1665
+}
