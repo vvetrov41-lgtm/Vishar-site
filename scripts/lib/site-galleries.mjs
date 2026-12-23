@@ -53,7 +53,12 @@ export function renderHomepageStudioGrid() {
 }
 
 /* ── Colour realism / black & grey speciality grids ── */
-const SIMPLE_GALLERY_SIZES = '(min-width: 1024px) min(calc((100vw - 56px) / 4), 344px), (min-width: 768px) calc((100vw - 48px) / 3), calc((100vw - 40px) / 2)';
+const SIMPLE_GALLERY_SIZES = {
+  // Rows of 3, 2, 4 and 3 on desktop; one full-width frame then a pair on phones.
+  'colour-realism': (i) => `(min-width: 768px) ${i === 3 || i === 4 ? 46 : i > 4 && i < 9 ? 23 : 31}vw, ${i % 3 === 0 ? 92 : 46}vw`,
+  // Every third frame leads its group at double size.
+  'black-grey': (i) => `(min-width: 768px) ${i % 3 === 0 ? 61 : 30}vw, ${i % 3 === 0 ? 92 : 46}vw`
+};
 
 const SIMPLE_GALLERIES = {
   'colour-realism': {
@@ -93,7 +98,7 @@ export function renderSimpleGallery(name) {
   return config.files.map(({ file, stem }, i) => {
     const src = `${config.base}${file}`;
     const srcset = thumbSrcset(config.base, stem);
-    return `    <button type="button" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="${esc(config.ariaLabel(i))}" data-file="${file}" data-slot="${i}" data-real="1"><picture><source srcset="${srcset}" sizes="${SIMPLE_GALLERY_SIZES}" type="image/webp"><img src="${src}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(config.alt(i))}" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>`;
+    return `    <button type="button" class="work" aria-label="${esc(config.ariaLabel(i))}" data-file="${file}" data-slot="${i}" data-real="1"><picture><source srcset="${srcset}" sizes="${SIMPLE_GALLERY_SIZES[name](i)}" type="image/webp"><img src="${src}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(config.alt(i))}"></picture></button>`;
   }).join('\n');
 }
 
@@ -104,40 +109,41 @@ export function renderCoverUpPairs() {
     const stem = String(index).padStart(2, '0');
     const beforeAlt = index === 17 ? 'Two old dreamcatcher tattoos on upper arm before cover-up, comparison 17 by Vladimir Vishar' : index === 15 ? 'Old dumbbell tattoo on forearm before cover-up, comparison 15 by Vladimir Vishar' : index === 16 ? 'Old Manchester City crest tattoo on calf before cover-up, comparison 16 by Vladimir Vishar' : index === 14 ? 'Old faded floral tattoo on forearm before cover-up, comparison 14 by Vladimir Vishar' : index === 13 ? 'Old faded cross tattoo on upper arm before cover-up, AI-expanded framing, comparison 13 by Vladimir Vishar' : index === 11 ? 'Old tribal chest and shoulder tattoo before cover-up, comparison 11 by Vladimir Vishar' : index === 12 ? 'Old illustrated forearm tattoo before cover-up, comparison 12 by Vladimir Vishar' : index === 9 ? 'Old illustrated woman portrait on upper arm before cover-up, comparison 9 by Vladimir Vishar' : index === 10 ? 'Old forearm tattoo with lion cover-up stencil applied before tattooing, comparison 10 by Vladimir Vishar' : index === 8 ? 'Old tiger and tribal upper arm tattoo before cover-up, comparison 8 by Vladimir Vishar' : index === 1 ? 'Old black and turquoise tribal tattoo on upper arm before cover-up, comparison 1 by Vladimir Vishar' : index === 2 ? 'Old cursive quote tattoo on ribs before cover-up, comparison 2 by Vladimir Vishar' : index === 3 ? 'Old red pentagram and goat head outline tattoo on forearm before cover-up, comparison 3 by Vladimir Vishar' : index === 4 ? 'Old skull, crossed blades and flames tattoo on upper arm before cover-up, comparison 4 by Vladimir Vishar' : index === 5 ? 'Old cross and script ribbon tattoo on ribs before cover-up, comparison 5 by Vladimir Vishar' : index === 6 ? 'Old faded horned cartoon face tattoo on calf before cover-up, comparison 6 by Vladimir Vishar' : index === 7 ? 'Old faded long-tailed big cat tattoo on forearm before cover-up, comparison 7 by Vladimir Vishar' : `Old tattoo before cover-up, comparison ${index} by Vladimir Vishar`;
     const afterAlt = index === 17 ? 'Completed black and grey warrior portrait with winged helmet upper arm cover-up tattoo, comparison 17 by Vladimir Vishar' : index === 15 ? 'Completed black and grey roaring tiger forearm cover-up tattoo, comparison 15 by Vladimir Vishar' : index === 16 ? 'Completed black and grey Viking portrait calf cover-up tattoo, comparison 16 by Vladimir Vishar' : index === 14 ? 'Completed colour realism leopard forearm cover-up tattoo, comparison 14 by Vladimir Vishar' : index === 13 ? 'Completed black and grey Spartan helmet upper arm cover-up tattoo, comparison 13 by Vladimir Vishar' : index === 11 ? 'Completed black and grey wolf and mountain landscape chest cover-up tattoo, comparison 11 by Vladimir Vishar' : index === 12 ? 'Completed black and grey samurai mask forearm cover-up tattoo, comparison 12 by Vladimir Vishar' : index === 9 ? 'Completed colour castle at night upper arm cover-up tattoo, comparison 9 by Vladimir Vishar' : index === 10 ? 'Completed realistic lion forearm cover-up tattoo, comparison 10 by Vladimir Vishar' : index === 8 ? 'Completed black and grey Viking skull upper arm cover-up tattoo, comparison 8 by Vladimir Vishar' : index === 1 ? 'Black and grey realism cover-up of a shadowed face with skeletal fingers on upper arm, comparison 1 by Vladimir Vishar' : index === 2 ? 'Black and grey realistic samurai helmet and mask cover-up on ribs, comparison 2 by Vladimir Vishar' : index === 3 ? 'Colour realism horror portrait with dark eyes and a hand against the face, forearm cover-up, comparison 3 by Vladimir Vishar' : index === 4 ? 'Colour realism cover-up of a dark skull surrounded by red and orange flames on upper arm, comparison 4 by Vladimir Vishar' : index === 5 ? 'Black and grey realistic raven perched on a twisted branch, rib cover-up, comparison 5 by Vladimir Vishar' : index === 6 ? 'Colour realism cover-up of a large purple-pink flower on calf, comparison 6 by Vladimir Vishar' : index === 7 ? 'Black and grey realism cover-up with a bone-like hand amid water splashes on forearm, comparison 7 by Vladimir Vishar' : `Completed cover-up tattoo, comparison ${index} by Vladimir Vishar`;
-    const responsive = (state) => index === 14 && state === 'before' ? ' srcset="/assets/cover-ups/thumbs/before-14-v2-320.webp 320w, /assets/cover-ups/thumbs/before-14-v2-480.webp 480w, /assets/cover-ups/before-14-v2.webp 693w" sizes="(min-width: 1232px) 280px, (min-width: 768px) 25vw, 50vw"' : index >= 7 ? ` srcset="${thumbSrcset('/assets/cover-ups/', `${state}-${stem}`).replace('960w', index === 10 && state === 'before' ? '904w' : index === 12 && state === 'after' ? '864w' : '960w')}" sizes="(min-width: 1232px) 280px, (min-width: 768px) 25vw, 50vw"` : '';
-    cards.push(`    <figure class="overflow-hidden bg-white/5 rounded-2xl border border-white/10" data-coverup-pair="${index}">
-      <div class="grid grid-cols-2 gap-2 p-2">
+    const responsive = (state) => index === 14 && state === 'before' ? ' srcset="/assets/cover-ups/thumbs/before-14-v2-320.webp 320w, /assets/cover-ups/thumbs/before-14-v2-480.webp 480w, /assets/cover-ups/before-14-v2.webp 693w" sizes="(min-width: 768px) 27vw, 55vw"' : index >= 7 ? ` srcset="${thumbSrcset('/assets/cover-ups/', `${state}-${stem}`).replace('960w', index === 10 && state === 'before' ? '904w' : index === 12 && state === 'after' ? '864w' : '960w')}" sizes="(min-width: 768px) 27vw, 55vw"` : '';
+    cards.push(`    <figure class="pair pair-cover" data-coverup-pair="${index}">
+      <div class="pair-frames">
         <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2 text-center">${index === 10 ? 'Before (stencil)' : 'Before'}</p>
-          <button type="button" data-coverup-state="before" class="group block w-full aspect-[3/4] overflow-hidden rounded-2xl bg-black cursor-zoom-in" aria-label="Open ${esc(beforeAlt)}">
-            <img src="/assets/cover-ups/before-${stem}${index === 14 ? '-v2' : ''}.webp"${responsive('before')} loading="lazy" decoding="async" width="${index === 17 ? 1229 : index === 15 ? 1228 : index === 14 ? 693 : index === 13 ? 1122 : index === 10 ? 904 : index >= 9 ? 1152 : index === 8 ? 968 : index === 7 ? 1152 : 900}" height="${index === 14 ? 866 : index === 13 ? 1402 : index === 8 ? 1290 : index >= 7 ? 1536 : 1200}" alt="${esc(beforeAlt)}" class="w-full h-full" style="object-fit:contain;background:#000">
+          <p class="pair-label">${index === 10 ? 'Before (stencil)' : 'Before'}</p>
+          <button type="button" data-coverup-state="before" class="work" aria-label="Open ${esc(beforeAlt)}">
+            <img src="/assets/cover-ups/before-${stem}${index === 14 ? '-v2' : ''}.webp"${responsive('before')} loading="lazy" decoding="async" width="${index === 17 ? 1229 : index === 15 ? 1228 : index === 14 ? 693 : index === 13 ? 1122 : index === 10 ? 904 : index >= 9 ? 1152 : index === 8 ? 968 : index === 7 ? 1152 : 900}" height="${index === 14 ? 866 : index === 13 ? 1402 : index === 8 ? 1290 : index >= 7 ? 1536 : 1200}" alt="${esc(beforeAlt)}">
           </button>
         </div>
         <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2 text-center">After</p>
-          <button type="button" data-coverup-state="after" class="group block w-full aspect-[3/4] overflow-hidden rounded-2xl bg-black cursor-zoom-in" aria-label="Open ${esc(afterAlt)}">
-            <img src="/assets/cover-ups/after-${stem}.webp"${responsive('after')} loading="lazy" decoding="async" width="${index === 16 ? 1024 : index === 13 ? 1229 : index === 12 ? 864 : index === 11 ? 1024 : index >= 8 ? 1152 : index === 7 ? 1113 : 900}" height="${index >= 7 ? 1536 : 1200}" alt="${esc(afterAlt)}" class="w-full h-full" style="object-fit:contain;background:#000">
+          <p class="pair-label">After</p>
+          <button type="button" data-coverup-state="after" class="work" aria-label="Open ${esc(afterAlt)}">
+            <img src="/assets/cover-ups/after-${stem}.webp"${responsive('after')} loading="lazy" decoding="async" width="${index === 16 ? 1024 : index === 13 ? 1229 : index === 12 ? 864 : index === 11 ? 1024 : index >= 8 ? 1152 : index === 7 ? 1113 : 900}" height="${index >= 7 ? 1536 : 1200}" alt="${esc(afterAlt)}">
           </button>
         </div>
       </div>
     </figure>`);
-    if (index === 4) cards.push(`    <section id="cover-up-pricing" class="md:col-span-2 py-6">
-        <div class="max-w-[900px] mx-auto rounded-3xl border border-white/10 bg-white/5 p-8 md:p-10 text-center">
-            <h2 class="text-2xl md:text-4xl font-semibold mb-4 tracking-tight">How much does a cover-up tattoo cost?</h2>
-            <p class="text-xl text-white mb-4">£140/hr · £980 for 7 hours</p>
-            <p class="text-white/60 leading-relaxed max-w-2xl mx-auto">Cover-ups usually take a similar amount of time to colour realism, even in black and grey. The price depends on the old tattoo and your new design. You pay for tattooing time used; any touch-up after healing is charged separately and is not included in the estimate.</p>
-            <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-4">
-                <a href="/tattoo-price-calculator/" class="px-6 py-3 border border-white/20 rounded-full font-medium hover:bg-white/10 transition-colors">Estimate your budget</a>
-                <a href="/booking/" class="px-6 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-colors">Get a free photo assessment</a>
+    if (index === 5) cards.push(`    <section id="cover-up-pricing" class="pair-note">
+        <div>
+            <h2 class="section-title">How much does a <span class="nowrap">cover-up</span> tattoo cost?</h2>
+            <p class="pair-note-lead">£140/hr · £980 for 7 hours</p>
+            </div><div>
+            <p>Cover-ups usually take a similar amount of time to colour realism, even in black and grey. The price depends on the old tattoo and your new design. You pay for tattooing time used; any touch-up after healing is charged separately and is not included in the estimate.</p>
+            <div class="actions">
+                <a href="/tattoo-price-calculator/" class="pill pill-quiet">Estimate your budget</a>
+                <a href="/booking/" class="pill">Get a free photo assessment</a>
             </div>
-            <p class="mt-6 text-sm text-white/60">Planning a cover-up? <a href="/cover-up-guide/" class="text-white underline underline-offset-4">Get my free illustrated tattoo cover-up guide</a> before you book.</p>
+            <p class="fine">Planning a cover-up? <a href="/cover-up-guide/" class="text-white underline underline-offset-4">Get my free illustrated tattoo cover-up guide</a> before you book.</p>
         </div>
     </section>`);
-    if (index === 8) cards.push(`    <section id="cover-up-options" class="md:col-span-2 py-6 px-0">
-        <div class="max-w-[900px] mx-auto">
-            <div class="rounded-3xl border border-white/10 bg-white/5 p-8 md:p-10">
-                <h2 class="text-2xl font-semibold mb-6">Key things to know about cover-ups</h2>
-                <div class="space-y-6 text-white/50 leading-relaxed">
+    if (index === 9) cards.push(`    <section id="cover-up-options" class="pair-note">
+        <div><h2 class="section-title">Key things to know about cover-ups</h2></div>
+        <div>
+            <div>
+                <div class="prose">
                     <p><span class="text-white font-medium">Darker covers darker.</span> Dark ink generally needs darker areas in the new design, often with more space around the original tattoo. Lighter, faded tattoos give more design freedom.</p>
                     <p><span class="text-white font-medium">Size matters.</span> The cover-up usually needs to be larger than the original. How much larger depends on the old tattoo. I'll explain the required dimensions clearly.</p>
                     <p><span class="text-white font-medium">Laser is optional.</span> Many tattoos can be covered directly. In some cases, even one or two laser lightening sessions may significantly expand the design options. The studio does not offer laser treatment or advice on laser treatment.</p>
@@ -146,14 +152,14 @@ export function renderCoverUpPairs() {
             </div>
         </div>
     </section>`);
-    if (index === 12) cards.push(`    <section id="how-it-works" class="md:col-span-2 py-12 px-4 sm:px-6 bg-apple-darkGray/30 rounded-3xl">
-        <div class="max-w-[900px] mx-auto">
-            <div class="text-center mb-16"><h2 class="text-3xl md:text-4xl font-semibold tracking-tight">Cover-up Process</h2><p class="text-white/40 mt-2">Step by step</p></div>
-            <div class="space-y-8">
-                <div class="flex gap-6 items-start"><div class="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center font-bold shrink-0">1</div><div><h3 class="text-lg font-semibold mb-1">Photo Assessment</h3><p class="text-white/50 leading-relaxed">Send a clear close-up of the old tattoo and a wider shot showing the whole area, in good natural light. I'll assess the colour, density, and scarring to determine what's possible.</p></div></div>
-                <div class="flex gap-6 items-start"><div class="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center font-bold shrink-0">2</div><div><h3 class="text-lg font-semibold mb-1">Honest Feedback</h3><p class="text-white/50 leading-relaxed">I'll explain which designs are realistic for your existing tattoo and which may not work. If the old ink limits your options, you'll know before booking.</p></div></div>
-                <div class="flex gap-6 items-start"><div class="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center font-bold shrink-0">3</div><div><h3 class="text-lg font-semibold mb-1">Custom Design</h3><p class="text-white/50 leading-relaxed">The new design is built around the old tattoo's specific characteristics — using its shapes and shadows as a starting point, not working against them. You'll see the design on session day.</p></div></div>
-                <div class="flex gap-6 items-start"><div class="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center font-bold shrink-0">4</div><div><h3 class="text-lg font-semibold mb-1">Tattoo &amp; Aftercare</h3><p class="text-white/50 leading-relaxed">Cover-ups usually take a similar amount of time to colour realism, even in black and grey. A touch-up may be needed after full healing and is charged separately. Full <a href="/aftercare/" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">aftercare guide</a> provided. I follow up during healing.</p></div></div>
+    if (index === 13) cards.push(`    <section id="how-it-works" class="pair-note">
+        <div><h2 class="section-title">Cover-up Process</h2><p class="section-sub">Step by step</p></div>
+        <div>
+            <div class="steps">
+                <div class="step"><div class="step-n">1</div><div><h3>Photo Assessment</h3><p>Send a clear close-up of the old tattoo and a wider shot showing the whole area, in good natural light. I'll assess the colour, density, and scarring to determine what's possible.</p></div></div>
+                <div class="step"><div class="step-n">2</div><div><h3>Honest Feedback</h3><p>I'll explain which designs are realistic for your existing tattoo and which may not work. If the old ink limits your options, you'll know before booking.</p></div></div>
+                <div class="step"><div class="step-n">3</div><div><h3>Custom Design</h3><p>The new design is built around the old tattoo's specific characteristics — using its shapes and shadows as a starting point, not working against them. You'll see the design on session day.</p></div></div>
+                <div class="step"><div class="step-n">4</div><div><h3>Tattoo &amp; Aftercare</h3><p>Cover-ups usually take a similar amount of time to colour realism, even in black and grey. A touch-up may be needed after full healing and is charged separately. Full <a href="/aftercare/" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">aftercare guide</a> provided. I follow up during healing.</p></div></div>
             </div>
         </div>
     </section>`);
@@ -190,20 +196,23 @@ export async function renderSpecialityGallery(name) {
 
   if (name === 'healed') return renderHealedPairs(config, metadata, stems, sourceExtension);
 
-  const sizes = '(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw';
+  const lead = (index) => name === 'portrait' && (index === 0 || index === 13);
+  const sizes = (index) => (name === 'large-scale'
+    ? '(min-width: 768px) 60vh, 78vw'
+    : `(min-width: 768px) ${lead(index) ? 46 : 23}vw, ${lead(index) ? 92 : 46}vw`);
 
   return stems.map((stem, index) => {
     const info = metadata[stem] || {};
     const alt = info.alt || `${config.genericAlt} - image ${index + 1}`;
     const caption = info.caption || info.healed_for || '';
     const source = `${config.base}${stem}${sourceExtension}`;
-    const img = `<img src="${source}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}" class="w-full h-full transition-transform duration-1000 group-hover:scale-105">`;
+    const img = `<img src="${source}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}">`;
     const media = thumbnailWidths.length
-      ? `<picture><source type="image/webp" srcset="${thumbnailWidths.map((w) => `${config.base}thumbs/${stem}-${w}.webp ${w}w`).join(', ')}" sizes="${sizes}">${img}</picture>`
+      ? `<picture><source type="image/webp" srcset="${thumbnailWidths.map((w) => `${config.base}thumbs/${stem}-${w}.webp ${w}w`).join(', ')}" sizes="${sizes(index)}">${img}</picture>`
       : img;
 
-    return `        <figure class="overflow-hidden bg-white/5 rounded-2xl">
-          <a href="${source}" data-speciality-lightbox data-lightbox-alt="${esc(alt)}" class="group block aspect-[3/4] overflow-hidden" aria-label="Open ${esc(alt)}">
+    return `        <figure${lead(index) ? ' class="is-lead"' : ''}>
+          <a href="${source}" data-speciality-lightbox data-lightbox-alt="${esc(alt)}" class="work" aria-label="Open ${esc(alt)}">
             ${media}
           </a>${caption ? `
           <figcaption class="p-4 text-sm text-white/50">${esc(caption)}</figcaption>` : ''}
@@ -222,21 +231,21 @@ function renderHealedPairs(config, metadata, stems, sourceExtension) {
     const freshSource = `${config.base}fresh/${stem}.webp`;
     const source = `${config.base}${stem}${sourceExtension}`;
     // 05 keeps its cache-busting query so the served image matches production.
-    const healedSource = stem === '05' ? `${source}?v=20260907` : source;
+    const healedSource = stem === '05' ? `${source}?v=20261223` : source;
 
-    const media = (src, alt) => `<img src="${src}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}" class="w-full h-full transition-transform duration-1000 group-hover:scale-105" style="object-fit:contain;background:#000">`;
+    const media = (src, alt) => `<img src="${src}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}">`;
 
-    return `        <figure class="overflow-hidden bg-white/5 rounded-2xl border border-white/10">
-          <div class="grid grid-cols-2 gap-2 p-2">
+    return `        <figure class="pair pair-healed">
+          <div class="pair-frames">
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2 text-center">Fresh</p>
-              <a href="${freshSource}" data-speciality-lightbox data-lightbox-alt="${esc(freshAlt)}" class="group block aspect-[3/4] overflow-hidden rounded-2xl bg-black" aria-label="Open ${esc(freshAlt)}">
+              <p class="pair-label">Fresh</p>
+              <a href="${freshSource}" data-speciality-lightbox data-lightbox-alt="${esc(freshAlt)}" class="work" aria-label="Open ${esc(freshAlt)}">
                 ${media(freshSource, freshAlt)}
               </a>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2 text-center">Healed</p>
-              <a href="${healedSource}" data-speciality-lightbox data-lightbox-alt="${esc(healedAlt)}" class="group block aspect-[3/4] overflow-hidden rounded-2xl bg-black" aria-label="Open ${esc(healedAlt)}">
+              <p class="pair-label">Healed</p>
+              <a href="${healedSource}" data-speciality-lightbox data-lightbox-alt="${esc(healedAlt)}" class="work" aria-label="Open ${esc(healedAlt)}">
                 ${media(healedSource, healedAlt)}
               </a>
             </div>

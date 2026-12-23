@@ -77,6 +77,23 @@ try{
    assert.ok(snapshots[2].state.target<snapshots[0].state.target-.15);
    assert.ok(snapshots[2].stats.frames>snapshots[0].stats.frames);
    assert.equal(requests.filter(u=>/tattoo-machine\.glb/.test(u)).length,1);
+   // The actual grid opens in place. Check forward, reverse and direct anchor entry.
+   const gallery=page.locator('#portfolio');
+   const grid=page.locator('#portfolio-grid');
+   assert.equal(await page.locator('#machine-seq + #portfolio').count(),1);
+   await scroll(page,anchors.assemblyEnd);
+   await page.waitForSelector('#portfolio.opening');
+   const opened=await gallery.evaluate(el=>['--prints-in','--edges-in'].map(key=>Number(el.style.getPropertyValue(key))));
+   assert.ok(opened[0]>opened[1] && opened[1]>0 && opened[0]<1);
+   assert.notEqual(await grid.evaluate(el=>getComputedStyle(el).clipPath),'none');
+   await scroll(page,midpoint);
+   await page.waitForSelector('#portfolio.waiting-for-machine',{state:'attached'});
+   assert.equal(await grid.isVisible(),false);
+   await page.evaluate(()=>{location.hash='portfolio';});
+   await page.waitForFunction(()=>Math.abs(document.querySelector('#portfolio').getBoundingClientRect().top-80)<2);
+   assert.equal(await grid.isVisible(),true);
+   assert.equal(await grid.evaluate(el=>getComputedStyle(el).clipPath),'none');
+   assert.equal(requests.some(url=>url.includes('/portfolio/cinematic/')),false);
    assert.deepEqual(errors,[]);
    const result={label,ready,snapshots,heavy:requests.filter(u=>/three\.min\.js|tattoo-machine\.glb/.test(u))};
    await writeFile(resolve(evidence,label+'.json'),JSON.stringify(result,null,2));
@@ -92,6 +109,8 @@ try{
   await page.goto(base+'/');
   await page.waitForFunction(()=>window.__machine?.mode==='static');
   assert.deepEqual(heavy,[]);
+  assert.equal(await page.locator('#portfolio-grid').isVisible(),true);
+  assert.equal(await page.locator('#portfolio').evaluate(el=>getComputedStyle(el).marginTop),'0px');
   console.log('MACHINE_REDUCED_MOTION_OK');
  }finally{await reduced.close();}
 }finally{await browser.close();await new Promise(r=>server.close(r));}

@@ -1,7 +1,7 @@
 /* Self-hosted Inter + Playfair Display faces, replacing the former Google
    Fonts runtime requests. Latin-subset, static, roman-only files matching
    what was actually requested and rendered before self-hosting — see
-   scripts/vendor-fonts.mjs for provenance and assets/vendor/fonts/*/LICENSE
+   scripts/vendor-fonts.mjs for provenance and the LICENSE file in each assets/vendor/fonts folder
    for the OFL license text. */
 
 @font-face {

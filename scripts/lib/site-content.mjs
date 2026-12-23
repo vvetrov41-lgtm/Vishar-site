@@ -46,7 +46,7 @@ export const COLLECTION_LINKS = [
     label: 'Colour Realism',
     href: '/colour-realism-tattoo-london/',
     description: 'Vivid photorealistic colour tattoos and custom compositions.',
-    image: '/assets/colour-realism/02.webp',
+    image: '/assets/colour-realism/thumbs/02-720.webp',
     alt: 'Colour realism tattoo by Vladimir Vishar'
   },
   {
@@ -54,7 +54,7 @@ export const COLLECTION_LINKS = [
     label: 'Black & Grey',
     href: '/black-and-grey-realism-london/',
     description: 'Black and grey realism with strong tonal structure and depth.',
-    image: '/assets/black-grey/08.webp',
+    image: '/assets/black-grey/thumbs/08-720.webp',
     alt: 'Black and grey realism tattoo by Vladimir Vishar London - 8'
   },
   {
@@ -62,7 +62,7 @@ export const COLLECTION_LINKS = [
     label: 'Cover-ups',
     href: '/cover-up-tattoo-london/',
     description: 'Before and after transformations of existing tattoos.',
-    image: '/assets/cover-ups/after-01.webp',
+    image: '/assets/cover-ups/thumbs/after-16-720.webp',
     alt: 'Completed cover-up tattoo by Vladimir Vishar'
   },
   {
@@ -70,7 +70,7 @@ export const COLLECTION_LINKS = [
     label: 'Portraits',
     href: '/portrait-tattoo-artist-london/',
     description: 'Colour and black-and-grey portrait realism.',
-    image: '/assets/portraits/05.webp',
+    image: '/assets/portraits/thumbs/05-720.webp',
     alt: 'Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar'
   },
   {
@@ -78,7 +78,7 @@ export const COLLECTION_LINKS = [
     label: 'Large Scale',
     href: '/large-scale-realism-tattoo-london/',
     description: 'Sleeves and multi-session realism projects.',
-    image: '/assets/large-scale/04.jpg',
+    image: '/assets/large-scale/thumbs/04-720.webp',
     alt: 'Large-scale black and grey realism back piece by Vladimir Vishar',
     objectPosition: '50% 29%'
   },
@@ -132,6 +132,11 @@ const MOBILE_SOCIALS = [
   }
 ];
 
+/* Destinations grouped by what a visitor is trying to do. Footer keeps the
+   full list; the header shows the client path first. */
+const PRIMARY_LINKS = ['about', 'calculator'].map((id) => NAV_LINKS.find((l) => l.id === id));
+const GUIDE_LINKS = ['aftercare', 'cover-up-guide', 'faq', 'book', 'ai-tools'].map((id) => NAV_LINKS.find((l) => l.id === id));
+
 /* Matches the browser-side esc(): textContent -> innerHTML escapes &, < and >. */
 export function esc(str) {
   return String(str)
@@ -146,64 +151,38 @@ function cls(value) {
 }
 
 /* ── Navigation ── */
+const CHEVRON = (size) => `<svg class="${size === 12 ? 'portfolio-nav-chevron' : 'mobile-portfolio-chevron'}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
+
 export function renderNav(pageId) {
-  const portfolioActive = COLLECTION_LINKS.some((item) => item.id === pageId);
+  const current = (id) => (id === pageId ? ' aria-current="page"' : '');
 
-  const desktopPortfolioLinks = COLLECTION_LINKS
-    .map((item) => `        <a href="${item.href}"${cls(item.id === pageId ? 'is-active' : '')}>${esc(item.label)}</a>`)
-    .join('\n');
-
-  const mobilePortfolioLinks = COLLECTION_LINKS
-    .map((item) => `        <a href="${item.href}" onclick="toggleMenu()"${cls(item.id === pageId ? 'text-apple-blue' : '')}>${esc(item.label)}</a>`)
-    .join('\n');
-
-  const desktopLinks = NAV_LINKS.map((l) => {
-    const link = `        <a href="${l.href}"${cls('hover:text-white transition-colors ' + (l.id === pageId ? 'text-white' : ''))}>${esc(l.label)}</a>`;
-    if (l.id === 'cover-up-guide') return '';
-    if (l.id === 'aftercare') return `        <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-          <summary${cls('portfolio-desktop-trigger ' + (['aftercare','cover-up-guide'].includes(pageId) ? 'text-white' : ''))}>Guides
-            <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </summary>
+  const desktopMenu = (id, label, links) => `        <details id="${id}" class="portfolio-desktop-wrap">
+          <summary${cls('portfolio-desktop-trigger ' + (links.some((l) => l.id === pageId) ? 'text-white' : ''))}>${label} ${CHEVRON(12)}</summary>
           <div class="portfolio-desktop-menu">
-        <a href="/aftercare/"${cls(pageId === 'aftercare' ? 'is-active' : '')}>Aftercare</a>
-        <a href="/cover-up-guide/"${cls(pageId === 'cover-up-guide' ? 'is-active' : '')}>Cover-up Guide</a>
+${links.map((l) => `            <a href="${l.href}"${cls(l.id === pageId ? 'is-active' : '')}${current(l.id)}>${esc(l.label)}</a>`).join('\n')}
           </div>
         </details>`;
-    if (l.id !== 'home') return link;
-    return `${link}
-        <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
-          <summary${cls('portfolio-desktop-trigger ' + (portfolioActive ? 'text-white' : ''))}>Portfolio
-            <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-          </summary>
-          <div class="portfolio-desktop-menu">
-${desktopPortfolioLinks}
-          </div>
-        </details>`;
-  }).filter(Boolean).join('\n');
 
-  const mobileLinks = NAV_LINKS.map((l) => {
-    const link = `      <a href="${l.href}" onclick="toggleMenu()"${cls('transition-colors ' + (l.id === pageId ? 'text-apple-blue' : 'hover:text-white/80'))}>${esc(l.label)}</a>`;
-    if (l.id === 'cover-up-guide') return '';
-    if (l.id === 'aftercare') return `      <details id="mobile-guides-menu"${cls('mobile-portfolio ' + (['aftercare','cover-up-guide'].includes(pageId) ? 'is-active' : ''))}>
-        <summary class="mobile-portfolio-toggle">Guides
-          <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </summary>
+  const desktopLinks = [
+    desktopMenu('desktop-portfolio-menu', 'Portfolio', COLLECTION_LINKS),
+    ...PRIMARY_LINKS.map((l) => `        <a href="${l.href}"${cls('hover:text-white transition-colors ' + (l.id === pageId ? 'text-white' : ''))}${current(l.id)}>${esc(l.label)}</a>`),
+    desktopMenu('desktop-guides-menu', 'Guides', GUIDE_LINKS)
+  ].join('\n');
+
+  const mobileLink = (l) => `      <a href="${l.href}" onclick="toggleMenu()"${cls('transition-colors ' + (l.id === pageId ? 'text-apple-blue' : 'hover:text-white/80'))}${current(l.id)}>${esc(l.label)}</a>`;
+  const mobileMenu = (id, label, links) => `      <details id="${id}"${cls('mobile-portfolio ' + (links.some((l) => l.id === pageId) ? 'is-active' : ''))}>
+        <summary class="mobile-portfolio-toggle">${label} ${CHEVRON(22)}</summary>
         <div class="mobile-portfolio-links">
-        <a href="/aftercare/" onclick="toggleMenu()"${cls(pageId === 'aftercare' ? 'text-apple-blue' : '')}>Aftercare</a>
-        <a href="/cover-up-guide/" onclick="toggleMenu()"${cls(pageId === 'cover-up-guide' ? 'text-apple-blue' : '')}>Cover-up Guide</a>
+${links.map((l) => `          <a href="${l.href}" onclick="toggleMenu()"${cls(l.id === pageId ? 'text-apple-blue' : '')}${current(l.id)}>${esc(l.label)}</a>`).join('\n')}
         </div>
       </details>`;
-    if (l.id !== 'home') return link;
-    return `${link}
-      <details id="mobile-portfolio-menu"${cls('mobile-portfolio ' + (portfolioActive ? 'is-active' : ''))}>
-        <summary class="mobile-portfolio-toggle">Portfolio
-          <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </summary>
-        <div class="mobile-portfolio-links">
-${mobilePortfolioLinks}
-        </div>
-      </details>`;
-  }).filter(Boolean).join('\n');
+
+  const mobileLinks = [
+    mobileLink(NAV_LINKS[0]),
+    mobileMenu('mobile-portfolio-menu', 'Portfolio', COLLECTION_LINKS),
+    ...PRIMARY_LINKS.map(mobileLink),
+    mobileMenu('mobile-guides-menu', 'Guides', GUIDE_LINKS)
+  ].join('\n');
 
   const mobileSocialLinks = MOBILE_SOCIALS.map((s) => {
     const isEmail = s.href.indexOf('mailto:') === 0;
@@ -214,13 +193,14 @@ ${mobilePortfolioLinks}
         </a>`;
   }).join('\n');
 
-  return `<nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-    <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-      <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-      <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60 items-center">
+  return `<nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+    <div class="site-bar-row h-14 flex items-center">
+      <a href="/" class="site-name">Vladimir Vishar</a>
+      <div class="site-links hidden lg:flex items-center">
 ${desktopLinks}
       </div>
-      <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+${pageId === 'booking' ? '' : `      <a class="site-enquire" href="${BOOKING_URL}">Enquire</a>
+`}      <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
               aria-label="Toggle menu" aria-controls="mobile-overlay"
               aria-expanded="false" id="mobile-menu-toggle">
         <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
@@ -243,7 +223,7 @@ ${mobileSocialLinks}
         </div>
         <a href="${BOOKING_URL}"
            class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-           onclick="toggleMenu()">Start an inquiry</a>
+           onclick="toggleMenu()">Send a tattoo enquiry</a>
       </div>
     </div>
   </nav>`;
@@ -263,8 +243,8 @@ export function renderFooter() {
     .map((s) => `            <a href="${s.href}" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">${esc(s.label)}</a>`)
     .join('\n');
 
-  return `<footer class="py-20 border-t border-white/5 px-6">
-    <div class="max-w-[1200px] mx-auto">
+  return `<footer class="site-foot">
+    <div class="wrap">
       <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
         <div>
           <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
@@ -273,37 +253,37 @@ export function renderFooter() {
           <a href="mailto:${EMAIL}" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">${EMAIL}</a>
         </div>
         <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Pages</p>
+          <p class="site-foot-label">Pages</p>
           <div class="flex flex-col space-y-2 text-sm text-white/60">
 ${pageLinks}
           </div>
         </div>
         <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Collections</p>
+          <p class="site-foot-label">Collections</p>
           <div class="flex flex-col space-y-2 text-sm text-white/60">
 ${collectionLinks}
           </div>
         </div>
         <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Social</p>
+          <p class="site-foot-label">Social</p>
           <div class="flex flex-col space-y-2 text-sm text-white/60">
 ${socialLinks}
           </div>
         </div>
       </div>
       <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
-        <div class="text-xs text-white/40 uppercase tracking-[0.4em]">
+        <div class="text-xs text-white/60">
           &copy; <span data-current-year>${FOOTER_YEAR}</span> Vladimir Vishar. All rights reserved.
         </div>
         <div class="flex items-center gap-6">
           <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
           <a href="${BOOKING_URL}"
              class="text-xs text-white/60 hover:text-white transition-colors">
-            Start an inquiry →
+            Send a tattoo enquiry →
           </a>
         </div>
       </div>
-      <p class="mt-3 text-xs text-white/40 leading-relaxed text-center">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
+      <p class="mt-3 text-xs text-white/60 leading-relaxed">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
     </div>
   </footer>`;
 }
@@ -312,44 +292,34 @@ ${socialLinks}
 export function renderPortfolioCrosslinks(pageId) {
   const others = COLLECTION_LINKS.filter((item) => item.id !== pageId);
 
-  const cards = others.map((item) => `        <a href="${item.href}" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-          <h3 class="text-lg font-semibold text-white">${esc(item.label)}</h3>
-          <p class="mt-2 text-sm leading-relaxed text-white/50">${esc(item.description)}</p>
-          <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-        </a>`).join('\n');
+  const tiles = others.map((item) => `      <a href="${item.href}" class="shelf-item">
+        <span class="shelf-photo"><img src="${item.image}" alt="" loading="lazy" decoding="async"${item.objectPosition ? ` style="object-position:${item.objectPosition}"` : ''}></span>
+        <h3>${esc(item.label)}</h3>
+        <p>${esc(item.description)}</p>
+      </a>`).join('\n');
 
-  return `<section id="portfolio-crosslinks" class="py-20 px-6 border-y border-white/5">
-  <div class="max-w-[1200px] mx-auto">
-    <div class="text-center mb-10">
-      <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-4">Portfolio</p>
-      <h2 class="text-3xl md:text-4xl font-semibold tracking-tight">Explore other galleries</h2>
-    </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-${cards}
+  return `<section id="portfolio-crosslinks" class="band shelf-band">
+  <div class="wrap">
+    <h2 class="section-title">Explore other galleries</h2>
+    <div class="shelf">
+${tiles}
     </div>
   </div>
 </section>`;
 }
 
-/* ── Homepage: portfolio collection cards under the main grid ── */
+/* ── Homepage: one tall frame per gallery, under the main grid ── */
 export function renderHomepagePortfolioCollections() {
-  const cards = COLLECTION_LINKS.map((item) => `      <a href="${item.href}" class="group overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] transition-colors hover:bg-white/[0.06]">
-        <div class="aspect-[16/10] overflow-hidden bg-white/5">
-          <img src="${item.image}" alt="${esc(item.alt)}" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"${item.objectPosition ? ` style="object-position:${item.objectPosition}"` : ''}>
-        </div>
-        <div class="p-5 text-left">
-          <h3 class="text-lg font-semibold text-white">${esc(item.label)}</h3>
-          <p class="mt-2 text-sm leading-relaxed text-white/50">${esc(item.description)}</p>
-          <span class="mt-4 inline-block text-sm text-white/70">View gallery →</span>
-        </div>
-      </a>`).join('\n');
+  const tiles = COLLECTION_LINKS.map((item) => `    <a href="${item.href}" class="shelf-item">
+      <span class="shelf-photo"><img src="${item.image}" alt="${esc(item.alt)}" loading="lazy" decoding="async"${item.objectPosition ? ` style="object-position:${item.objectPosition}"` : ''}></span>
+      <h3>${esc(item.label)}</h3>
+      <p>${esc(item.description)}</p>
+    </a>`).join('\n');
 
-  return `<div id="portfolio-collections" class="max-w-[1400px] mx-auto mt-10">
-  <div class="mb-5 text-center">
-    <p class="text-xs uppercase tracking-[0.28em] text-white/60">Portfolio galleries</p>
-  </div>
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-${cards}
+  return `<div id="portfolio-collections">
+  <h2>Portfolio galleries</h2>
+  <div class="shelf">
+${tiles}
   </div>
 </div>`;
 }

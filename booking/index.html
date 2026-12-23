@@ -114,46 +114,41 @@
     @media(prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
   </style>
   <script>window.PAGE_ID = 'booking';</script>
+<link rel="stylesheet" href="/assets/css/studio.css?v=20261223cde"><link rel="stylesheet" href="/assets/css/studio-forms.css?v=20261223">
 </head>
 <body class="antialiased">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <div id="site-nav">
     <!-- build:nav -->
-    <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-        <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-          <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-          <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60 items-center">
-            <a href="/" class="hover:text-white transition-colors">Home</a>
+    <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+        <div class="site-bar-row h-14 flex items-center">
+          <a href="/" class="site-name">Vladimir Vishar</a>
+          <div class="site-links hidden lg:flex items-center">
             <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
-              <summary class="portfolio-desktop-trigger">Portfolio
-                <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="portfolio-desktop-trigger">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="portfolio-desktop-menu">
-            <a href="/colour-realism-tattoo-london/">Colour Realism</a>
-            <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
-            <a href="/cover-up-tattoo-london/">Cover-ups</a>
-            <a href="/portrait-tattoo-artist-london/">Portraits</a>
-            <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
-            <a href="/healed-tattoos/">Fresh vs Healed</a>
+                <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                <a href="/healed-tattoos/">Fresh vs Healed</a>
               </div>
             </details>
-            <a href="/booking/" class="hover:text-white transition-colors text-white">Book a Tattoo</a>
-            <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
             <a href="/about/" class="hover:text-white transition-colors">About</a>
-            <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+            <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
             <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-              <summary class="portfolio-desktop-trigger">Guides
-                <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="portfolio-desktop-trigger">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="portfolio-desktop-menu">
-            <a href="/aftercare/">Aftercare</a>
-            <a href="/cover-up-guide/">Cover-up Guide</a>
+                <a href="/aftercare/">Aftercare</a>
+                <a href="/cover-up-guide/">Cover-up Guide</a>
+                <a href="/faq/">FAQ</a>
+                <a href="/book/">The Book</a>
+                <a href="/ai-tools/">Studio Tools</a>
               </div>
             </details>
-            <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
-            <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
           </div>
-          <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+          <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
                   aria-label="Toggle menu" aria-controls="mobile-overlay"
                   aria-expanded="false" id="mobile-menu-toggle">
             <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
@@ -171,33 +166,28 @@
              aria-hidden="true">
           <a href="/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Home</a>
           <details id="mobile-portfolio-menu" class="mobile-portfolio">
-            <summary class="mobile-portfolio-toggle">Portfolio
-              <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </summary>
+            <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
             <div class="mobile-portfolio-links">
-            <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
-            <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
-            <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
-            <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
-            <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
-            <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+              <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+              <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+              <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+              <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
+              <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+              <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
             </div>
           </details>
-          <a href="/booking/" onclick="toggleMenu()" class="transition-colors text-apple-blue">Book a Tattoo</a>
-          <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
           <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
-          <a href="/book/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">The Book</a>
+          <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
           <details id="mobile-guides-menu" class="mobile-portfolio">
-            <summary class="mobile-portfolio-toggle">Guides
-              <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </summary>
+            <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
             <div class="mobile-portfolio-links">
-            <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
-            <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
+              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+              <a href="/book/" onclick="toggleMenu()">The Book</a>
+              <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
             </div>
           </details>
-          <a href="/faq/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">FAQ</a>
-          <a href="/ai-tools/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Studio Tools</a>
           <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
             <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
             <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
@@ -233,38 +223,30 @@
             </div>
             <a href="/booking/"
                class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-               onclick="toggleMenu()">Start an inquiry</a>
+               onclick="toggleMenu()">Send a tattoo enquiry</a>
           </div>
         </div>
       </nav>
     <!-- /build:nav -->
   </div>
   <main id="main-content" tabindex="-1">
-    <div class="pt-20 px-6 max-w-[1100px] mx-auto">
-      <nav aria-label="Breadcrumb" class="text-xs text-white/50"><a href="/" class="text-white/60 hover:text-white">Home</a><span class="mx-2">/</span><span class="text-white/70">Tattoo enquiry</span></nav>
-    </div>
+    <div class="crumbs wrap"><nav aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Tattoo enquiry</span></nav></div>
 
-    <header class="pt-6 pb-8 md:pt-10 md:pb-12 px-6">
-      <div class="max-w-[900px] mx-auto text-center">
-        <h1 class="hero-title text-3xl md:text-5xl font-semibold mb-3">Tell me about your tattoo.</h1>
-        <p class="text-sm md:text-base leading-relaxed text-white/70">
-          <span class="block sm:inline">Private studio in West Kensington, London</span>
-          <span class="hidden sm:inline" aria-hidden="true"> · </span><span>£140/hour · £980 for 7 hours</span>
-        </p>
-      </div>
-    </header>
+    <div class="enquiry wrap">
+      <header>
+        <h1 class="display hero-title">Tell me about your tattoo.</h1>
+        <p class="enquiry-rate"><span>Private studio in West Kensington, London</span> <span aria-hidden="true">·</span> <span>£140/hour · £980 for 7 hours</span></p>
+      </header>
 
-    <section class="px-6 pb-24">
-      <div class="max-w-[1200px] mx-auto grid md:grid-cols-2 gap-8 lg:gap-12 items-start">
-        <div>
-          <div id="booking-calculator-option" class="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-4">
+      <div class="enquiry-main">
+          <div id="booking-calculator-option" class="calculator-option">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><p class="text-sm font-medium">Want to check the price first?</p><p class="text-xs text-white/50 mt-1">Optional · Estimate your total project budget before sending an enquiry. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront.</p></div>
               <a id="booking-calculator-open" class="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-3 text-sm font-medium hover:bg-white/10" href="/tattoo-price-calculator/">Open calculator</a>
             </div>
           </div>
           <div id="enquiry-v2" aria-live="off"></div>
-          <form id="tattoo-enquiry-form" class="rounded-3xl border border-white/10 bg-white/[0.03] p-6 md:p-10" novalidate>
+          <form id="tattoo-enquiry-form" class="legacy-form" novalidate>
             <div class="grid md:grid-cols-2 gap-5">
               <label><span class="field-label">Full name <span class="required">*</span></span><input class="form-field" type="text" name="name" autocomplete="name" maxlength="120" required></label>
               <label><span class="field-label">Email <span class="required">*</span></span><input class="form-field" type="email" name="email" autocomplete="email" maxlength="320" required></label>
@@ -289,31 +271,27 @@
             <button id="enquiry-submit" type="submit" class="mt-7 w-full rounded-full bg-white px-6 py-4 font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Send enquiry to Vladimir</button>
             <p id="enquiry-status" class="status-box mt-4 text-sm text-white/50" role="status" aria-live="polite"></p>
           </form>
-          <div id="enquiry-success" class="hidden rounded-3xl border border-green-400/30 bg-green-400/10 p-6 md:p-10" role="status" aria-live="polite" tabindex="-1">
-            <p class="text-xs uppercase tracking-[0.25em] text-green-400 mb-4">Enquiry sent</p>
-            <h2 class="text-2xl md:text-3xl font-semibold mb-4">Thank you. Your enquiry has been sent.</h2>
+          <div id="enquiry-success" class="hidden enquiry-success" role="status" aria-live="polite" tabindex="-1">
+            <p class="kicker">Enquiry sent</p>
+            <h2 class="section-title">Thank you. Your enquiry has been sent.</h2>
             <p id="enquiry-success-message" class="text-sm md:text-base leading-relaxed text-white/60"></p>
           </div>
-        </div>
-        <aside>
-          <div id="booking-consent"></div>
-          <div class="space-y-5">
-            <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-              <p class="text-xs uppercase tracking-[0.25em] text-white/35 mb-4">Before you send</p>
-              <ul class="space-y-3 text-sm leading-relaxed text-white/50">
-                <li>I focus on medium and large colour or black-and-grey realism projects.</li>
-                <li>For cover-ups, please attach at least one clear photo of the existing tattoo. A close-up and a wider placement photo are recommended.</li>
-                <li>I’ll confirm the exact studio address with your appointment.</li>
-              </ul>
-            </div>
-            <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-              <p class="text-sm font-medium mb-2">What happens next?</p>
-              <p class="text-sm leading-relaxed text-white/50">I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
-            </div>
-          </div>
-        </aside>
       </div>
-    </section>
+
+      <aside>
+          <div id="booking-consent"></div>
+          <div class="enquiry-notes">
+            <h2>What happens next?</h2>
+            <p>I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
+            <h2>Before you send</h2>
+            <ul>
+              <li>I focus on medium and large colour or black-and-grey realism projects.</li>
+              <li>For cover-ups, please attach at least one clear photo of the existing tattoo. A close-up and a wider placement photo are recommended.</li>
+              <li>I’ll confirm the exact studio address with your appointment.</li>
+            </ul>
+          </div>
+      </aside>
+    </div>
 </main>
 <dialog id="booking-calculator-dialog" aria-labelledby="booking-calculator-title">
   <div class="booking-calculator-header"><h2 id="booking-calculator-title" class="text-lg font-semibold">Tattoo price calculator</h2><button id="booking-calculator-close" type="button" aria-label="Close calculator">×</button></div>
@@ -328,8 +306,8 @@
 </dialog>
   <div id="site-footer">
     <!-- build:footer -->
-    <footer class="py-20 border-t border-white/5 px-6">
-        <div class="max-w-[1200px] mx-auto">
+    <footer class="site-foot">
+        <div class="wrap">
           <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
             <div>
               <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
@@ -338,7 +316,7 @@
               <a href="mailto:info@vishartattoo.com" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">info@vishartattoo.com</a>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Pages</p>
+              <p class="site-foot-label">Pages</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="/" class="hover:text-white transition-colors">Home</a>
                 <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
@@ -352,7 +330,7 @@
               </div>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Collections</p>
+              <p class="site-foot-label">Collections</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="/colour-realism-tattoo-london/" class="hover:text-white transition-colors">Colour Realism</a>
                 <a href="/black-and-grey-realism-london/" class="hover:text-white transition-colors">Black &amp; Grey</a>
@@ -363,7 +341,7 @@
               </div>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Social</p>
+              <p class="site-foot-label">Social</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Instagram</a>
                 <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">YouTube</a>
@@ -373,18 +351,18 @@
             </div>
           </div>
           <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
-            <div class="text-xs text-white/40 uppercase tracking-[0.4em]">
+            <div class="text-xs text-white/60">
               &copy; <span data-current-year>2026</span> Vladimir Vishar. All rights reserved.
             </div>
             <div class="flex items-center gap-6">
               <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
               <a href="/booking/"
                  class="text-xs text-white/60 hover:text-white transition-colors">
-                Start an inquiry →
+                Send a tattoo enquiry →
               </a>
             </div>
           </div>
-          <p class="mt-3 text-xs text-white/40 leading-relaxed text-center">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
+          <p class="mt-3 text-xs text-white/60 leading-relaxed">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
         </div>
       </footer>
     <!-- /build:footer -->

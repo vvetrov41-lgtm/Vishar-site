@@ -20,11 +20,6 @@
   if (!section) return;
   var portfolio = document.getElementById('portfolio');
   var footer = document.getElementById('site-footer');
-  var portfolioIntro = document.getElementById('portfolio-intro');
-  var leadFeature = portfolioIntro ? portfolioIntro.querySelector('.portfolio-feature--lead') : null;
-  var followFeature = portfolioIntro ? portfolioIntro.querySelector('.portfolio-feature--follow') : null;
-  var leadFeatureImg = leadFeature ? leadFeature.querySelector('img') : null;
-  var followFeatureImg = followFeature ? followFeature.querySelector('img') : null;
   var stage = section.querySelector('.machine-stage');
   var canvasHost = section.querySelector('.machine-canvas');
   var poster = section.querySelector('.machine-poster');
@@ -101,7 +96,9 @@
     staticReason = reason || 'unknown';
     section.dataset.staticReason = staticReason;
     if (reason) console.warn('[machine] static mode: ' + reason);
+    setBackgroundActive(false);
     stopLoop();
+    if (portfolio) portfolio.classList.remove('waiting-for-machine', 'opening');
     section.classList.remove('is-live');
     section.classList.add('is-static');
     docEl.classList.add('machine-static');
@@ -146,71 +143,20 @@
     return clamp((y - metrics.assemblyStart) / Math.max(1, metrics.assemblyEnd - metrics.assemblyStart), 0, 1);
   }
 
-  // Handoff: the first full-screen tattoo is the continuation of the final
-  // close-up. It lies over the last viewport of the machine section and fades
-  // in while the exposure falls to black. Once the page scrolls past the end
-  // of the sticky stage it is forced opaque, so a lagging (damped) 3D state
-  // can never show the stage sliding away underneath.
-  function pastStageShare() {
-    var vh = Math.max(1, window.innerHeight || 1);
-    return (window.scrollY - metrics.assemblyEnd) / vh;
-  }
-  // Close-up -> black: the stage is covered before the tattoo fades in, so the
-  // machine and the tattoo never cross-fade on screen.
-  function blackoutAmount(p) {
-    // Fade the whole 3D scene to black only at the very end. On a fast fling,
-    // complete the fade over a short real-scroll distance so it never becomes
-    // a long empty black screen.
-    return Math.max(
-      smooth((p - 0.952) / 0.026),
-      smooth(pastStageShare() / 0.04)
-    );
-  }
-  function handoffAmount(p) {
-    // Bring the full-screen tattoo in as the blackout is finishing, not after
-    // a separate black hold. This keeps the order machine -> black -> tattoo
-    // while avoiding a visible pause between them.
-    var fromSequence = smooth((p - 0.964) / 0.026);
-    var pastStage = smooth(pastStageShare() / 0.055);
-    return Math.max(fromSequence, pastStage);
-  }
-
-  // Scroll may arrive at irregular intervals during iOS inertial scrolling.
-  // Apply both photo zooms at most once per paint: no CSS transform transition
-  // chasing an endless stream of scroll-driven inline transform updates.
-  var portfolioMotionRaf = null;
-  function updatePortfolioMotion() {
-    if (!portfolioIntro || !leadFeatureImg || !followFeatureImg) return;
-    if (portfolioMotionRaf !== null) return;
-    portfolioMotionRaf = requestAnimationFrame(function () {
-      portfolioMotionRaf = null;
-      var desktop = window.matchMedia && window.matchMedia('(min-width: 900px)').matches;
-      var leadBase = desktop ? 1.12 : 1.18;
-      var followBase = desktop ? 1.03 : 1.06;
-      var leadProgress = 0, followProgress = 0;
-
-      if (!prefersReducedMotion()) {
-        // The CSS machine stage uses 100vh (stable large viewport in iOS
-        // Safari). innerHeight fluctuates as browser bars retract and can
-        // produce jumps in the zoom progress during a single swipe.
-        var vh = Math.max(1, stage.clientHeight || window.innerHeight || 1);
-        function viewProgress(el) {
-          var rect = el.getBoundingClientRect();
-          return smooth(clamp((vh - rect.top) / Math.max(1, vh + rect.height), 0, 1));
-        }
-        leadProgress = viewProgress(leadFeature);
-        followProgress = viewProgress(followFeature);
-      }
-
-      var leadTransform = 'scale(' + (leadBase + .12 * leadProgress).toFixed(4) + ')';
-      var followTransform = 'scale(' + (followBase + .10 * followProgress).toFixed(4) + ')';
-      if (leadFeatureImg.style.transform !== leadTransform) {
-        leadFeatureImg.style.transform = leadTransform;
-      }
-      if (followFeatureImg.style.transform !== followTransform) {
-        followFeatureImg.style.transform = followTransform;
-      }
-    });
+  // Drive the gallery with real scroll, independently of the damped camera.
+  // The heading arrives during the last camera push. The prints finish
+  // opening just before the gallery reaches its native anchor position.
+  function updatePortfolio(s) {
+    if (!portfolio || staticReason) return;
+    var after = (window.scrollY - metrics.assemblyEnd) / Math.max(1, stage.clientHeight);
+    var waiting = s < 0.88;
+    var opening = !waiting && after < 0.17;
+    portfolio.classList.toggle('waiting-for-machine', waiting);
+    portfolio.classList.toggle('opening', opening);
+    if (!opening) return;
+    portfolio.style.setProperty('--title-in', smooth((s - 0.88) / 0.10).toFixed(3));
+    portfolio.style.setProperty('--prints-in', smooth((after + 0.09) / 0.24).toFixed(3));
+    portfolio.style.setProperty('--edges-in', smooth((after + 0.058) / 0.228).toFixed(3));
   }
 
   function updateCssState(s) {
@@ -218,27 +164,17 @@
     var p = clamp(s, 0, 1);
     section.style.setProperty('--entry-shade', (1 - smooth(e / 0.85)).toFixed(3));
     // Offer a visible escape as soon as the machine enters the viewport,
-    // then remove it before the photographic handoff. An invisible skip link
+    // then remove it before the gallery opens. An invisible skip link
     // must not intercept taps or remain in keyboard tab order.
-    var showSkip = s > -0.65 && s < 0.94;
+    var showSkip = s > -0.65 && s < 0.88 && state.target < 0.88;
     section.style.setProperty('--skip-opacity', showSkip ? '1' : '0');
     if (skipLink) {
       skipLink.style.pointerEvents = showSkip ? 'auto' : 'none';
       skipLink.tabIndex = showSkip ? 0 : -1;
     }
     section.style.setProperty('--glow', ((1 - smooth((p - 0.86) / 0.1)) * smooth(e / 0.9)).toFixed(3));
-    // Fast flings past the end of the stage: black the stage out first, so
-    // the order stays machine → black → tattoo even if the damped 3D lags.
-    // Photo handoff follows scroll, not the deliberately delayed 3D pose.
-    // Otherwise onScroll(target) and renderAt(easedCurrent) fight over the
-    // first photo's opacity, causing visible flicker while scrolling.
-    var handoffP = clamp(state.target, 0, 1);
-    section.style.setProperty('--stage-blackout', blackoutAmount(handoffP).toFixed(3));
-    if (portfolioIntro && !section.classList.contains('is-static')) {
-      var handoff = handoffAmount(handoffP);
-      portfolioIntro.style.setProperty('--handoff', handoff.toFixed(3));
-      portfolioIntro.style.setProperty('--handoff-scale', (1.006 - 0.006 * handoff).toFixed(4));
-    }
+    // Dim the last pose behind the title even on a fast fling.
+    section.style.setProperty('--stage-blackout', smooth((state.target - 0.87) / 0.12).toFixed(3));
   }
 
   // ── Script loading ──────────────────────────────────────────────────────
@@ -708,7 +644,7 @@
     var diff = state.target - state.current;
     // Adaptive damping, no snap: ~650 ms near the target, progressively
     // faster when a fast inertial swipe leaves the 3D far behind, so the close-up
-    // and black frame are reached before the tattoo handoff covers the stage.
+    // and black frame are reached as the gallery opens.
     var lag = Math.abs(diff);
     var tau = DAMPING_SECONDS / (1 + 5 * Math.max(0, lag - 0.08));
     state.current = lag < 1e-4 ? state.target : state.current + diff * (1 - Math.exp(-dt / tau));
@@ -725,11 +661,11 @@
     if (state.raf !== null) { cancelAnimationFrame(state.raf); state.raf = null; }
   }
   function onScroll() {
-    updatePortfolioMotion();
     if (FORCED_S !== null || debugOverride !== null) return;
     state.target = scrollValue();
+    updatePortfolio(state.target);
     updateCssState(state.target);
-    if (renderer) updateBackgroundMode(state.target);
+    if (renderer && !staticReason) updateBackgroundMode(state.target);
     if (!backgroundActive) kick();
     updateDiagnostic();
   }
@@ -787,7 +723,7 @@
         measure();
         if (!started) showPoster('exploded');
       }
-      updatePortfolioMotion();
+      onScroll();
     }, 150);
   }
 
@@ -970,9 +906,10 @@
         // If loading finished after the user already entered the sequence,
         // do not jump straight to the current scroll position. Start at the
         // beginning of assembly and smoothly catch up to the user's position.
-        // When the stage is already covered by the tattoo handoff (reload
+        // When the stage is already covered by the gallery (reload
         // further down the page), start at the scroll position: nothing to show.
-        var covered = handoffAmount(clamp(state.target, 0, 1)) >= 0.999;
+        var covered = state.target >= 0.99;
+        updatePortfolio(state.target);
         state.current = FORCED_S !== null || covered ? state.target : (state.target > 0 ? 0 : state.target);
         renderAt(state.current);
         section.classList.add('is-live');
@@ -1068,8 +1005,7 @@
   // Keep the assembled machine behind the entire rest of the homepage,
   // not just the Portfolio grid. The old rect.bottom > 0 check disabled it
   // halfway down the page as soon as Portfolio scrolled past.
-  // It still stays hidden under the cinematic tattoo intro, fades in with
-  // Portfolio, then gradually fades out before the footer.
+  // Fade in only once the stage has switched to its assembled background pose.
   function updateBackgroundMode(s) {
     if (!renderer) return;
     var vh = window.innerHeight || document.documentElement.clientHeight || 1;
@@ -1078,7 +1014,7 @@
     if (portfolio) {
       var rect = portfolio.getBoundingClientRect();
       enteredPortfolio = rect.top < vh;
-      fadeIn = smooth((vh - rect.top) / (vh * 0.6));
+      fadeIn = smooth((window.scrollY - metrics.assemblyEnd) / (vh * 0.22));
     }
     var fadeOut = 1;
     if (footer) {
@@ -1115,8 +1051,9 @@
   window.addEventListener('scroll', onScroll, { passive: true });
   window.addEventListener('resize', onResize);
   measure();
-  updateCssState(scrollValue());
-  updatePortfolioMotion();
+  state.target = scrollValue();
+  updateCssState(state.target);
+  updatePortfolio(state.target);
 
   updateDiagnostic();
 

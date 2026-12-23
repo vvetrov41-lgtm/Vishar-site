@@ -1158,7 +1158,8 @@ await test('18 first visit: body areas stay usable while consent is pending', as
       const bannerBounds = await banner.boundingBox();
       assert.ok(choiceBounds.y + choiceBounds.height <= page.viewportSize().height,
         `${device}: first body area is fully above the fold`);
-      assert.ok(bannerBounds.y >= formBounds.y + formBounds.height || bannerBounds.x >= formBounds.x + formBounds.width,
+      assert.ok(bannerBounds.y >= formBounds.y + formBounds.height || bannerBounds.x >= formBounds.x + formBounds.width
+        || bannerBounds.x + bannerBounds.width <= formBounds.x,
         `${device}: consent and form do not overlap`);
 
       await pick(page, 'No existing tattoo');

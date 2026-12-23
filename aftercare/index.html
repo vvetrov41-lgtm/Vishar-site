@@ -338,7 +338,8 @@ body.bento-ready #mobile-fallback{display:none!important;}
 </style></noscript>
 <link rel="stylesheet" href="/assets/css/fonts.css">
 <link rel="stylesheet" href="/assets/css/tailwind.css">
-<link rel="stylesheet" href="/assets/css/guide-theme.css?v=1">
+<link rel="stylesheet" href="/assets/css/studio.css?v=20261223cde">
+<link rel="stylesheet" href="/assets/css/guide-theme.css?v=2">
 <script>window.PAGE_ID = 'aftercare';</script>
 <style id="aftercare-site-integration">
 /* Shared site chrome sits above the presentation without changing its artwork. */
@@ -356,41 +357,36 @@ body.bento-ready #mobile-fallback{display:none!important;}
 <body>
     <div id="site-nav">
       <!-- build:nav -->
-      <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-          <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-            <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-            <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60 items-center">
-              <a href="/" class="hover:text-white transition-colors">Home</a>
+      <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+          <div class="site-bar-row h-14 flex items-center">
+            <a href="/" class="site-name">Vladimir Vishar</a>
+            <div class="site-links hidden lg:flex items-center">
               <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
-                <summary class="portfolio-desktop-trigger">Portfolio
-                  <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </summary>
+                <summary class="portfolio-desktop-trigger">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
                 <div class="portfolio-desktop-menu">
-              <a href="/colour-realism-tattoo-london/">Colour Realism</a>
-              <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
-              <a href="/cover-up-tattoo-london/">Cover-ups</a>
-              <a href="/portrait-tattoo-artist-london/">Portraits</a>
-              <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
-              <a href="/healed-tattoos/">Fresh vs Healed</a>
+                  <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                  <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                  <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                  <a href="/portrait-tattoo-artist-london/">Portraits</a>
+                  <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                  <a href="/healed-tattoos/">Fresh vs Healed</a>
                 </div>
               </details>
-              <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
-              <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
               <a href="/about/" class="hover:text-white transition-colors">About</a>
-              <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+              <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
               <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-                <summary class="portfolio-desktop-trigger text-white">Guides
-                  <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </summary>
+                <summary class="portfolio-desktop-trigger text-white">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
                 <div class="portfolio-desktop-menu">
-              <a href="/aftercare/" class="is-active">Aftercare</a>
-              <a href="/cover-up-guide/">Cover-up Guide</a>
+                  <a href="/aftercare/" class="is-active" aria-current="page">Aftercare</a>
+                  <a href="/cover-up-guide/">Cover-up Guide</a>
+                  <a href="/faq/">FAQ</a>
+                  <a href="/book/">The Book</a>
+                  <a href="/ai-tools/">Studio Tools</a>
                 </div>
               </details>
-              <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
-              <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
             </div>
-            <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+            <a class="site-enquire" href="/booking/">Enquire</a>
+            <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
                     aria-label="Toggle menu" aria-controls="mobile-overlay"
                     aria-expanded="false" id="mobile-menu-toggle">
               <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
@@ -408,33 +404,28 @@ body.bento-ready #mobile-fallback{display:none!important;}
                aria-hidden="true">
             <a href="/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Home</a>
             <details id="mobile-portfolio-menu" class="mobile-portfolio">
-              <summary class="mobile-portfolio-toggle">Portfolio
-                <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="mobile-portfolio-links">
-              <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
-              <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
-              <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
-              <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
-              <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
-              <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+                <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+                <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
               </div>
             </details>
-            <a href="/booking/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Book a Tattoo</a>
-            <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
             <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
-            <a href="/book/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">The Book</a>
+            <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
             <details id="mobile-guides-menu" class="mobile-portfolio is-active">
-              <summary class="mobile-portfolio-toggle">Guides
-                <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="mobile-portfolio-links">
-              <a href="/aftercare/" onclick="toggleMenu()" class="text-apple-blue">Aftercare</a>
-              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+                <a href="/aftercare/" onclick="toggleMenu()" class="text-apple-blue" aria-current="page">Aftercare</a>
+                <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+                <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+                <a href="/book/" onclick="toggleMenu()">The Book</a>
+                <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
               </div>
             </details>
-            <a href="/faq/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">FAQ</a>
-            <a href="/ai-tools/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Studio Tools</a>
             <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
               <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
               <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
@@ -470,7 +461,7 @@ body.bento-ready #mobile-fallback{display:none!important;}
               </div>
               <a href="/booking/"
                  class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-                 onclick="toggleMenu()">Start an inquiry</a>
+                 onclick="toggleMenu()">Send a tattoo enquiry</a>
             </div>
           </div>
         </nav>
@@ -481,10 +472,10 @@ body.bento-ready #mobile-fallback{display:none!important;}
 <input class="vv-route-radio" type="radio" name="vv-route" id="vv-route-nofilm" value="nofilm" aria-label="No healing film route">
 <div id="mobile-fallback" class="mf">
   <header class="mf-hero" id="top">
-    <div class="mf-kicker">VLADIMIR VISHAR TATTOO</div>
+    <div class="mf-kicker">Vladimir Vishar Tattoo</div>
     <h1>Tattoo<br><span>Aftercare</span></h1>
     <p>Short, clear rules for healthy healing.</p>
-    <div class="mf-route-label">CHOOSE YOUR HEALING ROUTE</div><div class="mf-actions vv-route-actions">
+    <div class="mf-route-label">Choose your healing route</div><div class="mf-actions vv-route-actions">
       <label class="vv-route-choice vv-film-choice" for="vv-route-film">I have healing film</label>
       <label class="vv-route-choice vv-nofilm-choice alt" for="vv-route-nofilm">I don't have healing film</label>
     </div>
@@ -497,16 +488,16 @@ body.bento-ready #mobile-fallback{display:none!important;}
         <div><b>No healing film</b><span>A normal dressing, cling film or absorbent pad that is removed or replaced rather than kept sealed on the skin.</span></div>
       </div>
     </details>
-    <small>Keep this guide on your phone until the tattoo is fully healed.</small><div class="mf-swipe-hint"><i></i><span>SWIPE TO EXPLORE</span></div>
+    <small>Keep this guide on your phone until the tattoo is fully healed.</small><div class="mf-swipe-hint"><i></i><span>Swipe to explore</span></div>
   </header>
 
   <main id="main-content">
-    <section class="mf-section noir-panel" id="prepare"><div class="mf-step">01</div><h2>Before you start</h2><p class="lead">Prepare the basics before the first night.</p>
+    <section class="mf-section noir-panel" id="prepare"><header class="mf-head"><div class="mf-step">01</div><h2>Before you start</h2><p class="lead">Prepare the basics before the first night.</p></header>
       <ul class="check"><li>Wash your hands before touching the tattoo.</li><li>Use fresh bed sheets for the first night.</li><li>Wear loose, clean clothing that will not rub.</li><li>Keep pets and animal fur away from the tattoo.</li><li>Prepare mild fragrance-free soap, clean paper towels, moisturiser and breathable pads.</li></ul>
       <div class="rule"><b>Main rule</b><span>Clean hands. Quick wash. Pat dry. Thin layer of moisturiser. Keep friction low.</span></div>
     </section>
 
-    <section class="mf-section route route-nofilm" id="nofilm"><div class="mf-step">02A</div><h2>No healing film</h2><p class="lead">Normal dressing, cling film or absorbent pad.</p>
+    <section class="mf-section route route-nofilm" id="nofilm"><header class="mf-head"><div class="mf-step">02A</div><h2>No healing film</h2><p class="lead">Normal dressing, cling film or absorbent pad.</p></header>
       <div class="grid2"><article><b>Evening finish</b><p>Keep the first dressing on until morning.</p></article><article><b>Daytime finish</b><p>Before bed, wash thoroughly and cover again with cling film or a clean disposable absorbent pad.</p></article></div>
       <h3>Day 1</h3><ol><li>Wash hands.</li><li>Remove the dressing.</li><li>Take a quick lukewarm shower.</li><li>Use mild fragrance-free soap. Do not scrub.</li><li>Pat dry with a clean paper towel.</li><li>Apply a very thin layer of moisturiser.</li></ol>
       <div class="rule"><b>Important</b><span>Clean and lightly moisturised. Not wet, greasy or over-soaked.</span></div>
@@ -516,7 +507,7 @@ body.bento-ready #mobile-fallback{display:none!important;}
       <p>Change the pad when damp. Let the skin breathe when it is safe to do so at home. When weeping stops — often around day 2–4 — stop using dressings, moisturise lightly and do not pick or scratch.</p>
     </section>
 
-    <section class="mf-section route dark route-film" id="film"><div class="mf-step">02B</div><h2>Healing film</h2><p class="lead">Second skin / adhesive healing film.</p>
+    <section class="mf-section route dark route-film" id="film"><header class="mf-head"><div class="mf-step">02B</div><h2>Healing film</h2><p class="lead">Second skin / adhesive healing film.</p></header>
       <div class="stat light">3–5 DAYS <span>Up to 7 days only if comfortable, sealed and not irritated.</span></div>
       <img class="photo" src="/assets/vendor/aftercare/893791c9eab553ca.jpg" alt="Tattoo covered with healing film">
       <p>Showers are fine. Avoid long hot steam.</p>
@@ -525,34 +516,34 @@ body.bento-ready #mobile-fallback{display:none!important;}
       <div class="rule invert"><b>After removal</b><span>Continue with the no-film routine. Do not re-wrap with healing film unless I specifically told you to.</span></div>
     </section>
 
-    <section class="mf-section noir-panel" id="moisturiser"><div class="mf-step">03</div><h2>Moisturiser</h2><p class="lead">Use less than you think. More is not better.</p>
+    <section class="mf-section noir-panel" id="moisturiser"><header class="mf-head"><div class="mf-step">03</div><h2>Moisturiser</h2><p class="lead">Use less than you think. More is not better.</p></header>
       <div class="product"><a class="product-amazon" href="https://amzn.eu/d/iZWGuHt" target="_blank" rel="noopener noreferrer" aria-label="View Bepanthen Tattoo on Amazon"><img class="product-img" src="/assets/vendor/aftercare/341fe7545745bc03.jpg" alt="Bepanthen Tattoo moisturiser"></a><div><b>Recommended option</b><h3>Bepanthen Tattoo</h3><p>Contains lanolin. If you are sensitive or allergic, use a lanolin-free alternative.</p><a class="amazon-inline" href="https://amzn.eu/d/iZWGuHt" target="_blank" rel="noopener noreferrer">View on Amazon →</a></div></div>
       <div class="rule"><b>The rule</b><span>Use a very thin layer. The tattoo should look lightly moisturised, not wet or greasy. Too much can irritate the skin and slow healing.</span></div>
     </section>
 
-    <section class="mf-section noir-panel" id="avoid"><div class="mf-step">04</div><h2>What to avoid</h2><p class="lead">Common ways people irritate a fresh tattoo.</p>
+    <section class="mf-section noir-panel" id="avoid"><header class="mf-head"><div class="mf-step">04</div><h2>What to avoid</h2><p class="lead">Common ways people irritate a fresh tattoo.</p></header>
       <div class="tiles"><article><b>Water</b><p>No baths, pools, hot tubs, lakes or sea water.</p></article><article><b>Heat</b><p>No saunas or steam rooms.</p></article><article><b>Friction</b><p>No scratching, picking, tight synthetics or strong rubbing.</p></article><article><b>Contamination</b><p>Avoid dirty surfaces, gym benches and animal fur.</p></article><article><b>Skin products</b><p>No shaving or self-tan on the tattooed area.</p></article></div>
       <div class="timeline"><div><b>48 H</b><span>Avoid alcohol</span></div><div><b>3–7 D</b><span>Avoid intense workouts</span></div><div><b>3–4 W</b><span>Avoid direct sun / sunbeds</span></div><div><b>AFTER</b><span>SPF 50 in strong sun</span></div></div>
       <p>Loose cotton clothing is usually best. Avoid anything that rubs, traps sweat or sticks to the tattoo.</p>
     </section>
 
-    <section class="mf-section noir-panel" id="normal"><div class="mf-step">05</div><h2>Normal or not normal?</h2><p class="lead">Some irritation is expected. Worsening symptoms need attention.</p>
+    <section class="mf-section noir-panel" id="normal"><header class="mf-head"><div class="mf-step">05</div><h2>Normal or not normal?</h2><p class="lead">Some irritation is expected. Worsening symptoms need attention.</p></header>
       <div class="grid2"><article class="good"><b>Usually normal</b><ul><li>Mild redness</li><li>Mild swelling</li><li>Soreness</li><li>Short-term warmth</li><li>Clear or pink fluid mixed with ink</li><li>Itching and peeling</li><li>Small scabs</li></ul></article><article class="bad"><b>Get medical advice</b><ul><li>Pain or redness gets worse after 48 hours</li><li>Redness spreads</li><li>Skin feels very hot</li><li>Pus, bad smell or heavy discharge</li><li>Fever, chills or red streaks</li><li>Severe rash or blisters</li></ul></article></div>
       <div class="warning"><b>Urgent or severe?</b><p>Do not wait for my reply. Contact a doctor / NHS 111 and seek medical help promptly.</p></div>
     </section>
 
-    <section class="mf-section dark noir-panel" id="large"><div class="mf-step">06</div><h2>Large tattoos</h2><p class="lead">Bigger colour realism and black & grey pieces need a little more patience.</p>
+    <section class="mf-section dark noir-panel" id="large"><header class="mf-head"><div class="mf-step">06</div><h2>Large tattoos</h2><p class="lead">Bigger colour realism and black & grey pieces need a little more patience.</p></header>
       <div class="stat light">FIRST 3 DAYS <span>Rest helps. Friction makes healing harder.</span></div>
       <div class="tiles"><article><b>Soreness & swelling</b><p>Large tattoos can stay sore and swollen longer than small tattoos.</p></article><article><b>Joints & movement</b><p>Swelling may feel stronger around joints or areas with more movement.</p></article><article><b>Rest</b><p>Give the area time. Avoid unnecessary friction and pressure.</p></article></div>
     </section>
 
-    <section class="mf-section noir-panel" id="touchup"><div class="mf-step">07</div><h2>Touch-up check</h2><p class="lead">Wait until the tattoo is fully healed before judging the final result.</p>
+    <section class="mf-section noir-panel" id="touchup"><header class="mf-head"><div class="mf-step">07</div><h2>Touch-up check</h2><p class="lead">Wait until the tattoo is fully healed before judging the final result.</p></header>
       <div class="stat">4–6 WEEKS <span>Send a clear healed photo if something needs checking.</span></div>
       <ul class="check"><li>Use daylight.</li><li>No filters.</li><li>Make sure the whole healed area is clear.</li></ul>
       <div class="rule"><b>After healing</b><span>Use SPF 50 in strong sun. Moisturise the skin when it feels dry.</span></div>
     </section>
 
-    <section class="mf-section finish" id="finish"><div class="mf-step">08</div><h2>You’re done.</h2><p class="lead">Keep this guide until the tattoo is fully healed.</p>
+    <section class="mf-section finish" id="finish"><header class="mf-head"><div class="mf-step">08</div><h2>You’re done.</h2><p class="lead">Keep this guide until the tattoo is fully healed.</p></header>
       <div class="review"><div><img class="qr" src="/assets/vendor/aftercare/ca0d51ac31a8f7b0.png" alt="QR code for Google review"></div><div><b>Google Review</b><p>A quick review only takes a couple of minutes, but it really helps me grow as an artist.</p><a href="https://g.page/r/CRBB4T36uQ6wEBI/review">Leave a Google Review</a></div></div>
       <div class="links"><a href="https://vishartattoo.com">vishartattoo.com</a><a href="https://www.instagram.com/vladimir_vishar/">@vladimir_vishar</a></div>
       <small>Medical note: this is practical aftercare advice and does not replace medical advice.</small>
@@ -712,7 +703,8 @@ html{scrollbar-width:thin;scrollbar-color:rgba(255,255,255,.2) transparent}
 #mobile-fallback .mf-hero:after{background:linear-gradient(90deg,rgba(156,201,238,.3),transparent)}
 </style>
 
-<link rel="stylesheet" href="/assets/css/aftercare-effects.css">
+<link rel="stylesheet" href="/assets/css/aftercare-effects.css?v=2">
+<link rel="stylesheet" href="/assets/css/studio-guides.css?v=20261223c">
 <script id="vishar-stable-enhancement">
 (()=>{
   const film=document.getElementById('vv-route-film');

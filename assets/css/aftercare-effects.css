@@ -1,9 +1,9 @@
 /* Aftercare cinematic restoration: scoped to this page; source: original Bento
    mobile fallback + its motion rules. Never mount the Bento editing runtime. */
 #mobile-fallback.mf {
-  --ac-blue:#9cc9ee;
-  --ac-blue-light:#b8d8f2;
-  --ac-line:rgba(156,201,238,.21);
+  --ac-blue:#88a8bb;
+  --ac-blue-light:#c3d2da;
+  --ac-line:rgba(136,168,187,.21);
 }
 
 /* Film / no-film must retain separate surfaces even after site skin overrides. */
@@ -64,7 +64,7 @@
 }
 #mobile-fallback .route-film .photo {
   border-color:rgba(150,203,242,.22);
-  box-shadow:0 24px 78px rgba(0,0,0,.37),0 0 0 1px rgba(156,201,238,.17),0 0 50px rgba(156,201,238,.055)!important;
+  box-shadow:0 24px 78px rgba(0,0,0,.37),0 0 0 1px rgba(136,168,187,.17),0 0 50px rgba(136,168,187,.055)!important;
 }
 #mobile-fallback .route-nofilm .photo {
   border-color:rgba(166,184,198,.13);
@@ -90,7 +90,7 @@
 #vv-route-film:checked ~ #mobile-fallback .vv-film-choice {
   background:linear-gradient(146deg,rgba(57,97,129,.36),rgba(20,42,62,.78))!important;
   color:#e7f3fc!important;
-  border-color:rgba(156,201,238,.55)!important;
+  border-color:rgba(136,168,187,.55)!important;
   box-shadow:inset 0 1px 0 rgba(230,246,255,.12),0 10px 34px rgba(110,175,225,.11)!important;
 }
 #vv-route-nofilm:checked ~ #mobile-fallback .vv-nofilm-choice {
@@ -133,7 +133,7 @@
   #mobile-fallback .tiles article:hover,
   #mobile-fallback .rule:hover{
     transform:translate3d(0,-3px,0);
-    border-color:rgba(156,201,238,.33)!important;
+    border-color:rgba(136,168,187,.33)!important;
   }
 }
 @media(max-width:680px){

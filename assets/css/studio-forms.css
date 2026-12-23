@@ -1,0 +1,118 @@
+/* Booking and Price Calculator: the shared look applied to their existing
+   markup. Behaviour, ids and field names stay in the original scripts. */
+
+/* ── Enquiry ── */
+.enquiry { padding-bottom: var(--band); }
+body:has(.enquiry) #main-content > .crumbs { padding-top: calc(56px + .85rem); padding-bottom: .85rem; }
+.enquiry .display { font-size: clamp(2.5rem, 5vw, 5rem); }
+.enquiry-rate { margin-top: 1.25rem; color: var(--muted); }
+.enquiry-notes h2 { font-size: 1.1875rem; font-weight: 500; letter-spacing: -.02em; }
+.enquiry-notes > * + h2 { margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.enquiry-notes p, .enquiry-notes li { margin-top: .7rem; font-size: .9375rem; line-height: 1.6; color: var(--muted); }
+#booking-consent:not(:empty) { margin-bottom: 2rem; }
+@media (min-width: 960px) {
+  .enquiry { display: grid; grid-template: "head form" auto "side form" 1fr / minmax(0, 5fr) minmax(0, 7fr); gap: 3rem clamp(3rem, 7vw, 8rem); padding-top: clamp(2rem, 6vh, 5rem); }
+  .enquiry > header { grid-area: head; }
+  .enquiry-main { grid-area: form; }
+  .enquiry > aside { grid-area: side; max-width: 27rem; }
+}
+@media (max-width: 959px) {
+  .enquiry > header { margin-bottom: 1.75rem; }
+  .enquiry > aside { margin-top: 4rem; }
+}
+@media (max-width: 640px) {
+  .enquiry > header { margin-bottom: 1.1rem; }
+  .enquiry .display { font-size: clamp(1.75rem, 8.4vw, 2.5rem); line-height: 1.02; }
+  .enquiry-rate { margin-top: .6rem; font-size: .875rem; }
+}
+
+#enquiry-v2 .ef-form { border: 0; border-radius: 0; background: none; padding: 0; }
+#enquiry-v2 .ef-progress { background: rgb(255 255 255 / 20%); border-radius: 0; margin-bottom: 1.5rem; }
+#enquiry-v2 .ef-progress-fill { background: var(--accent); }
+#enquiry-v2 .ef-section { font-size: .9375rem; font-weight: 500; letter-spacing: -.01em; text-transform: none; color: var(--accent); }
+#enquiry-v2 .ef-question { font-size: clamp(1.5rem, 2.6vw, 2.25rem); font-weight: 500; line-height: 1.12; letter-spacing: -.035em; color: var(--paper); text-wrap: balance; }
+#enquiry-v2 .ef-help { margin-top: .75rem; font-size: 1rem; color: var(--muted); }
+#enquiry-v2 .ef-legend-small, .enquiry .field-label { font-size: .9375rem; font-weight: 500; letter-spacing: -.01em; text-transform: none; color: #d5d3d0; }
+#enquiry-v2 .ef-legend-small { margin-top: 1.75rem; }
+.enquiry .required { color: var(--accent); }
+#enquiry-v2 .ef-choice { min-height: 3.75rem; border-color: rgb(255 255 255 / 34%); border-radius: 10px; background: #0b0c0c; color: var(--paper); }
+#enquiry-v2 .ef-choice:hover { border-color: rgb(255 255 255 / 70%); }
+#enquiry-v2 .ef-choice.is-selected, #enquiry-v2 .ef-choice:has(.ef-choice-input:checked) { background: var(--paper); border-color: var(--paper); color: #000; }
+#enquiry-v2 .ef-choice:has(.ef-choice-input:focus-visible), #enquiry-v2 .ef-file-input:focus-visible + .ef-add { outline: 2px solid var(--accent); outline-offset: 2px; }
+#enquiry-v2 .ef-choice-hint, #enquiry-v2 .ef-optional { color: var(--muted); }
+.enquiry .form-field { min-height: 54px; border: 1px solid rgb(255 255 255 / 40%); border-radius: 10px; background: #0b0c0c; color: var(--paper); font-size: 1rem; }
+.enquiry .form-field:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: #0b0c0c; }
+.enquiry .form-field::placeholder { color: #969490; }
+#enquiry-v2 .ef-placement-options, #enquiry-v2 .ef-calculator-card, #enquiry-v2 .ef-note-visible { border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; padding: 1rem 0; margin: 1.25rem 0 0; }
+#enquiry-v2 .ef-placement-options > summary { font-size: 1.0625rem; }
+#enquiry-v2 .ef-placement-options .ef-question { font-size: 1.125rem; letter-spacing: -.02em; }
+#enquiry-v2 .ef-calculator-title { font-size: 1.0625rem; font-weight: 500; }
+#enquiry-v2 .ef-calculator-label, #enquiry-v2 .ef-summary-row dt { font-size: .875rem; letter-spacing: 0; text-transform: none; color: var(--muted); }
+#enquiry-v2 .ef-calculator-open { justify-self: start; margin-top: .75rem; }
+#enquiry-v2 .ef-btn { min-height: 52px; font-weight: 500; }
+#enquiry-v2 .ef-btn-primary { background: var(--paper); border-color: var(--paper); }
+#enquiry-v2 .ef-btn-primary:hover:not(:disabled) { background: #dedbd6; border-color: #dedbd6; }
+#enquiry-v2 .ef-btn-secondary { border-color: rgb(255 255 255 / 40%); color: var(--paper); }
+#enquiry-v2 .ef-nav { margin-top: 2.25rem; }
+#enquiry-v2 .ef-thumb img { border-radius: 4px; }
+#enquiry-v2 .ef-summary-row { border-color: var(--line); }
+#enquiry-v2 .ef-edit, #enquiry-v2 .ef-consent, #enquiry-v2 .ef-notice, #enquiry-v2 .ef-note { color: var(--muted); }
+#enquiry-v2 .ef-consent input, .consent-box { accent-color: var(--accent); }
+.calculator-option { border-block: 1px solid var(--line); padding-block: 1rem; margin-bottom: 1.5rem; }
+.enquiry-success { border-top: 2px solid var(--accent); padding-top: 1.75rem; outline: 0; }
+.enquiry-success .section-title { margin-block: .75rem 1rem; }
+@media (max-width: 420px) { #enquiry-v2 .ef-progress { margin-bottom: .75rem; } #enquiry-v2 .ef-help { margin-top: .35rem; font-size: .9375rem; } #enquiry-v2 .ef-choice { min-height: 3.25rem; } }
+
+/* ── Calculator, on its page and inside the booking dialog ── */
+.calc :focus-visible, #booking-calculator-dialog :focus-visible { outline-color: var(--accent); }
+.calc .calc-label { font-size: .875rem; letter-spacing: 0; text-transform: none; color: var(--muted); }
+.calc .calc-key, .calc .calc-model-switch button, .calc .calc-views button, .calc .calc-combine { border: 1px solid rgb(255 255 255 / 30%); border-radius: 8px; color: var(--paper); transition: border-color .15s, background .15s; }
+.calc :is(.calc-key, .calc-model-switch button, .calc-views button, .calc-combine):hover:not(:disabled) { border-color: rgb(255 255 255 / 70%); }
+.calc :is(.calc-key, .calc-model-switch button, .calc-views button, .calc-mode button, .calc-combine)[aria-pressed="true"] { background: var(--paper); border-color: var(--paper); color: #000; }
+.calc .calc-mode { background: #18191a; }
+.calc .calc-atlas { background: radial-gradient(ellipse at 50% 45%, #2b2d2f, #101112 78%); border-radius: 0; }
+.calc .calc-camera-tools button { background: rgb(0 0 0 / 55%); }
+.calc .calc-placement-picker { border: 0; border-top: 1px solid var(--line); border-radius: 0; padding-inline: 0; }
+.calc .calc-select { background: #0b0c0c; border-color: rgb(255 255 255 / 40%); border-radius: 8px; }
+.calc .calc-range { accent-color: var(--accent); }
+.calc .calc-stat { border: 0; border-radius: 0; background: none; padding-inline: 0; }
+.calc .calc-stat span, .calc .calc-help, .calc .calc-map-hint { color: var(--muted); }
+.calc .calc-result { font-weight: 500; }
+#booking-calculator-dialog { border-color: rgb(255 255 255 / 24%); border-radius: 12px; }
+
+main.calc { max-width: none; padding: 0 var(--gutter) var(--band); }
+main.calc .calc-intro { max-width: none; margin: 0 0 clamp(1.5rem, 3vw, 2.75rem); padding-top: calc(56px + clamp(1.5rem, 5vh, 3.5rem)); text-align: left; }
+main.calc .calc-intro .display { margin: 0; font-size: clamp(2.25rem, 5.4vw, 5.5rem); }
+main.calc .calc-intro .lead { max-width: 36rem; margin: 1rem 0 0; }
+main.calc .planner { max-width: none; border: 0; border-radius: 0; background: none; }
+main.calc .calc-output { background: #000; border-bottom: 1px solid var(--line); box-shadow: none; padding-inline: 0; }
+main.calc .calc-result-details, main.calc .calc-actions { background: none; padding-inline: 0; }
+main.calc .calc-mode { margin-inline: 0; }
+main.calc .calc-layout, main.calc .calc-time-panel { padding-inline: 0; }
+main.calc .calc-actions { border-color: var(--line); }
+main.calc .detail { max-width: none; margin: var(--band) 0 0; font-size: 1rem; }
+main.calc .detail .section-title { font-size: clamp(1.75rem, 3vw, 2.75rem); color: var(--paper); }
+@media (min-width: 960px) {
+  main.calc .calc-output .calc-result { font-size: clamp(2.25rem, 4vw, 3.75rem); letter-spacing: -.05em; }
+  main.calc .calc-output .calc-help { font-size: .875rem; }
+  main.calc .calc-key, main.calc .calc-toolbar button { min-height: 48px; font-size: .9375rem; }
+  main.calc .calc-mode button { font-size: .9375rem; }
+  /* The figure stands beside the estimate instead of underneath it. */
+  main.calc .planner:has(.calc-atlas) { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: repeat(4, auto) 1fr; column-gap: clamp(2rem, 4vw, 4rem); }
+  main.calc .planner:has(.calc-atlas) :is(#calc-body, .calc-layout) { display: contents; }
+  main.calc .planner:has(.calc-atlas) > *, main.calc .planner:has(.calc-atlas) :is(.calc-mode, .calc-controls) { grid-column: 2; }
+  main.calc .planner:has(.calc-atlas) .calc-atlas { grid-column: 1; grid-row: 1 / span 5; align-self: start; position: sticky; top: 72px; padding: 1rem; }
+  main.calc .planner:has(.calc-atlas) .calc-controls { align-content: start; margin-block: 1.5rem; gap: 1.5rem; }
+  main.calc .planner:has(.calc-atlas) .calc-output { max-height: none; }
+  main.calc .planner:has(.calc-atlas) :is(.calc-model-host, .calc-figure) { height: clamp(380px, 100vh - 330px, 760px); }
+}
+@media (max-width: 959px) { main.calc .calc-atlas { margin-inline: calc(var(--gutter) * -1); padding-inline: var(--gutter); } }
+html.calc-embedded main.calc { padding: 0; }
+.enquiry-rate span { white-space: nowrap; }
+@media (max-width: 640px), (min-width: 960px) { .enquiry-rate span { display: block; } .enquiry-rate span[aria-hidden] { display: none; } }
+@media (max-width: 640px) {
+  #enquiry-v2 .ef-placement-options { margin-top: .75rem; padding-block: .25rem; }
+  #enquiry-v2 .ef-calculator-card { margin-top: 0; padding-block: .75rem 0; gap: .25rem; }
+  #enquiry-v2 .ef-calculator-open { justify-self: stretch; margin-top: .5rem; }
+  #enquiry-v2 .ef-nav { margin-top: 1rem; }
+}

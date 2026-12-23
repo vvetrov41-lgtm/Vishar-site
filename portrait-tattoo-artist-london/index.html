@@ -51,46 +51,42 @@
     .hero-title{letter-spacing:-.025em}
   </style>
   <script>window.PAGE_ID='portrait';</script>
+<link rel="stylesheet" href="/assets/css/studio.css?v=20261223cde">
 </head>
 <body class="antialiased">
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <div id="site-nav">
     <!-- build:nav -->
-    <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-        <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-          <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-          <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60 items-center">
-            <a href="/" class="hover:text-white transition-colors">Home</a>
+    <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+        <div class="site-bar-row h-14 flex items-center">
+          <a href="/" class="site-name">Vladimir Vishar</a>
+          <div class="site-links hidden lg:flex items-center">
             <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
-              <summary class="portfolio-desktop-trigger text-white">Portfolio
-                <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="portfolio-desktop-trigger text-white">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="portfolio-desktop-menu">
-            <a href="/colour-realism-tattoo-london/">Colour Realism</a>
-            <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
-            <a href="/cover-up-tattoo-london/">Cover-ups</a>
-            <a href="/portrait-tattoo-artist-london/" class="is-active">Portraits</a>
-            <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
-            <a href="/healed-tattoos/">Fresh vs Healed</a>
+                <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/" class="is-active" aria-current="page">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                <a href="/healed-tattoos/">Fresh vs Healed</a>
               </div>
             </details>
-            <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
-            <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
             <a href="/about/" class="hover:text-white transition-colors">About</a>
-            <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+            <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
             <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-              <summary class="portfolio-desktop-trigger">Guides
-                <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="portfolio-desktop-trigger">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="portfolio-desktop-menu">
-            <a href="/aftercare/">Aftercare</a>
-            <a href="/cover-up-guide/">Cover-up Guide</a>
+                <a href="/aftercare/">Aftercare</a>
+                <a href="/cover-up-guide/">Cover-up Guide</a>
+                <a href="/faq/">FAQ</a>
+                <a href="/book/">The Book</a>
+                <a href="/ai-tools/">Studio Tools</a>
               </div>
             </details>
-            <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
-            <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
           </div>
-          <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+          <a class="site-enquire" href="/booking/">Enquire</a>
+          <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
                   aria-label="Toggle menu" aria-controls="mobile-overlay"
                   aria-expanded="false" id="mobile-menu-toggle">
             <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
@@ -108,33 +104,28 @@
              aria-hidden="true">
           <a href="/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Home</a>
           <details id="mobile-portfolio-menu" class="mobile-portfolio is-active">
-            <summary class="mobile-portfolio-toggle">Portfolio
-              <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </summary>
+            <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
             <div class="mobile-portfolio-links">
-            <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
-            <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
-            <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
-            <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()" class="text-apple-blue">Portraits</a>
-            <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
-            <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+              <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+              <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+              <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+              <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()" class="text-apple-blue" aria-current="page">Portraits</a>
+              <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+              <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
             </div>
           </details>
-          <a href="/booking/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Book a Tattoo</a>
-          <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
           <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
-          <a href="/book/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">The Book</a>
+          <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
           <details id="mobile-guides-menu" class="mobile-portfolio">
-            <summary class="mobile-portfolio-toggle">Guides
-              <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-            </summary>
+            <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
             <div class="mobile-portfolio-links">
-            <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
-            <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
+              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+              <a href="/book/" onclick="toggleMenu()">The Book</a>
+              <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
             </div>
           </details>
-          <a href="/faq/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">FAQ</a>
-          <a href="/ai-tools/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Studio Tools</a>
           <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
             <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
             <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
@@ -170,276 +161,275 @@
             </div>
             <a href="/booking/"
                class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-               onclick="toggleMenu()">Start an inquiry</a>
+               onclick="toggleMenu()">Send a tattoo enquiry</a>
           </div>
         </div>
       </nav>
     <!-- /build:nav -->
   </div>
   <main id="main-content" tabindex="-1">
-    <div class="pt-20 px-6 max-w-[1200px] mx-auto">
-      <nav aria-label="Breadcrumb" class="text-xs text-white/50"><a href="/" class="text-white/60 hover:text-white transition-colors">Home</a><span class="mx-2">/</span><span class="text-white/70">Portrait Tattoo Artist London</span></nav>
+<header class="opening opening-faces">
+  <div class="crumbs wrap"><nav aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Portrait Tattoo Artist London</span></nav></div>
+  <div class="gazes" role="group" aria-label="Details from six portrait tattoos">
+    <a href="/assets/portraits/02.webp" aria-label="View full dark colour realism male portrait tattoo"><img src="/assets/hero/eyes-1-700.webp" srcset="/assets/hero/eyes-1-400.webp 400w, /assets/hero/eyes-1-700.webp 700w" sizes="(min-width: 900px) 33vw, 50vw" width="700" height="292" fetchpriority="high" alt="Eyes of a dark colour realism male portrait tattoo by Vladimir Vishar"></a>
+    <a href="/assets/portraits/17.webp" aria-label="View full black and grey bearded historical portrait tattoo"><img src="/assets/hero/eyes-2-700.webp" srcset="/assets/hero/eyes-2-400.webp 400w, /assets/hero/eyes-2-700.webp 700w" sizes="(min-width: 900px) 33vw, 50vw" width="700" height="292" fetchpriority="high" alt="Eyes of a black and grey bearded historical portrait tattoo by Vladimir Vishar"></a>
+    <a href="/assets/portraits/05.webp" aria-label="View full colour realism Vivienne Westwood portrait tattoo"><img src="/assets/hero/eyes-3-700.webp" srcset="/assets/hero/eyes-3-400.webp 400w, /assets/hero/eyes-3-700.webp 700w" sizes="(min-width: 900px) 33vw, 50vw" width="700" height="292" fetchpriority="high" alt="Eyes of a colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar"></a>
+    <a href="/assets/portraits/20.webp" aria-label="View full colour realism long-haired portrait tattoo"><img src="/assets/hero/eyes-5-700.webp" srcset="/assets/hero/eyes-5-400.webp 400w, /assets/hero/eyes-5-700.webp 700w" sizes="(min-width: 900px) 33vw, 50vw" width="700" height="292" fetchpriority="high" alt="Eyes of a colour realism long-haired portrait tattoo by Vladimir Vishar"></a>
+    <a href="/assets/portraits/18.webp" aria-label="View full black and grey warrior portrait tattoo"><img src="/assets/hero/eyes-4-560.webp" srcset="/assets/hero/eyes-4-400.webp 400w, /assets/hero/eyes-4-560.webp 560w" sizes="(min-width: 900px) 33vw, 50vw" width="560" height="233" fetchpriority="high" alt="Eyes of a black and grey warrior portrait tattoo by Vladimir Vishar"></a>
+    <a href="/assets/portraits/13.webp" aria-label="View full colour realism male portrait with brush details tattoo"><img src="/assets/hero/eyes-6-700.webp" srcset="/assets/hero/eyes-6-400.webp 400w, /assets/hero/eyes-6-700.webp 700w" sizes="(min-width: 900px) 33vw, 50vw" width="700" height="292" fetchpriority="high" alt="Eyes of a colour realism male portrait with brush details tattoo by Vladimir Vishar"></a>
+  </div>
+  <div class="opening-copy wrap">
+    <h1 class="display">Portrait Tattoos.</h1>
+    <div>
+      <p class="lead">A recognisable face depends on more than fine detail. I build portraits around the reference, scale, light and placement so the expression remains clear on skin.</p>
+      <div class="actions"><a href="/booking/" class="pill">Send your portrait idea</a><a href="#references" class="plain-link">Reference guide ↓</a></div>
+      <p class="opening-rate">West Kensington, London · £140/hr · <span data-booking-window>Check current availability</span></p>
     </div>
+  </div>
+</header>
 
-    <header class="py-24 md:py-32 px-6">
-      <div class="max-w-[900px] mx-auto text-center">
-        <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-4">Portrait realism · London</p>
-        <h1 class="text-4xl md:text-7xl font-semibold mb-6 tracking-tight hero-title">Portrait Tattoos.</h1>
-        <p class="text-xl md:text-2xl text-white/50 font-light leading-relaxed max-w-3xl mx-auto">A recognisable face depends on more than fine detail. I build portraits around the reference, scale, light and placement so the expression remains clear on skin.</p>
-        <p class="text-white/60 text-sm mt-6">London enquiries now open · £140/hr · <span data-booking-window>Check current availability</span></p>
-        <div class="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
-          <a href="/booking/" class="px-8 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-all active:scale-95">Send your portrait idea</a>
-          <a href="#references" class="px-8 py-3 text-white/70 hover:text-white transition-colors">Reference guide →</a>
-        </div>
-      </div>
-    </header>
+<section id="gallery" data-speciality-gallery="portrait" class="band">
+  <div class="wrap">
+    <div class="gallery-head">
+      <div><h2 class="section-title">Portrait Work</h2><p class="section-sub">Selected colour and black-and-grey realism portraits.</p></div>
+    </div>
+    <div data-speciality-gallery-grid class="wall-faces">
+    <!-- build:gallery -->
+            <figure class="is-lead">
+              <a href="/assets/portraits/01.webp" data-speciality-lightbox data-lightbox-alt="Colour realism pirate portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism pirate portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/01-320.webp 320w, /assets/portraits/thumbs/01-480.webp 480w, /assets/portraits/thumbs/01-720.webp 720w, /assets/portraits/thumbs/01-960.webp 960w" sizes="(min-width: 768px) 46vw, 92vw"><img src="/assets/portraits/01.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism pirate portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/02.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism male portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Dark colour realism male portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/02-320.webp 320w, /assets/portraits/thumbs/02-480.webp 480w, /assets/portraits/thumbs/02-720.webp 720w, /assets/portraits/thumbs/02-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/02.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism male portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/03.webp" data-speciality-lightbox data-lightbox-alt="Colour realism hooded portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism hooded portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/03-320.webp 320w, /assets/portraits/thumbs/03-480.webp 480w, /assets/portraits/thumbs/03-720.webp 720w, /assets/portraits/thumbs/03-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/03.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism hooded portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/04.webp" data-speciality-lightbox data-lightbox-alt="Black and grey realism expressive portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey realism expressive portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/04-320.webp 320w, /assets/portraits/thumbs/04-480.webp 480w, /assets/portraits/thumbs/04-720.webp 720w, /assets/portraits/thumbs/04-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/04.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey realism expressive portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/05.webp" data-speciality-lightbox data-lightbox-alt="Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/05-320.webp 320w, /assets/portraits/thumbs/05-480.webp 480w, /assets/portraits/thumbs/05-720.webp 720w, /assets/portraits/thumbs/05-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/05.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/06.webp" data-speciality-lightbox data-lightbox-alt="Black and grey family portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey family portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/06-320.webp 320w, /assets/portraits/thumbs/06-480.webp 480w, /assets/portraits/thumbs/06-720.webp 720w, /assets/portraits/thumbs/06-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/06.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey family portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/07.webp" data-speciality-lightbox data-lightbox-alt="Dark realism horror portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Dark realism horror portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/07-320.webp 320w, /assets/portraits/thumbs/07-480.webp 480w, /assets/portraits/thumbs/07-720.webp 720w, /assets/portraits/thumbs/07-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/07.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark realism horror portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/08.webp" data-speciality-lightbox data-lightbox-alt="Colour realism horror clown portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism horror clown portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/08-320.webp 320w, /assets/portraits/thumbs/08-480.webp 480w, /assets/portraits/thumbs/08-720.webp 720w, /assets/portraits/thumbs/08-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/08.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism horror clown portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/09.webp" data-speciality-lightbox data-lightbox-alt="Black and grey masked female portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey masked female portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/09-320.webp 320w, /assets/portraits/thumbs/09-480.webp 480w, /assets/portraits/thumbs/09-720.webp 720w, /assets/portraits/thumbs/09-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/09.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey masked female portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/10.webp" data-speciality-lightbox data-lightbox-alt="Colour realism child portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism child portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/10-320.webp 320w, /assets/portraits/thumbs/10-480.webp 480w, /assets/portraits/thumbs/10-720.webp 720w, /assets/portraits/thumbs/10-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/10.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism child portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/11.webp" data-speciality-lightbox data-lightbox-alt="Colour realism child portrait tattoo with script by Vladimir Vishar" class="work" aria-label="Open Colour realism child portrait tattoo with script by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/11-320.webp 320w, /assets/portraits/thumbs/11-480.webp 480w, /assets/portraits/thumbs/11-720.webp 720w, /assets/portraits/thumbs/11-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/11.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism child portrait tattoo with script by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/12.webp" data-speciality-lightbox data-lightbox-alt="Black and grey bearded warrior portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey bearded warrior portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/12-320.webp 320w, /assets/portraits/thumbs/12-480.webp 480w, /assets/portraits/thumbs/12-720.webp 720w, /assets/portraits/thumbs/12-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/12.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey bearded warrior portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/13.webp" data-speciality-lightbox data-lightbox-alt="Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar" class="work" aria-label="Open Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/13-320.webp 320w, /assets/portraits/thumbs/13-480.webp 480w, /assets/portraits/thumbs/13-720.webp 720w, /assets/portraits/thumbs/13-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/13.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure class="is-lead">
+              <a href="/assets/portraits/14.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism older male portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Dark colour realism older male portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/14-320.webp 320w, /assets/portraits/thumbs/14-480.webp 480w, /assets/portraits/thumbs/14-720.webp 720w, /assets/portraits/thumbs/14-960.webp 960w" sizes="(min-width: 768px) 46vw, 92vw"><img src="/assets/portraits/14.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism older male portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/15.webp" data-speciality-lightbox data-lightbox-alt="Dark realism masked portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Dark realism masked portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/15-320.webp 320w, /assets/portraits/thumbs/15-480.webp 480w, /assets/portraits/thumbs/15-720.webp 720w, /assets/portraits/thumbs/15-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/15.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark realism masked portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/16.webp" data-speciality-lightbox data-lightbox-alt="Black and grey musician portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey musician portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/16-320.webp 320w, /assets/portraits/thumbs/16-480.webp 480w, /assets/portraits/thumbs/16-720.webp 720w, /assets/portraits/thumbs/16-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/16.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey musician portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/17.webp" data-speciality-lightbox data-lightbox-alt="Black and grey bearded historical portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey bearded historical portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/17-320.webp 320w, /assets/portraits/thumbs/17-480.webp 480w, /assets/portraits/thumbs/17-720.webp 720w, /assets/portraits/thumbs/17-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/17.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey bearded historical portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/18.webp" data-speciality-lightbox data-lightbox-alt="Black and grey warrior portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey warrior portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/18-320.webp 320w, /assets/portraits/thumbs/18-480.webp 480w, /assets/portraits/thumbs/18-720.webp 720w, /assets/portraits/thumbs/18-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/18.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey warrior portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/19.webp" data-speciality-lightbox data-lightbox-alt="Large colour realism portrait composition by Vladimir Vishar" class="work" aria-label="Open Large colour realism portrait composition by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/19-320.webp 320w, /assets/portraits/thumbs/19-480.webp 480w, /assets/portraits/thumbs/19-720.webp 720w, /assets/portraits/thumbs/19-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/19.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Large colour realism portrait composition by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/20.webp" data-speciality-lightbox data-lightbox-alt="Colour realism female portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism female portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/20-320.webp 320w, /assets/portraits/thumbs/20-480.webp 480w, /assets/portraits/thumbs/20-720.webp 720w, /assets/portraits/thumbs/20-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/20.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism female portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/21.webp" data-speciality-lightbox data-lightbox-alt="Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar" class="work" aria-label="Open Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/21-320.webp 320w, /assets/portraits/thumbs/21-480.webp 480w, /assets/portraits/thumbs/21-720.webp 720w, /assets/portraits/thumbs/21-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/21.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/22.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism horror portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Dark colour realism horror portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/22-320.webp 320w, /assets/portraits/thumbs/22-480.webp 480w, /assets/portraits/thumbs/22-720.webp 720w, /assets/portraits/thumbs/22-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/22.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism horror portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/23.webp" data-speciality-lightbox data-lightbox-alt="Colour realism illustrated female portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism illustrated female portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/23-320.webp 320w, /assets/portraits/thumbs/23-480.webp 480w, /assets/portraits/thumbs/23-720.webp 720w, /assets/portraits/thumbs/23-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/23.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism illustrated female portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/24.webp" data-speciality-lightbox data-lightbox-alt="Black and grey child portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey child portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/24-320.webp 320w, /assets/portraits/thumbs/24-480.webp 480w, /assets/portraits/thumbs/24-720.webp 720w, /assets/portraits/thumbs/24-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/24.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey child portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/25.webp" data-speciality-lightbox data-lightbox-alt="Black and grey realism warrior portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Black and grey realism warrior portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/25-320.webp 320w, /assets/portraits/thumbs/25-480.webp 480w, /assets/portraits/thumbs/25-720.webp 720w, /assets/portraits/thumbs/25-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/25.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey realism warrior portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+            <figure>
+              <a href="/assets/portraits/26.webp" data-speciality-lightbox data-lightbox-alt="Colour realism sci-fi creature portrait tattoo by Vladimir Vishar" class="work" aria-label="Open Colour realism sci-fi creature portrait tattoo by Vladimir Vishar">
+                <picture><source type="image/webp" srcset="/assets/portraits/thumbs/26-320.webp 320w, /assets/portraits/thumbs/26-480.webp 480w, /assets/portraits/thumbs/26-720.webp 720w, /assets/portraits/thumbs/26-960.webp 960w" sizes="(min-width: 768px) 23vw, 46vw"><img src="/assets/portraits/26.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism sci-fi creature portrait tattoo by Vladimir Vishar"></picture>
+              </a>
+            </figure>
+    <!-- /build:gallery -->
+    </div>
+  </div>
+</section>
 
-    <section id="references" class="py-24 px-6 border-y border-white/5">
-      <div class="max-w-[1000px] mx-auto">
-        <div class="text-center max-w-3xl mx-auto mb-16">
-          <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-4">The reference matters</p>
-          <h2 class="text-3xl md:text-5xl font-semibold mb-8 tracking-tight">Likeness starts before the needle.</h2>
-          <div class="space-y-6 text-lg text-white/50 leading-relaxed font-light">
-            <p>For a portrait, I need enough information in the source image to understand the facial structure. Clear eyes, a readable mouth, natural light and an expression that actually feels like the person are more useful than aggressive filters or artificial sharpening.</p>
-            <p>If you have several photographs, send them all. One may be best for the expression, another for hair or a detail that is lost in the main image. I can assess what is usable before the project is booked.</p>
-            <p>Portraits can be standalone pieces or part of a <a href="/large-scale-realism-tattoo-london/" class="text-white underline underline-offset-4 decoration-white/20">larger realism composition</a>.</p>
-          </div>
-        </div>
-        <div class="grid md:grid-cols-2 gap-6">
-          <div class="rounded-3xl border border-white/10 bg-white/5 p-8"><p class="text-xs uppercase tracking-[0.3em] text-white/30 mb-3">Useful</p><h3 class="text-xl font-semibold mb-3">Clear facial information</h3><p class="text-white/50 leading-relaxed">High-resolution photos where the eyes, nose, mouth and important facial structures are visible without heavy compression.</p></div>
-          <div class="rounded-3xl border border-white/10 bg-white/5 p-8"><p class="text-xs uppercase tracking-[0.3em] text-white/30 mb-3">Useful</p><h3 class="text-xl font-semibold mb-3">Directional light</h3><p class="text-white/50 leading-relaxed">Light and shadow describe the face. A reference with clear form gives me more reliable information to translate to skin.</p></div>
-          <div class="rounded-3xl border border-white/10 bg-white/5 p-8"><p class="text-xs uppercase tracking-[0.3em] text-white/30 mb-3">Avoid</p><h3 class="text-xl font-semibold mb-3">Tiny screenshots</h3><p class="text-white/50 leading-relaxed">If the original photograph exists, send it rather than a screenshot from social media or a messaging app.</p></div>
-          <div class="rounded-3xl border border-white/10 bg-white/5 p-8"><p class="text-xs uppercase tracking-[0.3em] text-white/30 mb-3">Avoid</p><h3 class="text-xl font-semibold mb-3">Heavy beauty filters</h3><p class="text-white/50 leading-relaxed">Filters can erase skin transitions and alter features. A natural source gives me better information to work from.</p></div>
-        </div>
+<section id="references" class="band">
+  <div class="wrap">
+    <div class="split">
+      <h2 class="section-title">Likeness starts before the needle.</h2>
+      <div class="prose">
+        <p>For a portrait, I need enough information in the source image to understand the facial structure. Clear eyes, a readable mouth, natural light and an expression that actually feels like the person are more useful than aggressive filters or artificial sharpening.</p>
+        <p>If you have several photographs, send them all. One may be best for the expression, another for hair or a detail that is lost in the main image. I can assess what is usable before the project is booked.</p>
+        <p>Portraits can be standalone pieces or part of a <a href="/large-scale-realism-tattoo-london/">larger realism composition</a>.</p>
       </div>
-    </section>
+    </div>
+      <div class="facts facts-4">
+        <div><p class="kicker">Useful</p><h3>Clear facial information</h3><p>High-resolution photos where the eyes, nose, mouth and important facial structures are visible without heavy compression.</p></div>
+        <div><p class="kicker">Useful</p><h3>Directional light</h3><p>Light and shadow describe the face. A reference with clear form gives me more reliable information to translate to skin.</p></div>
+        <div><p class="kicker">Avoid</p><h3>Tiny screenshots</h3><p>If the original photograph exists, send it rather than a screenshot from social media or a messaging app.</p></div>
+        <div><p class="kicker">Avoid</p><h3>Heavy beauty filters</h3><p>Filters can erase skin transitions and alter features. A natural source gives me better information to work from.</p></div>
+      </div>
+  </div>
+</section>
 
-    <section data-speciality-gallery="portrait" class="py-24 px-4 border-b border-white/5">
-      <div class="max-w-[1200px] mx-auto text-center mb-12">
-        <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-4">Dedicated portfolio</p>
-        <h2 class="text-3xl md:text-5xl font-semibold tracking-tight">Portrait Work</h2>
-        <p class="text-white/50 mt-4 max-w-2xl mx-auto">Selected colour and black-and-grey realism portraits.</p>
-      </div>
-      <div data-speciality-gallery-grid class="max-w-[1200px] mx-auto grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
-        <!-- build:gallery -->
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/01.webp" data-speciality-lightbox data-lightbox-alt="Colour realism pirate portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism pirate portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/01-320.webp 320w, /assets/portraits/thumbs/01-480.webp 480w, /assets/portraits/thumbs/01-720.webp 720w, /assets/portraits/thumbs/01-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/01.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism pirate portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/02.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism male portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Dark colour realism male portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/02-320.webp 320w, /assets/portraits/thumbs/02-480.webp 480w, /assets/portraits/thumbs/02-720.webp 720w, /assets/portraits/thumbs/02-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/02.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism male portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/03.webp" data-speciality-lightbox data-lightbox-alt="Colour realism hooded portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism hooded portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/03-320.webp 320w, /assets/portraits/thumbs/03-480.webp 480w, /assets/portraits/thumbs/03-720.webp 720w, /assets/portraits/thumbs/03-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/03.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism hooded portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/04.webp" data-speciality-lightbox data-lightbox-alt="Black and grey realism expressive portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey realism expressive portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/04-320.webp 320w, /assets/portraits/thumbs/04-480.webp 480w, /assets/portraits/thumbs/04-720.webp 720w, /assets/portraits/thumbs/04-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/04.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey realism expressive portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/05.webp" data-speciality-lightbox data-lightbox-alt="Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/05-320.webp 320w, /assets/portraits/thumbs/05-480.webp 480w, /assets/portraits/thumbs/05-720.webp 720w, /assets/portraits/thumbs/05-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/05.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/06.webp" data-speciality-lightbox data-lightbox-alt="Black and grey family portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey family portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/06-320.webp 320w, /assets/portraits/thumbs/06-480.webp 480w, /assets/portraits/thumbs/06-720.webp 720w, /assets/portraits/thumbs/06-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/06.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey family portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/07.webp" data-speciality-lightbox data-lightbox-alt="Dark realism horror portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Dark realism horror portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/07-320.webp 320w, /assets/portraits/thumbs/07-480.webp 480w, /assets/portraits/thumbs/07-720.webp 720w, /assets/portraits/thumbs/07-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/07.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark realism horror portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/08.webp" data-speciality-lightbox data-lightbox-alt="Colour realism horror clown portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism horror clown portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/08-320.webp 320w, /assets/portraits/thumbs/08-480.webp 480w, /assets/portraits/thumbs/08-720.webp 720w, /assets/portraits/thumbs/08-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/08.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism horror clown portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/09.webp" data-speciality-lightbox data-lightbox-alt="Black and grey masked female portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey masked female portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/09-320.webp 320w, /assets/portraits/thumbs/09-480.webp 480w, /assets/portraits/thumbs/09-720.webp 720w, /assets/portraits/thumbs/09-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/09.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey masked female portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/10.webp" data-speciality-lightbox data-lightbox-alt="Colour realism child portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism child portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/10-320.webp 320w, /assets/portraits/thumbs/10-480.webp 480w, /assets/portraits/thumbs/10-720.webp 720w, /assets/portraits/thumbs/10-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/10.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism child portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/11.webp" data-speciality-lightbox data-lightbox-alt="Colour realism child portrait tattoo with script by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism child portrait tattoo with script by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/11-320.webp 320w, /assets/portraits/thumbs/11-480.webp 480w, /assets/portraits/thumbs/11-720.webp 720w, /assets/portraits/thumbs/11-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/11.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism child portrait tattoo with script by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/12.webp" data-speciality-lightbox data-lightbox-alt="Black and grey bearded warrior portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey bearded warrior portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/12-320.webp 320w, /assets/portraits/thumbs/12-480.webp 480w, /assets/portraits/thumbs/12-720.webp 720w, /assets/portraits/thumbs/12-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/12.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey bearded warrior portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/13.webp" data-speciality-lightbox data-lightbox-alt="Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/13-320.webp 320w, /assets/portraits/thumbs/13-480.webp 480w, /assets/portraits/thumbs/13-720.webp 720w, /assets/portraits/thumbs/13-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/13.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism male portrait tattoo with abstract brush details by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/14.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism older male portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Dark colour realism older male portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/14-320.webp 320w, /assets/portraits/thumbs/14-480.webp 480w, /assets/portraits/thumbs/14-720.webp 720w, /assets/portraits/thumbs/14-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/14.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism older male portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/15.webp" data-speciality-lightbox data-lightbox-alt="Dark realism masked portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Dark realism masked portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/15-320.webp 320w, /assets/portraits/thumbs/15-480.webp 480w, /assets/portraits/thumbs/15-720.webp 720w, /assets/portraits/thumbs/15-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/15.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark realism masked portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/16.webp" data-speciality-lightbox data-lightbox-alt="Black and grey musician portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey musician portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/16-320.webp 320w, /assets/portraits/thumbs/16-480.webp 480w, /assets/portraits/thumbs/16-720.webp 720w, /assets/portraits/thumbs/16-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/16.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey musician portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/17.webp" data-speciality-lightbox data-lightbox-alt="Black and grey bearded historical portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey bearded historical portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/17-320.webp 320w, /assets/portraits/thumbs/17-480.webp 480w, /assets/portraits/thumbs/17-720.webp 720w, /assets/portraits/thumbs/17-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/17.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey bearded historical portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/18.webp" data-speciality-lightbox data-lightbox-alt="Black and grey warrior portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey warrior portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/18-320.webp 320w, /assets/portraits/thumbs/18-480.webp 480w, /assets/portraits/thumbs/18-720.webp 720w, /assets/portraits/thumbs/18-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/18.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey warrior portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/19.webp" data-speciality-lightbox data-lightbox-alt="Large colour realism portrait composition by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Large colour realism portrait composition by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/19-320.webp 320w, /assets/portraits/thumbs/19-480.webp 480w, /assets/portraits/thumbs/19-720.webp 720w, /assets/portraits/thumbs/19-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/19.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Large colour realism portrait composition by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/20.webp" data-speciality-lightbox data-lightbox-alt="Colour realism female portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism female portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/20-320.webp 320w, /assets/portraits/thumbs/20-480.webp 480w, /assets/portraits/thumbs/20-720.webp 720w, /assets/portraits/thumbs/20-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/20.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism female portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/21.webp" data-speciality-lightbox data-lightbox-alt="Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/21-320.webp 320w, /assets/portraits/thumbs/21-480.webp 480w, /assets/portraits/thumbs/21-720.webp 720w, /assets/portraits/thumbs/21-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/21.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism male portrait tattoo with blue eye and warm accent by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/22.webp" data-speciality-lightbox data-lightbox-alt="Dark colour realism horror portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Dark colour realism horror portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/22-320.webp 320w, /assets/portraits/thumbs/22-480.webp 480w, /assets/portraits/thumbs/22-720.webp 720w, /assets/portraits/thumbs/22-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/22.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Dark colour realism horror portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/23.webp" data-speciality-lightbox data-lightbox-alt="Colour realism illustrated female portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism illustrated female portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/23-320.webp 320w, /assets/portraits/thumbs/23-480.webp 480w, /assets/portraits/thumbs/23-720.webp 720w, /assets/portraits/thumbs/23-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/23.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism illustrated female portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/24.webp" data-speciality-lightbox data-lightbox-alt="Black and grey child portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey child portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/24-320.webp 320w, /assets/portraits/thumbs/24-480.webp 480w, /assets/portraits/thumbs/24-720.webp 720w, /assets/portraits/thumbs/24-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/24.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey child portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/25.webp" data-speciality-lightbox data-lightbox-alt="Black and grey realism warrior portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Black and grey realism warrior portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/25-320.webp 320w, /assets/portraits/thumbs/25-480.webp 480w, /assets/portraits/thumbs/25-720.webp 720w, /assets/portraits/thumbs/25-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/25.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Black and grey realism warrior portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-                <figure class="overflow-hidden bg-white/5 rounded-2xl">
-                  <a href="/assets/portraits/26.webp" data-speciality-lightbox data-lightbox-alt="Colour realism sci-fi creature portrait tattoo by Vladimir Vishar" class="group block aspect-[3/4] overflow-hidden" aria-label="Open Colour realism sci-fi creature portrait tattoo by Vladimir Vishar">
-                    <picture><source type="image/webp" srcset="/assets/portraits/thumbs/26-320.webp 320w, /assets/portraits/thumbs/26-480.webp 480w, /assets/portraits/thumbs/26-720.webp 720w, /assets/portraits/thumbs/26-960.webp 960w" sizes="(min-width: 1024px) 25vw, (min-width: 768px) 33vw, 50vw"><img src="/assets/portraits/26.webp" loading="lazy" decoding="async" width="900" height="1200" alt="Colour realism sci-fi creature portrait tattoo by Vladimir Vishar" class="w-full h-full transition-transform duration-1000 group-hover:scale-105"></picture>
-                  </a>
-                </figure>
-        <!-- /build:gallery -->
-      </div>
-    </section>
+<section class="band">
+  <div class="wrap split">
+    <div><h2 class="section-title">Colour or black and grey?</h2><p class="section-sub">Both can work. The reference and composition decide which direction is stronger.</p></div>
+    <div class="facts facts-2">
+      <a href="/black-and-grey-realism-london/" class="fact-link"><h3>Black &amp; Grey Portraits</h3><p>Strong tonal structure, controlled contrast and selective softness. This works especially well with dramatic light or darker surrounding compositions.</p></a>
+      <a href="/colour-realism-tattoo-london/" class="fact-link"><h3>Colour Portraits</h3><p>Skin tones, eyes, clothing and reflected colour can become part of the likeness. Saturation is planned so the face remains the focal point.</p></a>
+    </div>
+  </div>
+</section>
 
-    <section class="py-24 px-6">
-      <div class="max-w-[1000px] mx-auto">
-        <div class="text-center mb-16"><h2 class="text-3xl md:text-5xl font-semibold tracking-tight">Colour or black and grey?</h2><p class="text-white/40 mt-3">Both can work. The reference and composition decide which direction is stronger.</p></div>
-        <div class="grid md:grid-cols-2 gap-6">
-          <a href="/black-and-grey-realism-london/" class="rounded-3xl border border-white/10 bg-white/5 p-8 hover:bg-white/10 transition-colors"><h3 class="text-2xl font-semibold mb-4">Black &amp; Grey Portraits</h3><p class="text-white/50 leading-relaxed">Strong tonal structure, controlled contrast and selective softness. This works especially well with dramatic light or darker surrounding compositions.</p><span class="inline-block mt-5 text-sm text-white/70">View Black &amp; Grey →</span></a>
-          <a href="/colour-realism-tattoo-london/" class="rounded-3xl border border-white/10 bg-white/5 p-8 hover:bg-white/10 transition-colors"><h3 class="text-2xl font-semibold mb-4">Colour Portraits</h3><p class="text-white/50 leading-relaxed">Skin tones, eyes, clothing and reflected colour can become part of the likeness. Saturation is planned so the face remains the focal point.</p><span class="inline-block mt-5 text-sm text-white/70">View Colour Realism →</span></a>
-        </div>
+<section id="faq" class="band">
+  <div class="wrap split">
+    <div class="sticky-title"><h2 class="section-title">Portrait Tattoo FAQ</h2></div>
+    <div>
+      <div class="facts">
+        <div><h3>What makes a good portrait reference?</h3><p>Enough resolution to read the facial structure, with natural detail and useful light. Original files are better than screenshots.</p></div>
+        <div><h3>Can you work from an old photograph?</h3><p>Sometimes. I assess what information is still present and explain any limitations before booking.</p></div>
+        <div><h3>How small can a portrait be?</h3><p>If the size is too small to keep the eyes, nose, mouth and expression readable, I will recommend a larger scale or simpler composition.</p></div>
+        <div><h3>How much does a portrait cost?</h3><p>My hourly rate is £140. Time depends on the reference, placement, size, skin and surrounding composition.</p></div>
       </div>
-    </section>
+    </div>
+  </div>
+</section>
 
-    <section class="py-16 px-6 border-y border-white/5">
-      <div class="max-w-[900px] mx-auto">
-        <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-6 text-center">Related pages</p>
-        <div class="grid sm:grid-cols-3 gap-4">
-          <a href="/large-scale-realism-tattoo-london/" class="rounded-2xl border border-white/10 bg-white/5 p-6 hover:bg-white/10 transition-colors"><h3 class="text-lg font-semibold mb-2">Large Scale Realism</h3><p class="text-sm text-white/40">Sleeves and larger connected compositions.</p></a>
-          <a href="/healed-tattoos/" class="rounded-2xl border border-white/10 bg-white/5 p-6 hover:bg-white/10 transition-colors"><h3 class="text-lg font-semibold mb-2">Healed Tattoos</h3><p class="text-sm text-white/40">Confirmed healed work separated from fresh photography.</p></a>
-          <a href="/booking/" class="rounded-2xl border border-white/10 bg-white/5 p-6 hover:bg-white/10 transition-colors"><h3 class="text-lg font-semibold mb-2">Send References</h3><p class="text-sm text-white/40">Upload your portrait photos with the enquiry.</p></a>
-        </div>
+<section id="book" class="closing">
+  <div class="wrap">
+    <h2>Have a portrait reference?</h2>
+    <div class="closing-body">
+      <div class="prose">
+        <p>Send the original photo if possible, plus placement and approximate size. I will review whether the reference is strong enough before the project is booked.</p>
+        <div class="actions"><a href="/booking/" class="pill">Send your portrait idea</a><a class="plain-link" href="/tattoo-price-calculator/">Estimate your tattoo budget and sessions</a></div>
       </div>
-    </section>
+      <dl>
+        <div><dt>Rate</dt><dd>£140/hr · <span data-booking-window>Check current availability</span></dd></div>
+        <div><dt>Location</dt><dd>London · exact studio confirmed with appointment</dd></div>
+        <div><dt>Email</dt><dd><a class="plain-link" href="mailto:info@vishartattoo.com">info@vishartattoo.com</a></dd></div>
+      </dl>
+    </div>
+  </div>
+</section>
 
-    <!-- build:crosslinks -->
-    <section id="portfolio-crosslinks" class="py-20 px-6 border-y border-white/5">
-      <div class="max-w-[1200px] mx-auto">
-        <div class="text-center mb-10">
-          <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-4">Portfolio</p>
-          <h2 class="text-3xl md:text-4xl font-semibold tracking-tight">Explore other galleries</h2>
-        </div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="/colour-realism-tattoo-london/" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-              <h3 class="text-lg font-semibold text-white">Colour Realism</h3>
-              <p class="mt-2 text-sm leading-relaxed text-white/50">Vivid photorealistic colour tattoos and custom compositions.</p>
-              <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-            </a>
-            <a href="/black-and-grey-realism-london/" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-              <h3 class="text-lg font-semibold text-white">Black &amp; Grey</h3>
-              <p class="mt-2 text-sm leading-relaxed text-white/50">Black and grey realism with strong tonal structure and depth.</p>
-              <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-            </a>
-            <a href="/cover-up-tattoo-london/" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-              <h3 class="text-lg font-semibold text-white">Cover-ups</h3>
-              <p class="mt-2 text-sm leading-relaxed text-white/50">Before and after transformations of existing tattoos.</p>
-              <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-            </a>
-            <a href="/large-scale-realism-tattoo-london/" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-              <h3 class="text-lg font-semibold text-white">Large Scale</h3>
-              <p class="mt-2 text-sm leading-relaxed text-white/50">Sleeves and multi-session realism projects.</p>
-              <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-            </a>
-            <a href="/healed-tattoos/" class="rounded-2xl border border-white/10 bg-white/[0.03] p-6 hover:bg-white/[0.07] transition-colors group">
-              <h3 class="text-lg font-semibold text-white">Fresh vs Healed</h3>
-              <p class="mt-2 text-sm leading-relaxed text-white/50">Matched fresh and confirmed healed tattoo comparisons.</p>
-              <span class="mt-4 inline-block text-sm text-white/70 group-hover:text-white transition-colors">View gallery →</span>
-            </a>
-        </div>
-      </div>
-    </section>
-    <!-- /build:crosslinks -->
-    <section id="faq" class="py-24 px-6">
-      <div class="max-w-[800px] mx-auto">
-        <h2 class="text-3xl md:text-4xl font-semibold mb-12 text-center tracking-tight">Portrait Tattoo FAQ</h2>
-        <div class="space-y-6 text-white/50 leading-relaxed">
-          <div><h3 class="text-lg text-white font-medium mb-2">What makes a good portrait reference?</h3><p>Enough resolution to read the facial structure, with natural detail and useful light. Original files are better than screenshots.</p></div>
-          <div><h3 class="text-lg text-white font-medium mb-2">Can you work from an old photograph?</h3><p>Sometimes. I assess what information is still present and explain any limitations before booking.</p></div>
-          <div><h3 class="text-lg text-white font-medium mb-2">How small can a portrait be?</h3><p>If the size is too small to keep the eyes, nose, mouth and expression readable, I will recommend a larger scale or simpler composition.</p></div>
-          <div><h3 class="text-lg text-white font-medium mb-2">How much does a portrait cost?</h3><p>My hourly rate is £140. Time depends on the reference, placement, size, skin and surrounding composition.</p></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="py-24 px-6 border-t border-white/5">
-      <div class="max-w-[900px] mx-auto text-center">
-        <h2 class="text-3xl md:text-5xl font-semibold mb-6 tracking-tight">Have a portrait reference?</h2>
-        <p class="text-lg text-white/50 mb-8 max-w-2xl mx-auto">Send the original photo if possible, plus placement and approximate size. I will review whether the reference is strong enough before the project is booked.</p>
-        <a href="/booking/" class="inline-block px-8 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-all">Send your portrait idea</a>
-      </div>
-    </section>
-  <p class="text-center px-6 py-8"><a class="underline underline-offset-4" href="/tattoo-price-calculator/">Estimate your tattoo budget and sessions</a></p>
+<!-- build:crosslinks -->
+<section id="portfolio-crosslinks" class="band shelf-band">
+  <div class="wrap">
+    <h2 class="section-title">Explore other galleries</h2>
+    <div class="shelf">
+      <a href="/colour-realism-tattoo-london/" class="shelf-item">
+        <span class="shelf-photo"><img src="/assets/colour-realism/thumbs/02-720.webp" alt="" loading="lazy" decoding="async"></span>
+        <h3>Colour Realism</h3>
+        <p>Vivid photorealistic colour tattoos and custom compositions.</p>
+      </a>
+      <a href="/black-and-grey-realism-london/" class="shelf-item">
+        <span class="shelf-photo"><img src="/assets/black-grey/thumbs/08-720.webp" alt="" loading="lazy" decoding="async"></span>
+        <h3>Black &amp; Grey</h3>
+        <p>Black and grey realism with strong tonal structure and depth.</p>
+      </a>
+      <a href="/cover-up-tattoo-london/" class="shelf-item">
+        <span class="shelf-photo"><img src="/assets/cover-ups/thumbs/after-16-720.webp" alt="" loading="lazy" decoding="async"></span>
+        <h3>Cover-ups</h3>
+        <p>Before and after transformations of existing tattoos.</p>
+      </a>
+      <a href="/large-scale-realism-tattoo-london/" class="shelf-item">
+        <span class="shelf-photo"><img src="/assets/large-scale/thumbs/04-720.webp" alt="" loading="lazy" decoding="async" style="object-position:50% 29%"></span>
+        <h3>Large Scale</h3>
+        <p>Sleeves and multi-session realism projects.</p>
+      </a>
+      <a href="/healed-tattoos/" class="shelf-item">
+        <span class="shelf-photo"><img src="/assets/healed/06.webp" alt="" loading="lazy" decoding="async"></span>
+        <h3>Fresh vs Healed</h3>
+        <p>Matched fresh and confirmed healed tattoo comparisons.</p>
+      </a>
+    </div>
+  </div>
+</section>
+<!-- /build:crosslinks -->
 </main>
   <div id="sticky-cta" data-cta-text="Send your portrait idea — £140/hr"></div>
   <div id="site-footer">
     <!-- build:footer -->
-    <footer class="py-20 border-t border-white/5 px-6">
-        <div class="max-w-[1200px] mx-auto">
+    <footer class="site-foot">
+        <div class="wrap">
           <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
             <div>
               <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
@@ -448,7 +438,7 @@
               <a href="mailto:info@vishartattoo.com" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">info@vishartattoo.com</a>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Pages</p>
+              <p class="site-foot-label">Pages</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="/" class="hover:text-white transition-colors">Home</a>
                 <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
@@ -462,7 +452,7 @@
               </div>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Collections</p>
+              <p class="site-foot-label">Collections</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="/colour-realism-tattoo-london/" class="hover:text-white transition-colors">Colour Realism</a>
                 <a href="/black-and-grey-realism-london/" class="hover:text-white transition-colors">Black &amp; Grey</a>
@@ -473,7 +463,7 @@
               </div>
             </div>
             <div>
-              <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Social</p>
+              <p class="site-foot-label">Social</p>
               <div class="flex flex-col space-y-2 text-sm text-white/60">
                 <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Instagram</a>
                 <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">YouTube</a>
@@ -483,23 +473,24 @@
             </div>
           </div>
           <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
-            <div class="text-xs text-white/40 uppercase tracking-[0.4em]">
+            <div class="text-xs text-white/60">
               &copy; <span data-current-year>2026</span> Vladimir Vishar. All rights reserved.
             </div>
             <div class="flex items-center gap-6">
               <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
               <a href="/booking/"
                  class="text-xs text-white/60 hover:text-white transition-colors">
-                Start an inquiry →
+                Send a tattoo enquiry →
               </a>
             </div>
           </div>
-          <p class="mt-3 text-xs text-white/40 leading-relaxed text-center">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
+          <p class="mt-3 text-xs text-white/60 leading-relaxed">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
         </div>
       </footer>
     <!-- /build:footer -->
   </div>
   <script src="/components.js" defer></script>
+<script src="/assets/js/studio.js?v=20261223d" defer></script>
   <script src="/assets/js/speciality-gallery.js?v=20261009-collections1" defer></script>
 </body>
 </html>
