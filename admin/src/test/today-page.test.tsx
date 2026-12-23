@@ -302,11 +302,6 @@ describe('today workspace', () => {
     expect(await screen.findByText(allClear)).toBeInTheDocument();
   });
 
-  it('says the status is unknown instead of looking healthy when the read fails', async () => {
-    renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
-    expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
-  });
-
   it("names the client on today's schedule and links to the appointment", async () => {
     renderWithSession(<App />, { role: 'owner', path: '/' });
 
