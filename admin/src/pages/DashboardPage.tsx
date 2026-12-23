@@ -23,7 +23,7 @@ import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
 import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
-import { summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
+import { integrationAttentionItems, summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
 import { WaitingOnClients } from '../components/WaitingOnClients';
 import { HealingReviews } from '../components/HealingReviews';
 import { TodayScheduledCheckins } from '../components/TodayScheduledCheckins';
@@ -37,12 +37,15 @@ import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
+import { integrationHealth, type IntegrationStatus } from '../lib/integration-health';
+import { visibleIntegrationArtistIds } from '../lib/integration-visibility';
 import { operationalLabel } from '../lib/operational-labels';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 interface TodayData {
   appointments: Appointment[];
+  integrationStatuses: IntegrationStatus[] | null;
   enquiries: Enquiry[];
   projects: Project[];
   followUps: FollowUp[];
@@ -62,12 +65,16 @@ interface TodayCoreData {
   conversations: ConversationSummary[];
   emailThreads: EmailThread[];
   clientNames: Map<string, string>;
+  emailUnavailable?: boolean;
 }
 
 interface TodaySupplementalData {
+  /** Null when the status could not be read, which must not look like health. */
+  integrationStatuses: IntegrationStatus[] | null;
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
+  candidatesUnavailable?: boolean;
   failedJobCount: number;
   activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
@@ -75,6 +82,7 @@ interface TodaySupplementalData {
 }
 
 const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
+  integrationStatuses: [],
   projects: [],
   followUps: [],
   candidates: [],
@@ -84,16 +92,20 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
   clientNames: new Map(),
 };
 
+/** A pulse that could not be read; a switched-off one still answers. */
+const PULSE_FAILED: TodayPulse = { generated_at: '', enabled: false, items: [], artists: [] };
+
 export function DashboardPage() {
   const api = useApi();
   const { profile, memberships, checkinHost, checkinDue } = useSession();
   const { t, label, language } = useLanguage();
   const role = profile?.role;
-  const { selectedArtistId, artists, loading: scopeLoading } = useArtistScope();
+  const { selectedArtistId, artists, loading: scopeLoading, error: scopeError } = useArtistScope();
   // Healing and review suggestions ask per artist; "all artists" asks each one.
   const healingArtistIds = selectedArtistId ? [selectedArtistId] : artists.map((artist) => artist.id);
   const mayManageReviews = can(role, 'manageFollowUps');
   const mayManageFinance = canAccess(role, 'manageFinance', memberships);
+  const mayManageIntegrations = canAccess(role, 'manageIntegrations', memberships);
   const mayDismissAttention = can(role, 'manageNotifications');
   const mayViewEnquiries = can(role, 'viewEnquiries');
   const [dismissing, setDismissing] = useState<string | null>(null);
@@ -116,7 +128,7 @@ export function DashboardPage() {
   // Pulse already contains client names. It must not wait for navigation,
   // email grouping, the schedule, or a second name-resolution request.
   const pulseState = useTodayResource<TodayPulse | null>(api, readyKey, 'pulse', () =>
-    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => null), 1000);
+    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => PULSE_FAILED), 1000);
   const scheduleState = useTodayResource<{ appointments: Appointment[]; clientNames: Map<string, string> }>(
     api, readyKey, 'schedule', async () => {
       const appointments = can(role, 'viewSessions')
@@ -132,10 +144,10 @@ export function DashboardPage() {
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? todayRequest('enquiries', () => api.listEnquiries({ artistId })) : Promise.resolve([]),
       mayViewEnquiries ? todayRequest('conversations', () => api.listConversations({ limit: 50 })) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => []) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => null) : Promise.resolve([]),
     ]);
 
-    const emailThreads = groupEmailThreads(emailMessages);
+    const emailThreads = groupEmailThreads(emailMessages ?? []);
 
     // Resolve only names needed by the critical path. Project/follow-up-only
     // clients are resolved in the supplemental lane and merged later.
@@ -148,6 +160,7 @@ export function DashboardPage() {
       enquiries,
       conversations,
       emailThreads,
+      emailUnavailable: emailMessages === null,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
   });
@@ -155,18 +168,29 @@ export function DashboardPage() {
   const supplementalState = useTodayResource<TodaySupplementalData>(api, readyKey, 'supplemental', async () => {
     const artistId = selectedArtistId ?? undefined;
 
+    let candidatesUnavailable = false;
     const candidatesPromise: Promise<MonzoReconciliationCandidate[]> = mayManageFinance
       ? (async () => {
         const artistIds = selectedArtistId
           ? [selectedArtistId]
           : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
+        // The database refuses artists whose finance this person cannot see;
+        // asking for them would make an expected refusal look like a failure.
+        const readable = role === 'owner' ? artistIds : artistIds.filter((id) => memberships.some(
+          (membership) => membership.artist_id === id && membership.is_active
+            && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
-          artistIds.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => [])),
+          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => {
+            candidatesUnavailable = true;
+            return [];
+          })),
         )).flat();
       })()
       : Promise.resolve([]);
 
-    const [projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+    const [integrationStatuses, projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+      // The same people, and below the same rows, as the Integrations page.
+      mayManageIntegrations ? api.listIntegrationStatus().catch(() => null) : Promise.resolve([]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
@@ -183,9 +207,11 @@ export function DashboardPage() {
     ]);
 
     return {
+      integrationStatuses,
       projects,
       followUps,
       candidates,
+      candidatesUnavailable,
       failedJobCount: failedJobs.length,
       activity,
       acknowledgements,
@@ -193,13 +219,13 @@ export function DashboardPage() {
     };
   });
 
-  const gmailState = useTodayResource<GmailAwaitingReply[]>(api, readyKey, 'gmail', async () => {
-    if (!mayViewEnquiries) return [];
+  const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, readyKey, 'gmail', async () => {
+    if (!mayViewEnquiries) return { items: [], failed: false };
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
-      .then((snapshots) => snapshots.map((entry) => ({
+      .then((snapshots) => ({ failed: false, items: snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      }))).catch(() => []);
+      })) })).catch(() => ({ items: [], failed: true }));
   });
 
   const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
@@ -241,8 +267,13 @@ export function DashboardPage() {
   const conversations = data.conversations.filter(
     (conversation) => !selectedArtistId || conversation.artist_id === selectedArtistId,
   );
-  const gmailAwaitingReply = gmailState.data ?? [];
+  const gmailAwaitingReply = gmailState.data?.items ?? [];
 
+  const visibleIntegrationArtists = visibleIntegrationArtistIds(profile, artists, memberships);
+  const integrationStatuses = (data.integrationStatuses ?? []).filter(
+    (status) => status.owner_kind !== 'artist' || visibleIntegrationArtists.has(status.owner_id));
+  const integrationStatusUnavailable = mayManageIntegrations
+    && (data.integrationStatuses === null || Boolean(supplementalState.error));
   const snapshot = summariseToday({
     now,
     appointments: data.appointments,
@@ -257,12 +288,18 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
+    integrationStatuses,
+    artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
   // One engine for Today and Telegram once the server pulse is switched on.
   // The schedule below still comes from the appointments read here.
   const triage = enquiryTargetsForToday(
-    serverPulse ? pulseToTodayItems(serverPulse) : fallbackReady ? snapshot.needsYou : [],
+    serverPulse
+      // Authorised integration status is added beside the server rows, never merged into them:
+      // the server's integration_failure counts failed jobs, integration_attention means a grant needs action.
+      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(integrationStatuses, selectedArtistId ?? null)]
+      : fallbackReady ? snapshot.needsYou : [],
     data.enquiries,
     conversations,
     data.emailThreads,
@@ -278,6 +315,34 @@ export function DashboardPage() {
     ...calendarSyncItems(data.appointments, { now, language, clientName: (clientId) => data.clientNames.get(clientId) ?? null }),
   ];
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
+
+  // Saying nothing needs attention is a claim about every source this person
+  // may read, so it waits for all of them and is withheld if any failed.
+  // Old or missing Gmail data is a gap only while the mailbox is in use: enabled,
+  // or waiting for someone to reconnect it. One switched off on purpose is not a
+  // source. A stale snapshot with no status to explain it stays a gap, and so does
+  // anything behind a status read this person lacks or that failed.
+  const gmailSources = (serverPulse?.artists ?? []).flatMap((artist) => {
+    const source = artist.sources?.gmail_snapshot;
+    if (!mayManageIntegrations || data.integrationStatuses === null) return [{ source, gap: source !== 'fresh' }];
+    const mailboxes = data.integrationStatuses.filter((status) => status.integration_type === 'email'
+      && status.owner_kind === 'artist' && status.owner_id === artist.artist_id);
+    const inUse = mailboxes.some((status) => status.is_enabled || integrationHealth(status) === 'needs_attention');
+    if (mailboxes.length > 0 && !inUse) return [];
+    return [{ source, gap: source === 'stale' || (source === 'unavailable' && inUse) }];
+  });
+  const pulseGmailGap = !gmailSources.some((entry) => entry.gap) ? null
+    : gmailSources.some((entry) => entry.source === 'unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
+  const attentionPending = scopeLoading
+    || (!scheduleState.data && !scheduleState.error)
+    || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error
+      : !fallbackReady || (!gmailState.data && !gmailState.error));
+  const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
+    || (serverPulse
+      ? pulseGmailGap !== null
+      : Boolean(pulseState.data === PULSE_FAILED || coreState.error || supplementalState.error
+        || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
+        || gmailState.data?.failed || gmailState.error));
 
   async function dismissAttention(item: AttentionItemRef, key: string) {
     setDismissing(key);
@@ -334,14 +399,21 @@ export function DashboardPage() {
 
       <Section title={t('today.needsYou')}>
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
-        {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
+        {serverPulse ? <PulseSummary pulse={serverPulse} gmailNotice={pulseGmailGap} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?
             <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :
             <LoadingState label={t('today.loading')} />
         ) : needsYou.length === 0 ? (
-          <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
+          attentionPending ? <LoadingState label={t('today.loading')} />
+            : attentionIncomplete ? (
+              <>
+                <p className="notice warn" role="status">{t('today.incomplete')}</p>
+                <button type="button" className="button" onClick={reload}>{t('common.tryAgain')}</button>
+              </>
+            ) : <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
         ) : (
           <div className="list">
             {needsYou.map((item) => (
@@ -575,7 +647,10 @@ function NeedsYouRow({
  * pulse. A source that could not be read is said out loud rather than shown
  * as nothing having happened.
  */
-function PulseSummary({ pulse }: { pulse: TodayPulse }) {
+function PulseSummary({ pulse, gmailNotice }: {
+  pulse: TodayPulse;
+  gmailNotice: 'today.gmailStale' | 'today.gmailUnavailable' | null;
+}) {
   const { t } = useLanguage();
   if (pulse.artists.length === 0) return null;
   const sum = (pick: (a: TodayPulse['artists'][number]) => number) =>
@@ -583,9 +658,6 @@ function PulseSummary({ pulse }: { pulse: TodayPulse }) {
   const medians = pulse.artists
     .map((artist) => artist.median_first_reply_hours)
     .filter((value): value is number => typeof value === 'number');
-  const gmailSnapshots = pulse.artists.map((artist) => artist.sources?.gmail_snapshot);
-  const gmailNotice = gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable'
-    : gmailSnapshots.includes('stale') ? 'today.gmailStale' : null;
   return (
     <div className="today-pulse-summary">
       <p className="meta">
