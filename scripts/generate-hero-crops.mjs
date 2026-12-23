@@ -24,7 +24,7 @@ const FRAMES = [
   { out: 'eyes-5', src: 'colour-realism/08.jpg', x: 0.57, y: 0.352, w: 0.36, ...EYES },
   { out: 'eyes-6', src: 'colour-realism/04.jpg', x: 0.5, y: 0.405, w: 0.4, ...EYES },
   { out: 'black-grey', src: 'black-grey/11.jpg', x: 0.5, y: 0.42, w: 1, ratio: 1.12, widths: [800, 1280, 1800] },
-  { out: 'artist-studio', src: 'artist/studio.jpg', x: 0.55, y: 0.551, w: 0.652, ratio: 0.8, widths: [640, 960, 1120] },
+  { out: 'artist-studio', src: 'artist/studio.jpg', x: 0.55, y: 0.551, w: 0.652, ratio: 0.8, widths: [640, 960, 1280, 1800] },
   { out: 'magazine', src: 'gallery/03.jpg', x: 0.5, y: 0.5, w: 1, ratio: 0.7285, widths: [480, 800, 1200] },
   { out: 'large-scale', src: 'large-scale/04.jpg', x: 0.5, y: 0.5, w: 1, ratio: 0.75, widths: [640, 1080, 1600] }
 ];
