@@ -1,3 +1,9 @@
+import {
+  perTableRead,
+  readProjectEvidenceSingleStatement,
+  type EvidenceOutcome,
+  type EvidenceRead,
+} from './payment-evidence';
 import type { PaymentMethod } from './visit-outcome-api';
 import { ApiError, friendlyMessage, type CrmClient, type ApiOperation } from './api';
 
@@ -273,6 +279,11 @@ export interface MonzoReconciliationActionResult {
 function unwrap<T>(result: { data: T | null; error: any }, what: ApiOperation): T {
   if (result.error) throw new ApiError(friendlyMessage(result.error, what), result.error);
   return result.data as T;
+}
+
+/** Exact count from a count=exact response, or null when the server did not return one. */
+function countOf(result: { count?: unknown; error?: unknown }): number | null {
+  return !result.error && typeof result.count === 'number' ? result.count : null;
 }
 
 export function createPaymentApi(client: CrmClient) {
@@ -572,6 +583,56 @@ export function createPaymentApi(client: CrmClient) {
       );
       const onlyThisSession = lines.length > 0 && lines.every((line) => line.session_id === expected.sessionId);
       return onlyThisSession ? { amount: Number(credit.amount) } : null;
+    },
+
+    /**
+     * Candidate read for the evidence model (see payment-evidence.ts). Additive: it does not
+     * replace listProjectPaymentRequests. Each table is read by one request that returns the rows
+     * and the exact count together (the count is parsed from the same Content-Range header), so a
+     * server row cap shows up as a count larger than the rows. The two tables are still two
+     * requests, so the read is sealed as 'per_table' by perTableRead; the caller cannot choose a
+     * single-statement snapshot. Rows are returned unconverted, so the evidence model can reject
+     * null or malformed values instead of coercing them to zero.
+     */
+    async listProjectPaymentEvidence(projectId: string): Promise<EvidenceRead> {
+      const requestResult = await client
+        .from('payment_requests')
+        .select('id, purpose, amount, currency, status', { count: 'exact' })
+        .eq('project_id', projectId);
+      const requestCount = countOf(requestResult);
+      if (requestResult.error || !Array.isArray(requestResult.data)) {
+        return perTableRead({ requests: null, requestCount, ledger: null, ledgerCount: null });
+      }
+      const requests: unknown[] = requestResult.data;
+      const ids = requests
+        .map((request) => (request !== null && typeof request === 'object' ? (request as { id?: unknown }).id : undefined))
+        .filter((id): id is string => typeof id === 'string');
+      if (ids.length === 0) {
+        return perTableRead({ requests, requestCount, ledger: [], ledgerCount: 0 });
+      }
+
+      const ledgerResult = await client
+        .from('payment_transactions')
+        .select('id, payment_request_id, transaction_type, direction, amount, currency, status', { count: 'exact' })
+        .in('payment_request_id', ids);
+      const ledgerCount = countOf(ledgerResult);
+      if (ledgerResult.error || !Array.isArray(ledgerResult.data)) {
+        return perTableRead({ requests, requestCount, ledger: null, ledgerCount });
+      }
+      return perTableRead({ requests, requestCount, ledger: ledgerResult.data, ledgerCount });
+    },
+
+    /**
+     * Candidate single-statement read (see payment-evidence.ts). The ONLY call site of
+     * readProjectEvidenceSingleStatement: it binds the transport to this client and to the pinned RPC.
+     * Until the migration that creates payment_evidence_snapshot_v1 is applied, the RPC does not exist
+     * and the outcome is 'reader_unavailable' with no amounts. The panel calls only under its default-off flag.
+     */
+    async readProjectEvidence(projectId: string): Promise<EvidenceOutcome> {
+      return readProjectEvidenceSingleStatement(async (rpc, args) => {
+        const { data, error } = await client.rpc(rpc, args);
+        return { data, error };
+      }, projectId);
     },
 
     async recordSessionReceipt(input: {
