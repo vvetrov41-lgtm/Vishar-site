@@ -47,7 +47,10 @@ export function MoreActions({ label, title, detail, actions, disabled = false }:
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); close(); return; }
       if (!['Tab', 'ArrowDown', 'ArrowUp'].includes(event.key)) return;
-      const buttons = Array.from(sheet.current?.querySelectorAll('button') ?? []);
+      // The sheet's close button is not drawn in the desktop menu, and focus
+      // cannot land on it there.
+      const buttons = Array.from(sheet.current?.querySelectorAll('button') ?? [])
+        .filter((button) => !button.disabled && button.getClientRects().length > 0);
       if (buttons.length === 0) return;
       event.preventDefault();
       const step = event.key === 'ArrowUp' || (event.key === 'Tab' && event.shiftKey) ? -1 : 1;
@@ -55,7 +58,7 @@ export function MoreActions({ label, title, detail, actions, disabled = false }:
       buttons[(at + step + buttons.length) % buttons.length]!.focus();
     };
     // The menu is placed once, so a resize would leave it beside nothing.
-    const onResize = () => setAnchor(null);
+    const onResize = () => close();
     document.addEventListener('keydown', onKeyDown);
     window.addEventListener('resize', onResize);
     return () => {

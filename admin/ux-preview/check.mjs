@@ -161,6 +161,28 @@ try {
   check('Escape keeps the booking, frees the page and returns focus', await page.evaluate(() =>
     document.body.style.overflow === '' && document.activeElement?.classList.contains('more-actions-trigger')));
 
+  // On a wide screen the sheet's own close button is hidden, so the keyboard
+  // must cycle through the items that are actually there.
+  page = await open(1440, '/appointments', false);
+  const trigger = page.getByRole('button', { name: /^More actions/ }).first();
+  await trigger.click();
+  const items = await page.getByRole('dialog').locator('button:visible').allInnerTexts();
+  const focused = () => page.evaluate(() => document.activeElement?.textContent);
+  const press = async (key) => { await page.keyboard.press(key); return focused(); };
+  const [first, last] = [items[0], items.at(-1)];
+  const forward = [];
+  for (const key of ['Tab', 'ArrowDown']) {
+    for (let n = 1; n < items.length; n += 1) await press(key);
+    forward.push(await focused() === last && await press(key) === first);
+  }
+  check('menu keys go from the last item to the first', items.length > 1 && forward.every(Boolean), items.join(', '));
+  const back = [await press('Shift+Tab') === last, await press('ArrowDown') === first, await press('ArrowUp') === last];
+  check('menu keys go from the first item to the last', back.every(Boolean), back.join(' '));
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole('dialog').waitFor({ state: 'detached' });
+  check('a resize closes the menu and returns focus', await page.evaluate(() =>
+    document.activeElement?.classList.contains('more-actions-trigger') && document.body.style.overflow === ''));
+
   for (const [width, mobile] of [[1440, false], [390, true]]) {
     page = await open(width, '/appointments', mobile);
     await page.getByRole('button', { name: 'New booking' }).click();
