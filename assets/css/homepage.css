@@ -50,7 +50,8 @@
 .featured-work {
   position: absolute;
   inset: 56px 0 0 auto;
-  width: min(66vw, 50vw + 320px);
+  /* Sized from the screen height, so a portrait photograph is seen whole. */
+  width: min(56vw, (100svh - 56px) * .8);
 }
 .work-photo, .work-photo::after, .work-photo img {
   position: absolute;
@@ -62,7 +63,7 @@
 .work-photo img { object-fit: cover; object-position: center 52%; }
 .work-photo::after {
   content: "";
-  background: linear-gradient(90deg, black 4%, transparent 44%),
+  background: linear-gradient(90deg, black, transparent 22%),
               linear-gradient(0deg, black, transparent 27%);
 }
 .work-expand, .work-controls button {

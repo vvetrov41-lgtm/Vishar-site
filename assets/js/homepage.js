@@ -6,7 +6,7 @@
   const controls = work.querySelector('.work-controls');
   const [previous, next] = controls.querySelectorAll('button');
   const covers = [
-    { file: '09', title: 'Full back', alt: photo.querySelector('img').alt },
+    { file: '09', title: 'Full back', full: 1488, alt: photo.querySelector('img').alt },
     { file: '05', title: 'Colour portrait', alt: 'Portrait tattoo of a man with his hand near his chin by Vladimir Vishar' },
     { file: '10', title: 'Hand detail', alt: 'Red reptile eye tattoo on the back of a hand by Vladimir Vishar' },
     { file: '03', title: 'Colour realism', alt: 'Red and teal skull tattoo on an arm by Vladimir Vishar' }
@@ -29,7 +29,8 @@
     img.alt = cover.alt;
     img.sizes = photo.querySelector('img').sizes;
     img.srcset = [480, 720, 960].map(width =>
-      `/assets/portfolio/thumbs/${cover.file}-${width}.webp ${width}w`).join(', ');
+      `/assets/portfolio/thumbs/${cover.file}-${width}.webp ${width}w`)
+      .concat(cover.full ? `/assets/portfolio/${cover.file}.webp ${cover.full}w` : []).join(', ');
     img.src = `/assets/portfolio/thumbs/${cover.file}-960.webp`;
     try {
       await img.decode();
