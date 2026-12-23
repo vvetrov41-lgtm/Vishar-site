@@ -8,7 +8,7 @@ import type { CrmClient } from '../lib/api';
 import { RouterProvider } from '../lib/router';
 import { SessionProvider } from '../lib/session';
 import { SurfaceProvider } from '../lib/surface';
-import { CONVERSATION_MESSAGES, LINKED_CONVERSATION_ID, createFakeClient, renderWithSession } from './fixtures';
+import { CONVERSATION_MESSAGES, ENQUIRY_ID, LINKED_CONVERSATION_ID, createFakeClient, renderWithSession } from './fixtures';
 
 const ARTIST = '11111111-1111-4111-8111-111111111111';
 const PHOTO_ID = 'b1111111-1111-4111-8111-111111111111';
@@ -72,11 +72,11 @@ function clientWithReferences({ loseFirstPrepare = false } = {}) {
   return { client, rows, uploads, prepareCount: () => prepares };
 }
 
-function open(client: CrmClient) {
+function open(client: CrmClient, path = `/inbox/${LINKED_CONVERSATION_ID}`) {
   render(
     <SurfaceProvider surface="internal">
       <SessionProvider client={client}>
-        <RouterProvider initialPath={`/inbox/${LINKED_CONVERSATION_ID}`}><App /></RouterProvider>
+        <RouterProvider initialPath={path}><App /></RouterProvider>
       </SessionProvider>
     </SurfaceProvider>,
   );
@@ -135,5 +135,60 @@ describe('chat photo to enquiry references', () => {
     expect(uploads.map(({ path }) => path)).toEqual(['synthetic/reference.png']);
     expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
     expect(prepareCount()).toBe(1);
+  });
+});
+
+// The same copy, from a photo attached to the client's letter.
+describe('letter photo to enquiry references', () => {
+  const REF = 'ab'.repeat(16);
+  /** The Gmail gateway: one listing and one synthetic image. */
+  function gateway() {
+    return vi.fn(async (url: URL | string) => {
+      const path = new URL(String(url), 'https://crm.example.test').pathname;
+      if (path === `/v1/operator/enquiries/${ENQUIRY_ID}/gmail/images`) {
+        return {
+          ok: true,
+          json: async () => ({
+            enquiry_id: ENQUIRY_ID,
+            images: [{ ref: REF, filename: 'arm.png', byte_size: 2048, sent_at: null, subject: 'Idea', too_large: false }],
+          }),
+        };
+      }
+      if (path === `/v1/operator/enquiries/${ENQUIRY_ID}/gmail/images/${REF}`) {
+        return { ok: true, arrayBuffer: async () => PNG.buffer };
+      }
+      return { ok: false, json: async () => ({ error: 'not_found' }) };
+    });
+  }
+  const downloads = (fetched: ReturnType<typeof gateway>) =>
+    fetched.mock.calls.filter(([url]) => String(url).endsWith(REF)).length;
+
+  it('is off by default', async () => {
+    open(clientWithReferences().client, `/enquiries/${ENQUIRY_ID}`);
+    await screen.findByRole('button', { name: 'Add references' });
+    expect(screen.queryByRole('button', { name: 'Photos from their emails' })).not.toBeInTheDocument();
+  });
+
+  it('imports the chosen attachment once, also after a reload', async () => {
+    vi.stubEnv('VITE_GMAIL_PHOTO_REFERENCES_ENABLED', 'true');
+    const fetched = gateway();
+    vi.stubGlobal('fetch', fetched);
+    const { client, rows, uploads } = clientWithReferences();
+
+    const press = async () => {
+      open(client, `/enquiries/${ENQUIRY_ID}`);
+      fireEvent.click(await screen.findByRole('button', { name: 'Photos from their emails' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add to enquiry references' }));
+      expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
+    };
+
+    await press();
+    expect(uploads.map(({ file }) => [file.name, file.type])).toEqual([[`gmail-${REF}.png`, 'image/png']]);
+    expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
+
+    cleanup();
+    await press();
+    expect(uploads).toHaveLength(1);
+    expect(downloads(fetched)).toBe(1);
   });
 });

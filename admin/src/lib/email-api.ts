@@ -186,8 +186,65 @@ function parseLiveHistory(value: unknown, enquiryId: string): LiveGmailHistory {
   return row as unknown as LiveGmailHistory;
 }
 
+/** One image attached to a client's incoming letter; `ref` is opaque. */
+export interface GmailClientImage {
+  ref: string;
+  filename: string;
+  byte_size: number;
+  sent_at: string | null;
+  subject: string;
+  too_large: boolean;
+}
+
+function validImage(value: unknown): value is GmailClientImage {
+  const row = value as Record<string, unknown> | null;
+  return !!row && typeof row === 'object'
+    && typeof row.ref === 'string' && /^[0-9a-f]{32}$/.test(row.ref)
+    && typeof row.filename === 'string' && typeof row.subject === 'string'
+    && typeof row.byte_size === 'number' && typeof row.too_large === 'boolean';
+}
+
 export function createEmailApi(client: CrmClient, fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {
+  /** A GET on the Gmail gateway's image routes, as the signed-in operator. */
+  async function gmailImages(enquiryId: string, ref?: string): Promise<Response> {
+    if (!/^[0-9a-f-]{36}$/i.test(enquiryId)) throw new Error('gmail_live_invalid_enquiry');
+    const sessionResult = await client.auth.getSession();
+    const accessToken = sessionResult.data?.session?.access_token;
+    if (sessionResult.error || typeof accessToken !== 'string' || accessToken.length < 16) {
+      throw new Error('gmail_live_authentication_required');
+    }
+    const url = new URL(
+      `/v1/operator/enquiries/${encodeURIComponent(enquiryId)}/gmail/images${ref ? `/${ref}` : ''}`,
+      GMAIL_OPERATOR_ORIGIN,
+    );
+    const response = await fetcher(url, {
+      method: 'GET',
+      headers: { authorization: `Bearer ${accessToken}` },
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => null) as { error?: unknown } | null;
+      throw new Error(typeof payload?.error === 'string' ? payload.error : 'gmail_live_unavailable');
+    }
+    return response;
+  }
+
   return {
+    async listGmailImages(enquiryId: string): Promise<GmailClientImage[]> {
+      const payload = await (await gmailImages(enquiryId)).json() as { enquiry_id?: unknown; images?: unknown };
+      if (payload.enquiry_id !== enquiryId || !Array.isArray(payload.images) || !payload.images.every(validImage)) {
+        throw new Error('gmail_live_invalid_response');
+      }
+      return payload.images;
+    },
+
+    async readGmailImage(enquiryId: string, ref: string): Promise<Uint8Array> {
+      if (!/^[0-9a-f]{32}$/.test(ref)) throw new Error('gmail_image_unavailable');
+      return new Uint8Array(await (await gmailImages(enquiryId, ref)).arrayBuffer());
+    },
+
     /** Stored email for the operator's reachable artists, newest first. */
     async listEmailMessages(filter: EmailMessageFilter = {}): Promise<EmailMessage[]> {
       let query = client
