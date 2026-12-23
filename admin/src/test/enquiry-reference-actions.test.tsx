@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { EnquiryReferenceActions } from '../components/EnquiryReferenceActions';
-import type { RecordEditApi } from '../lib/record-edit-api';
+import { createRecordEditApi, type RecordEditApi } from '../lib/record-edit-api';
 import type { EnquiryFile } from '../lib/types';
 import { ENQUIRY_FILE, ENQUIRY_ID } from './fixtures';
 
@@ -17,7 +17,7 @@ function setup(count: number, role: 'owner' | 'read_only' = 'owner', language: '
   const addEnquiryReference = vi.fn().mockResolvedValue({});
   const finalizeEnquiryReference = vi.fn().mockResolvedValue({});
   const api = { addEnquiryReference, finalizeEnquiryReference } as unknown as
-    Pick<RecordEditApi, 'addEnquiryReference' | 'finalizeEnquiryReference'>;
+    Pick<RecordEditApi, 'addEnquiryReference' | 'finalizeEnquiryReference' | 'cancelEnquiryReferenceUpload'>;
   const onChanged = vi.fn();
   render(
     <EnquiryReferenceActions
@@ -60,5 +60,43 @@ describe('operator enquiry reference slots', () => {
   it('shows the six-image limit in Russian', () => {
     setup(5, 'owner', 'ru');
     expect(screen.getByText('До 6 изображений, JPG/PNG/WebP, максимум 4 MB каждое.')).toBeInTheDocument();
+  });
+});
+
+// A pending row whose file never reached Storage could only be "finished",
+// which fails for ever and keeps one of the six slots.
+describe('unfinished reference upload', () => {
+  it('can be removed once finishing it fails', async () => {
+    const calls: { name: string; args: unknown }[] = [];
+    const client = {
+      rpc: async (name: string, args: unknown) => {
+        calls.push({ name, args });
+        return name === 'finalize_enquiry_reference_upload'
+          ? { data: null, error: { code: '22023', message: 'reference object is not present in private Storage' } }
+          : { data: { cancelled: true }, error: null };
+      },
+      storage: { from: () => ({}) },
+    };
+    const onChanged = vi.fn();
+    render(
+      <EnquiryReferenceActions
+        enquiryId={ENQUIRY_ID}
+        files={[{ ...ENQUIRY_FILE, upload_state: 'pending' }]}
+        role="booking_manager"
+        language="en"
+        onChanged={onChanged}
+        api={createRecordEditApi(client as never)}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Remove unfinished upload' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Finish upload' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove unfinished upload' }));
+
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(calls.at(-1)).toEqual({
+      name: 'cancel_enquiry_reference_upload', args: { p_file_id: ENQUIRY_FILE.id },
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

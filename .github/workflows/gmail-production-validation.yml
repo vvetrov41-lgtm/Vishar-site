@@ -14,6 +14,8 @@ on:
       - 'workers/telegram-drain-worker.js'
       - 'workers/lib/google-gmail.js'
       - 'workers/lib/gmail-supabase.js'
+      - 'workers/lib/gmail-attachments.js'
+      - 'scripts/test-gmail-attachments.mjs'
       - 'workers/lib/gmail-tool-contract.js'
       - 'workers/lib/resend-correspondence.mjs'
       - 'workers/lib/resend-correspondence-queue.mjs'
@@ -80,6 +82,9 @@ jobs:
       - name: CRM Gmail operator boundary regression
         run: node scripts/test-gmail-operator-api.mjs
 
+      - name: Gmail attachment photo regression
+        run: node scripts/test-gmail-attachments.mjs
+
       - name: Complete known-client discovery regression
         run: node scripts/test-gmail-complete-discovery.mjs
 
@@ -119,6 +124,7 @@ jobs:
           node --check workers/gmail-client-ai-background.test.js
           node --check workers/lib/google-gmail.js
           node --check workers/lib/gmail-supabase.js
+          node --check workers/lib/gmail-attachments.js
           node --check workers/lib/gmail-tool-contract.js
           node --check scripts/generate-gmail-production-deploy-config.mjs
           node --check scripts/test-gmail-operator-api.mjs
