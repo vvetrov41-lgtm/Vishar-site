@@ -287,6 +287,11 @@ function PaymentsWorkspace() {
     [depositSheetSessionId, eligibleAppointments]
   );
   const depositSheetRef = useRef<HTMLDivElement | null>(null);
+  // A dialog can stay open while a re-read starts or fails, so consent is checked
+  // against the page as it is when given.
+  const writesPausedRef = useRef(false);
+  const confirmWrite = async (options: Parameters<typeof confirmDialog>[0]) =>
+    (await confirmDialog(options)) && !writesPausedRef.current;
   const closeDepositSheet = useCallback(() => setDepositSheetSessionId(null), []);
   useModalBehaviour(
     Boolean(depositSheetAppointment),
@@ -460,7 +465,7 @@ function PaymentsWorkspace() {
   async function archiveDestination(destination: MonzoPaymentDestination) {
     if (!selectedArtistId || !canManageReconciliation) return;
     const amountLabel = money(destination.amount, destination.currency, locale);
-    const approvedRemoval = await confirmDialog({
+    const approvedRemoval = await confirmWrite({
       title: copy.removeDestinationTitle,
       message: copy.removeDestinationPrompt(amountLabel),
       confirmLabel: copy.removeDestination,
@@ -602,7 +607,7 @@ function PaymentsWorkspace() {
     const suggested = candidate.suggested_payment_request;
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed || !suggested) return;
 
-    const confirmed = await confirmDialog({
+    const confirmed = await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale), suggested.client_name),
       confirmLabel: copy.confirmPayment,
@@ -663,7 +668,7 @@ function PaymentsWorkspace() {
     );
     if (!selected) return;
 
-    const approved = await confirmDialog({
+    const approved = await confirmWrite({
       title: language === 'ru' ? 'Связать с уже записанной оплатой?' : 'Link bank transfer to recorded payment?',
       message: language === 'ru'
         ? 'Monzo ' + money(candidate.amount, candidate.currency, locale) + ' будет связан с уже записанной оплатой клиента ' + selected.client_name + '. Новые деньги в CRM не добавятся.'
@@ -701,7 +706,7 @@ function PaymentsWorkspace() {
     const sessionId = legacyDepositSelection[candidate.id];
     const selected = candidate.legacy_paid_deposit_options?.find((option) => option.session_id === sessionId);
     if (!selected) return;
-    const approved = await confirmDialog({
+    const approved = await confirmWrite({
       title: language === 'ru' ? 'Записать уже полученный депозит?' : 'Record the received deposit?',
       message: language === 'ru'
         ? `Monzo ${money(candidate.amount, candidate.currency, locale)} будет сопоставлен с ${selected.client_name} (${new Date(selected.session_start_at).toLocaleString(locale)}). Проект уже отмечен оплаченным, но в денежном журнале нет этого перевода. CRM внесёт ровно одну операцию, без нового списания или сообщения клиенту.`
@@ -736,7 +741,7 @@ function PaymentsWorkspace() {
     if (purpose === 'session_balance' && appointment && (appointment.status === 'proposed' || Date.parse(appointment.start_at) > Date.now())) return;
     if (!appointment) return;
     const client = clientNames.get(appointment.client_id) ?? copy.clientUnknown;
-    if (!await confirmDialog({
+    if (!await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale),
         `${client} · ${new Date(appointment.start_at).toLocaleString(locale)}`)
@@ -764,7 +769,7 @@ function PaymentsWorkspace() {
 
   async function ignoreCandidate(candidate: MonzoReconciliationCandidate) {
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed) return;
-    const approvedIgnore = await confirmDialog({
+    const approvedIgnore = await confirmWrite({
       title: copy.ignoreTitle,
       message: copy.ignorePrompt(money(candidate.amount, candidate.currency, locale)),
       confirmLabel: copy.ignore,
@@ -788,7 +793,7 @@ function PaymentsWorkspace() {
   async function confirmCandidate(candidate: MonzoReconciliationCandidate) {
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed || !candidate.matched_payment_request) return;
     const matched = candidate.matched_payment_request;
-    const confirmed = await confirmDialog({
+    const confirmed = await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale), matched.client_name),
       confirmLabel: copy.confirmPayment,
@@ -843,6 +848,7 @@ function PaymentsWorkspace() {
   // Before a successful read, the reset values are placeholders, not facts.
   const overviewUnread = loading || readFailed;
   const writesPaused = loading || readFailed;
+  writesPausedRef.current = writesPaused;
 
   return (
     <div className="page-stack payments-page">
