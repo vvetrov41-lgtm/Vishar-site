@@ -122,7 +122,7 @@ function paymentRequestStatusLabel(status: string | undefined, language: Languag
 export function PaymentsPage() {
   const api = useApi();
   const { profile, memberships } = useSession();
-  const { language, locale, label } = useLanguage();
+  const { language, locale, label, t } = useLanguage();
   const copy = useMemo(() => paymentCopy(language), [language]);
   const {
     artists,
@@ -163,6 +163,8 @@ export function PaymentsPage() {
   const [recordedReceiptSelection, setRecordedReceiptSelection] = useState<Record<string, string>>({});
   const [legacyDepositSelection, setLegacyDepositSelection] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  const [policyUnread, setPolicyUnread] = useState(false);
   const [saving, setSaving] = useState(false);
   const [busySession, setBusySession] = useState<string | null>(null);
   const [busyGroup, setBusyGroup] = useState(false);
@@ -178,7 +180,8 @@ export function PaymentsPage() {
   const [savingOneOff, setSavingOneOff] = useState(false);
   const [oneOffNotice, setOneOffNotice] = useState<string | null>(null);
   const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null);
-  const [destinations, setDestinations] = useState<MonzoPaymentDestination[]>([]);
+  // null is a catalogue that could not be read, never an empty one.
+  const [destinations, setDestinations] = useState<MonzoPaymentDestination[] | null>([]);
   const [destinationAmount, setDestinationAmount] = useState('');
   const [destinationUrl, setDestinationUrl] = useState('');
   const [savingDestination, setSavingDestination] = useState(false);
@@ -306,6 +309,9 @@ export function PaymentsPage() {
   async function reload(artistId: string) {
     setLoading(true);
     setError(null);
+    setReadFailed(false);
+    // A slow read for the previous artist must not paint over the current one.
+    const superseded = () => activeArtistForRefresh.current !== artistId;
     try {
       const [nextSettings, nextAppointments, nextCandidates, nextCatalogue, nextPolicy] = await Promise.all([
         api.getMonzoDepositSettings(artistId),
@@ -313,12 +319,13 @@ export function PaymentsPage() {
         api.listAppointments({ artistId, appointmentType: 'tattoo_session', from: daysAgoIso(180) }),
         canViewReconciliation ? api.listMonzoReconciliationCandidates(artistId) : Promise.resolve([]),
         canManageReconciliation
-          ? api.listMonzoPaymentDestinations(artistId).then((value) => value.destinations).catch(() => [])
+          ? api.listMonzoPaymentDestinations(artistId).then((value) => value.destinations).catch(() => null)
           : Promise.resolve([]),
         canViewReconciliation
-          ? api.getProjectDepositPolicy(artistId).catch(() => null)
+          ? api.getProjectDepositPolicy(artistId).catch(() => 'unread' as const)
           : Promise.resolve(null),
       ]);
+      if (superseded()) return;
       setSettings(nextSettings);
       setPaymentUrl(nextSettings.payment_url ?? '');
       setEnabled(nextSettings.enabled);
@@ -328,10 +335,12 @@ export function PaymentsPage() {
       const nextClients = await api.listClientsByIds(
         nextAppointments.map((appointment) => appointment.client_id)
       );
+      if (superseded()) return;
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setDestinations(nextCatalogue);
-      setPolicy(nextPolicy);
-      if (nextPolicy?.configured) {
+      setPolicyUnread(nextPolicy === 'unread');
+      setPolicy(nextPolicy === 'unread' ? null : nextPolicy);
+      if (nextPolicy !== 'unread' && nextPolicy?.configured) {
         setPolicyMode(nextPolicy.mode ?? 'percentage_of_estimate');
         setPolicyFixed(nextPolicy.fixed_amount != null ? String(nextPolicy.fixed_amount) : '');
         setPolicyPercentage(nextPolicy.percentage != null ? String(nextPolicy.percentage) : '');
@@ -341,9 +350,11 @@ export function PaymentsPage() {
       setReconciliationCandidates(nextCandidates);
       setCandidateDefaults(nextCandidates);
     } catch (cause) {
+      if (superseded()) return;
+      setReadFailed(true);
       setError(cause instanceof Error ? cause.message : copy.loadError);
     } finally {
-      setLoading(false);
+      if (!superseded()) setLoading(false);
     }
   }
 
@@ -362,16 +373,26 @@ export function PaymentsPage() {
     setShowAllPayments(false);
     setShowAllAppointments(false);
     setDepositSheetSessionId(null);
+    // Nothing of the previous artist stays on screen or in a form, whether or
+    // not the next read succeeds.
+    setReadFailed(false);
+    setPolicyUnread(false);
+    setPolicyMode('percentage_of_estimate');
+    setPolicyFixed('');
+    setPolicyPercentage('');
+    setPolicyMinimum('');
+    setPolicyRounding('1');
+    setSettings(EMPTY_SETTINGS);
+    setPaymentUrl('');
+    setEnabled(false);
+    setAppointments([]);
+    setClientNames(new Map());
+    setReconciliationCandidates([]);
+    setMatchSelection({});
+    setDestinations([]);
+    setPolicy(null);
     if (!selectedArtistId) {
-      setSettings(EMPTY_SETTINGS);
-      setPaymentUrl('');
-      setEnabled(false);
-      setAppointments([]);
-      setClientNames(new Map());
-      setReconciliationCandidates([]);
-      setMatchSelection({});
-      setDestinations([]);
-      setPolicy(null);
+      setLoading(false);
       return;
     }
     void reload(selectedArtistId);
@@ -883,7 +904,7 @@ export function PaymentsPage() {
           </details>
           {reconciliationNotice ? <div className="notice ok" role="status">{reconciliationNotice}</div> : null}
           {loading ? <LoadingState label={copy.loadingReconciliation} /> : reconciliationCandidates.length === 0 ? (
-            <div className="notice">{copy.noCandidates}</div>
+            <div className={readFailed ? 'notice warn' : 'notice'}>{readFailed ? copy.unread : copy.noCandidates}</div>
           ) : (
             <>
               {actionableCandidates.length === 0 ? (
@@ -1182,7 +1203,10 @@ export function PaymentsPage() {
         {!settings.enabled ? (
           <div className="notice warn">{language === 'ru' ? 'Создание депозитов отключено в настройках ниже.' : 'Deposit requests are disabled in the settings below.'}</div>
         ) : null}
-        {eligibleAppointments.length === 0 ? <div className="notice">{copy.noEligibleAppointments}</div> : (
+        {eligibleAppointments.length === 0 ? (
+          loading ? <LoadingState label={copy.loadingReconciliation} />
+            : <div className={readFailed ? 'notice warn' : 'notice'}>{readFailed ? copy.unread : copy.noEligibleAppointments}</div>
+        ) : (
           <>
             <div className="payments-session-list">
               {visibleAppointments.map((appointment) => {
@@ -1460,7 +1484,7 @@ export function PaymentsPage() {
                 </label>
                 <div className="notice field-wide">{copy.depositPolicyNotice}</div>
                 <div className="field-wide">
-                  <button type="submit" className="primary-button" disabled={saving}>
+                  <button type="submit" className="primary-button" disabled={saving || loading || readFailed}>
                     {saving ? copy.saving : copy.saveSettings}
                   </button>
                 </div>
@@ -1520,7 +1544,12 @@ export function PaymentsPage() {
               <div className="notice">{copy.catalogueSecurity}</div>
               {destinationNotice ? <div className="notice ok" role="status">{destinationNotice}</div> : null}
 
-              {loading ? <LoadingState label={copy.loadingCatalogue} /> : destinations.length === 0 ? (
+              {loading ? <LoadingState label={copy.loadingCatalogue} /> : destinations === null || (readFailed && destinations.length === 0) ? (
+                <div className="notice warn">
+                  {copy.unread}{' '}
+                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                </div>
+              ) : destinations.length === 0 ? (
                 <div className="notice">{copy.noDestinations}</div>
               ) : (
                 <div className="list-stack">
@@ -1601,14 +1630,19 @@ export function PaymentsPage() {
                   <p>{copy.policyDescription(selectedArtist.display_name)}</p>
                 </div>
               </div>
-              {policy?.configured ? (
+              {loading && !policy ? <LoadingState label={copy.loadingCatalogue} /> : policyUnread || (readFailed && !policy) ? (
+                <div className="notice warn">
+                  {copy.unread}{' '}
+                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                </div>
+              ) : policy?.configured ? (
                 <div className="notice">{copy.policyCurrent(policySummary(policy, locale, copy))}</div>
               ) : (
                 <div className="notice warn">{copy.policyNotConfigured}</div>
               )}
               {policyNotice ? <div className="notice ok" role="status">{policyNotice}</div> : null}
 
-              {canManageReconciliation ? (
+              {(loading && !policy) || policyUnread || (readFailed && !policy) ? null : canManageReconciliation ? (
                 <form onSubmit={savePolicy} className="form-grid">
                   <label className="field field-wide">
                     <span>{copy.policyMode}</span>
