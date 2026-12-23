@@ -205,14 +205,14 @@ export function DashboardPage() {
     };
   });
 
-  // Null when the read failed: an empty list would look like nothing is waiting.
-  const gmailState = useTodayResource<GmailAwaitingReply[] | null>(api, readyKey, 'gmail', async () => {
-    if (!mayViewEnquiries) return [];
+  // `failed` is part of the cached value, so the warning survives a revalidation.
+  const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, readyKey, 'gmail', async () => {
+    if (!mayViewEnquiries) return { items: [], failed: false };
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
-      .then((snapshots) => snapshots.map((entry) => ({
+      .then((snapshots) => ({ failed: false, items: snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      }))).catch(() => null);
+      })) })).catch(() => ({ items: [], failed: true }));
   });
 
   const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
@@ -254,7 +254,7 @@ export function DashboardPage() {
   const conversations = data.conversations.filter(
     (conversation) => !selectedArtistId || conversation.artist_id === selectedArtistId,
   );
-  const gmailAwaitingReply = gmailState.data ?? [];
+  const gmailAwaitingReply = gmailState.data?.items ?? [];
 
   const visibleIntegrationArtists = visibleIntegrationArtistIds(profile, artists, memberships);
   const integrationStatuses = (data.integrationStatuses ?? []).filter(
@@ -361,7 +361,7 @@ export function DashboardPage() {
         {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
         {/* The server pulse carries its own Gmail notice. */}
-        {!serverPulse && (coreData?.emailUnavailable || (gmailState.data === null && !gmailState.loading))
+        {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
           ? <p className="notice warn" role="alert">{t('today.messagesUnknown')}</p> : null}
         {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
