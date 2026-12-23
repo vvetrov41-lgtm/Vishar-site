@@ -61,6 +61,9 @@ jobs:
           exit 1
       - name: Reset canonical database without development seed
         run: supabase db reset --local --no-seed
+      - name: Rollback-only browser promotion and manifest preflight
+        shell: bash
+        run: bash specs/1589-checkin-cancellation/browser-promotion-preflight.sh
       - name: Verify schema provenance and exercise independent-connection cancellation and writer scenarios
         env:
           EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
