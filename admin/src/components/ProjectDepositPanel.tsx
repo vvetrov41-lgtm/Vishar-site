@@ -524,10 +524,20 @@ export function ProjectDepositPanel({
                   {formatMoney(request.amount, request.currency, language)} · {requestStatus(request.status, language)}
                 </div>
                 <div className="meta">
-                  {copy.received}: {formatMoney(request.net_paid, request.currency, language)}
-                  {!['cancelled', 'expired'].includes(request.status) ? (
-                    <> · {copy.outstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
-                  ) : null}
+                  {evidenceEnabled ? (
+                    // Request balances are operational state, not cash evidence. In particular
+                    // net_paid can contain adjustments; never relabel it as received money.
+                    !['cancelled', 'expired'].includes(request.status) && request.outstanding_amount > 0
+                      ? <>{copy.requestOutstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
+                      : null
+                  ) : (
+                    <>
+                      {copy.received}: {formatMoney(request.net_paid, request.currency, language)}
+                      {!['cancelled', 'expired'].includes(request.status) ? (
+                        <> · {copy.outstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
+                      ) : null}
+                    </>
+                  )}
                 </div>
 
                 {request.outstanding_amount > 0 && ['pending', 'partially_paid'].includes(request.status) ? (
@@ -793,6 +803,7 @@ const COPY = {
     requestsTitle: 'Existing deposit requests',
     received: 'Received',
     outstanding: 'Outstanding',
+    requestOutstanding: 'Outstanding per payment request',
     cancelRequest: 'Cancel this request',
     cancelConfirm: 'Cancel this unpaid payment request? You can then set a different deposit amount and create a new link.',
     cancelConfirmTitle: 'Cancel payment request?',
@@ -829,7 +840,7 @@ const COPY = {
     evidenceNoRequests: 'There are no payment requests for this project.',
     evidenceNoAccess: 'The payment ledger is not available to you.',
     evidenceUnavailable: 'Could not read the payment ledger. Payment request information is shown separately.',
-    evidenceUnconfirmed: 'Refund amount cannot be confirmed: the ledger contains an adjustment.',
+    evidenceUnconfirmed: 'Received and refunded amounts cannot be confirmed: the ledger contains an adjustment.',
   },
   ru: {
     workflowHelp: 'Как работает депозит',
@@ -881,6 +892,7 @@ const COPY = {
     requestsTitle: 'Запросы на депозит',
     received: 'Получено',
     outstanding: 'Осталось',
+    requestOutstanding: 'Осталось по запросу на оплату',
     cancelRequest: 'Отменить этот запрос',
     cancelConfirm: 'Отменить этот неоплаченный запрос? После этого можно поставить другую сумму и создать новую ссылку.',
     cancelConfirmTitle: 'Отменить запрос на оплату?',
@@ -917,6 +929,6 @@ const COPY = {
     evidenceNoRequests: 'Запросов на оплату по этому проекту нет.',
     evidenceNoAccess: 'Нет доступа к журналу платежей.',
     evidenceUnavailable: 'Не удалось прочитать журнал платежей. Показаны данные из списка запросов.',
-    evidenceUnconfirmed: 'Сумму возврата нельзя подтвердить: в журнале есть корректировка.',
+    evidenceUnconfirmed: 'Суммы получения и возврата нельзя подтвердить: в журнале есть корректировка.',
   },
 } as const;

@@ -61,6 +61,7 @@ describe('flag off (default)', () => {
   it('U1 the reader is never called and the panel shows exactly what it showed before', async () => {
     mount();
     expect(await screen.findByText('Deposits received for this project')).toBeInTheDocument();
+    expect(screen.getByText(/Received: £150\.00/)).toBeInTheDocument();
     expect(hoisted.evidence).not.toHaveBeenCalled();
     expect(notice()).toBeNull();
   });
@@ -129,12 +130,31 @@ describe('flag on', () => {
     useRpc({ data: withAdjustment('succeeded'), error: null });
     mount();
     await waitFor(() => expect(notice()).toHaveAttribute('data-kind', 'unconfirmed'));
-    expect(notice()).toHaveTextContent('Refund amount cannot be confirmed: the ledger contains an adjustment.');
+    expect(notice()).toHaveTextContent('Received and refunded amounts cannot be confirmed: the ledger contains an adjustment.');
     expect(notice()).not.toHaveTextContent('could not be read');
     expect(screen.queryByText('Refunded according to the payment ledger')).toBeNull();
     expect(screen.queryByText('Deposits received for this project')).toBeNull();
       expect(screen.queryByText('Received according to the payment ledger')).toBeNull();
   });
+
+  it.each(['unconfirmed', 'unavailable', 'no_access'] as const)(
+    'does not show request net_paid as confirmed cash when evidence is %s', async (kind) => {
+      // An adjustment can be included in request.net_paid, even for an unconfirmed ledger.
+      hoisted.list.mockResolvedValue([{ ...R1, net_paid: 160, outstanding_amount: 40 }, R2]);
+      useRpc(kind === 'unconfirmed'
+        ? { data: withAdjustment('succeeded'), error: null }
+        : kind === 'no_access'
+          ? { data: cap('Q_DENIED_P1_viewerA_finance_denied'), error: null }
+          : { data: null, error: { code: 'PGRST202', message: 'not found' } });
+      mount();
+      await waitFor(() => expect(notice()).toHaveAttribute('data-kind', kind));
+      expect(screen.queryByText(/Received:/)).toBeNull();
+      expect(screen.queryByText('Received according to the payment ledger')).toBeNull();
+      expect(screen.queryByText('Refunded according to the payment ledger')).toBeNull();
+      expect(screen.getByText(/Outstanding per payment request: £40\.00/)).toBeInTheDocument();
+      expect(document.body.textContent).not.toContain('£160.00');
+    }
+  );
 
   it('U11 a failed adjustment is not counted: the refund figure from the ledger is shown as before', async () => {
     useRpc({ data: withAdjustment('failed'), error: null });
