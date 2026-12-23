@@ -1,10 +1,13 @@
 // A money record whose answer has not arrived, remembered across a reload.
 //
-// Only the random idempotency key is stored, under who asked, on which invoice,
-// for which operation. No amount, reason or client detail: what was written is
-// read back from the server by that key.
+// Only the random idempotency key is stored, under who asked, on which invoice
+// or payment request, for which operation. A deposit payment also keeps the time
+// it was first sent, which the database compares on a retry. No amount, reason
+// or client detail: what was written is read back from the server by that key.
 
-export type MoneyKind = 'payment' | 'credit';
+import { ApiError } from './api';
+
+export type MoneyKind = 'payment' | 'credit' | 'deposit';
 
 // What this tab has sent and not yet resolved. Storage is shared with other
 // tabs, and one of them reading the record back removes the entry while our own
@@ -19,8 +22,8 @@ export function forgetMoneyIntentMemory(): void {
   resent.clear();
 }
 
-export function moneyIntentSlot(userId: string, artistId: string, invoiceId: string, kind: MoneyKind): string {
-  return `vishar-crm:money-intent:${userId}:${artistId}:${invoiceId}:${kind}`;
+export function moneyIntentSlot(userId: string, artistId: string, subjectId: string, kind: MoneyKind): string {
+  return `vishar-crm:money-intent:${userId}:${artistId}:${subjectId}:${kind}`;
 }
 
 export function readMoneyIntent(slot: string): string | null {
@@ -34,10 +37,10 @@ export function readMoneyIntent(slot: string): string | null {
 }
 
 /** The key for the next send, stored before the request leaves the tab. */
-export function sendMoneyIntent(slot: string): string {
+export function sendMoneyIntent(slot: string, fresh: () => string = () => crypto.randomUUID()): string {
   const unresolved = readMoneyIntent(slot);
   if (unresolved) resent.add(unresolved);
-  const key = unresolved ?? crypto.randomUUID();
+  const key = unresolved ?? fresh();
   held.set(slot, key);
   try {
     // Another tab's unanswered key stays where its reload will find it.
@@ -57,4 +60,11 @@ export function clearMoneyIntent(slot: string, key: string): void {
   try {
     if (window.localStorage.getItem(slot) === key) window.localStorage.removeItem(slot);
   } catch { /* nothing stored */ }
+}
+
+/** An SQL refusal rolled the transaction back. A dropped connection says nothing. */
+export function refusedByDatabase(cause: unknown): boolean {
+  if (!(cause instanceof ApiError) || !cause.cause || typeof cause.cause !== 'object') return false;
+  const { code } = cause.cause as { code?: unknown };
+  return typeof code === 'string' && /^(22|23|42|P0)/.test(code);
 }

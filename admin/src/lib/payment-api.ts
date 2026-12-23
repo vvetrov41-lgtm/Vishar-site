@@ -502,6 +502,20 @@ export function createPaymentApi(client: CrmClient) {
       });
     },
 
+    /** What an unanswered manual payment left behind, found by its own key. */
+    async findManualPayment(paymentRequestId: string, idempotencyKey: string): Promise<{ amount: number } | null> {
+      const row = unwrap<{ amount: number | string } | null>(
+        await client
+          .from('payment_transactions')
+          .select('amount')
+          .eq('payment_request_id', paymentRequestId)
+          .eq('idempotency_key', idempotencyKey)
+          .maybeSingle(),
+        'load project payment history'
+      );
+      return row ? { amount: Number(row.amount) } : null;
+    },
+
     async recordSessionReceipt(input: {
       sessionId: string;
       requestId: string;
