@@ -239,8 +239,9 @@ export function verifyTodayLineage(source) {
     ['20261212213017', '20261212213019'],
     // PR #1646: trusted lifecycle channel evidence, after both manual-confirmation migrations.
     ['20261214090117', '20261214235153'],
-    // PR #1665: service-only WhatsApp media caption RPC; the matching webhook Worker follows the database.
-    ['20261214235153', '20261221083000'],
+    // PR #1665: service-only WhatsApp media caption RPC. 20261221055936 is already
+    // applied history; verifyTodayReleaseLineage also pins the whole prefix.
+    ['20261221055936', '20261221083000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
@@ -267,12 +268,53 @@ const MANUAL_CONFIRMATION_PAIR = [
 const MANUAL_CONFIRMATION_PREFIX = '4e76e3a66d188b7ad50bf51974126ec9230d729b872d1383ba0e1615dc5f50de';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
-export function verifyTodayReleaseLineage(source) {
+// PR #1665 caption release. Production already holds 20261221055936, applied
+// outside this repository. It is history: the source must carry it under that
+// exact version with the privately supplied bytes, and it must never be pending.
+// The pin is the exact UTF-8 bytes of the single stored migration statement
+// (728 bytes, no appended newline); not a claim of original file byte identity.
+export const CAPTION_HISTORY = Object.freeze({
+  version: '20261221055936',
+  file: '20261221055936_widget_enquiries_open_view.sql',
+  sha256: "c16290718d29e6062d0e52a2befa8e6703f7b09122b55329ff7fdab9f8f82024",
+});
+const CAPTION_VERSION = '20261221083000';
+const CAPTION_APPLIED_COUNT = 467;
+// sha256 of the 467 applied versions, ascending, joined by commas.
+const CAPTION_APPLIED_SHA256 = '9a0c75c12a1b1e2b31ab89c5b198c8e5e3287ce2f63a426aa8fa7372d41f6ea8';
+
+function verifyCaptionRelease(rows, local, remote, history) {
+  if (!remote.includes(history.version)) {
+    throw new Error('Caption release expects ' + history.version + ' as already applied history, never as a pending change');
+  }
+  if (rows.length !== CAPTION_APPLIED_COUNT + 1 || local.length !== CAPTION_APPLIED_COUNT + 1
+      || remote.length !== CAPTION_APPLIED_COUNT
+      || local.some((v,i) => i && v <= local[i-1])
+      || local.at(-2) !== history.version || local.at(-1) !== CAPTION_VERSION
+      || rows.some((row,i) => row[1] !== local[i] || row[2] !== (i < CAPTION_APPLIED_COUNT ? local[i] : ''))
+      || sha256(remote.join(',')) !== CAPTION_APPLIED_SHA256) {
+    throw new Error('Caption release does not match the confirmed production history');
+  }
+  if (!/^[0-9a-f]{64}$/.test(history.sha256 ?? '')) {
+    throw new Error('Caption release blocked: exact SQL of ' + history.version + ' has not been supplied and pinned');
+  }
+  const bytes = history.read ? history.read()
+    : readFileSync(new URL('../supabase/migrations/' + history.file, import.meta.url));
+  if (sha256(bytes) !== history.sha256) {
+    throw new Error('Historical migration ' + history.version + ' differs from the pinned SQL');
+  }
+  return [CAPTION_VERSION];
+}
+
+export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const rows = source.replaceAll(String.fromCharCode(96), '').split(/\r?\n/)
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
   const [first, second] = MANUAL_CONFIRMATION_PAIR.map(row => row[0]);
+  if (local.includes(CAPTION_VERSION) && !remote.includes(CAPTION_VERSION)) {
+    return verifyCaptionRelease(rows, local, remote, history);
+  }
   if (['20261212213019', first].includes(remote.at(-1)) && local.includes(second)) {
     if (rows.length !== 465 || local.length !== 465
         || ![463, 464].includes(remote.length)

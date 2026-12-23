@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { placeHistory, removeHistory } from './inject-historical-migration.mjs';
 import { createHash } from 'node:crypto';
 import { compareProductionMigrationLedger } from './check-production-migration-ledger.mjs';
-import { verifyTodayLineage, deferredTodayMigration, verifyTodayReleaseLineage } from './verify-today-db-release.mjs';
+import { verifyTodayLineage, deferredTodayMigration, verifyTodayReleaseLineage, CAPTION_HISTORY } from './verify-today-db-release.mjs';
 const valid = ' Local | Remote | Time\n 20261010080000 | 20261010080000 | t\n 20261010170000 | | t';
 assert.equal(verifyTodayLineage(valid), '20261010170000');
 // Captured format from the pinned CLI 2.110.0 in the production runner.
@@ -1271,49 +1274,101 @@ for (const invalid of [
 }
 
 
-// PR #1665: the sole caption RPC migration, after the 466-version prefix that
-// ends at the lifecycle release. The gate admits by version; the SQL pin here
-// keeps the reviewed bytes from changing under that version.
+// PR #1665: one caption RPC migration over the confirmed production history,
+// 467 versions including 20261221055936, which was applied outside this
+// repository. The ledger below is synthetic but carries the exact versions.
 {
   const pending = '20261221083000';
-  const head = '20261214235153';
-  const files = readdirSync('supabase/migrations').filter(file =>
-    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
-  const predecessor = files.map(file => file.split('_', 1)[0]).sort()
-    .filter(version => version < pending);
-  assert.equal(predecessor.length, 466);
-  assert.equal(predecessor.at(-1), head);
-  assert.equal(createHash('sha256').update(predecessor.join(',')).digest('hex'),
+  const history = CAPTION_HISTORY.version;
+  const source = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending && file !== CAPTION_HISTORY.file);
+  const files = [...source, CAPTION_HISTORY.file];
+  const applied = files.map(file => file.split('_', 1)[0]).sort().filter(v => v < pending);
+  const hash = list => createHash('sha256').update(list.join(',')).digest('hex');
+  assert.equal(applied.length, 467);
+  assert.equal(applied.at(-1), history);
+  assert.equal(hash(applied), '9a0c75c12a1b1e2b31ab89c5b198c8e5e3287ce2f63a426aa8fa7372d41f6ea8');
+  assert.equal(hash(applied.filter(v => v !== history)),
     '84a6cbbe0e374ba40c107256a9946e269aba3d22144ead04361c1e04db737c7f');
   assert.equal(createHash('sha256').update(readFileSync(
     'supabase/migrations/' + pending + '_whatsapp_media_captions.sql')).digest('hex'),
     'e946b4802398fe5fe6fedf83cd0ce8b7a9ded06b13e523a27db3f5e2c696244e');
-  const applied = predecessor.map(v => v + ' | ' + v + ' | t').join('\n');
-  const candidate = applied + '\n' + pending + ' | | t';
-  assert.equal(verifyTodayLineage(candidate), pending);
-  assert.deepEqual(verifyTodayReleaseLineage(candidate), [pending]);
-  assert.equal(deferredTodayMigration(candidate), null);
-  assert.deepEqual(compareProductionMigrationLedger(candidate, files).pending, [pending]);
-  // After the apply the ledger is complete and nothing may be admitted again.
-  const done = applied + '\n' + pending + ' | ' + pending + ' | t';
-  assert.deepEqual(compareProductionMigrationLedger(done, files).pending, []);
+
+  // Fabricated stand-in bytes: the real historical SQL is not in this repository.
+  const standIn = Buffer.from('-- fabricated stand-in, not the production SQL\n');
+  const pinned = { ...CAPTION_HISTORY, read: () => standIn,
+    sha256: createHash('sha256').update(standIn).digest('hex') };
+  const ledger = (versions, todo) => [...versions.map(v => v + ' | ' + v + ' | t'),
+    ...todo.map(v => v + ' | | t')].join('\n');
+  const exact = ledger(applied, [pending]);
+  const without = applied.filter(v => v !== history);
+
+  assert.deepEqual(verifyTodayReleaseLineage(exact, pinned), [pending]);
+  assert.deepEqual(compareProductionMigrationLedger(exact, files).pending, [pending]);
+  // Without the historical file in the source the ledger check stops the run.
+  assert.throws(() => compareProductionMigrationLedger(exact, source), /missing from the repository: 20261221055936/);
+
+  // Exact recovered-statement pin is public metadata; the SQL bytes are absent.
+  assert.equal(CAPTION_HISTORY.sha256, "c16290718d29e6062d0e52a2befa8e6703f7b09122b55329ff7fdab9f8f82024");
+  assert.throws(() => verifyTodayReleaseLineage(exact, { ...CAPTION_HISTORY, sha256: null }), /not been supplied and pinned/);
+  assert.throws(() => verifyTodayReleaseLineage(exact), /ENOENT/);
+  assert.throws(() => deferredTodayMigration(exact), /ENOENT/);
+  assert.throws(() => verifyTodayReleaseLineage(exact,
+    { ...pinned, read: () => Buffer.from('changed') }), /differs from the pinned SQL/);
+  assert.throws(() => verifyTodayReleaseLineage(exact,
+    { ...pinned, read: () => { throw new Error('ENOENT'); } }), /ENOENT/);
+
   for (const invalid of [
-    done,
-    done + '\n20261222090000 | | t',
-    // Two pending: a later migration may not travel with this one.
-    candidate + '\n20261222090000 | | t',
-    // A different migration in its place.
-    applied + '\n20261221083001 | | t',
-    // Head or an older version still unapplied.
-    candidate.replace(head + ' | ' + head + ' |', head + ' | |'),
-    candidate.replace('20261214090117 | 20261214090117 |', '20261214090117 | |'),
-    // Production holds a version the source does not have.
-    candidate + '\n | 20261221000000 | t',
-    candidate.replace(head + ' | ' + head, head + ' | 20261214235154'),
-    applied,
-  ]) {
-    assert.throws(() => verifyTodayReleaseLineage(invalid));
-    assert.throws(() => deferredTodayMigration(invalid));
+    // History missing in production: the old 466 state, or offered as pending.
+    ledger(without, [pending]),
+    ledger(without, [history, pending]),
+    // Same count and head, one different version inside the prefix.
+    ledger(applied.map(v => v === '20261214090117' ? '20261214090118' : v), [pending]),
+    // Production holds one more version than confirmed.
+    exact + '\n | 20261221060000 | t',
+    // Calendar may not travel with the caption release.
+    ledger(applied, [pending, '20261222090000']),
+    // A different pending migration.
+    ledger(applied, ['20261221083001']),
+    // Already applied: nothing may be admitted again.
+    ledger([...applied, pending], []),
+    ledger([...applied, pending], ['20261222090000']),
+  ]) assert.throws(() => verifyTodayReleaseLineage(invalid, pinned), invalid.slice(-80));
+
+  // The private file reaches the runner only from the secret, byte for byte.
+  const dir = mkdtempSync(join(tmpdir(), 'history-'));
+  try {
+    const secret = standIn.toString('base64');
+    const target = join(dir, CAPTION_HISTORY.file);
+    for (const [encoded, config, reason] of [
+      [secret, { ...CAPTION_HISTORY, sha256: null }, /not pinned/],
+      [secret, CAPTION_HISTORY, /does not hold the pinned SQL/],
+      [undefined, pinned, /is not set/],
+      ['', pinned, /is not set/],
+      [Buffer.from('other').toString('base64'), pinned, /does not hold the pinned SQL/],
+    ]) {
+      assert.throws(() => placeHistory(encoded, config, dir), reason);
+      assert.equal(existsSync(target), false);
+    }
+    placeHistory(secret + '\n', pinned, dir);
+    assert.ok(readFileSync(target).equals(standIn));
+    assert.deepEqual(verifyTodayReleaseLineage(exact, { ...pinned, read: () => readFileSync(target) }), [pending]);
+    assert.throws(() => placeHistory(secret, pinned, dir), /EEXIST/);
+    removeHistory(pinned, dir);
+    assert.equal(existsSync(target), false);
+    removeHistory(pinned, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
-  console.log('WhatsApp media captions: exact next migration and production prefix PASS');
+  // Placed after the local stack stops, removed whatever happens, and the only
+  // step that sees the secret.
+  const yaml = readFileSync('.github/workflows/deploy-private-production-database.yml', 'utf8');
+  const at = text => { const i = yaml.indexOf(text); assert.ok(i > 0, text); return i; };
+  assert.ok(at('supabase stop --no-backup') < at('inject-historical-migration.mjs --place'));
+  assert.ok(at('inject-historical-migration.mjs --place') < at('supabase link'));
+  assert.ok(at('Verify complete migration ledger') < at('inject-historical-migration.mjs --remove'));
+  assert.match(yaml, /if: always\(\)\n        run: node scripts\/inject-historical-migration\.mjs --remove/);
+  assert.equal(yaml.split('HISTORICAL_MIGRATION_B64:').length, 2);
+  assert.ok(!yaml.includes('upload-artifact'));
+  console.log('WhatsApp media captions: confirmed 467 history, one pending, fail closed PASS');
 }
