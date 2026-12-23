@@ -1,14 +1,16 @@
 // A stored client photo can be copied into the linked enquiry's references
 // (#1586): the existing reference upload, behind a build flag, once per photo.
 
+import { useState } from 'react';
+import { GmailPhotoReferences } from '../components/GmailPhotoReferences';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { App } from '../App';
 import type { CrmClient } from '../lib/api';
 import { RouterProvider } from '../lib/router';
 import { SessionProvider } from '../lib/session';
 import { SurfaceProvider } from '../lib/surface';
-import { CONVERSATION_MESSAGES, LINKED_CONVERSATION_ID, createFakeClient, renderWithSession } from './fixtures';
+import { CONVERSATION_MESSAGES, ENQUIRY_ID, LINKED_CONVERSATION_ID, createFakeClient, renderWithSession } from './fixtures';
 
 const ARTIST = '11111111-1111-4111-8111-111111111111';
 const PHOTO_ID = 'b1111111-1111-4111-8111-111111111111';
@@ -72,11 +74,11 @@ function clientWithReferences({ loseFirstPrepare = false } = {}) {
   return { client, rows, uploads, prepareCount: () => prepares };
 }
 
-function open(client: CrmClient) {
+function open(client: CrmClient, path = `/inbox/${LINKED_CONVERSATION_ID}`) {
   render(
     <SurfaceProvider surface="internal">
       <SessionProvider client={client}>
-        <RouterProvider initialPath={`/inbox/${LINKED_CONVERSATION_ID}`}><App /></RouterProvider>
+        <RouterProvider initialPath={path}><App /></RouterProvider>
       </SessionProvider>
     </SurfaceProvider>,
   );
@@ -135,5 +137,119 @@ describe('chat photo to enquiry references', () => {
     expect(uploads.map(({ path }) => path)).toEqual(['synthetic/reference.png']);
     expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
     expect(prepareCount()).toBe(1);
+  });
+});
+
+// The same copy, from a photo attached to the client's letter.
+describe('letter photo to enquiry references', () => {
+  const REF = 'ab'.repeat(16);
+  /** The Gmail gateway: one listing and one synthetic image. */
+  function gateway() {
+    return vi.fn(async (url: URL | string) => {
+      const path = new URL(String(url), 'https://crm.example.test').pathname;
+      if (path === `/v1/operator/enquiries/${ENQUIRY_ID}/gmail/images`) {
+        return {
+          ok: true,
+          json: async () => ({
+            enquiry_id: ENQUIRY_ID,
+            images: [{ ref: REF, filename: 'arm.png', byte_size: 2048, sent_at: null, subject: 'Idea', too_large: false }],
+          }),
+        };
+      }
+      if (path === `/v1/operator/enquiries/${ENQUIRY_ID}/gmail/images/${REF}`) {
+        return { ok: true, arrayBuffer: async () => PNG.buffer };
+      }
+      return { ok: false, json: async () => ({ error: 'not_found' }) };
+    });
+  }
+  const downloads = (fetched: ReturnType<typeof gateway>) =>
+    fetched.mock.calls.filter(([url]) => String(url).endsWith(REF)).length;
+
+  it('is off by default', async () => {
+    open(clientWithReferences().client, `/enquiries/${ENQUIRY_ID}`);
+    await screen.findByRole('button', { name: 'Add references' });
+    expect(screen.queryByRole('button', { name: 'Photos from their emails' })).not.toBeInTheDocument();
+  });
+
+  it('imports the chosen attachment once, also after a reload', async () => {
+    vi.stubEnv('VITE_GMAIL_PHOTO_REFERENCES_ENABLED', 'true');
+    const fetched = gateway();
+    vi.stubGlobal('fetch', fetched);
+    const { client, rows, uploads } = clientWithReferences();
+
+    const press = async () => {
+      open(client, `/enquiries/${ENQUIRY_ID}`);
+      fireEvent.click(await screen.findByRole('button', { name: 'Photos from their emails' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Add to enquiry references' }));
+      expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
+    };
+
+    await press();
+    expect(uploads.map(({ file }) => [file.name, file.type])).toEqual([[`gmail-${REF}.png`, 'image/png']]);
+    expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
+
+    cleanup();
+    await press();
+    expect(uploads).toHaveLength(1);
+    expect(downloads(fetched)).toBe(1);
+  });
+
+  it('drops the previous client\'s photos when the same enquiry is re-linked', async () => {
+    vi.stubEnv('VITE_GMAIL_PHOTO_REFERENCES_ENABLED', 'true');
+    const created = vi.fn(() => 'blob:previous-client');
+    const revoked = vi.fn();
+    vi.stubGlobal('URL', class extends URL {
+      static createObjectURL = created;
+      static revokeObjectURL = revoked;
+    });
+    const late = 'cd'.repeat(16);
+    let finishDownload = () => {};
+    const pending = new Promise<void>((resolve) => { finishDownload = resolve; });
+    const row = (ref: string, filename: string) => (
+      { ref, filename, byte_size: 2048, sent_at: null, subject: 'Idea', too_large: false });
+    vi.stubGlobal('fetch', vi.fn(async (url: URL | string) => {
+      if (String(url).endsWith('/gmail/images')) {
+        return { ok: true, json: async () => ({ enquiry_id: ENQUIRY_ID, images: [row(REF, 'arm.png'), row(late, 'leg.png')] }) };
+      }
+      if (String(url).endsWith(late)) await pending;
+      return { ok: true, arrayBuffer: async () => PNG.buffer };
+    }));
+    const { client, uploads } = clientWithReferences();
+    const before = { enquiryId: ENQUIRY_ID, artistId: 'artist-before', clientId: 'client-before' };
+    function Relinkable() {
+      const [target, setTarget] = useState(before);
+      return (
+        <>
+          <button type="button" onClick={() => setTarget({ ...before, artistId: 'artist-after', clientId: 'client-after' })}>
+            relink
+          </button>
+          <GmailPhotoReferences target={target} language="en" />
+        </>
+      );
+    }
+    render(
+      <SurfaceProvider surface="internal">
+        <SessionProvider client={client}><Relinkable /></SessionProvider>
+      </SurfaceProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Photos from their emails' }));
+    const view = await screen.findAllByRole('button', { name: 'View' });
+    // The second photo is still downloading for both actions; the first is open.
+    fireEvent.click(view[1]!);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Add to enquiry references' })[1]!);
+    fireEvent.click(view[0]!);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'relink', hidden: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.queryByText('arm.png')).not.toBeInTheDocument();
+    expect(revoked).toHaveBeenCalledWith('blob:previous-client');
+
+    await act(async () => { finishDownload(); await pending; });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(uploads).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Photos from their emails' })).toBeInTheDocument();
   });
 });

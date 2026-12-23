@@ -11,12 +11,9 @@
 import { useState } from 'react';
 import { useApi } from '../lib/session';
 import type { Language } from '../lib/i18n';
+import { copyPhotoToReferences, type ReferenceTarget } from '../lib/photo-reference';
 
-export interface ReferenceTarget {
-  enquiryId: string;
-  artistId: string;
-  clientId: string;
-}
+export type { ReferenceTarget };
 
 export function chatPhotoReferencesEnabled(): boolean {
   return import.meta.env.VITE_CHAT_PHOTO_REFERENCES_ENABLED === 'true';
@@ -41,16 +38,6 @@ const COPY = {
   },
 } as const;
 
-/** The type the bytes really are; the stored name and headers are not trusted. */
-function imageType(bytes: Uint8Array): { mime: string; extension: string } | null {
-  const head = bytes.subarray(0, 12);
-  const text = String.fromCharCode(...head);
-  if (head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) return { mime: 'image/jpeg', extension: 'jpg' };
-  if (text.startsWith('\x89PNG')) return { mime: 'image/png', extension: 'png' };
-  if (text.startsWith('RIFF') && text.slice(8) === 'WEBP') return { mime: 'image/webp', extension: 'webp' };
-  return null;
-}
-
 export function ChatPhotoReference({ messageId, path, target, language }: {
   messageId: string;
   path: string;
@@ -62,39 +49,21 @@ export function ChatPhotoReference({ messageId, path, target, language }: {
   const [state, setState] = useState<'idle' | 'busy' | 'added'>('idle');
   const [error, setError] = useState<string | null>(null);
 
-  async function copyToEnquiry(): Promise<string | null> {
-    const enquiry = await api.getEnquiry(target.enquiryId);
-    if (!enquiry || enquiry.artist_id !== target.artistId || enquiry.client_id !== target.clientId) {
-      return copy.wrongEnquiry;
-    }
-
-    // The message id in the file name is what stops a second press, or a
-    // press after a lost response, from creating the same reference twice.
-    const files = await api.listEnquiryFiles(target.enquiryId);
-    const earlier = files.filter((file) => file.original_filename?.startsWith(`chat-${messageId}.`));
-    if (earlier.some((file) => file.upload_state === 'ready')) return null;
-
+  async function loadPhoto(): Promise<Uint8Array | null> {
     const url = await api.messageMediaUrl(path, true);
     const response = url ? await fetch(url) : null;
-    if (!response?.ok) return copy.failed;
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > 4 * 1024 * 1024) return copy.tooBig;
-    const type = imageType(bytes);
-    if (!type) return copy.failed;
-    const file = new File([bytes], `chat-${messageId}.${type.extension}`, { type: type.mime });
-    // A row left pending may or may not have its object: fill the same row.
-    if (earlier[0]) await api.resumeEnquiryReference(earlier[0], file);
-    else await api.addEnquiryReference(target.enquiryId, file);
-    return null;
+    return response?.ok ? new Uint8Array(await response.arrayBuffer()) : null;
   }
 
   async function add() {
     setState('busy');
     setError(null);
     try {
-      const problem = await copyToEnquiry();
-      setError(problem);
-      setState(problem ? 'idle' : 'added');
+      const result = await copyPhotoToReferences(api, target, `chat-${messageId}`, loadPhoto);
+      setError(result === 'added' ? null
+        : result === 'wrong_enquiry' ? copy.wrongEnquiry
+          : result === 'too_big' ? copy.tooBig : copy.failed);
+      setState(result === 'added' ? 'added' : 'idle');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : copy.failed);
       setState('idle');
