@@ -157,6 +157,10 @@ promotion_source=committed_fixture(promotion_path)
 promotion_spec=importlib.util.spec_from_loader('promotion_candidate',loader=None)
 promotion_module=importlib.util.module_from_spec(promotion_spec)
 exec(compile(promotion_source,promotion_path,'exec'),promotion_module.__dict__)
+# The installed browser API has its own canonical pgTAP test. Preserve the
+# historical rollback probe in a distinct temporary public function name.
+if sql("select to_regprocedure('public.manage_scheduled_checkin_cancellation("+promotion_module.SIGNATURE+")') is not null")=='t':
+    promotion_module.ENDPOINT='manage_scheduled_checkin_cancellation_candidate_test'
 promoted=promotion_module.render(definition)
 endpoint='public.'+promotion_module.ENDPOINT
 signature=promotion_module.SIGNATURE
