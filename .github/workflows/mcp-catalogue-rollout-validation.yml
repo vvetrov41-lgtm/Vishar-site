@@ -8,6 +8,7 @@ on:
       - '.github/workflows/mcp-production-first-reply.yml'
       - '.github/workflows/cloudflare-production-inventory.yml'
       - 'scripts/mcp-catalogue-delta.mjs'
+      - 'scripts/test-mcp-private-image-catalogue.mjs'
       - 'scripts/guard-mcp-catalogue-release.mjs'
       - 'scripts/test-guard-mcp-catalogue-release.mjs'
       - 'scripts/guard-first-reply-mcp-release.mjs'
@@ -54,6 +55,7 @@ jobs:
             test -n "$(git ls-files "supabase/migrations/${migration}_*.sql")"
           done
           node scripts/mcp-catalogue-delta.mjs --self-test
+          node --test scripts/test-mcp-private-image-catalogue.mjs
           node scripts/mcp-catalogue-delta.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           node --test scripts/test-guard-mcp-catalogue-release.mjs
           node --test scripts/test-guard-first-reply-mcp-release.mjs
