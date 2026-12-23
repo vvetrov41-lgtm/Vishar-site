@@ -33,4 +33,8 @@ describe('shared invoice navigation row', () => {
     expect(within(row).getByText(/^Outstanding:.*700/)).toBeInTheDocument();
     expect(within(row).queryByRole('button')).not.toBeInTheDocument();
   });
+  it('says project payments could not be read instead of showing none', async () => {
+    renderWithSession(<App />, { role: 'owner', path: `/invoices/${INVOICE_ID}`, invoices: [invoice], failTable: 'payment_requests' });
+    expect(await screen.findByText(/could not be read. Check them before recording/)).toBeInTheDocument();
+  });
 });
