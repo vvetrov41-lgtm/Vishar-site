@@ -418,6 +418,13 @@ describe('today workspace', () => {
       }],
     });
 
+    // The enquiry and the server row are one client under two labels, so the
+    // second is one tap away inside that client's block.
+    const openPulseClient = async (needsYou: HTMLElement) => {
+      fireEvent.click(await within(needsYou).findByRole('button', { name: /1 more: other/ }));
+      return within(needsYou).getByText('Server Pulse Client');
+    };
+
     it('keeps the browser list while the pulse is switched off', async () => {
       renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: pulse(false) });
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
@@ -432,7 +439,7 @@ describe('today workspace', () => {
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
-      await within(needsYou).findByText('Server Pulse Client');
+      await openPulseClient(needsYou);
       expect(within(needsYou).getByText('New enquiry')).toHaveClass('today-new-enquiry');
       expect(within(needsYou).getByText('Deposit paid, no session booked')).toBeInTheDocument();
       expect(within(needsYou).getByText('AI suggestion: offer dates')).toBeInTheDocument();
@@ -452,7 +459,7 @@ describe('today workspace', () => {
       renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: unavailable });
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
-      await within(needsYou).findByText('Server Pulse Client');
+      await openPulseClient(needsYou);
       expect(within(needsYou).getAllByText('Today has no Gmail snapshot, so email replies may be missing here.'))
         .toHaveLength(1);
       expect(within(needsYou).queryByText(/Gmail has not refreshed for over a day/)).not.toBeInTheDocument();
@@ -462,7 +469,7 @@ describe('today workspace', () => {
       renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: pulse(true, 'fresh') });
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
-      await within(needsYou).findByText('Server Pulse Client');
+      await openPulseClient(needsYou);
       expect(within(needsYou).queryByText(/Today has no Gmail snapshot|Gmail has not refreshed/)).not.toBeInTheDocument();
     });
 
@@ -491,7 +498,7 @@ describe('today workspace', () => {
         renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: withSilent() });
         const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
           .closest('section') as HTMLElement;
-        await within(needsYou).findByText('Server Pulse Client');
+        await openPulseClient(needsYou);
         expect(within(needsYou).queryByText('Quiet Client')).not.toBeInTheDocument();
 
         const section = await waitingSection();
@@ -575,7 +582,7 @@ describe('today workspace', () => {
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
-      expect(await within(needsYou).findByText('Server Pulse Client')).toBeInTheDocument();
+      expect(await openPulseClient(needsYou)).toBeInTheDocument();
       expect(within(needsYou).getByText('Deposit paid, no session booked')).toBeInTheDocument();
     });
   });

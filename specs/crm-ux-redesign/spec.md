@@ -44,7 +44,8 @@ white pills, large radii) and its interactions from OpenUI.
   as one line: length is duration, overlaps take a second lane, the rule is now.
   Everything about one client is gathered where the first of it stood, matched on
   the record id. A follow-up keeps its own title.
-- **Today, third pass.** One block per client: the most urgent matter with its
+- **Today, third pass.** One block per client, matched on the client id and titled
+  with the client record's name (a row's own subject stays in the row): the most urgent matter with its
   step, the rest (and dismissing) one tap away; five clients before "Show more";
   one filled button. Today's and the week's bookings are one line each until
   opened, since they hold attendance and artist that the day line does not. The

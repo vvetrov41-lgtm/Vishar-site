@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RecordRow } from '../components/RecordRow';
 import { TodayNextUp } from '../components/TodayNextUp';
-import { compactMoment, countTodayGroups, TODAY_GROUPS, gatherByClient, groupByClient, todayShort, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
+import { compactMoment, countTodayGroups, TODAY_GROUPS, clientGroupTitle, gatherByClient, groupByClient, todayShort, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
@@ -372,10 +372,11 @@ export function DashboardPage() {
   const needsGroups = groupByClient(shownNeedsYou);
   const visibleGroups = showAll ? needsGroups : needsGroups.slice(0, FIRST_CLIENTS);
   const foldedMatters = needsGroups.slice(visibleGroups.length).reduce((sum, rows) => sum + rows.length, 0);
-  const renderRow = (item: TodayItem, options: { continued?: boolean; lead?: boolean; dismissable?: boolean }) => (
+  const renderRow = (item: TodayItem, options: RowOptions) => (
     <NeedsYouRow
       key={item.key}
       item={item}
+      groupTitle={options.groupTitle}
       continued={options.continued}
       lead={options.lead}
       now={now}
@@ -486,8 +487,9 @@ export function DashboardPage() {
           <div className="list today-needs">
             {visibleGroups.map((rows, index) => (
               <NeedsYouGroup
-                key={rows.length > 1 ? `client-${rows[0]!.clientId}` : rows[0]!.key}
+                key={rows[0]!.clientId ? `client-${rows[0]!.clientId}` : rows[0]!.key}
                 rows={rows}
+                title={clientGroupTitle(rows, data.clientNames.get(rows[0]!.clientId ?? '') ?? null) ?? t('today.noSubject')}
                 first={index === 0}
                 render={renderRow}
               />
@@ -600,12 +602,16 @@ function confirmedLabel(language: Language, confirmed: number, total: number): s
 }
 
 /** Everything wanted by one client: the most urgent in view, the rest one tap away. */
+interface RowOptions { groupTitle?: string; continued?: boolean; lead?: boolean; dismissable?: boolean }
+
 const FIRST_CLIENTS = 5;
 
-function NeedsYouGroup({ rows, first, render }: {
+function NeedsYouGroup({ rows, title, first, render }: {
   rows: TodayItem[];
+  /** Who the block is about. A single row keeps its own title. */
+  title: string;
   first: boolean;
-  render: (item: TodayItem, options: { continued?: boolean; lead?: boolean; dismissable?: boolean }) => ReactNode;
+  render: (item: TodayItem, options: RowOptions) => ReactNode;
 }) {
   const { language } = useLanguage();
   const [open, setOpen] = useState(false);
@@ -615,10 +621,10 @@ function NeedsYouGroup({ rows, first, render }: {
   return (
     <div className="today-group">
       {/* Dismissing belongs to the opened client, so a closed row stays calm. */}
-      {render(top!, { lead: first, dismissable: open })}
-      {open ? rest.map((item) => render(item, { continued: true })) : null}
+      {render(top!, { groupTitle: title, lead: first, dismissable: open })}
+      {open ? rest.map((item) => render(item, { groupTitle: title, continued: true })) : null}
       <button type="button" className="today-rest" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        <span className="visually-hidden">{top!.subject}. </span>
+        <span className="visually-hidden">{title}. </span>
         {open ? (language === 'ru' ? 'Свернуть' : 'Show less')
           : language === 'ru' ? `Ещё ${rest.length}: ${words}` : `${rest.length} more: ${words}`}
       </button>
@@ -648,6 +654,7 @@ function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
  */
 function NeedsYouRow({
   item,
+  groupTitle,
   continued = false,
   lead = false,
   now,
@@ -657,6 +664,8 @@ function NeedsYouRow({
   onDismiss,
 }: {
   item: TodayItem;
+  /** Set inside a client's block: the person, while the row keeps its own subject below. */
+  groupTitle?: string;
   /** The row above is about the same client, so the name is not shown twice. */
   continued?: boolean;
   /** The most urgent row on the screen: the one filled button. */
@@ -674,7 +683,8 @@ function NeedsYouRow({
   // A row about a person is titled with the person. A row about the system - a
   // batch of failed integration jobs - has no person to name, so it is titled
   // with what happened rather than with an apology for a missing name.
-  const title = item.subject ?? kindLabel;
+  const title = groupTitle ?? item.subject ?? kindLabel;
+  const ownSubject = groupTitle && item.subject !== groupTitle ? item.subject : null;
 
   const when = item.kind === 'overdue_follow_up' && item.at
     ? relativeDue(item.at, now, language).label
@@ -705,9 +715,10 @@ function NeedsYouRow({
     <>
       <div className={continued ? 'title visually-hidden' : 'title'}>{title}</div>
       <div className="meta">
-        {item.subject ? (
+        {groupTitle || item.subject ? (
           <><span className={kindBadgeClass}>{kindLabel}</span>{' '}</>
         ) : null}
+        {ownSubject ? <><span className="badge">{ownSubject}</span>{' '}</> : null}
         {detail ? <><span className="badge">{detail}</span>{' '}</> : null}
         {when ? <span className="today-when" title={item.at ? formatDateTime(item.at, language) : undefined}>{when}</span> : null}
       </div>

@@ -9,7 +9,8 @@ import { timeUntil, upcomingBookings } from '../components/TodayNextUp';
 import type { Appointment } from '../lib/appointment-api';
 import { buildDayLine } from '../lib/day-line';
 import { swipeResult } from '../lib/use-swipe';
-import { countTodayGroups, gatherByClient, groupByClient, todayGroupFor, todayVerb } from '../lib/today-groups';
+import { clientGroupTitle, countTodayGroups, gatherByClient, groupByClient, todayGroupFor, todayVerb } from '../lib/today-groups';
+import { clearTodayCache } from '../lib/today-resource';
 import type { TodayItemKind } from '../lib/today-workspace';
 import {
   CLIENT_ID, ENQUIRY_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
@@ -273,6 +274,47 @@ describe('second pass', () => {
       expect(group.querySelectorAll('.today-attention-main').length).toBeGreaterThan(1);
       expect(needs.querySelectorAll('.is-lead')).toHaveLength(1);
     } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps one block for a client whose rows are titled differently', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
+    clearTodayCache();
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const row = (key: string, kind: string, subject: string | null, client_id: string | null, href: string) => ({
+      key, kind, subject, client_id, href, artist_id: VLADIMIR_ARTIST_ID, urgent: false, detail: null, acknowledgement: null,
+    });
+    try {
+      renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: {
+        enabled: true, generated_at: '2026-09-01T08:00:00Z', artists: [], items: [
+          row('task', 'overdue_follow_up', 'Ask for healed photos', CLIENT_ID, '/clients/task'),
+          row('mail', 'conflict', 'someone@example.test', CLIENT_ID, '/clients/mail'),
+          row('other', 'conflict', 'Someone Else', 'c9999999-9999-4999-8999-999999999999', '/clients/other'),
+          // Same subject again after a different one: this is what repeated the key.
+          row('again', 'overdue_follow_up', 'Ask for healed photos', CLIENT_ID, '/clients/again'),
+          row('bare', 'deposit_outstanding', null, CLIENT_ID, '/clients/bare'),
+        ],
+      } });
+      const needs = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' })).closest('section') as HTMLElement;
+      const more = await within(needs).findByRole('button', { name: /^Fixture Client\.\s*3 more:/ });
+      expect(needs.querySelectorAll('.today-group')).toHaveLength(1);
+      const group = more.closest('.today-group') as HTMLElement;
+      // Titled with the person; the task it is about stays readable.
+      expect(group.querySelector('.title')).toHaveTextContent('Fixture Client');
+      expect(within(group).getByText('Ask for healed photos')).toBeInTheDocument();
+      fireEvent.click(more);
+      expect([...group.querySelectorAll('.today-attention-main')].map((link) => link.getAttribute('href')))
+        .toEqual(['#/clients/task', '#/clients/mail', '#/clients/again', '#/clients/bare']);
+      expect(within(group).getByText('someone@example.test')).toBeInTheDocument();
+      expect(errors.mock.calls.filter((call) => String(call[0]).includes('same key'))).toEqual([]);
+    } finally { errors.mockRestore(); clearTodayCache(); vi.useRealTimers(); }
+  });
+
+  it('never titles a block with the text of a task', () => {
+    const task = { kind: 'overdue_follow_up' as const, subject: 'Ask for healed photos' };
+    const reply = { kind: 'reply' as const, subject: '@ann' };
+    expect(clientGroupTitle([task, reply], 'Ann')).toBe('Ann');
+    expect(clientGroupTitle([task, reply], null)).toBe('@ann');
+    expect(clientGroupTitle([task, task], null)).toBeNull();
   });
 
   it('counts down only to a booking that is close', () => {

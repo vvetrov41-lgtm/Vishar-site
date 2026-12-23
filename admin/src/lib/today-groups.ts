@@ -95,15 +95,30 @@ export function todayShort(kind: TodayItemKind, language: Language): string {
   return SHORT[language][kind] ?? (language === 'ru' ? 'ещё дело' : 'other');
 }
 
-/** Consecutive rows of one client, as `gatherByClient` leaves them. */
-export function groupByClient<T extends Pick<TodayItem, 'clientId' | 'subject'>>(items: T[]): T[][] {
+/**
+ * Consecutive rows of one client, as `gatherByClient` leaves them. Matched on
+ * the record id alone: a row's subject may be a chat handle, an email address
+ * or the text of a follow-up, so two rows of one client need not agree on it.
+ */
+export function groupByClient<T extends Pick<TodayItem, 'clientId'>>(items: T[]): T[][] {
   return items.reduce<T[][]>((groups, item) => {
     const last = groups[groups.length - 1]?.[0];
-    if (last && item.clientId && item.subject && last.clientId === item.clientId && last.subject === item.subject) {
+    if (last && item.clientId && last.clientId === item.clientId) {
       groups[groups.length - 1]!.push(item);
     } else groups.push([item]);
     return groups;
   }, []);
+}
+
+/** These rows are titled with what to do, not with who it is about. */
+const TASK_TITLED: TodayItemKind[] = ['overdue_follow_up', 'client_follow_up_due'];
+
+/**
+ * Who a block of rows is about: the client record's name, else how a channel
+ * names them. Never the text of a task; null when nothing here names a person.
+ */
+export function clientGroupTitle(rows: Pick<TodayItem, 'kind' | 'subject'>[], recordName: string | null): string | null {
+  return recordName ?? rows.find((row) => row.subject && !TASK_TITLED.includes(row.kind))?.subject ?? null;
 }
 
 /**
