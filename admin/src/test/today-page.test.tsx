@@ -103,6 +103,7 @@ describe('today workspace', () => {
     const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
       .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    for (const more of within(needsYou).queryAllByRole('button', { name: /more:/ })) fireEvent.click(more);
 
     expect(within(needsYou).getByText('Booking not confirmed yet').closest('a'))
       .toHaveAttribute('href', `#/appointments/${SESSION_ID}`);

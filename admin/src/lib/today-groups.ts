@@ -77,6 +77,35 @@ export function countTodayGroups(items: Pick<TodayItem, 'kind'>[]): Record<Today
   return counts;
 }
 
+const SHORT: Record<Language, Partial<Record<TodayItemKind, string>>> = {
+  en: {
+    reschedule_requested: 'move', reply: 'reply', email_send_failed: 'email', email_draft_to_approve: 'draft',
+    payment_to_confirm: 'payment', unconfirmed_appointment: 'unconfirmed', deposit_outstanding: 'deposit',
+    new_enquiry: 'enquiry', overdue_follow_up: 'follow-up', next_session_missing: 'next session', calendar_sync: 'calendar',
+  },
+  ru: {
+    reschedule_requested: 'перенос', reply: 'ответ', email_send_failed: 'письмо', email_draft_to_approve: 'черновик',
+    payment_to_confirm: 'платёж', unconfirmed_appointment: 'запись не подтверждена', deposit_outstanding: 'депозит',
+    new_enquiry: 'заявка', overdue_follow_up: 'напоминание', next_session_missing: 'следующий сеанс', calendar_sync: 'календарь',
+  },
+};
+
+/** One or two words for a matter that is folded under another. */
+export function todayShort(kind: TodayItemKind, language: Language): string {
+  return SHORT[language][kind] ?? (language === 'ru' ? 'ещё дело' : 'other');
+}
+
+/** Consecutive rows of one client, as `gatherByClient` leaves them. */
+export function groupByClient<T extends Pick<TodayItem, 'clientId' | 'subject'>>(items: T[]): T[][] {
+  return items.reduce<T[][]>((groups, item) => {
+    const last = groups[groups.length - 1]?.[0];
+    if (last && item.clientId && item.subject && last.clientId === item.clientId && last.subject === item.subject) {
+      groups[groups.length - 1]!.push(item);
+    } else groups.push([item]);
+    return groups;
+  }, []);
+}
+
 /**
  * Everything about one client in one place, where the first of it already was.
  * Matched on the record id, never the name: two people may share one.

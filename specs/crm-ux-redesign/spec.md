@@ -44,6 +44,11 @@ white pills, large radii) and its interactions from OpenUI.
   as one line: length is duration, overlaps take a second lane, the rule is now.
   Everything about one client is gathered where the first of it stood, matched on
   the record id. A follow-up keeps its own title.
+- **Today, third pass.** One block per client: the most urgent matter with its
+  step, the rest (and dismissing) one tap away; five clients before "Show more";
+  one filled button. Today's and the week's bookings are one line each until
+  opened, since they hold attendance and artist that the day line does not. The
+  activity feed is left to its own section.
 - **Calendar.** On a phone a month is seven round days with dots for the state of
   each booking, so the chosen day starts on the first screen. Swiping changes the
   month; the buttons do the same and now keep focus, because the toolbar and a

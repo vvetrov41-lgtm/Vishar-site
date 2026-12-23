@@ -9,10 +9,10 @@
 // Every row names a person and opens the place the work is done. Nothing above
 // the schedule is a counter, a form or an instruction.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RecordRow } from '../components/RecordRow';
 import { TodayNextUp } from '../components/TodayNextUp';
-import { compactMoment, countTodayGroups, TODAY_GROUPS, gatherByClient, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
+import { compactMoment, countTodayGroups, TODAY_GROUPS, gatherByClient, groupByClient, todayShort, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
@@ -38,11 +38,10 @@ import { daysAgoIso } from '../lib/appointment-api';
 import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
-import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
+import type { Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
 import { integrationHealth, type IntegrationStatus } from '../lib/integration-health';
 import { visibleIntegrationArtistIds } from '../lib/integration-visibility';
-import { operationalLabel } from '../lib/operational-labels';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
@@ -56,7 +55,6 @@ interface TodayData {
   emailThreads: EmailThread[];
   candidates: MonzoReconciliationCandidate[];
   failedJobCount: number;
-  activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
   clientNames: Map<string, string>;
   /** The server pulse, when it answered. Rendered only while it is enabled. */
@@ -79,7 +77,6 @@ interface TodaySupplementalData {
   candidates: MonzoReconciliationCandidate[];
   candidatesUnavailable?: boolean;
   failedJobCount: number;
-  activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
   clientNames: Map<string, string>;
 }
@@ -90,7 +87,6 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
   followUps: [],
   candidates: [],
   failedJobCount: 0,
-  activity: [],
   acknowledgements: [],
   clientNames: new Map(),
 };
@@ -111,6 +107,7 @@ export function DashboardPage() {
   const mayManageIntegrations = canAccess(role, 'manageIntegrations', memberships);
   const mayDismissAttention = can(role, 'manageNotifications');
   const mayViewEnquiries = can(role, 'viewEnquiries');
+  const [showAll, setShowAll] = useState(false);
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedVisits, setSavedVisits] = useState<string[]>([]);
@@ -192,13 +189,12 @@ export function DashboardPage() {
       })()
       : Promise.resolve([]);
 
-    const [integrationStatuses, projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+    const [integrationStatuses, projects, followUps, failedJobs, acknowledgements, candidates] = await Promise.all([
       // The same people, and below the same rows, as the Integrations page.
       mayManageIntegrations ? api.listIntegrationStatus().catch(() => null) : Promise.resolve([]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
-      can(role, 'viewActivity') ? api.listActivity({ artistId }) : Promise.resolve([]),
       can(role, 'viewNotifications')
         ? api.listAttentionAcknowledgements(artistId).catch(() => [])
         : Promise.resolve([]),
@@ -217,7 +213,6 @@ export function DashboardPage() {
       candidates,
       candidatesUnavailable,
       failedJobCount: failedJobs.length,
-      activity,
       acknowledgements,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
@@ -355,6 +350,42 @@ export function DashboardPage() {
         || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
         || gmailState.data?.failed || gmailState.error));
 
+  const scheduleRows = (rows: Appointment[]) => (
+    <div className="list">
+      {rows.map((appointment) => (
+        <RecordRow
+          key={appointment.id}
+          plain
+          lead={compactMoment(appointment.start_at, now, language)}
+          leadLabel={formatDateTime(appointment.start_at, language)}
+          to={`/appointments/${appointment.id}`}
+          title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
+          summary={<>
+            <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
+            <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
+          </>}
+          context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
+        />
+      ))}
+    </div>
+  );
+  const needsGroups = groupByClient(shownNeedsYou);
+  const visibleGroups = showAll ? needsGroups : needsGroups.slice(0, FIRST_CLIENTS);
+  const foldedMatters = needsGroups.slice(visibleGroups.length).reduce((sum, rows) => sum + rows.length, 0);
+  const renderRow = (item: TodayItem, options: { continued?: boolean; lead?: boolean; dismissable?: boolean }) => (
+    <NeedsYouRow
+      key={item.key}
+      item={item}
+      continued={options.continued}
+      lead={options.lead}
+      now={now}
+      navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
+      canDismiss={mayDismissAttention && options.dismissable !== false}
+      dismissing={dismissing === item.key}
+      onDismiss={(target) => { void dismissAttention(target, item.key); }}
+    />
+  );
+
   async function dismissAttention(item: AttentionItemRef, key: string) {
     setDismissing(key);
     setActionError(null);
@@ -445,28 +476,29 @@ export function DashboardPage() {
               {([null, ...TODAY_GROUPS] as (TodayGroup | null)[])
                 .filter((value) => value === null || groupCounts[value] > 0)
                 .map((value) => (
-                  <button key={value ?? 'all'} type="button" aria-pressed={activeGroup === value} onClick={() => setGroup(value)}>
+                  <button key={value ?? 'all'} type="button" aria-pressed={activeGroup === value} onClick={() => { setGroup(value); setShowAll(false); }}>
                     {GROUP_LABELS[language][value ?? 'all']}
                     <span className="today-filter-count">{value ? groupCounts[value] : needsYou.length}</span>
                   </button>
                 ))}
             </div>
           ) : null}
-          <div className="list">
-            {shownNeedsYou.map((item, index) => (
-              <NeedsYouRow
-                key={item.key}
-                item={item}
-                continued={Boolean(item.clientId && item.subject) && shownNeedsYou[index - 1]?.clientId === item.clientId
-                  && shownNeedsYou[index - 1]?.subject === item.subject}
-                now={now}
-                navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
-                canDismiss={mayDismissAttention}
-                dismissing={dismissing === item.key}
-                onDismiss={(target) => { void dismissAttention(target, item.key); }}
+          <div className="list today-needs">
+            {visibleGroups.map((rows, index) => (
+              <NeedsYouGroup
+                key={rows.length > 1 ? `client-${rows[0]!.clientId}` : rows[0]!.key}
+                rows={rows}
+                first={index === 0}
+                render={renderRow}
               />
             ))}
           </div>
+          {foldedMatters > 0 || (showAll && needsGroups.length > FIRST_CLIENTS) ? (
+            <button type="button" className="today-more" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
+              {showAll ? (language === 'ru' ? 'Свернуть' : 'Show less')
+                : language === 'ru' ? `Показать ещё: ${foldedMatters}` : `Show ${foldedMatters} more`}
+            </button>
+          ) : null}
           </>
         )}
       </Section>
@@ -474,35 +506,26 @@ export function DashboardPage() {
 
       <div>
 
-      <Section
+      {/* One block through loading, empty and ready, so nothing jumps. */}
+      <ScheduleFold
         title={t('today.schedule')}
-        action={<Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>}
+        fixed={!scheduleState.data || snapshot.today.length === 0}
+        hint={scheduleState.data && snapshot.today.length > 0
+          ? confirmedLabel(language, snapshot.today.filter((row) => appointmentAttendanceState(row, now.getTime()) === 'client_confirmed').length, snapshot.today.length)
+          : ''}
       >
         {!scheduleState.data ? (
-          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} /> :
-            <LoadingState label={t('today.loading')} />
-        ) : snapshot.today.length === 0 ? (
-          <EmptyState compact title={t('today.noSchedule')} hint={t('today.noScheduleHint')} />
+          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} />
+            : <LoadingState label={t('today.loading')} />
         ) : (
-          <div className="list">
-            {snapshot.today.map((appointment) => (
-              <RecordRow
-                key={appointment.id}
-                plain
-                lead={compactMoment(appointment.start_at, now, language)}
-                leadLabel={formatDateTime(appointment.start_at, language)}
-                to={`/appointments/${appointment.id}`}
-                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                summary={<>
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
-                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
-                </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
-              />
-            ))}
-          </div>
+          <>
+            {snapshot.today.length === 0
+              ? <EmptyState compact title={t('today.noSchedule')} hint={t('today.noScheduleHint')} />
+              : scheduleRows(snapshot.today)}
+            <Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>
+          </>
         )}
-      </Section>
+      </ScheduleFold>
 
       {import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true' && !scopeLoading && profile?.id && checkinHost && checkinDue ? (
         <TodayScheduledCheckins actorId={profile.id} artists={artists.filter(artist=>!selectedArtistId||artist.id===selectedArtistId)}
@@ -532,57 +555,17 @@ export function DashboardPage() {
         />
       ) : null}
 
-      <Section title={t('today.ahead')}>
-        {!scheduleState.data ? (
-          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} /> :
-            <LoadingState label={t('today.loading')} />
-        ) : snapshot.ahead.length === 0 ? (
-          <EmptyState compact title={t('today.noAhead')} />
-        ) : (
-          <div className="list">
-            {snapshot.ahead.map((appointment) => (
-              <RecordRow
-                key={appointment.id}
-                plain
-                lead={compactMoment(appointment.start_at, now, language)}
-                leadLabel={formatDateTime(appointment.start_at, language)}
-                to={`/appointments/${appointment.id}`}
-                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                summary={<>
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
-                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
-                </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
-              />
-            ))}
-          </div>
-        )}
-      </Section>
-
-      {can(role, 'viewActivity') ? (
-        <Section title={t('dashboard.recentActivity')}>
-          {supplementalState.loading && !supplementalState.data ? (
-            <LoadingState label={t('today.loading')} />
-          ) : supplementalState.error ? (
-            <ErrorState message={supplementalState.error} onRetry={supplementalState.reload} />
-          ) : data.activity.length === 0 ? (
-            <EmptyState compact title={t('dashboard.noActivity')} />
-          ) : (
-            <ul className="timeline">
-              {data.activity.slice(0, 8).map((entry) => (
-                <li key={entry.id}>
-                  <div title={entry.event_type}>
-                    {operationalLabel(language, 'event', entry.event_type)}
-                  </div>
-                  <div className="when">
-                    {formatDateTime(entry.occurred_at, language)} · {label('actor', entry.actor_kind)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      ) : null}
+      {!scheduleState.data ? null : snapshot.ahead.length === 0 ? (
+        <Section title={t('today.ahead')}><EmptyState compact title={t('today.noAhead')} /></Section>
+      ) : (
+        <ScheduleFold
+          title={t('today.ahead')}
+          hint={`${snapshot.ahead.length} · ${compactMoment(snapshot.ahead[0]!.start_at, now, language)}, ${data.clientNames.get(snapshot.ahead[0]!.client_id) ?? t('today.noSubject')}`}
+        >
+          {scheduleRows(snapshot.ahead)}
+          <Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>
+        </ScheduleFold>
+      )}
       </div>
       </div>
     </>
@@ -593,6 +576,55 @@ const GROUP_LABELS: Record<Language, Record<TodayGroup | 'all', string>> = {
   en: { all: 'All', clients: 'Clients', bookings: 'Bookings', money: 'Money', system: 'System' },
   ru: { all: 'Все', clients: 'Клиенты', bookings: 'Записи', money: 'Деньги', system: 'Система' },
 };
+
+/** A day's or a week's bookings in one line until they are asked for. */
+function ScheduleFold({ title, hint, fixed = false, children }: {
+  title: string;
+  hint: string;
+  /** Loading, a failed read or an empty day is shown, not folded away. */
+  fixed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className="card today-fold">
+      <details open={fixed || undefined}>
+        <summary><h2>{title}</h2><span className="today-fold-hint">{hint}</span></summary>
+        {children}
+      </details>
+    </section>
+  );
+}
+
+function confirmedLabel(language: Language, confirmed: number, total: number): string {
+  return language === 'ru' ? `подтвердили ${confirmed} из ${total}` : `${confirmed} of ${total} confirmed`;
+}
+
+/** Everything wanted by one client: the most urgent in view, the rest one tap away. */
+const FIRST_CLIENTS = 5;
+
+function NeedsYouGroup({ rows, first, render }: {
+  rows: TodayItem[];
+  first: boolean;
+  render: (item: TodayItem, options: { continued?: boolean; lead?: boolean; dismissable?: boolean }) => ReactNode;
+}) {
+  const { language } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const [top, ...rest] = rows;
+  if (rest.length === 0) return <>{render(top!, { lead: first })}</>;
+  const words = [...new Set(rest.map((item) => todayShort(item.kind, language)))].join(', ');
+  return (
+    <div className="today-group">
+      {/* Dismissing belongs to the opened client, so a closed row stays calm. */}
+      {render(top!, { lead: first, dismissable: open })}
+      {open ? rest.map((item) => render(item, { continued: true })) : null}
+      <button type="button" className="today-rest" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="visually-hidden">{top!.subject}. </span>
+        {open ? (language === 'ru' ? 'Свернуть' : 'Show less')
+          : language === 'ru' ? `Ещё ${rest.length}: ${words}` : `${rest.length} more: ${words}`}
+      </button>
+    </div>
+  );
+}
 
 /** A studio-confirmed booking is not proof of client attendance. */
 function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
@@ -617,6 +649,7 @@ function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
 function NeedsYouRow({
   item,
   continued = false,
+  lead = false,
   now,
   canDismiss,
   navigationPending,
@@ -626,6 +659,8 @@ function NeedsYouRow({
   item: TodayItem;
   /** The row above is about the same client, so the name is not shown twice. */
   continued?: boolean;
+  /** The most urgent row on the screen: the one filled button. */
+  lead?: boolean;
   now: Date;
   canDismiss: boolean;
   navigationPending?: boolean;
@@ -683,7 +718,7 @@ function NeedsYouRow({
   if (!item.href || navigationPending) return <div className="row" aria-busy={navigationPending}>{content}</div>;
 
   return (
-    <div className={['row today-attention-row', item.urgent ? 'is-urgent' : '', continued ? 'is-continued' : ''].filter(Boolean).join(' ')}>
+    <div className={['row today-attention-row', item.urgent ? 'is-urgent' : '', continued ? 'is-continued' : '', lead ? 'is-lead' : ''].filter(Boolean).join(' ')}>
       <Link to={item.href} className="today-attention-main has-verb">
         <div>{content}</div>
         <span className="today-verb">{todayVerb(item.kind, language)}</span>

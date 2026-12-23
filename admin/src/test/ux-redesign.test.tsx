@@ -9,7 +9,7 @@ import { timeUntil, upcomingBookings } from '../components/TodayNextUp';
 import type { Appointment } from '../lib/appointment-api';
 import { buildDayLine } from '../lib/day-line';
 import { swipeResult } from '../lib/use-swipe';
-import { countTodayGroups, gatherByClient, todayGroupFor, todayVerb } from '../lib/today-groups';
+import { countTodayGroups, gatherByClient, groupByClient, todayGroupFor, todayVerb } from '../lib/today-groups';
 import type { TodayItemKind } from '../lib/today-workspace';
 import {
   CLIENT_ID, ENQUIRY_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
@@ -248,6 +248,31 @@ describe('second pass', () => {
       { key: 'a1', clientId: 'a' }, { key: 'b1', clientId: 'b' }, { key: 'none', clientId: null }, { key: 'a2', clientId: 'a' },
     ];
     expect(gatherByClient(rows).map((row) => row.key)).toEqual(['a1', 'a2', 'b1', 'none']);
+  });
+
+  it('makes one block per client, and none out of rows that name nobody', () => {
+    const rows = [
+      { key: 'a1', clientId: 'a', subject: 'Ann' }, { key: 'a2', clientId: 'a', subject: 'Ann' },
+      { key: 'x', clientId: null, subject: null }, { key: 'y', clientId: null, subject: null },
+    ];
+    expect(groupByClient(rows).map((group) => group.map((row) => row.key))).toEqual([['a1', 'a2'], ['x'], ['y']]);
+  });
+
+  it('shows a client once, with the rest and their dismiss buttons one tap away', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
+    try {
+      renderWithSession(<App />, { role: 'owner', path: '/' });
+      const needs = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' })).closest('section') as HTMLElement;
+      const more = (await within(needs).findAllByRole('button', { name: /more:/ }))[0]!;
+      const group = more.closest('.today-group') as HTMLElement;
+      expect(group.querySelectorAll('.today-attention-main')).toHaveLength(1);
+      expect(within(group).queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
+      expect(more).toHaveAttribute('aria-expanded', 'false');
+      fireEvent.click(more);
+      expect(more).toHaveAttribute('aria-expanded', 'true');
+      expect(group.querySelectorAll('.today-attention-main').length).toBeGreaterThan(1);
+      expect(needs.querySelectorAll('.is-lead')).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it('counts down only to a booking that is close', () => {
