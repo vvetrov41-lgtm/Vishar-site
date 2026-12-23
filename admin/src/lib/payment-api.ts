@@ -516,6 +516,64 @@ export function createPaymentApi(client: CrmClient) {
       return row ? { amount: Number(row.amount) } : null;
     },
 
+    /**
+     * The receipt an unanswered request id left behind, only where the rows show
+     * what `record_session_receipt` itself accepts as that receipt: this artist,
+     * session and purpose with a succeeded manual credit. Anything less is null.
+     */
+    async findSessionReceipt(requestId: string, expected: {
+      artistId: string;
+      projectId: string;
+      sessionId: string;
+      purpose: 'deposit' | 'session_balance';
+    }): Promise<{ amount: number } | null> {
+      const what = 'load project payment history';
+      // A plain receipt puts the id on the transaction.
+      const own = unwrap<any>(
+        await client.from('payment_transactions')
+          .select('amount, payment_request_id, transaction_type, direction, status')
+          .eq('idempotency_key', requestId).maybeSingle(),
+        what
+      );
+      if (own) {
+        if (own.transaction_type !== 'manual_payment' || own.direction !== 'credit' || own.status !== 'succeeded') {
+          return null;
+        }
+        const request = unwrap<any>(
+          await client.from('payment_requests').select('artist_id, session_id, purpose')
+            .eq('id', own.payment_request_id).maybeSingle(),
+          what
+        );
+        const matches = request?.artist_id === expected.artistId
+          && request.session_id === expected.sessionId && request.purpose === expected.purpose;
+        return matches ? { amount: Number(own.amount) } : null;
+      }
+
+      // A receipt taken against an invoice puts it on the payment request.
+      if (expected.purpose !== 'session_balance') return null;
+      const request = unwrap<any>(
+        await client.from('payment_requests').select('id, artist_id, project_id, invoice_id')
+          .eq('idempotency_key', requestId).maybeSingle(),
+        what
+      );
+      if (!request?.invoice_id || request.artist_id !== expected.artistId
+        || request.project_id !== expected.projectId) return null;
+      const credit = unwrap<any>(
+        await client.from('payment_transactions').select('amount')
+          .eq('payment_request_id', request.id).eq('transaction_type', 'manual_payment')
+          .eq('direction', 'credit').eq('status', 'succeeded')
+          .eq('safe_note_code', 'crm_invoice_payment').maybeSingle(),
+        what
+      );
+      if (!credit) return null;
+      const lines = unwrap<any[]>(
+        await client.from('invoice_line_items').select('session_id').eq('invoice_id', request.invoice_id),
+        what
+      );
+      const onlyThisSession = lines.length > 0 && lines.every((line) => line.session_id === expected.sessionId);
+      return onlyThisSession ? { amount: Number(credit.amount) } : null;
+    },
+
     async recordSessionReceipt(input: {
       sessionId: string;
       requestId: string;
