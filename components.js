@@ -92,18 +92,8 @@ document.querySelectorAll('[data-current-year]').forEach(function (el) {
 
 /* ── Booking video orbs ── */
 function setupBookingCircleVideo() {
-  const buttons = Array.from(document.querySelectorAll('main a[href="' + BOOKING_URL + '"]')).filter(function (button) {
-    if (button.querySelector('.booking-orb-media')) return false;
-    if (button.closest('#sticky-cta, #site-footer, #site-nav, nav')) return false;
-
-    const className = button.className || '';
-    const isEndPageCircle = !!button.closest('#contact, #book') &&
-      className.indexOf('rounded-full') !== -1 &&
-      className.indexOf('w-64') !== -1 &&
-      className.indexOf('h-64') !== -1;
-
-    return isEndPageCircle;
-  });
+  // The round logo-video button that closes the home and gallery pages.
+  const buttons = Array.from(document.querySelectorAll('main a.booking-orb'));
 
   if (!buttons.length) return;
 
