@@ -43,6 +43,8 @@ select throws_ok($$update crm_private.checkin_browser_activation set enabled=tru
 
 -- Deliberate activation ONLY inside this isolated rollback test. Not a runtime
 -- route and not part of the generated migration.
+-- Flush synthetic fixture deferred FK events before ALTER TABLE.
+set constraints all immediate;
 alter table public.automation_jobs enable trigger lifecycle_cancel_checkin_v1_fence;
 alter table public.sessions enable trigger lifecycle_schedule_generation_checkin_v1;
 alter table public.artists enable trigger lifecycle_timezone_generation_checkin_v1;
