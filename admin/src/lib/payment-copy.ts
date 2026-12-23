@@ -47,6 +47,7 @@ export interface PaymentCopy {
   loadingCatalogue: string;
   noDestinations: string;
   unread: string;
+  writesPaused: string;
   destinationConfigured: string;
   destinationFingerprint: string;
   destinationIssuedRequests: (count: number) => string;
@@ -174,6 +175,7 @@ const EN: PaymentCopy = {
   loadingCatalogue: 'Loading reusable payment links…',
   noDestinations: 'No reusable payment links yet.',
   unread: 'Could not be read. This does not mean there is nothing here.',
+  writesPaused: 'This page could not be refreshed. Changes are paused until it loads.',
   destinationConfigured: 'Configured',
   destinationFingerprint: 'fingerprint',
   destinationIssuedRequests: (count) => `${count} issued request${count === 1 ? '' : 's'}`,
@@ -301,6 +303,7 @@ const RU: PaymentCopy = {
   loadingCatalogue: 'Загружаем многоразовые ссылки…',
   noDestinations: 'Многоразовых ссылок пока нет.',
   unread: 'Не загрузилось. Это не значит, что здесь пусто.',
+  writesPaused: 'Страница не обновилась. Изменения на паузе, пока она не загрузится.',
   destinationConfigured: 'Настроена',
   destinationFingerprint: 'отпечаток',
   destinationIssuedRequests: (count) => `запросов создано: ${count}`,

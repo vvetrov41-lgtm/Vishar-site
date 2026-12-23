@@ -57,6 +57,51 @@ describe('payments: a failed read is not an empty list', () => {
     expect(screen.getByRole('button', { name: 'Save deposit policy', hidden: true })).toBeInTheDocument();
   });
 
+  it('keeps a late link save off the screen after switching away and back', async () => {
+    let answer!: (value: { data: unknown; error: unknown }) => void;
+    let sent = false;
+    const pending = new Promise<{ data: unknown; error: unknown }>((resolve) => { answer = resolve; });
+    renderWithSession(<App />, {
+      role: 'owner', path: '/payments', accessibleArtistIds: [VLADIMIR_ARTIST_ID, KRISTINA_ARTIST_ID],
+      rpcHandlers: { upsert_monzo_payment_destination: () => { sent = true; return pending; } },
+    });
+    const amount = () => screen.getByLabelText(/Amount/, { selector: '.payments-setup input[type="number"]' });
+    const add = () => screen.getByRole('button', { name: 'Add payment link', hidden: true });
+    // Once an artist is chosen, the header selector is the way to change it.
+    const scope = (id: string) => fireEvent.change(screen.getByRole('combobox', { name: 'Artist' }), { target: { value: id } });
+    await waitFor(() => expect(add()).toBeEnabled());
+    fireEvent.change(amount(), { target: { value: '120' } });
+    fireEvent.change(add().closest('form')!.querySelector('input[type="url"]')!, { target: { value: 'https://monzo.com/pay/r/test' } });
+    fireEvent.submit(add().closest('form')!);
+    await waitFor(() => expect(sent).toBe(true));
+    scope(KRISTINA_ARTIST_ID);
+    scope(VLADIMIR_ARTIST_ID);
+    // Wait for the page, not the button: the defect also leaves it saying "Saving".
+    await waitFor(() => expect(screen.queryByText('—', { selector: '.payments-stat strong' })).not.toBeInTheDocument());
+    fireEvent.change(amount(), { target: { value: '175' } });
+    answer({ data: null, error: { code: 'PGRST000', message: 'late failure' } });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(amount()).toHaveValue(175);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('pauses every write when the page cannot be re-read after a save', async () => {
+    let fail = false;
+    renderWithSession(<App />, {
+      role: 'owner', path: '/payments',
+      rpcHandlers: { list_monzo_reconciliation_candidates: () => (fail
+        ? { data: null, error: { code: 'PGRST000', message: 'boom' } } : { data: [], error: null }) },
+    });
+    const save = () => screen.getByRole('button', { name: 'Save deposit policy', hidden: true });
+    await waitFor(() => expect(save()).toBeEnabled());
+    fail = true;
+    fireEvent.click(save());
+    expect(await screen.findByText(/Changes are paused/)).toBeInTheDocument();
+    expect(save()).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Add payment link', hidden: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save settings', hidden: true })).toBeDisabled();
+  });
+
   it('offers no policy form over a policy it could not read', async () => {
     open({ failRpc: 'get_project_deposit_policy' });
     expect(await screen.findByText(unread)).toBeInTheDocument();

@@ -119,14 +119,33 @@ function paymentRequestStatusLabel(status: string | undefined, language: Languag
   return (language === 'ru' ? ru : en)[status] ?? status.replace(/_/g, ' ');
 }
 
+/** Which artist's payments are on screen; null until that is unambiguous. */
+function usePaymentsArtist() {
+  const { profile, memberships } = useSession();
+  const { artists, selectedArtistId: scopedArtistId } = useArtistScope();
+  const inferredArtistId = scopedArtistId
+    ? null
+    : inferPaymentsArtist(artists, memberships, profile?.id ?? null, readRememberedPaymentsArtist());
+  return { inferredArtistId, selectedArtistId: scopedArtistId ?? inferredArtistId };
+}
+
+/**
+ * One workspace per artist. A write that answers after the operator has moved on
+ * (A to B, or A to B and back) lands on an unmounted instance, so it cannot
+ * clear a draft or report a result on another artist's screen.
+ */
 export function PaymentsPage() {
+  const { selectedArtistId } = usePaymentsArtist();
+  return <PaymentsWorkspace key={selectedArtistId ?? 'none'} />;
+}
+
+function PaymentsWorkspace() {
   const api = useApi();
   const { profile, memberships } = useSession();
   const { language, locale, label, t } = useLanguage();
   const copy = useMemo(() => paymentCopy(language), [language]);
   const {
     artists,
-    selectedArtistId: scopedArtistId,
     loading: artistScopeLoading,
     setSelectedArtistId,
   } = useArtistScope();
@@ -141,12 +160,7 @@ export function PaymentsPage() {
   // artist only when a signal names exactly one (see inferPaymentsArtist) -
   // including the artist chosen here last time in this browser. Otherwise it
   // asks once. A switcher at the top says whose payments these are.
-  const inferredArtistId = scopedArtistId
-    ? null
-    : inferPaymentsArtist(artists, memberships, profile?.id ?? null, readRememberedPaymentsArtist());
-  const selectedArtistId = scopedArtistId ?? inferredArtistId;
-  const activeArtistForRefresh = useRef(selectedArtistId);
-  activeArtistForRefresh.current = selectedArtistId;
+  const { inferredArtistId, selectedArtistId } = usePaymentsArtist();
   const chooseArtist = (artistId: string) => {
     rememberPaymentsArtist(artistId);
     setSelectedArtistId(artistId);
@@ -309,9 +323,6 @@ export function PaymentsPage() {
   }
 
   async function reload(artistId: string) {
-    // A save for one artist can finish after the operator has moved to another.
-    const superseded = () => activeArtistForRefresh.current !== artistId;
-    if (superseded()) return;
     setLoading(true);
     setError(null);
     setReadFailed(false);
@@ -328,7 +339,6 @@ export function PaymentsPage() {
           ? api.getProjectDepositPolicy(artistId).catch(() => 'unread' as const)
           : Promise.resolve(null),
       ]);
-      if (superseded()) return;
       setSettings(nextSettings);
       setPaymentUrl(nextSettings.payment_url ?? '');
       setEnabled(nextSettings.enabled);
@@ -338,7 +348,6 @@ export function PaymentsPage() {
       const nextClients = await api.listClientsByIds(
         nextAppointments.map((appointment) => appointment.client_id)
       );
-      if (superseded()) return;
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setDestinations(nextCatalogue);
       setPolicyRead(nextPolicy !== 'unread');
@@ -353,12 +362,11 @@ export function PaymentsPage() {
       setReconciliationCandidates(nextCandidates);
       setCandidateDefaults(nextCandidates);
     } catch (cause) {
-      if (superseded()) return;
       setReadFailed(true);
       setPolicyRead((read) => read === true);
       setError(cause instanceof Error ? cause.message : copy.loadError);
     } finally {
-      if (!superseded()) setLoading(false);
+      setLoading(false);
     }
   }
 
@@ -377,28 +385,7 @@ export function PaymentsPage() {
     setShowAllPayments(false);
     setShowAllAppointments(false);
     setDepositSheetSessionId(null);
-    // Nothing of the previous artist stays on screen or in a form, whether or
-    // not the next read succeeds.
-    setReadFailed(false);
-    setPolicyRead(null);
-    setPolicyMode('percentage_of_estimate');
-    setPolicyFixed('');
-    setPolicyPercentage('');
-    setPolicyMinimum('');
-    setPolicyRounding('1');
-    setSettings(EMPTY_SETTINGS);
-    setPaymentUrl('');
-    setEnabled(false);
-    setAppointments([]);
-    setClientNames(new Map());
-    setReconciliationCandidates([]);
-    setMatchSelection({});
-    setDestinations([]);
-    setPolicy(null);
-    if (!selectedArtistId) {
-      setLoading(false);
-      return;
-    }
+    if (!selectedArtistId) return;
     void reload(selectedArtistId);
   }, [selectedArtistId, canViewReconciliation, language]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -409,9 +396,7 @@ export function PaymentsPage() {
       api.listAppointments({ artistId, appointmentType: 'tattoo_session', from: daysAgoIso(180) }),
       canViewReconciliation ? api.listMonzoReconciliationCandidates(artistId) : Promise.resolve([]),
     ]).then(async ([nextAppointments, nextCandidates]) => {
-      if (activeArtistForRefresh.current !== artistId) return;
       const nextClients = await api.listClientsByIds(nextAppointments.map((entry) => entry.client_id));
-      if (activeArtistForRefresh.current !== artistId) return;
       setAppointments(nextAppointments);
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setReconciliationCandidates(nextCandidates);
@@ -857,6 +842,7 @@ export function PaymentsPage() {
 
   // Before a successful read, the reset values are placeholders, not facts.
   const overviewUnread = loading || readFailed;
+  const writesPaused = loading || readFailed;
 
   return (
     <div className="page-stack payments-page">
@@ -893,6 +879,13 @@ export function PaymentsPage() {
         </div>
       </section>
 
+      {readFailed && !loading ? (
+        <div className="notice warn">
+          {copy.writesPaused}{' '}
+          <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+        </div>
+      ) : null}
+      <fieldset className="payments-writes" disabled={writesPaused}>
       {/* Money that has already arrived comes first: it is the only item on
           this screen with someone waiting on the other end of it. */}
       {canViewReconciliation ? (
@@ -1719,6 +1712,8 @@ export function PaymentsPage() {
           </details>
         </section>
       ) : null}
+
+      </fieldset>
 
       {error ? <div className="error-banner" role="alert">{error}</div> : null}
     </div>
