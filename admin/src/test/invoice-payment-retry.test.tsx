@@ -3,8 +3,9 @@
 // the same idempotency key, or the retry records the money a second time.
 
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { App } from '../App';
+import { forgetMoneyIntentMemory } from '../lib/money-intent';
 import { CLIENT_ID, INVOICE_ID, PROJECT_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 
 const document = (status = 'issued') => ({
@@ -53,6 +54,170 @@ async function payment(amount: string) {
 }
 
 const settle = () => waitFor(() => expect(screen.getByRole('button', { name: 'Record payment' })).toBeInTheDocument());
+
+beforeEach(() => {
+  window.localStorage.clear();
+  forgetMoneyIntentMemory();
+});
+
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+/** The page as a reload or a later visit finds it: new tree, same browser. */
+function leaveAndReturn(answers: { data: unknown; error: unknown }[], server: Record<string, Record<string, unknown>[]> = {}) {
+  const keys: string[] = [];
+  const view = renderWithSession(<App />, {
+    role: 'owner',
+    path: `/invoices/${INVOICE_ID}`,
+    tableRows: server,
+    rpcHandlers: {
+      get_invoice: () => answered(document()),
+      record_invoice_payment: (args) => {
+        keys.push(String(args?.p_idempotency_key));
+        return answers.length > 1 ? answers.shift()! : answers[0];
+      },
+    },
+  });
+  return { ...view, keys };
+}
+
+async function lostPayment() {
+  const view = scripted('record_invoice_payment', [LOST]);
+  const form = await payment('100');
+  form.submit();
+  await screen.findByRole('alert');
+  view.unmount();
+  forgetMoneyIntentMemory();
+  return view.keys[0];
+}
+
+const stored = () => Object.entries({ ...window.localStorage }).filter(([name]) => name.includes('money-intent'));
+
+describe('leaving the page before a lost answer is resolved', () => {
+  it('keeps only the key, and repeats it when the server has no record', async () => {
+    const key = await lostPayment();
+    expect(stored()).toEqual([[
+      expect.stringMatching(new RegExp(`:${VLADIMIR_ARTIST_ID}:${INVOICE_ID}:payment$`)), key,
+    ]]);
+
+    const again = leaveAndReturn([answered({ replayed: false })], { payment_requests: [] });
+    expect(await screen.findByText(/is not recorded on this invoice/)).toBeInTheDocument();
+    (await payment('100')).submit();
+    await waitFor(() => expect(again.keys).toEqual([key]));
+    await waitFor(() => expect(stored()).toEqual([]));
+  });
+
+  it('reads the record back, so a new payment of the same amount is not refused', async () => {
+    const key = await lostPayment();
+    const again = leaveAndReturn([answered({ replayed: false })], {
+      payment_requests: [{ invoice_id: INVOICE_ID, idempotency_key: key, amount: 100 }],
+    });
+    expect(await screen.findByText(/earlier payment entry was recorded: £100\.00/)).toBeInTheDocument();
+    expect(stored()).toEqual([]);
+
+    (await payment('100')).submit();
+    await waitFor(() => expect(again.keys).toHaveLength(1));
+    expect(again.keys[0]).not.toBe(key);
+  });
+
+  it('reads a credit note back from its own table', async () => {
+    const view = scripted('create_credit_note', [LOST]);
+    const form = await screen.findByRole('form', { name: 'Issue credit note' });
+    fireEvent.change(within(form).getByLabelText(/^Amount/), { target: { value: '40' } });
+    fireEvent.change(within(form).getByLabelText(/^Reason/), { target: { value: 'synthetic correction' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Issue credit note' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Issue it' }));
+    await screen.findByRole('alert');
+    view.unmount();
+    forgetMoneyIntentMemory();
+    expect(stored().map(([name]) => name.split(':').pop())).toEqual(['credit']);
+
+    leaveAndReturn([LOST], { credit_notes: [{ invoice_id: INVOICE_ID, idempotency_key: view.keys[0], amount: 40 }] });
+    expect(await screen.findByText(/earlier credit note was issued: £40\.00/)).toBeInTheDocument();
+    expect(stored()).toEqual([]);
+  });
+
+  it('forgets a first attempt the database refused outright', async () => {
+    scripted('record_invoice_payment', [{ data: null, error: { code: '23514', message: 'that payment is more than the invoice still asks for' } }]);
+    (await payment('100')).submit();
+    await screen.findByRole('alert');
+    expect(stored()).toEqual([]);
+  });
+});
+
+describe('a key another reader tries to retire', () => {
+  async function creditNote() {
+    const form = await screen.findByRole('form', { name: 'Issue credit note' });
+    fireEvent.change(within(form).getByLabelText(/^Amount/), { target: { value: '40' } });
+    fireEvent.change(within(form).getByLabelText(/^Reason/), { target: { value: 'synthetic correction' } });
+    return async () => {
+      await waitFor(() => expect(within(form).getByRole('button', { name: 'Issue credit note' })).toBeEnabled());
+      fireEvent.click(within(form).getByRole('button', { name: 'Issue credit note' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Issue it' }));
+    };
+  }
+
+  it('stays with a retry sent while the read-back was still pending', async () => {
+    const first = scripted('create_credit_note', [LOST]);
+    await (await creditNote())();
+    await screen.findByRole('alert');
+    first.unmount();
+    forgetMoneyIntentMemory();
+    const key = first.keys[0];
+
+    const read = deferred();
+    const reply = deferred<typeof LOST>();
+    const keys: string[] = [];
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: `/invoices/${INVOICE_ID}`,
+      tableRows: { credit_notes: [{ invoice_id: INVOICE_ID, idempotency_key: key, amount: 40 }] },
+      tableBarrier: { credit_notes: read.promise },
+      rpcHandlers: {
+        get_invoice: () => answered(document()),
+        create_credit_note: (args) => {
+          keys.push(String(args?.p_idempotency_key));
+          return keys.length === 1 ? reply.promise : answered({ replayed: true });
+        },
+      },
+    });
+
+    const issue = await creditNote();
+    await issue();
+    await waitFor(() => expect(keys).toEqual([key]));
+    read.resolve();
+    // Let the read-back land while the retry is still out.
+    await new Promise((done) => setTimeout(done, 0));
+    expect(stored().map(([, value]) => value)).toEqual([key]);
+    expect(screen.queryByText(/earlier credit note was issued/)).not.toBeInTheDocument();
+
+    reply.resolve(LOST);
+    await screen.findByRole('alert');
+    await issue();
+    await waitFor(() => expect(keys).toEqual([key, key]));
+  });
+
+  it('is still sent by this tab after another tab removed or replaced it', async () => {
+    const view = scripted('record_invoice_payment', [LOST, LOST, answered({ replayed: true })]);
+    const form = await payment('100');
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      await settle();
+      form.submit();
+      await waitFor(() => expect(view.keys).toHaveLength(attempt));
+      if (attempt < 3) await screen.findByRole('alert');
+      if (attempt === 3) break;
+      const [[slot]] = stored();
+      // The other tab reads the record back, then leaves a payment of its own unanswered.
+      if (attempt === 1) window.localStorage.removeItem(slot);
+      else window.localStorage.setItem(slot, 'other-tab-key');
+    }
+    expect(new Set(view.keys).size).toBe(1);
+    expect(stored().map(([, value]) => value)).toEqual(['other-tab-key']);
+  });
+});
 
 describe('a payment whose answer was lost', () => {
   it('keeps the form and repeats the same key, then says it was already recorded', async () => {

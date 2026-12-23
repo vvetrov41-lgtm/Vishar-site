@@ -17,6 +17,14 @@ import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import { formatDate, formatDateTime, formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { invoiceStatusLabel, type InvoiceDocument } from '../lib/invoice-api';
+import {
+  clearMoneyIntent,
+  moneyIntentSlot,
+  readMoneyIntent,
+  sendMoneyIntent,
+  wasSentOnce,
+  type MoneyKind,
+} from '../lib/money-intent';
 import type { ProjectPaymentRequest } from '../lib/payment-api';
 import { canAccess } from '../lib/permissions';
 import { Link } from '../lib/router';
@@ -49,10 +57,38 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
 
   useEffect(() => { setActionNotice(null); }, [invoiceId]);
 
-  // One idempotency key per intended money record, spent only once the server
-  // has answered for it. Kept here, not in the form: a reload that fails takes
-  // the form off the screen, and a fresh key would record the money twice.
-  const attemptKeys = useRef(new Map<string, string>());
+  // An attempt left unanswered by a reload or an earlier visit: ask the server
+  // what became of it. A record found frees the key; none keeps it, because the
+  // first request may still be on its way.
+  const [recovered, setRecovered] = useState<{ kind: MoneyKind; amount: number | null }[]>([]);
+  // Slots this page has sent for since it opened. Its forms may still hold that
+  // entry, so a read-back must not retire the key under them.
+  const sentHere = useRef(new Set<string>());
+  const userId = profile?.id;
+  const loaded = data?.document.invoice.id === invoiceId ? data.document.invoice : null;
+  const artistId = loaded?.artist_id;
+  useEffect(() => {
+    setRecovered([]);
+    if (!userId || !artistId) return;
+    let cancelled = false;
+    for (const kind of ['payment', 'credit'] as const) {
+      const slot = moneyIntentSlot(userId, artistId, invoiceId, kind);
+      const key = readMoneyIntent(slot);
+      if (!key) continue;
+      api.findMoneyRecord(kind, invoiceId, key)
+        .then((found) => {
+          // Sent again meanwhile: that attempt's own answer decides.
+          if (cancelled || sentHere.current.has(slot)) return;
+          setRecovered((all) => [...all, { kind, amount: found?.amount ?? null }]);
+          if (!found) return;
+          clearMoneyIntent(slot, key);
+          reload();
+        })
+        // Unread stays unresolved: the key is still there for the next attempt.
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [api, userId, artistId, invoiceId, reload]);
 
   const blockingLoad = useBlockingLoad(loading, data != null, invoiceId);
   if (blockingLoad) return <LoadingState label={copy.loading} />;
@@ -90,26 +126,28 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
    * keeps the key and rereads the invoice.
    */
   async function recordMoney(
-    kind: 'payment' | 'credit',
+    kind: MoneyKind,
     action: (idempotencyKey: string) => Promise<{ replayed?: boolean } | null>,
     notice: string
   ): Promise<boolean> {
-    const slot = `${invoiceId}:${kind}`;
-    const key = attemptKeys.current.get(slot) ?? crypto.randomUUID();
-    attemptKeys.current.set(slot, key);
+    const slot = moneyIntentSlot(profile?.id ?? '', invoice.artist_id, invoiceId, kind);
+    const key = sendMoneyIntent(slot);
+    sentHere.current.add(slot);
     setBusy(true);
     setActionError(null);
     setActionNotice(null);
+    setRecovered([]);
     try {
       const result = await action(key);
-      attemptKeys.current.delete(slot);
+      clearMoneyIntent(slot, key);
       setActionNotice(result?.replayed ? copy.alreadyRecorded : notice);
       reload();
       return true;
     } catch (cause) {
       // Only an attempt of ours that landed can have used this key.
       const landed = usedForOtherTerms(cause);
-      if (landed) attemptKeys.current.delete(slot);
+      // A key sent once and refused by the database wrote nothing and never will.
+      if (landed || (refusedByDatabase(cause) && wasSentOnce(key))) clearMoneyIntent(slot, key);
       setActionError(landed ? copy.earlierRecorded : cause instanceof Error ? cause.message : copy.failed);
       reload();
       return landed;
@@ -124,6 +162,13 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
       {actionNotice ? <p className="notice" role="status">{actionNotice}</p> : null}
+      {mayManage ? recovered.map(({ kind, amount }) => (
+        <p key={kind} className={amount == null ? 'notice warn' : 'notice'} role="status">
+          {amount == null
+            ? copy[`${kind}Unrecorded`]
+            : copy[`${kind}Recorded`].replace('{amount}', formatMoney(amount, invoice.currency))}
+        </p>
+      )) : null}
 
       <Section
         title={`${copy.invoice} ${invoice.invoice_number}`}
@@ -755,6 +800,13 @@ function usedForOtherTerms(cause: unknown): boolean {
   );
 }
 
+/** An SQL refusal rolled the transaction back. A dropped connection says nothing. */
+function refusedByDatabase(cause: unknown): boolean {
+  if (!(cause instanceof ApiError) || !cause.cause || typeof cause.cause !== 'object') return false;
+  const { code } = cause.cause as { code?: unknown };
+  return typeof code === 'string' && /^(22|23|42|P0)/.test(code);
+}
+
 function paymentKindLabel(purpose: string, language: Language): string {
   const labels: Record<string, { en: string; ru: string }> = {
     deposit: { en: 'Deposit', ru: 'Депозит' },
@@ -817,6 +869,10 @@ const COPY: Record<Language, Record<string, string>> = {
     noPayments: 'Nothing received yet',
     recordPayment: 'Record payment',
     paymentNotice: 'Payment recorded.',
+    paymentRecorded: 'The earlier payment entry was recorded: {amount}. Check the list before entering another.',
+    paymentUnrecorded: 'Your last payment entry is not recorded on this invoice. If the money came in, enter it again: it cannot be counted twice.',
+    creditRecorded: 'The earlier credit note was issued: {amount}. Check the list before issuing another.',
+    creditUnrecorded: 'Your last credit note is not on this invoice. If it is still needed, issue it again: it cannot be counted twice.',
     alreadyRecorded: 'This was already recorded by the earlier attempt. Nothing was added twice.',
     earlierRecorded: 'The earlier attempt was already recorded with different details. Nothing new was added. Check the lists before entering it again.',
     amount: 'Amount (up to {max})',
@@ -892,6 +948,10 @@ const COPY: Record<Language, Record<string, string>> = {
     noPayments: 'Поступлений пока нет',
     recordPayment: 'Записать платёж',
     paymentNotice: 'Платёж записан.',
+    paymentRecorded: 'Прошлая запись платежа прошла: {amount}. Проверь список, прежде чем вводить ещё один.',
+    paymentUnrecorded: 'Последний введённый платёж в этом счёте не записан. Если деньги пришли, введи его снова: дважды он не посчитается.',
+    creditRecorded: 'Прошлая кредит-нота выписана: {amount}. Проверь список, прежде чем выписывать ещё одну.',
+    creditUnrecorded: 'Последней кредит-ноты в этом счёте нет. Если она нужна, выпиши снова: дважды она не посчитается.',
     alreadyRecorded: 'Это уже записано предыдущей попыткой. Дубля нет.',
     earlierRecorded: 'Предыдущая попытка уже записана с другими данными. Ничего нового не добавлено. Проверь списки, прежде чем вводить снова.',
     amount: 'Сумма (не больше {max})',
