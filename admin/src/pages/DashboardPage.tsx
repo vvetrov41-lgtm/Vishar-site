@@ -219,6 +219,7 @@ export function DashboardPage() {
     };
   });
 
+  // `failed` is part of the cached value, so the warning survives a revalidation.
   const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, readyKey, 'gmail', async () => {
     if (!mayViewEnquiries) return { items: [], failed: false };
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
@@ -401,6 +402,9 @@ export function DashboardPage() {
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
         {serverPulse ? <PulseSummary pulse={serverPulse} gmailNotice={pulseGmailGap} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {/* The server pulse carries its own Gmail notice. */}
+        {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
+          ? <p className="notice warn" role="alert">{t('today.messagesUnknown')}</p> : null}
         {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?

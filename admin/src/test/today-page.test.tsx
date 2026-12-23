@@ -247,6 +247,16 @@ describe('today workspace', () => {
     expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
   });
 
+  it.each(['gmail_client_metadata_snapshots', 'email_messages'])('warns when %s cannot be read', async (table) => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failTable: table });
+    expect(await screen.findByText(/Email could not be read/)).toBeInTheDocument();
+  });
+
+  it('says the status is unknown instead of looking healthy when the read fails', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
+    expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
+  });
+
   const quietPulse = (gmail: 'fresh' | 'stale' | 'unavailable' = 'fresh') => ({
     enabled: true, generated_at: '2026-09-01T08:00:00Z', items: [],
     artists: [{ artist_id: VLADIMIR_ARTIST_ID, changes: { new_enquiries: 0, inbound_messages: 0, sessions_booked: 0, payments_received: 0 },
@@ -315,11 +325,6 @@ describe('today workspace', () => {
     expect(screen.queryByText(allClear)).not.toBeInTheDocument();
     release();
     expect(await screen.findByText(allClear)).toBeInTheDocument();
-  });
-
-  it('says the status is unknown instead of looking healthy when the read fails', async () => {
-    renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
-    expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
   });
 
   it("names the client on today's schedule and links to the appointment", async () => {
