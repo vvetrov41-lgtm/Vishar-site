@@ -2,6 +2,7 @@
 :root {
   --gutter: max(6vw, (100vw - 1440px) / 2);
   --paper: #f6f4ef;
+  --accent: #88a8bb;
   --muted: #b2b0ac;
   --line: rgb(255 255 255 / 17%);
   --seq-overlap: 0px;
@@ -43,6 +44,15 @@ body { color: var(--paper); }
   letter-spacing: .18em;
   font-weight: 500;
   color: #dbd8d4;
+}
+.studio-location::before, .section-label::before {
+  content: "";
+  display: inline-block;
+  width: 2rem;
+  height: 1px;
+  margin-right: .8rem;
+  vertical-align: middle;
+  background: var(--accent);
 }
 /* Keep size stable when the shared script adds its tablet title rule. */
 .showcase h1 {
