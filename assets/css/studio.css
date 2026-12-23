@@ -14,7 +14,7 @@
   --gap: clamp(.375rem, .6vw, .625rem);
   --ease: cubic-bezier(.22, 1, .36, 1);
 }
-html { scroll-padding-top: 5rem; }
+:where([id]) { scroll-margin-top: 5rem; }
 body { background: #000; color: var(--paper); }
 ::selection { background: rgb(136 168 187 / 40%); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
@@ -436,3 +436,4 @@ html.motion-ready main .reveal:not(.visible) { opacity: 0; transform: translateY
 .opening-lost > img { width: 100%; height: 48svh; object-fit: cover; object-position: 50% 36%; }
 .opening-lost > .wrap { padding-block: 2.5rem clamp(2rem, 7svh, 5rem); }
 .opening-lost .lead { margin-top: 1.25rem; }
+body #mobile-overlay { background: rgb(0 0 0 / 97%) !important; }
