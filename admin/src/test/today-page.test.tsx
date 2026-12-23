@@ -247,7 +247,7 @@ describe('today workspace', () => {
     expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
   });
 
-  const quietPulse = (gmail: 'fresh' | 'unavailable' = 'fresh') => ({
+  const quietPulse = (gmail: 'fresh' | 'stale' | 'unavailable' = 'fresh') => ({
     enabled: true, generated_at: '2026-09-01T08:00:00Z', items: [],
     artists: [{ artist_id: VLADIMIR_ARTIST_ID, changes: { new_enquiries: 0, inbound_messages: 0, sessions_booked: 0, payments_received: 0 },
       median_first_reply_hours: null, sources: { gmail_snapshot: gmail, gmail_refreshed_at: null } }],
@@ -261,10 +261,22 @@ describe('today workspace', () => {
 
   it.each([
     ['integration status', { failRpc: 'list_integration_status' }],
-    ['the Gmail snapshot', { todayPulse: quietPulse('unavailable') }],
+    ['a current Gmail snapshot', { todayPulse: quietPulse('stale') }],
   ])('does not say all clear without %s', async (_name, options) => {
     renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [], ...options });
     expect(await screen.findByText(/Nothing found in what could be read/)).toBeInTheDocument();
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
+  it('is not held back by a studio that never connected Gmail', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse('unavailable'), integrationStatuses: [] });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+  });
+
+  it('does not say all clear when the server pulse cannot be read', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', integrationStatuses: [], failRpc: 'get_today_pulse' });
+    await screen.findByRole('heading', { level: 2, name: 'Needs you now' });
+    await waitFor(() => expect(screen.queryByText('Loading today…')).not.toBeInTheDocument());
     expect(screen.queryByText(allClear)).not.toBeInTheDocument();
   });
 
