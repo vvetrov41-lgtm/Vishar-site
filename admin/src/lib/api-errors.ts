@@ -64,6 +64,7 @@ export const API_OPERATIONS = {
   'delete that client': { kind: 'write', ru: 'удалить этого клиента' },
   'delete that enquiry': { kind: 'write', ru: 'удалить эту заявку' },
   'finalize that reference image': { kind: 'write', ru: 'сохранить этот референс' },
+  'remove that unfinished upload': { kind: 'write', ru: 'убрать незавершённую загрузку' },
   'ignore that Monzo payment': { kind: 'write', ru: 'скрыть этот платёж Monzo' },
   'hide that attention item': { kind: 'write', ru: 'убрать эту карточку из внимания' },
   'postpone that reminder': { kind: 'write', ru: 'отложить это напоминание' },

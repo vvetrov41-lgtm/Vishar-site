@@ -25,6 +25,7 @@ import { useApi, useSession } from '../lib/session';
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
 import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api';
 import { ClientContextStrip } from '../components/ClientContextStrip';
+import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
@@ -100,6 +101,7 @@ const COPY = {
     reviewWarnings: 'AI found items worth checking. Edit the text or send manually if you are sure.',
     reviewUnavailable: 'AI check is unavailable. Check the details yourself before sending.',
     sendAnyway: 'Send anyway',
+    earlierFailed: 'The earlier attempt reached the queue but was not delivered. Check the thread, then send again if you still want to.',
     suggestReply: 'Suggest reply',
     suggesting: 'Writing a draft…',
     draftNotice: 'Draft from your past replies. Read and edit it before sending: nothing is sent until you press Send.',
@@ -199,6 +201,7 @@ const COPY = {
     reviewWarnings: 'AI нашёл спорные моменты. Исправь текст или отправь вручную, если всё верно.',
     reviewUnavailable: 'Проверка AI недоступна. Проверь детали самостоятельно перед отправкой.',
     sendAnyway: 'Всё равно отправить',
+    earlierFailed: 'Предыдущая попытка попала в очередь, но не доставлена. Проверь переписку и отправь ещё раз, если нужно.',
     suggestReply: 'Предложить ответ',
     suggesting: 'Пишем черновик…',
     draftNotice: 'Черновик по твоим прошлым ответам. Прочитай и поправь его: ничего не уйдёт, пока ты не нажмёшь «Отправить».',
@@ -268,6 +271,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [body, setBody] = useState('');
+  // Request ids of replies the server has not answered, by their exact text.
+  // It replays a repeated id instead of queueing a second copy, so a retry of
+  // the same words must carry the same one. Edited words are a new reply.
+  const unanswered = useRef(new Map<string, string>());
   // What the composer holds now, for answers that arrive after an edit.
   const liveComposer = useRef({ body, conversationId });
   liveComposer.current = { body, conversationId };
@@ -467,8 +474,22 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     }
     setBusy(true);
     setActionError(null);
+    const requestId = unanswered.current.get(text) ?? crypto.randomUUID();
+    unanswered.current.set(text, requestId);
     try {
-      await api.sendReply(conversationId, text, crypto.randomUUID());
+      const result = await api.sendReply(conversationId, text, requestId) as
+        { replayed?: boolean; status?: string } | null;
+      // The earlier attempt was queued and then failed: sending these words
+      // again is the operator's call, and it needs a request of its own.
+      if (result?.replayed && result.status === 'failed') {
+        unanswered.current.delete(text);
+        setActionError(copy.earlierFailed);
+        // The thread only, so the composer keeps the words to send again.
+        history.refreshLatest({ stickToBottom: true });
+        return;
+      }
+      // Only these words are answered. Another reply may still be waiting.
+      unanswered.current.delete(text);
       // Channel and outcome only. The reply text, the conversation id and the
       // recipient are never analytics data.
       captureEvent('crm_conversation_reply_outcome', {
@@ -487,6 +508,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
         outcome: 'failed',
       });
       setActionError(cause instanceof Error ? cause.message : 'That did not work.');
+      // It may be queued all the same: show the thread as the server has it.
+      // Only the thread; a failed page reload would take the composer away.
+      history.refreshLatest({ stickToBottom: true });
     } finally {
       setBusy(false);
     }
@@ -668,6 +692,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           language={language}
           conversationId={conversationId}
           translationAvailable={translationAvailable === true}
+          referenceTarget={chatPhotoReferencesEnabled() && can(profile?.role, 'manageEnquiryFiles')
+            && conversation.enquiry_id && conversation.client_id
+            ? { enquiryId: conversation.enquiry_id, artistId: conversation.artist_id, clientId: conversation.client_id }
+            : null}
           scrollKey={history.scrollKey}
           onLatestSeen={markSeen}
         />
@@ -874,7 +902,7 @@ function mergeMessages(first: ConversationMessage[], second: ConversationMessage
 }
 
 function MessageStream({
-  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey, onLatestSeen,
+  messages, firstUnreadId, copy, language, conversationId, translationAvailable, referenceTarget, scrollKey, onLatestSeen,
 }: {
   messages: ConversationMessage[];
   firstUnreadId: string | null;
@@ -882,6 +910,7 @@ function MessageStream({
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
   scrollKey: ScrollIntent;
   onLatestSeen?: () => void;
 }) {
@@ -992,6 +1021,7 @@ function MessageStream({
                 language={language}
                 conversationId={conversationId}
                 translationAvailable={translationAvailable}
+                referenceTarget={referenceTarget}
               />
             </Fragment>
           );
@@ -1013,13 +1043,14 @@ function MessageStream({
 }
 
 function MessageBubble({
-  message, copy, language, conversationId, translationAvailable,
+  message, copy, language, conversationId, translationAvailable, referenceTarget,
 }: {
   message: ConversationMessage;
   copy: Copy;
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
 }) {
   const api = useApi();
   const [translation, setTranslation] = useState<string | null>(null);
@@ -1085,6 +1116,15 @@ function MessageBubble({
         </div>
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
+      {!outbound && photoPath && referenceTarget ? (
+        <ChatPhotoReference
+          key={`${referenceTarget.enquiryId}:${message.id}`}
+          messageId={message.id}
+          path={photoPath}
+          target={referenceTarget}
+          language={language}
+        />
+      ) : null}
       {!outbound && message.body && translationAvailable ? (
         <div className="chat-bubble-actions">
           {translation ? (

@@ -1,4 +1,4 @@
--- 20261222090000_calendar_oauth_reconnect_recovery.sql
+-- 20261223114509_calendar_oauth_reconnect_recovery.sql
 --
 -- Issue #1596. A calendar job that fails with calendar_oauth_expired goes dead
 -- at once, and nothing revived it after the artist reconnected Google.

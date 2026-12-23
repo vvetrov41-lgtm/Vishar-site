@@ -1032,6 +1032,9 @@ insert into expected_function_acl values
   ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
 
+  -- Browser check-in cancellation is authenticated-only and server-default-off.
+  ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, true, false),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
