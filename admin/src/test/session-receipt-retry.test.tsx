@@ -31,16 +31,32 @@ const APPOINTMENT = {
 } as Appointment;
 const LOST = () => new ApiError('Could not record that.', { code: '', message: 'TypeError: Failed to fetch' });
 
-/** The real read-back over two tables: an invoice payment is found by its request. */
-function readBack(rows: Record<string, { amount: number }>) {
+/** The real read-back over rows the fake filters as the database would. */
+function readBack(tables: Record<string, Record<string, unknown>[]>) {
   const client = {
     from: (table: string) => {
-      const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: rows[table] ?? null, error: null }) };
+      let rows = tables[table] ?? [];
+      const query = {
+        select: () => query,
+        eq: (column: string, value: unknown) => { rows = rows.filter((row) => row[column] === value); return query; },
+        maybeSingle: async () => ({ data: rows[0] ?? null, error: null }),
+        then: (resolve: (result: unknown) => unknown) => resolve({ data: rows, error: null }),
+      };
       return query;
     },
   };
   return createPaymentApi(client as never).findSessionReceipt;
 }
+
+/** What an invoice payment under this id leaves, its credit in the given state. */
+const invoicePayment = (requestId: string, status: string) => readBack({
+  payment_requests: [{ idempotency_key: requestId, id: 'request-1', artist_id: 'artist-1', project_id: 'project-1', invoice_id: 'invoice-1' }],
+  payment_transactions: [{
+    payment_request_id: 'request-1', transaction_type: 'manual_payment', direction: 'credit',
+    status, safe_note_code: 'crm_invoice_payment', amount: 100,
+  }],
+  invoice_line_items: [{ invoice_id: 'invoice-1', session_id: 'session-1' }],
+});
 
 beforeEach(() => {
   api.getVisitOutcomeContext.mockReset().mockResolvedValue({
@@ -89,9 +105,19 @@ describe('money received whose answer was lost', () => {
     await view.record('80');
     expect(sent(1).requestId).toBe(sent(0).requestId);
 
-    api.findSessionReceipt.mockImplementation(readBack({ payment_requests: { amount: 100 } }));
+    api.findSessionReceipt.mockImplementation(invoicePayment(sent(0).requestId, 'succeeded'));
     await view.reload();
     expect(await screen.findByText(/earlier attempt was recorded: £100/)).toBeInTheDocument();
     expect(window.localStorage.length).toBe(0);
+  });
+
+  it('keeps the id when the request found under it has no succeeded credit', async () => {
+    const view = await checkout();
+    await view.record('100');
+    api.findSessionReceipt.mockImplementation(invoicePayment(sent(0).requestId, 'failed'));
+    await view.reload();
+    expect(await screen.findByText(/was not confirmed/)).toBeInTheDocument();
+    expect(screen.queryByText(/attempt was recorded/)).not.toBeInTheDocument();
+    expect(Object.values({ ...window.localStorage })).toEqual([sent(0).requestId]);
   });
 });

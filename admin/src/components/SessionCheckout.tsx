@@ -80,7 +80,7 @@ const CHECKOUT_COPY = {
     alreadyRecorded: 'Это уже записано предыдущей попыткой. Дубля нет.',
     earlierRecorded: 'Предыдущая попытка уже записана с другими данными. Ничего нового не добавлено. Проверь остаток, прежде чем вводить снова.',
     recovered: 'Предыдущая попытка записана: {amount}. Повторно не вводи.',
-    unconfirmed: 'Предыдущая попытка записать полученные деньги не подтверждена. Введи ещё раз: дважды они не запишутся.',
+    unconfirmed: 'Предыдущая попытка записать полученные деньги не подтверждена. Проверь финансы проекта; повторный ввод не запишет их дважды.',
     warning: {
       unallocated_deposit: 'Есть оплаченный депозит без привязки к конкретному сеансу.',
       unlinked_invoice: 'В проекте есть счёт без точной привязки к сеансу.',
@@ -133,7 +133,7 @@ const CHECKOUT_COPY = {
     alreadyRecorded: 'This was already recorded by the earlier attempt. Nothing was added twice.',
     earlierRecorded: 'The earlier attempt was already recorded with different details. Nothing new was added. Check what is still due before entering it again.',
     recovered: 'Your earlier attempt was recorded: {amount}. Do not enter it again.',
-    unconfirmed: 'Your earlier attempt to record money received was not confirmed. Enter it again: it will not be recorded twice.',
+    unconfirmed: 'Your earlier attempt to record money received was not confirmed. Check Project finances; entering it again will not record it twice.',
     warning: {
       unallocated_deposit: 'A paid deposit is not allocated to a specific session.',
       unlinked_invoice: 'A project invoice does not have a definite session link.',
@@ -311,6 +311,11 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
   const intentSlot = (purpose: Purpose) =>
     moneyIntentSlot(profile?.id ?? '', appointment.artist_id, appointment.id, `receipt-${purpose}`);
 
+  /** null where this session's receipt cannot be established, a failed read included. */
+  const findReceipt = (purpose: Purpose, requestId: string) => api.findSessionReceipt(requestId, {
+    artistId: appointment.artist_id, projectId: projectId ?? '', sessionId: appointment.id, purpose,
+  }).catch(() => null);
+
   useEffect(() => {
     if (!canView) return;
     let cancelled = false;
@@ -319,7 +324,7 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
       const slot = intentSlot(purpose);
       const requestId = readMoneyIntent(slot);
       if (!requestId) continue;
-      api.findSessionReceipt(requestId)
+      void findReceipt(purpose, requestId)
         .then((found) => {
           if (cancelled || sentHere.current.has(purpose)) return;
           setRecovered((all) => ({ ...all, [purpose]: found?.amount ?? null }));
@@ -327,9 +332,7 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
           clearMoneyIntent(slot, requestId);
           setRefresh((value) => value + 1);
           onChanged?.();
-        })
-        // Unread stays unresolved: the id is still there for the next attempt.
-        .catch(() => {});
+        });
     }
     return () => { cancelled = true; };
   }, [api, canView, profile?.id, appointment.id, appointment.artist_id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -401,10 +404,15 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
       setRefresh((value) => value + 1);
       onChanged?.();
     } catch (reason) {
-      const landed = idAlreadyUsed(reason);
-      // An id sent once and refused by the database wrote nothing and never will.
-      if (landed || (refusedByDatabase(reason) && wasSentOnce(requestId))) clearMoneyIntent(slot, requestId);
-      setReceiptError(landed ? copy.earlierRecorded : reason instanceof Error ? reason.message : copy.failed);
+      // "Already used" alone does not show that this session's money arrived.
+      const reused = idAlreadyUsed(reason);
+      const landed = reused && await findReceipt(purpose, requestId) !== null;
+      // An id sent once and otherwise refused wrote nothing and never will.
+      if (landed || (!reused && refusedByDatabase(reason) && wasSentOnce(requestId))) {
+        clearMoneyIntent(slot, requestId);
+      }
+      setReceiptError(landed ? copy.earlierRecorded : reused ? copy.unconfirmed
+        : reason instanceof Error ? reason.message : copy.failed);
       // A lost connection keeps the form as it is; only a known record rereads.
       if (landed) {
         setRefresh((value) => value + 1);
@@ -444,7 +452,6 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
           {canManage ? PURPOSES.map((purpose) => {
             const amount = recovered[purpose];
             if (amount === undefined) return null;
-            if (amount === null && !(purpose === 'deposit' ? showDepositEntry : showPaymentEntry)) return null;
             return (
               <p key={purpose} className={amount === null ? 'notice warn' : 'notice'} role="status">
                 {amount === null
