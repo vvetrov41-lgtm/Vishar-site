@@ -38,6 +38,7 @@ interface ProjectData {
   finance: ProjectFinance | null;
   appointments: Appointment[];
   outcomeMinutes: Map<string, number>;
+  outcomesUnread: boolean;
   sessionFinance: SessionFinance[];
   notes: InternalNote[];
 }
@@ -66,6 +67,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
         finance: null,
         appointments: [],
         outcomeMinutes: new Map(),
+        outcomesUnread: false,
         sessionFinance: [],
         notes: [],
       };
@@ -78,7 +80,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
       api.listAppointments({ projectId }),
       mayViewFinance ? api.listSessionFinance(projectId) : Promise.resolve([]),
       can(role, 'viewNotes') ? api.listNotes({ projectId }) : Promise.resolve([]),
-      api.listClientVisitOutcomes(project.client_id).catch(() => []),
+      api.listClientVisitOutcomes(project.client_id).catch(() => null),
     ]);
 
     const [clientRow] = await api.listClientsByIds([project.client_id]);
@@ -88,7 +90,8 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
       clientName: clientRow?.full_name ?? null,
       finance,
       appointments,
-      outcomeMinutes: new Map(outcomes.filter((row) => row.state === 'confirmed' && row.outcome === 'attended'
+      outcomesUnread: outcomes === null,
+      outcomeMinutes: new Map((outcomes ?? []).filter((row) => row.state === 'confirmed' && row.outcome === 'attended'
         && row.worked_minutes != null).map((row) => [row.session_id, row.worked_minutes!])),
       sessionFinance,
       notes,
@@ -359,6 +362,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
             onSaved={reload}
           />
         ) : null}
+        {data.outcomesUnread && appointments.length > 0 ? <p className="notice warn">{t('visitOutcomes.unread')}</p> : null}
         {appointments.length === 0 ? (
           <EmptyState title={copy.noAppointments} />
         ) : (
