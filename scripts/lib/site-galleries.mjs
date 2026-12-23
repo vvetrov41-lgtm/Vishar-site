@@ -231,7 +231,7 @@ function renderHealedPairs(config, metadata, stems, sourceExtension) {
     const freshSource = `${config.base}fresh/${stem}.webp`;
     const source = `${config.base}${stem}${sourceExtension}`;
     // 05 keeps its cache-busting query so the served image matches production.
-    const healedSource = stem === '05' ? `${source}?v=20260907` : source;
+    const healedSource = stem === '05' ? `${source}?v=20261223` : source;
 
     const media = (src, alt) => `<img src="${src}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}">`;
 
