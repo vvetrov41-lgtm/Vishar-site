@@ -110,3 +110,9 @@ main.calc .detail .section-title { font-size: clamp(1.75rem, 3vw, 2.75rem); colo
 html.calc-embedded main.calc { padding: 0; }
 .enquiry-rate span { white-space: nowrap; }
 @media (max-width: 640px), (min-width: 960px) { .enquiry-rate span { display: block; } .enquiry-rate span[aria-hidden] { display: none; } }
+@media (max-width: 640px) {
+  #enquiry-v2 .ef-placement-options { margin-top: .75rem; padding-block: .25rem; }
+  #enquiry-v2 .ef-calculator-card { margin-top: 0; padding-block: .75rem 0; gap: .25rem; }
+  #enquiry-v2 .ef-calculator-open { justify-self: stretch; margin-top: .5rem; }
+  #enquiry-v2 .ef-nav { margin-top: 1rem; }
+}
