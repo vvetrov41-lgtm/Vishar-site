@@ -92,6 +92,9 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
   clientNames: new Map(),
 };
 
+/** A pulse that could not be read; a switched-off one still answers. */
+const PULSE_FAILED: TodayPulse = { generated_at: '', enabled: false, items: [], artists: [] };
+
 export function DashboardPage() {
   const api = useApi();
   const { profile, memberships, checkinHost, checkinDue } = useSession();
@@ -125,7 +128,7 @@ export function DashboardPage() {
   // Pulse already contains client names. It must not wait for navigation,
   // email grouping, the schedule, or a second name-resolution request.
   const pulseState = useTodayResource<TodayPulse | null>(api, readyKey, 'pulse', () =>
-    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => null), 1000);
+    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => PULSE_FAILED), 1000);
   const scheduleState = useTodayResource<{ appointments: Appointment[]; clientNames: Map<string, string> }>(
     api, readyKey, 'schedule', async () => {
       const appointments = can(role, 'viewSessions')
@@ -316,15 +319,22 @@ export function DashboardPage() {
 
   // Saying nothing needs attention is a claim about every source this person
   // may read, so it waits for all of them and is withheld if any failed.
+  // 'unavailable' means no Gmail read was ever recorded. That is a gap only
+  // where a mailbox is connected, or where this person cannot tell.
+  const pulseGmailGap = serverPulse?.artists.some((artist) => artist.sources?.gmail_snapshot === 'stale'
+    || (artist.sources?.gmail_snapshot === 'unavailable' && (!mayManageIntegrations || (data.integrationStatuses ?? []).some(
+      (status) => status.integration_type === 'email' && status.owner_kind === 'artist'
+        && status.owner_id === artist.artist_id && Boolean(status.is_enabled || status.connected_at))))) ?? false;
   const attentionPending = scopeLoading
     || (!scheduleState.data && !scheduleState.error)
     || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error
       : !fallbackReady || (!gmailState.data && !gmailState.error));
   const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
     || (serverPulse
-      ? serverPulse.artists.some((artist) => ['stale', 'unavailable'].includes(artist.sources?.gmail_snapshot))
-      : Boolean(coreState.error || supplementalState.error || supplementalData.candidatesUnavailable
-        || coreData?.emailUnavailable || gmailState.data?.failed || gmailState.error));
+      ? pulseGmailGap
+      : Boolean(pulseState.data === PULSE_FAILED || coreState.error || supplementalState.error
+        || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
+        || gmailState.data?.failed || gmailState.error));
 
   async function dismissAttention(item: AttentionItemRef, key: string) {
     setDismissing(key);
@@ -381,7 +391,7 @@ export function DashboardPage() {
 
       <Section title={t('today.needsYou')}>
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
-        {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
+        {serverPulse ? <PulseSummary pulse={serverPulse} gmailGap={pulseGmailGap} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
         {/* The server pulse carries its own Gmail notice. */}
         {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
@@ -632,7 +642,7 @@ function NeedsYouRow({
  * pulse. A source that could not be read is said out loud rather than shown
  * as nothing having happened.
  */
-function PulseSummary({ pulse }: { pulse: TodayPulse }) {
+function PulseSummary({ pulse, gmailGap }: { pulse: TodayPulse; gmailGap: boolean }) {
   const { t } = useLanguage();
   if (pulse.artists.length === 0) return null;
   const sum = (pick: (a: TodayPulse['artists'][number]) => number) =>
@@ -641,8 +651,8 @@ function PulseSummary({ pulse }: { pulse: TodayPulse }) {
     .map((artist) => artist.median_first_reply_hours)
     .filter((value): value is number => typeof value === 'number');
   const gmailSnapshots = pulse.artists.map((artist) => artist.sources?.gmail_snapshot);
-  const gmailNotice = gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable'
-    : gmailSnapshots.includes('stale') ? 'today.gmailStale' : null;
+  const gmailNotice = !gmailGap ? null
+    : gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
   return (
     <div className="today-pulse-summary">
       <p className="meta">
