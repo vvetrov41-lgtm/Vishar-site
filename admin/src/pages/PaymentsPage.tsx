@@ -119,14 +119,33 @@ function paymentRequestStatusLabel(status: string | undefined, language: Languag
   return (language === 'ru' ? ru : en)[status] ?? status.replace(/_/g, ' ');
 }
 
+/** Which artist's payments are on screen; null until that is unambiguous. */
+function usePaymentsArtist() {
+  const { profile, memberships } = useSession();
+  const { artists, selectedArtistId: scopedArtistId } = useArtistScope();
+  const inferredArtistId = scopedArtistId
+    ? null
+    : inferPaymentsArtist(artists, memberships, profile?.id ?? null, readRememberedPaymentsArtist());
+  return { inferredArtistId, selectedArtistId: scopedArtistId ?? inferredArtistId };
+}
+
+/**
+ * One workspace per artist. A write that answers after the operator has moved on
+ * (A to B, or A to B and back) lands on an unmounted instance, so it cannot
+ * clear a draft or report a result on another artist's screen.
+ */
 export function PaymentsPage() {
+  const { selectedArtistId } = usePaymentsArtist();
+  return <PaymentsWorkspace key={selectedArtistId ?? 'none'} />;
+}
+
+function PaymentsWorkspace() {
   const api = useApi();
   const { profile, memberships } = useSession();
-  const { language, locale, label } = useLanguage();
+  const { language, locale, label, t } = useLanguage();
   const copy = useMemo(() => paymentCopy(language), [language]);
   const {
     artists,
-    selectedArtistId: scopedArtistId,
     loading: artistScopeLoading,
     setSelectedArtistId,
   } = useArtistScope();
@@ -141,12 +160,7 @@ export function PaymentsPage() {
   // artist only when a signal names exactly one (see inferPaymentsArtist) -
   // including the artist chosen here last time in this browser. Otherwise it
   // asks once. A switcher at the top says whose payments these are.
-  const inferredArtistId = scopedArtistId
-    ? null
-    : inferPaymentsArtist(artists, memberships, profile?.id ?? null, readRememberedPaymentsArtist());
-  const selectedArtistId = scopedArtistId ?? inferredArtistId;
-  const activeArtistForRefresh = useRef(selectedArtistId);
-  activeArtistForRefresh.current = selectedArtistId;
+  const { inferredArtistId, selectedArtistId } = usePaymentsArtist();
   const chooseArtist = (artistId: string) => {
     rememberPaymentsArtist(artistId);
     setSelectedArtistId(artistId);
@@ -163,6 +177,10 @@ export function PaymentsPage() {
   const [recordedReceiptSelection, setRecordedReceiptSelection] = useState<Record<string, string>>({});
   const [legacyDepositSelection, setLegacyDepositSelection] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
+  const [readFailed, setReadFailed] = useState(false);
+  // Whether this artist's policy was read: null until the first answer. The form
+  // saves over the stored policy, so it appears only after a successful read.
+  const [policyRead, setPolicyRead] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [busySession, setBusySession] = useState<string | null>(null);
   const [busyGroup, setBusyGroup] = useState(false);
@@ -178,7 +196,8 @@ export function PaymentsPage() {
   const [savingOneOff, setSavingOneOff] = useState(false);
   const [oneOffNotice, setOneOffNotice] = useState<string | null>(null);
   const [reconciliationNotice, setReconciliationNotice] = useState<string | null>(null);
-  const [destinations, setDestinations] = useState<MonzoPaymentDestination[]>([]);
+  // null is a catalogue that could not be read, never an empty one.
+  const [destinations, setDestinations] = useState<MonzoPaymentDestination[] | null>([]);
   const [destinationAmount, setDestinationAmount] = useState('');
   const [destinationUrl, setDestinationUrl] = useState('');
   const [savingDestination, setSavingDestination] = useState(false);
@@ -268,6 +287,11 @@ export function PaymentsPage() {
     [depositSheetSessionId, eligibleAppointments]
   );
   const depositSheetRef = useRef<HTMLDivElement | null>(null);
+  // A dialog can stay open while a re-read starts or fails, so consent is checked
+  // against the page as it is when given.
+  const writesPausedRef = useRef(false);
+  const confirmWrite = async (options: Parameters<typeof confirmDialog>[0]) =>
+    (await confirmDialog(options)) && !writesPausedRef.current;
   const closeDepositSheet = useCallback(() => setDepositSheetSessionId(null), []);
   useModalBehaviour(
     Boolean(depositSheetAppointment),
@@ -306,6 +330,7 @@ export function PaymentsPage() {
   async function reload(artistId: string) {
     setLoading(true);
     setError(null);
+    setReadFailed(false);
     try {
       const [nextSettings, nextAppointments, nextCandidates, nextCatalogue, nextPolicy] = await Promise.all([
         api.getMonzoDepositSettings(artistId),
@@ -313,10 +338,10 @@ export function PaymentsPage() {
         api.listAppointments({ artistId, appointmentType: 'tattoo_session', from: daysAgoIso(180) }),
         canViewReconciliation ? api.listMonzoReconciliationCandidates(artistId) : Promise.resolve([]),
         canManageReconciliation
-          ? api.listMonzoPaymentDestinations(artistId).then((value) => value.destinations).catch(() => [])
+          ? api.listMonzoPaymentDestinations(artistId).then((value) => value.destinations).catch(() => null)
           : Promise.resolve([]),
         canViewReconciliation
-          ? api.getProjectDepositPolicy(artistId).catch(() => null)
+          ? api.getProjectDepositPolicy(artistId).catch(() => 'unread' as const)
           : Promise.resolve(null),
       ]);
       setSettings(nextSettings);
@@ -330,8 +355,9 @@ export function PaymentsPage() {
       );
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setDestinations(nextCatalogue);
-      setPolicy(nextPolicy);
-      if (nextPolicy?.configured) {
+      setPolicyRead(nextPolicy !== 'unread');
+      setPolicy(nextPolicy === 'unread' ? null : nextPolicy);
+      if (nextPolicy !== 'unread' && nextPolicy?.configured) {
         setPolicyMode(nextPolicy.mode ?? 'percentage_of_estimate');
         setPolicyFixed(nextPolicy.fixed_amount != null ? String(nextPolicy.fixed_amount) : '');
         setPolicyPercentage(nextPolicy.percentage != null ? String(nextPolicy.percentage) : '');
@@ -341,6 +367,8 @@ export function PaymentsPage() {
       setReconciliationCandidates(nextCandidates);
       setCandidateDefaults(nextCandidates);
     } catch (cause) {
+      setReadFailed(true);
+      setPolicyRead((read) => read === true);
       setError(cause instanceof Error ? cause.message : copy.loadError);
     } finally {
       setLoading(false);
@@ -362,18 +390,7 @@ export function PaymentsPage() {
     setShowAllPayments(false);
     setShowAllAppointments(false);
     setDepositSheetSessionId(null);
-    if (!selectedArtistId) {
-      setSettings(EMPTY_SETTINGS);
-      setPaymentUrl('');
-      setEnabled(false);
-      setAppointments([]);
-      setClientNames(new Map());
-      setReconciliationCandidates([]);
-      setMatchSelection({});
-      setDestinations([]);
-      setPolicy(null);
-      return;
-    }
+    if (!selectedArtistId) return;
     void reload(selectedArtistId);
   }, [selectedArtistId, canViewReconciliation, language]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -384,9 +401,7 @@ export function PaymentsPage() {
       api.listAppointments({ artistId, appointmentType: 'tattoo_session', from: daysAgoIso(180) }),
       canViewReconciliation ? api.listMonzoReconciliationCandidates(artistId) : Promise.resolve([]),
     ]).then(async ([nextAppointments, nextCandidates]) => {
-      if (activeArtistForRefresh.current !== artistId) return;
       const nextClients = await api.listClientsByIds(nextAppointments.map((entry) => entry.client_id));
-      if (activeArtistForRefresh.current !== artistId) return;
       setAppointments(nextAppointments);
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setReconciliationCandidates(nextCandidates);
@@ -450,7 +465,7 @@ export function PaymentsPage() {
   async function archiveDestination(destination: MonzoPaymentDestination) {
     if (!selectedArtistId || !canManageReconciliation) return;
     const amountLabel = money(destination.amount, destination.currency, locale);
-    const approvedRemoval = await confirmDialog({
+    const approvedRemoval = await confirmWrite({
       title: copy.removeDestinationTitle,
       message: copy.removeDestinationPrompt(amountLabel),
       confirmLabel: copy.removeDestination,
@@ -592,7 +607,7 @@ export function PaymentsPage() {
     const suggested = candidate.suggested_payment_request;
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed || !suggested) return;
 
-    const confirmed = await confirmDialog({
+    const confirmed = await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale), suggested.client_name),
       confirmLabel: copy.confirmPayment,
@@ -653,7 +668,7 @@ export function PaymentsPage() {
     );
     if (!selected) return;
 
-    const approved = await confirmDialog({
+    const approved = await confirmWrite({
       title: language === 'ru' ? 'Связать с уже записанной оплатой?' : 'Link bank transfer to recorded payment?',
       message: language === 'ru'
         ? 'Monzo ' + money(candidate.amount, candidate.currency, locale) + ' будет связан с уже записанной оплатой клиента ' + selected.client_name + '. Новые деньги в CRM не добавятся.'
@@ -691,7 +706,7 @@ export function PaymentsPage() {
     const sessionId = legacyDepositSelection[candidate.id];
     const selected = candidate.legacy_paid_deposit_options?.find((option) => option.session_id === sessionId);
     if (!selected) return;
-    const approved = await confirmDialog({
+    const approved = await confirmWrite({
       title: language === 'ru' ? 'Записать уже полученный депозит?' : 'Record the received deposit?',
       message: language === 'ru'
         ? `Monzo ${money(candidate.amount, candidate.currency, locale)} будет сопоставлен с ${selected.client_name} (${new Date(selected.session_start_at).toLocaleString(locale)}). Проект уже отмечен оплаченным, но в денежном журнале нет этого перевода. CRM внесёт ровно одну операцию, без нового списания или сообщения клиенту.`
@@ -726,7 +741,7 @@ export function PaymentsPage() {
     if (purpose === 'session_balance' && appointment && (appointment.status === 'proposed' || Date.parse(appointment.start_at) > Date.now())) return;
     if (!appointment) return;
     const client = clientNames.get(appointment.client_id) ?? copy.clientUnknown;
-    if (!await confirmDialog({
+    if (!await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale),
         `${client} · ${new Date(appointment.start_at).toLocaleString(locale)}`)
@@ -754,7 +769,7 @@ export function PaymentsPage() {
 
   async function ignoreCandidate(candidate: MonzoReconciliationCandidate) {
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed) return;
-    const approvedIgnore = await confirmDialog({
+    const approvedIgnore = await confirmWrite({
       title: copy.ignoreTitle,
       message: copy.ignorePrompt(money(candidate.amount, candidate.currency, locale)),
       confirmLabel: copy.ignore,
@@ -778,7 +793,7 @@ export function PaymentsPage() {
   async function confirmCandidate(candidate: MonzoReconciliationCandidate) {
     if (!selectedArtistId || !canManageReconciliation || candidate.confirmed || !candidate.matched_payment_request) return;
     const matched = candidate.matched_payment_request;
-    const confirmed = await confirmDialog({
+    const confirmed = await confirmWrite({
       title: copy.confirmPaymentTitle,
       message: copy.confirmPrompt(money(candidate.amount, candidate.currency, locale), matched.client_name),
       confirmLabel: copy.confirmPayment,
@@ -830,6 +845,11 @@ export function PaymentsPage() {
     );
   }
 
+  // Before a successful read, the reset values are placeholders, not facts.
+  const overviewUnread = loading || readFailed;
+  const writesPaused = loading || readFailed;
+  writesPausedRef.current = writesPaused;
+
   return (
     <div className="page-stack payments-page">
       {inferredArtistId && artists.length > 1 ? (
@@ -853,18 +873,25 @@ export function PaymentsPage() {
       <section className="payments-overview" aria-label={language === 'ru' ? 'Сводка по депозитам' : 'Deposit summary'}>
         <div className={`payments-stat${actionableCandidates.length ? ' is-action' : ''}`}>
           <span className="payments-stat-label">{language === 'ru' ? 'Требуют действия' : 'Need action'}</span>
-          <strong>{actionableCandidates.length}</strong>
+          <strong>{overviewUnread ? '—' : actionableCandidates.length}</strong>
         </div>
         <div className="payments-stat">
           <span className="payments-stat-label">{language === 'ru' ? 'Будущие сеансы' : 'Upcoming sessions'}</span>
-          <strong>{eligibleAppointments.length}</strong>
+          <strong>{overviewUnread ? '—' : eligibleAppointments.length}</strong>
         </div>
         <div className="payments-stat">
           <span className="payments-stat-label">{language === 'ru' ? 'Депозиты' : 'Deposits'}</span>
-          <strong>{settings.enabled ? (language === 'ru' ? 'Вкл.' : 'On') : (language === 'ru' ? 'Выкл.' : 'Off')}</strong>
+          <strong>{overviewUnread ? '—' : settings.enabled ? (language === 'ru' ? 'Вкл.' : 'On') : (language === 'ru' ? 'Выкл.' : 'Off')}</strong>
         </div>
       </section>
 
+      {readFailed && !loading ? (
+        <div className="notice warn">
+          {copy.writesPaused}{' '}
+          <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+        </div>
+      ) : null}
+      <fieldset className="payments-writes" disabled={writesPaused}>
       {/* Money that has already arrived comes first: it is the only item on
           this screen with someone waiting on the other end of it. */}
       {canViewReconciliation ? (
@@ -883,7 +910,7 @@ export function PaymentsPage() {
           </details>
           {reconciliationNotice ? <div className="notice ok" role="status">{reconciliationNotice}</div> : null}
           {loading ? <LoadingState label={copy.loadingReconciliation} /> : reconciliationCandidates.length === 0 ? (
-            <div className="notice">{copy.noCandidates}</div>
+            <div className={readFailed ? 'notice warn' : 'notice'}>{readFailed ? copy.unread : copy.noCandidates}</div>
           ) : (
             <>
               {actionableCandidates.length === 0 ? (
@@ -1179,10 +1206,13 @@ export function PaymentsPage() {
               : 'The nearest four are shown by default. The amount still comes from the existing CRM rules.'}</p>
           </div>
         </div>
-        {!settings.enabled ? (
+        {!overviewUnread && !settings.enabled ? (
           <div className="notice warn">{language === 'ru' ? 'Создание депозитов отключено в настройках ниже.' : 'Deposit requests are disabled in the settings below.'}</div>
         ) : null}
-        {eligibleAppointments.length === 0 ? <div className="notice">{copy.noEligibleAppointments}</div> : (
+        {eligibleAppointments.length === 0 ? (
+          loading ? <LoadingState label={copy.loadingReconciliation} />
+            : <div className={readFailed ? 'notice warn' : 'notice'}>{readFailed ? copy.unread : copy.noEligibleAppointments}</div>
+        ) : (
           <>
             <div className="payments-session-list">
               {visibleAppointments.map((appointment) => {
@@ -1460,7 +1490,7 @@ export function PaymentsPage() {
                 </label>
                 <div className="notice field-wide">{copy.depositPolicyNotice}</div>
                 <div className="field-wide">
-                  <button type="submit" className="primary-button" disabled={saving}>
+                  <button type="submit" className="primary-button" disabled={saving || loading || readFailed}>
                     {saving ? copy.saving : copy.saveSettings}
                   </button>
                 </div>
@@ -1520,7 +1550,12 @@ export function PaymentsPage() {
               <div className="notice">{copy.catalogueSecurity}</div>
               {destinationNotice ? <div className="notice ok" role="status">{destinationNotice}</div> : null}
 
-              {loading ? <LoadingState label={copy.loadingCatalogue} /> : destinations.length === 0 ? (
+              {loading ? <LoadingState label={copy.loadingCatalogue} /> : destinations === null || (readFailed && destinations.length === 0) ? (
+                <div className="notice warn">
+                  {copy.unread}{' '}
+                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                </div>
+              ) : destinations.length === 0 ? (
                 <div className="notice">{copy.noDestinations}</div>
               ) : (
                 <div className="list-stack">
@@ -1601,14 +1636,19 @@ export function PaymentsPage() {
                   <p>{copy.policyDescription(selectedArtist.display_name)}</p>
                 </div>
               </div>
-              {policy?.configured ? (
+              {policyRead === null ? <LoadingState label={copy.loadingCatalogue} /> : !policyRead ? (
+                <div className="notice warn">
+                  {copy.unread}{' '}
+                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                </div>
+              ) : policy?.configured ? (
                 <div className="notice">{copy.policyCurrent(policySummary(policy, locale, copy))}</div>
               ) : (
                 <div className="notice warn">{copy.policyNotConfigured}</div>
               )}
               {policyNotice ? <div className="notice ok" role="status">{policyNotice}</div> : null}
 
-              {canManageReconciliation ? (
+              {!policyRead ? null : canManageReconciliation ? (
                 <form onSubmit={savePolicy} className="form-grid">
                   <label className="field field-wide">
                     <span>{copy.policyMode}</span>
@@ -1678,6 +1718,8 @@ export function PaymentsPage() {
           </details>
         </section>
       ) : null}
+
+      </fieldset>
 
       {error ? <div className="error-banner" role="alert">{error}</div> : null}
     </div>
