@@ -778,7 +778,7 @@ function initials(value: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-function NavIcon({ path }: { path: string }) {
+export function NavIcon({ path }: { path: string }) {
   const common = {
     width: 22,
     height: 22,

@@ -1552,3 +1552,26 @@ button { transition: background-color .18s var(--ease), border-color .18s var(--
 }
 /* The checkout carries its own top spacing for the places where it stands alone. */
 .project-session-tools > .session-checkout { margin-top: 0 !important; }
+
+/* The deposit state is the fact a project row exists to show: it wraps rather than being cut. */
+@media (max-width: 899px) {
+  .is-columns .crm-record-row-content > .meta { overflow: visible; white-space: normal; }
+}
+@media (max-width: 640px) {
+  /* Three figures on one line. */
+  .payments-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+  .payments-overview .payments-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+  .payments-overview .payments-stat strong { order: -1; }
+  /* Who and when get the full width; the amount button sits under them. */
+  .payments-session-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .payments-session-row .payments-session-action { align-self: flex-start; }
+  /* One answer is the usual one; the two others share the next line. */
+  .payments-list .button-row > .primary-button { flex: 1 1 100%; }
+  .payments-list .button-row > .secondary-button { flex: 1 1 0; min-width: 0; padding-inline: 10px; }
+}
+
+/* A long screen name takes two short lines rather than losing its end. */
+@media (max-width: 640px) {
+  .topbar h1 { font-size: 1.08rem; line-height: 1.15; white-space: normal; }
+}
+.card-list { list-style: none; margin: 0; padding: 0; }

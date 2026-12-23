@@ -9,7 +9,7 @@ import './RecordRow.css';
  * Callers own the authorized data and localized labels; this is presentation only.
  */
 export function RecordRow({
-  to, title, summary, context, plain = false, columns = false, lead, leadLabel,
+  to, title, summary, context, plain = false, columns = false, lead, leadLabel, icon,
 }: {
   to: string;
   title: string;
@@ -23,12 +23,14 @@ export function RecordRow({
   lead?: string;
   /** The same moment in full, for whoever hears the row instead of seeing it. */
   leadLabel?: string;
+  /** For a destination rather than a person: its glyph, not its initials. */
+  icon?: ReactNode;
 }) {
   return (
     <Link to={to} className={['row crm-record-row', plain ? 'is-plain' : '', columns ? 'is-columns' : '', lead ? 'has-lead' : ''].filter(Boolean).join(' ')}>
       {lead
         ? <span className="crm-record-row-lead"><span className="visually-hidden">{leadLabel}</span>{lead.split(', ').map((part) => <span key={part} aria-hidden={leadLabel ? true : undefined}>{part}</span>)}</span>
-        : <span className="crm-record-row-avatar" aria-hidden="true">{avatarInitials(title)}</span>}
+        : <span className="crm-record-row-avatar" aria-hidden="true">{icon ?? avatarInitials(title)}</span>}
       <div className="crm-record-row-content">
         <div className="title">{title}</div>
         {summary != null ? <div className="meta">{summary}</div> : null}

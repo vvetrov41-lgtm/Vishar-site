@@ -902,10 +902,7 @@ function PaymentsWorkspace() {
           <div className="panel-heading">
             <div>
               <h2>{copy.reconciliationTitle}</h2>
-              <p>{language === 'ru'
-                ? 'Крупно показываются только платежи, которые требуют решения.'
-                : 'Only payments that need a decision stay prominent.'}</p>
-            </div>
+              </div>
           </div>
           <details className="payments-help">
             <summary>{language === 'ru' ? 'Как работает сопоставление' : 'How matching works'}</summary>
@@ -1207,9 +1204,6 @@ function PaymentsWorkspace() {
         <div className="panel-heading">
           <div>
             <h2>{copy.requestTitle}</h2>
-            <p>{language === 'ru'
-              ? 'По умолчанию показаны ближайшие четыре. Сумма по-прежнему рассчитывается существующими правилами CRM.'
-              : 'The nearest four are shown by default. The amount still comes from the existing CRM rules.'}</p>
           </div>
         </div>
         {!overviewUnread && !settings.enabled ? (

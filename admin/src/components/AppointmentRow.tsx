@@ -7,8 +7,8 @@ import { VisitOutcomePanel } from './VisitOutcomeCard';
 import { CancelledSlotPanel } from './CancelledSlotPanel';
 import { AppointmentAttendanceBadge } from './AppointmentAttendanceBadge';
 import { confirmCloseBooking } from '../lib/confirm-close-booking';
-import { formatDateTime } from '../lib/format';
-import { diaryDateTime, diaryInputValue, diaryInputIso } from '../lib/calendar-diary-time';
+import { formatDateTime, formatHoursShort } from '../lib/format';
+import { diaryDateTime, diaryInputValue, diaryInputIso, diaryTime } from '../lib/calendar-diary-time';
 import type { Language } from '../lib/i18n';
 import { Link } from '../lib/router';
 import type { Client, Enquiry, Project, SessionStatus } from '../lib/types';
@@ -28,7 +28,7 @@ export function AppointmentRow({
   onReschedule,
   outcomeOpen = false,
   onOutcomeSaved,
-  timeZone,
+  timeZone, underDate = false,
 }: {
   appointment: Appointment;
   client: Client | null;
@@ -45,7 +45,7 @@ export function AppointmentRow({
   outcomeOpen?: boolean;
   onOutcomeSaved?: () => void;
   /** The calendar supplies its diary zone; other consumers keep their existing convention. */
-  timeZone?: string;
+  timeZone?: string; underDate?: boolean;
 }) {
   const copy = COPY[language];
   const displayTime = timeZone ? diaryDateTime(appointment.start_at, language, timeZone) : formatDateTime(appointment.start_at, language);
@@ -82,7 +82,9 @@ export function AppointmentRow({
   return (
     <div className="row appointment-row">
       <div className="appointment-head">
-        <div className="title">{displayTime}</div>
+        <div className="title">{underDate && timeZone
+          ? <><span className="visually-hidden">{displayTime}</span><span aria-hidden="true">{diaryTime(appointment.start_at, language, timeZone)}</span></>
+          : displayTime}</div>
         <AppointmentAttendanceBadge appointment={appointment} language={language} lifecycleLabel={statusLabel} />
       </div>
       {client ? (
@@ -152,8 +154,8 @@ export function clientResponseLabel(response: AppointmentClientResponse, languag
   const labels: Record<Language, Record<AppointmentClientResponse, string>> = { en: { attendance_confirmed: 'Client confirmed', reschedule_requested: 'Client requested reschedule' }, ru: { attendance_confirmed: 'Клиент подтвердил', reschedule_requested: 'Клиент просит перенос' } };
   return labels[language][response];
 }
-function durationShortcut(minutes: number, language: Language): string { if (minutes < 60) return language === 'ru' ? `${minutes} мин` : `${minutes} min`; const hours = minutes / 60; return language === 'ru' ? `${hours} ч` : `${hours} h`; }
-function durationValue(hours: number | null, language: Language): string { if (hours === null) return '-'; if (hours < 1) return durationShortcut(Math.round(hours * 60), language); return language === 'ru' ? `${hours} ч` : `${hours} h`; }
+function durationShortcut(minutes: number, language: Language): string { if (minutes < 60) return language === 'ru' ? `${minutes} мин` : `${minutes} min`; return formatHoursShort(minutes / 60, language); }
+function durationValue(hours: number | null, language: Language): string { if (hours === null) return '-'; if (hours < 1) return durationShortcut(Math.round(hours * 60), language); return formatHoursShort(hours, language); }
 function inputToIso(value: string): string | null { if (!value) return null; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString(); }
 function toDateTimeLocal(value: Date): string { const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16); }
 const TYPE_LABELS: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } };
