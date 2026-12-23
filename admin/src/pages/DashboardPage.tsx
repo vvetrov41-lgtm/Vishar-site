@@ -73,6 +73,7 @@ interface TodaySupplementalData {
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
+  candidatesUnavailable?: boolean;
   failedJobCount: number;
   activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
@@ -95,7 +96,7 @@ export function DashboardPage() {
   const { profile, memberships, checkinHost, checkinDue } = useSession();
   const { t, label, language } = useLanguage();
   const role = profile?.role;
-  const { selectedArtistId, artists, loading: scopeLoading } = useArtistScope();
+  const { selectedArtistId, artists, loading: scopeLoading, error: scopeError } = useArtistScope();
   // Healing and review suggestions ask per artist; "all artists" asks each one.
   const healingArtistIds = selectedArtistId ? [selectedArtistId] : artists.map((artist) => artist.id);
   const mayManageReviews = can(role, 'manageFollowUps');
@@ -162,13 +163,22 @@ export function DashboardPage() {
   const supplementalState = useTodayResource<TodaySupplementalData>(api, readyKey, 'supplemental', async () => {
     const artistId = selectedArtistId ?? undefined;
 
+    let candidatesUnavailable = false;
     const candidatesPromise: Promise<MonzoReconciliationCandidate[]> = mayManageFinance
       ? (async () => {
         const artistIds = selectedArtistId
           ? [selectedArtistId]
           : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
+        // The database refuses artists whose finance this person cannot see;
+        // asking for them would make an expected refusal look like a failure.
+        const readable = role === 'owner' ? artistIds : artistIds.filter((id) => memberships.some(
+          (membership) => membership.artist_id === id && membership.is_active
+            && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
-          artistIds.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => [])),
+          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => {
+            candidatesUnavailable = true;
+            return [];
+          })),
         )).flat();
       })()
       : Promise.resolve([]);
@@ -196,6 +206,7 @@ export function DashboardPage() {
       projects,
       followUps,
       candidates,
+      candidatesUnavailable,
       failedJobCount: failedJobs.length,
       activity,
       acknowledgements,
@@ -300,6 +311,16 @@ export function DashboardPage() {
   ];
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
 
+  // Saying nothing needs attention is a claim about every source this person
+  // may read, so it waits for all of them and is withheld if any failed.
+  const attentionPending = scopeLoading
+    || (!scheduleState.data && !scheduleState.error)
+    || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error : !fallbackReady);
+  const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
+    || (serverPulse
+      ? serverPulse.artists.some((artist) => ['stale', 'unavailable'].includes(artist.sources?.gmail_snapshot))
+      : Boolean(coreState.error || supplementalState.error || supplementalData.candidatesUnavailable));
+
   async function dismissAttention(item: AttentionItemRef, key: string) {
     setDismissing(key);
     setActionError(null);
@@ -363,7 +384,13 @@ export function DashboardPage() {
             <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :
             <LoadingState label={t('today.loading')} />
         ) : needsYou.length === 0 ? (
-          <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
+          attentionPending ? <LoadingState label={t('today.loading')} />
+            : attentionIncomplete ? (
+              <>
+                <p className="notice warn" role="status">{t('today.incomplete')}</p>
+                <button type="button" className="button" onClick={reload}>{t('common.tryAgain')}</button>
+              </>
+            ) : <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
         ) : (
           <div className="list">
             {needsYou.map((item) => (

@@ -247,6 +247,39 @@ describe('today workspace', () => {
     expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
   });
 
+  const quietPulse = (gmail: 'fresh' | 'unavailable' = 'fresh') => ({
+    enabled: true, generated_at: '2026-09-01T08:00:00Z', items: [],
+    artists: [{ artist_id: VLADIMIR_ARTIST_ID, changes: { new_enquiries: 0, inbound_messages: 0, sessions_booked: 0, payments_received: 0 },
+      median_first_reply_hours: null, sources: { gmail_snapshot: gmail, gmail_refreshed_at: null } }],
+  });
+  const allClear = 'Nothing needs you right now';
+
+  it('says all clear once every source is read', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [] });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['integration status', { failRpc: 'list_integration_status' }],
+    ['the Gmail snapshot', { todayPulse: quietPulse('unavailable') }],
+  ])('does not say all clear without %s', async (_name, options) => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [], ...options });
+    expect(await screen.findByText(/Nothing found in what could be read/)).toBeInTheDocument();
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
+  it('does not say all clear while integration status is still loading', async () => {
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [],
+      rpcBarrier: { list_integration_status: barrier } });
+    await waitFor(() => expect(document.querySelector('.today-context')?.textContent).toContain('1 session'));
+    await screen.findByText(/since yesterday/i);
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+  });
+
   it('says the status is unknown instead of looking healthy when the read fails', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
     expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
