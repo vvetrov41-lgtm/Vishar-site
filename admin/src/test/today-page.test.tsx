@@ -273,6 +273,31 @@ describe('today workspace', () => {
     expect(await screen.findByText(allClear)).toBeInTheDocument();
   });
 
+  const mailbox = (enabled: boolean, category: 'none' | 'permission_revoked' = 'none') => [{
+    integration_id: 'e1111111-1111-4111-8111-111111111111', owner_kind: 'artist' as const,
+    owner_id: VLADIMIR_ARTIST_ID, owner_label: 'Vladimir Vishar', integration_type: 'email' as const,
+    provider: 'google', display_label: 'studio@example.test', is_enabled: enabled,
+    connected_at: '2026-08-01T09:00:00Z', last_success_at: '2026-08-20T09:00:00Z', last_error_at: null,
+    last_error_category: category, assigned_artist_ids: [], is_selected_route: true,
+  }];
+
+  it.each(['stale', 'unavailable'] as const)('is not held back by a %s snapshot of a mailbox switched off', async (gmail) => {
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(gmail), integrationStatuses: mailbox(false) });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+    expect(screen.queryByText(/Gmail/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an enabled mailbox', mailbox(true)],
+    ['a mailbox waiting to be reconnected', mailbox(false, 'permission_revoked')],
+  ])('keeps a stale snapshot of %s as a gap', async (_name, integrationStatuses) => {
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse('stale'), integrationStatuses });
+    expect(await screen.findByText(/Gmail has not refreshed for over a day/)).toBeInTheDocument();
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
   it('does not say all clear when the server pulse cannot be read', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/', integrationStatuses: [], failRpc: 'get_today_pulse' });
     await screen.findByRole('heading', { level: 2, name: 'Needs you now' });
