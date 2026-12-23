@@ -309,11 +309,12 @@ export function PaymentsPage() {
   }
 
   async function reload(artistId: string) {
+    // A save for one artist can finish after the operator has moved to another.
+    const superseded = () => activeArtistForRefresh.current !== artistId;
+    if (superseded()) return;
     setLoading(true);
     setError(null);
     setReadFailed(false);
-    // A slow read for the previous artist must not paint over the current one.
-    const superseded = () => activeArtistForRefresh.current !== artistId;
     try {
       const [nextSettings, nextAppointments, nextCandidates, nextCatalogue, nextPolicy] = await Promise.all([
         api.getMonzoDepositSettings(artistId),
@@ -854,6 +855,9 @@ export function PaymentsPage() {
     );
   }
 
+  // Before a successful read, the reset values are placeholders, not facts.
+  const overviewUnread = loading || readFailed;
+
   return (
     <div className="page-stack payments-page">
       {inferredArtistId && artists.length > 1 ? (
@@ -877,15 +881,15 @@ export function PaymentsPage() {
       <section className="payments-overview" aria-label={language === 'ru' ? 'Сводка по депозитам' : 'Deposit summary'}>
         <div className={`payments-stat${actionableCandidates.length ? ' is-action' : ''}`}>
           <span className="payments-stat-label">{language === 'ru' ? 'Требуют действия' : 'Need action'}</span>
-          <strong>{actionableCandidates.length}</strong>
+          <strong>{overviewUnread ? '—' : actionableCandidates.length}</strong>
         </div>
         <div className="payments-stat">
           <span className="payments-stat-label">{language === 'ru' ? 'Будущие сеансы' : 'Upcoming sessions'}</span>
-          <strong>{eligibleAppointments.length}</strong>
+          <strong>{overviewUnread ? '—' : eligibleAppointments.length}</strong>
         </div>
         <div className="payments-stat">
           <span className="payments-stat-label">{language === 'ru' ? 'Депозиты' : 'Deposits'}</span>
-          <strong>{settings.enabled ? (language === 'ru' ? 'Вкл.' : 'On') : (language === 'ru' ? 'Выкл.' : 'Off')}</strong>
+          <strong>{overviewUnread ? '—' : settings.enabled ? (language === 'ru' ? 'Вкл.' : 'On') : (language === 'ru' ? 'Выкл.' : 'Off')}</strong>
         </div>
       </section>
 
@@ -1203,7 +1207,7 @@ export function PaymentsPage() {
               : 'The nearest four are shown by default. The amount still comes from the existing CRM rules.'}</p>
           </div>
         </div>
-        {!settings.enabled ? (
+        {!overviewUnread && !settings.enabled ? (
           <div className="notice warn">{language === 'ru' ? 'Создание депозитов отключено в настройках ниже.' : 'Deposit requests are disabled in the settings below.'}</div>
         ) : null}
         {eligibleAppointments.length === 0 ? (
