@@ -262,7 +262,6 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
         <EmailTimeline entries={timeline} language={language} clientId={thread.client_id} />
         {thread.enquiry_id && thread.client_id && thread.artist_id ? (
           <GmailPhotoReferences
-            key={thread.enquiry_id}
             target={{ enquiryId: thread.enquiry_id, artistId: thread.artist_id, clientId: thread.client_id }}
             language={language}
           />

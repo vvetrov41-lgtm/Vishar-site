@@ -5,7 +5,7 @@
 // Off until a build sets VITE_GMAIL_PHOTO_REFERENCES_ENABLED=true, and the
 // Gmail Worker has its own switch.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ReferenceViewer } from './SignedImage';
 import { useApi, useSession } from '../lib/session';
 import { can } from '../lib/permissions';
@@ -58,6 +58,16 @@ function failure(cause: unknown, copy: Copy): string {
   return code || copy.failed;
 }
 
+/** False once unmounted, so a download that lands afterwards is dropped. */
+function useAlive() {
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  return alive;
+}
+
 function GmailPhoto({ image, target, copy, onAdded }: {
   image: GmailClientImage;
   target: ReferenceTarget;
@@ -68,6 +78,7 @@ function GmailPhoto({ image, target, copy, onAdded }: {
   const [state, setState] = useState<'idle' | 'busy' | 'added'>('idle');
   const [error, setError] = useState<string | null>(null);
   const [viewer, setViewer] = useState<string | null>(null);
+  const alive = useAlive();
 
   // The preview lives in memory only and is released with the viewer.
   useEffect(() => () => { if (viewer) URL.revokeObjectURL(viewer); }, [viewer]);
@@ -76,7 +87,7 @@ function GmailPhoto({ image, target, copy, onAdded }: {
     setError(null);
     try {
       const bytes = await api.readGmailImage(target.enquiryId, image.ref);
-      setViewer(URL.createObjectURL(new Blob([bytes as BlobPart])));
+      if (alive.current) setViewer(URL.createObjectURL(new Blob([bytes as BlobPart])));
     } catch (cause) {
       setError(failure(cause, copy));
     }
@@ -86,9 +97,11 @@ function GmailPhoto({ image, target, copy, onAdded }: {
     setState('busy');
     setError(null);
     try {
-      const result = await copyPhotoToReferences(
-        api, target, `gmail-${image.ref}`, () => api.readGmailImage(target.enquiryId, image.ref),
-      );
+      const result = await copyPhotoToReferences(api, target, `gmail-${image.ref}`, async () => {
+        const bytes = await api.readGmailImage(target.enquiryId, image.ref);
+        return alive.current ? bytes : null; // never upload for a scope that is gone
+      });
+      if (!alive.current) return;
       if (result === 'added') {
         setState('added');
         onAdded?.();
@@ -126,19 +139,28 @@ function GmailPhoto({ image, target, copy, onAdded }: {
   );
 }
 
-export function GmailPhotoReferences({ target, language, onAdded }: {
+interface Props {
   target: ReferenceTarget;
   language: Language;
   onAdded?: () => void;
-}) {
-  const api = useApi();
+}
+
+export function GmailPhotoReferences(props: Props) {
   const { profile } = useSession();
+  if (!gmailPhotoReferencesEnabled() || !profile || !can(profile.role, 'manageEnquiryFiles')) return null;
+  // Everything fetched belongs to one operator, enquiry, artist and client. A
+  // change to any of them (a re-linked enquiry) remounts, dropping the list,
+  // the previews and whatever is still on its way.
+  const { enquiryId, artistId, clientId } = props.target;
+  return <ScopedPhotos key={[profile.id, profile.role, enquiryId, artistId, clientId].join(':')} {...props} />;
+}
+
+function ScopedPhotos({ target, language, onAdded }: Props) {
+  const api = useApi();
   const copy = COPY[language];
   const [images, setImages] = useState<GmailClientImage[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  if (!gmailPhotoReferencesEnabled() || !can(profile?.role, 'manageEnquiryFiles')) return null;
 
   async function load() {
     setLoading(true);

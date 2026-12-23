@@ -537,7 +537,6 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
               to load or open says so itself, with the same advice. */}
           <EnquiryReferenceActions enquiryId={enquiry.id} files={files} role={role} api={api} language={language} onChanged={reload} />
           <GmailPhotoReferences
-            key={enquiry.id}
             target={{ enquiryId: enquiry.id, artistId: enquiry.artist_id, clientId: enquiry.client_id }}
             language={language}
             onAdded={reload}
