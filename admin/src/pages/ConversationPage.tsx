@@ -1117,7 +1117,13 @@ function MessageBubble({
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
       {!outbound && photoPath && referenceTarget ? (
-        <ChatPhotoReference messageId={message.id} path={photoPath} target={referenceTarget} language={language} />
+        <ChatPhotoReference
+          key={`${referenceTarget.enquiryId}:${message.id}`}
+          messageId={message.id}
+          path={photoPath}
+          target={referenceTarget}
+          language={language}
+        />
       ) : null}
       {!outbound && message.body && translationAvailable ? (
         <div className="chat-bubble-actions">

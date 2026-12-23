@@ -26,9 +26,10 @@ function addPhoto() {
 }
 
 /** The fixture client plus a stateful reference manifest and bucket. */
-function clientWithReferences() {
+function clientWithReferences({ loseFirstPrepare = false } = {}) {
   const rows: Record<string, unknown>[] = [];
   const uploads: { path: string; file: File }[] = [];
+  let prepares = 0;
   const base = createFakeClient({ role: 'booking_manager' });
   const client: CrmClient = {
     ...base,
@@ -42,10 +43,20 @@ function clientWithReferences() {
     },
     rpc: async (name, args) => {
       if (name === 'prepare_enquiry_reference_upload') {
-        rows.push({ id: 'file-1', original_filename: args?.p_original_filename, upload_state: 'pending' });
+        prepares += 1;
+        rows.push({
+          id: 'file-1', original_filename: args?.p_original_filename, upload_state: 'pending',
+          storage_path: 'synthetic/reference.png',
+        });
+        // The row is committed, but the answer never reaches the browser.
+        if (loseFirstPrepare && prepares === 1) return { data: null, error: { message: 'Failed to fetch' } };
         return { data: { file_id: 'file-1', storage_path: 'synthetic/reference.png' }, error: null };
       }
       if (name === 'finalize_enquiry_reference_upload') {
+        // As the database does: no object in Storage, no ready reference.
+        if (!uploads.some(({ path }) => path === rows[0]?.storage_path)) {
+          return { data: null, error: { code: '22023', message: 'reference object is not present in private Storage' } };
+        }
         rows[0]!.upload_state = 'ready';
         return { data: { ok: true }, error: null };
       }
@@ -58,7 +69,7 @@ function clientWithReferences() {
       }),
     } as CrmClient['storage'],
   };
-  return { client, rows, uploads };
+  return { client, rows, uploads, prepareCount: () => prepares };
 }
 
 function open(client: CrmClient) {
@@ -106,5 +117,23 @@ describe('chat photo to enquiry references', () => {
     expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
     expect(uploads).toHaveLength(1);
     expect(fetched.mock.calls.filter(([url]) => String(url).includes(PHOTO_ID))).toHaveLength(1);
+  });
+
+  it('uploads into the pending row when the prepare answer was lost before the upload', async () => {
+    vi.stubEnv('VITE_CHAT_PHOTO_REFERENCES_ENABLED', 'true');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, arrayBuffer: async () => PNG.buffer })));
+    addPhoto();
+    const { client, rows, uploads, prepareCount } = clientWithReferences({ loseFirstPrepare: true });
+
+    open(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to enquiry references' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(uploads).toHaveLength(0);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add to enquiry references' }));
+    expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
+    expect(uploads.map(({ path }) => path)).toEqual(['synthetic/reference.png']);
+    expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
+    expect(prepareCount()).toBe(1);
   });
 });

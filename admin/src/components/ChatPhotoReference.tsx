@@ -69,13 +69,10 @@ export function ChatPhotoReference({ messageId, path, target, language }: {
     }
 
     // The message id in the file name is what stops a second press, or a
-    // press after a lost response, from uploading the same photo twice.
+    // press after a lost response, from creating the same reference twice.
     const files = await api.listEnquiryFiles(target.enquiryId);
-    const earlier = files.find((file) => file.original_filename?.startsWith(`chat-${messageId}.`));
-    if (earlier) {
-      if (earlier.upload_state !== 'ready') await api.finalizeEnquiryReference(earlier.id);
-      return null;
-    }
+    const earlier = files.filter((file) => file.original_filename?.startsWith(`chat-${messageId}.`));
+    if (earlier.some((file) => file.upload_state === 'ready')) return null;
 
     const url = await api.messageMediaUrl(path, true);
     const response = url ? await fetch(url) : null;
@@ -84,10 +81,10 @@ export function ChatPhotoReference({ messageId, path, target, language }: {
     if (bytes.byteLength > 4 * 1024 * 1024) return copy.tooBig;
     const type = imageType(bytes);
     if (!type) return copy.failed;
-    await api.addEnquiryReference(
-      target.enquiryId,
-      new File([bytes], `chat-${messageId}.${type.extension}`, { type: type.mime }),
-    );
+    const file = new File([bytes], `chat-${messageId}.${type.extension}`, { type: type.mime });
+    // A row left pending may or may not have its object: fill the same row.
+    if (earlier[0]) await api.resumeEnquiryReference(earlier[0], file);
+    else await api.addEnquiryReference(target.enquiryId, file);
     return null;
   }
 
