@@ -718,15 +718,20 @@ function pastClientAppointments(appointments: Appointment[]): Appointment[] {
 }
 
 /** Confirmed visit outcomes of this client, for a small badge per past appointment. */
-function useClientVisitOutcomes(appointments: Appointment[]): Map<string, ClientVisitOutcome> {
+function useClientVisitOutcomes(appointments: Appointment[]): {
+  outcomes: Map<string, ClientVisitOutcome>; unread: boolean;
+} {
   const api = useApi();
   const clientId = appointments[0]?.client_id ?? null;
-  const state = useAsync<ClientVisitOutcome[]>(
-    async () => (clientId ? api.listClientVisitOutcomes(clientId).catch(() => []) : []),
+  const state = useAsync<ClientVisitOutcome[] | null>(
+    async () => (clientId ? api.listClientVisitOutcomes(clientId).catch(() => null) : []),
     [api, clientId],
   );
   useAppointmentResponseRefresh(state.reload, clientId !== null);
-  return new Map((state.data ?? []).filter((row) => row.state === 'confirmed').map((row) => [row.session_id, row]));
+  return {
+    outcomes: new Map((state.data ?? []).filter((row) => row.state === 'confirmed').map((row) => [row.session_id, row])),
+    unread: state.data === null && !state.loading && clientId !== null,
+  };
 }
 
 function ClientAppointmentRow({ appointment, outcome }: { appointment: Appointment; outcome?: ClientVisitOutcome }) {
@@ -755,7 +760,7 @@ function BookingsSection({ appointments }: { appointments: Appointment[] }) {
   const { t } = useLanguage();
   const upcoming = upcomingClientAppointments(appointments);
   const past = pastClientAppointments(appointments);
-  const outcomes = useClientVisitOutcomes(appointments);
+  const { outcomes, unread } = useClientVisitOutcomes(appointments);
 
   return (
     <Section
@@ -791,6 +796,7 @@ function BookingsSection({ appointments }: { appointments: Appointment[] }) {
           {past.length > 0 ? (
             <div className="client-bookings-past">
               <h3 style={{ marginTop: 14 }}>{t('clientWorkspace.past')}</h3>
+              {unread ? <p className="notice warn">{t('visitOutcomes.unread')}</p> : null}
               <div className="list">
                 {past.map((appointment) => (
                   <ClientAppointmentRow key={appointment.id} appointment={appointment} outcome={outcomes.get(appointment.id)} />
@@ -807,10 +813,11 @@ function BookingsSection({ appointments }: { appointments: Appointment[] }) {
 function PastBookingsMobileSection({ appointments }: { appointments: Appointment[] }) {
   const { t } = useLanguage();
   const past = pastClientAppointments(appointments);
-  const outcomes = useClientVisitOutcomes(appointments);
+  const { outcomes, unread } = useClientVisitOutcomes(appointments);
   return (
     <div className="client-mobile-history-only">
       <Section title={t('clientWorkspace.previousBookings')}>
+        {unread && past.length > 0 ? <p className="notice warn">{t('visitOutcomes.unread')}</p> : null}
         {past.length === 0 ? (
           <EmptyState compact title={t('clientWorkspace.noPastBookings')} />
         ) : (
