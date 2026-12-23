@@ -1,0 +1,110 @@
+// A stored client photo can be copied into the linked enquiry's references
+// (#1586): the existing reference upload, behind a build flag, once per photo.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { App } from '../App';
+import type { CrmClient } from '../lib/api';
+import { RouterProvider } from '../lib/router';
+import { SessionProvider } from '../lib/session';
+import { SurfaceProvider } from '../lib/surface';
+import { CONVERSATION_MESSAGES, LINKED_CONVERSATION_ID, createFakeClient, renderWithSession } from './fixtures';
+
+const ARTIST = '11111111-1111-4111-8111-111111111111';
+const PHOTO_ID = 'b1111111-1111-4111-8111-111111111111';
+const original = [...CONVERSATION_MESSAGES];
+// Four magic bytes are enough: the type comes from the content, not the path.
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function addPhoto() {
+  (CONVERSATION_MESSAGES as unknown as Record<string, unknown>[]).push({
+    ...CONVERSATION_MESSAGES[0],
+    id: PHOTO_ID, direction: 'inbound', message_type: 'image', body: null, attachments: [{ type: 'image' }],
+    media_state: 'stored', media_path: `artists/${ARTIST}/messages/${PHOTO_ID}.jpg`,
+    created_at: '2026-08-18T09:06:00Z',
+  });
+}
+
+/** The fixture client plus a stateful reference manifest and bucket. */
+function clientWithReferences() {
+  const rows: Record<string, unknown>[] = [];
+  const uploads: { path: string; file: File }[] = [];
+  const base = createFakeClient({ role: 'booking_manager' });
+  const client: CrmClient = {
+    ...base,
+    from: (table) => {
+      if (table !== 'enquiry_files') return base.from(table);
+      const query: any = {
+        select: () => query, eq: () => query, order: () => query,
+        then: (resolve: (value: unknown) => unknown) => resolve({ data: [...rows], error: null }),
+      };
+      return query;
+    },
+    rpc: async (name, args) => {
+      if (name === 'prepare_enquiry_reference_upload') {
+        rows.push({ id: 'file-1', original_filename: args?.p_original_filename, upload_state: 'pending' });
+        return { data: { file_id: 'file-1', storage_path: 'synthetic/reference.png' }, error: null };
+      }
+      if (name === 'finalize_enquiry_reference_upload') {
+        rows[0]!.upload_state = 'ready';
+        return { data: { ok: true }, error: null };
+      }
+      return base.rpc(name, args);
+    },
+    storage: {
+      from: (bucket: string) => ({
+        ...base.storage.from(bucket),
+        upload: async (path: string, file: File) => { uploads.push({ path, file }); return { data: {}, error: null }; },
+      }),
+    } as CrmClient['storage'],
+  };
+  return { client, rows, uploads };
+}
+
+function open(client: CrmClient) {
+  render(
+    <SurfaceProvider surface="internal">
+      <SessionProvider client={client}>
+        <RouterProvider initialPath={`/inbox/${LINKED_CONVERSATION_ID}`}><App /></RouterProvider>
+      </SessionProvider>
+    </SurfaceProvider>,
+  );
+}
+
+afterEach(() => {
+  CONVERSATION_MESSAGES.splice(0, CONVERSATION_MESSAGES.length, ...original);
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+describe('chat photo to enquiry references', () => {
+  it('stays hidden until the build enables it', async () => {
+    addPhoto();
+    renderWithSession(<App />, { role: 'booking_manager', path: `/inbox/${LINKED_CONVERSATION_ID}` });
+    await screen.findByRole('img', { name: 'Photo from the conversation' });
+    expect(screen.queryByRole('button', { name: 'Add to enquiry references' })).not.toBeInTheDocument();
+  });
+
+  it('copies the photo once, typed by its bytes, and not again after a reload', async () => {
+    vi.stubEnv('VITE_CHAT_PHOTO_REFERENCES_ENABLED', 'true');
+    const fetched = vi.fn(async (_url: string) => ({ ok: true, arrayBuffer: async () => PNG.buffer }));
+    vi.stubGlobal('fetch', fetched);
+    addPhoto();
+    const { client, rows, uploads } = clientWithReferences();
+
+    open(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to enquiry references' }));
+    expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
+    expect(uploads).toHaveLength(1);
+    expect(uploads[0]!.file.name).toBe(`chat-${PHOTO_ID}.png`);
+    expect(uploads[0]!.file.type).toBe('image/png');
+    expect(rows).toEqual([expect.objectContaining({ upload_state: 'ready' })]);
+
+    cleanup();
+    open(client);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to enquiry references' }));
+    expect(await screen.findByText('In the enquiry references.')).toBeInTheDocument();
+    expect(uploads).toHaveLength(1);
+    expect(fetched.mock.calls.filter(([url]) => String(url).includes(PHOTO_ID))).toHaveLength(1);
+  });
+});
