@@ -23,8 +23,8 @@ insert into public.artist_memberships (
 ) values
   ('84111111-1111-4111-8111-111111111111', 'a2222222-2222-4222-8222-222222222222', 'artist', true, false, true, false, true),
   ('84222222-2222-4222-8222-222222222222', 'a2222222-2222-4222-8222-222222222222', 'artist', false, false, true, false, true);
--- The owner gets no membership here: any owner access must come from rows the
--- schema itself creates, not from this reader.
+-- The owner's memberships are created by the schema itself; the reader has no
+-- owner branch of its own.
 
 insert into public.clients (id, full_name, email) values
   ('c4111111-1111-4111-8111-111111111111', 'Synthetic Evidence Payer', 'evidence-payer@example.test');
@@ -67,6 +67,31 @@ insert into public.payment_transactions (
    'adjustment', 'debit', 5.00, 'GBP', 'failed', now(),
    '84333333-3333-4333-8333-333333333333', 'human', 'cash_received');
 
+insert into public.clients (id, full_name, email) values
+  ('c4222222-2222-4222-8222-222222222222', 'Synthetic Other Payer', 'other-payer@example.test');
+insert into public.enquiries (
+  id, client_id, artist_id, reference_number, idempotency_key, intake_fingerprint,
+  status, intake_state, submitted_full_name, submitted_email, privacy_notice_version, privacy_acknowledged_at
+) values (
+  'e4222222-2222-4222-8222-222222222222', 'c4222222-2222-4222-8222-222222222222',
+  'a1111111-1111-4111-8111-111111111111', 'PENDING', '54000000-0000-4000-8000-000000000002', repeat('5', 64),
+  'accepted', 'complete', 'Synthetic Other Payer', 'other-payer@example.test', '2026-07-29', now()
+);
+insert into public.projects (id, client_id, enquiry_id, artist_id, title, status, currency) values (
+  'd4222222-2222-4222-8222-222222222222', 'c4222222-2222-4222-8222-222222222222',
+  'e4222222-2222-4222-8222-222222222222', 'a1111111-1111-4111-8111-111111111111',
+  'Synthetic Other Artist Project', 'draft', 'GBP'
+);
+insert into public.payment_requests (
+  id, idempotency_key, artist_id, client_id, project_id, purpose, amount, currency, provider,
+  provider_account_key, expires_at, created_by
+) values (
+  'a8555555-5555-4555-8555-555555555555', '64000000-0000-4000-8000-000000000005',
+  'a1111111-1111-4111-8111-111111111111', 'c4222222-2222-4222-8222-222222222222',
+  'd4222222-2222-4222-8222-222222222222', 'additional_payment', 90.00, 'GBP', 'stripe',
+  'vladimir_staging', now() + interval '48 hours', '84333333-3333-4333-8333-333333333333'
+);
+
 -- Definition: the frontend pins these, so a change here must change the pin.
 select is(
   (select format('%s|%s|%s|%s', md5(prosrc), prosecdef, provolatile, proconfig)
@@ -88,7 +113,11 @@ set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"84111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
 insert into seen values
   ('finance', public.payment_evidence_snapshot_v1('d4111111-1111-4111-8111-111111111111')),
-  ('finance_unknown', public.payment_evidence_snapshot_v1('d9999999-9999-4999-8999-999999999999'));
+  ('finance_unknown', public.payment_evidence_snapshot_v1('d9999999-9999-4999-8999-999999999999')),
+  ('other_artist', public.payment_evidence_snapshot_v1('d4222222-2222-4222-8222-222222222222'));
+select set_config('request.jwt.claims', '{"sub":"84333333-3333-4333-8333-333333333333","role":"authenticated"}', true);
+insert into seen values
+  ('owner', public.payment_evidence_snapshot_v1('d4222222-2222-4222-8222-222222222222'));
 select set_config('request.jwt.claims', '{"sub":"84222222-2222-4222-8222-222222222222","role":"authenticated"}', true);
 insert into seen values
   ('no_finance', public.payment_evidence_snapshot_v1('d4111111-1111-4111-8111-111111111111'));
@@ -117,6 +146,30 @@ select is(
    from seen where who = 'no_finance'),
   'false|[]|[]|0|0',
   'a member without finance view gets no rows'
+);
+
+select is(
+  (select jsonb_agg(payload - 'snapshot' - 'project_id') from seen where who = 'other_artist'),
+  (select jsonb_agg(payload - 'snapshot' - 'project_id') from seen where who = 'finance_unknown'),
+  'another artist''s existing project answers like one that does not exist'
+);
+select is(
+  (select format('%s|%s', payload->'access'->>'finance_view', payload->>'request_count') from seen where who = 'owner'),
+  'true|1',
+  'the owner reads through the membership the schema created'
+);
+
+update public.artist_memberships set is_active = false
+where profile_id = '84111111-1111-4111-8111-111111111111';
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"84111111-1111-4111-8111-111111111111","role":"authenticated"}', true);
+insert into seen values
+  ('inactive', public.payment_evidence_snapshot_v1('d4111111-1111-4111-8111-111111111111'));
+reset role;
+select is(
+  (select format('%s|%s', payload->'access'->>'finance_view', payload->>'request_count') from seen where who = 'inactive'),
+  'false|0',
+  'an inactive membership reads nothing'
 );
 
 select * from finish();
