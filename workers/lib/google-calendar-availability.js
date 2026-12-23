@@ -12,6 +12,9 @@ function bytesToHex(bytes) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
+// Bound on empty continuation pages when proving a studio copy is absent.
+const ABSENCE_MAX_PAGES = 10;
+
 export async function stableGoogleAvailabilityEventId(artistId, blockId) {
   if (!artistId || !blockId) {
     throw new CalendarConnectorError('calendar_job_invalid');
@@ -196,7 +199,90 @@ export function createGoogleAvailabilityProvider({
     throw providerError(response.status, await readProviderJson(response));
   }
 
+  // An event-level 404/410 can also mean that the calendar is inaccessible.
+  // List the same studio calendar with the same credential and a narrow CRM
+  // identity filter. Only a complete, empty result with private-event access
+  // proves absence; do not acknowledge a hidden or still-existing projection.
+  //
+  // Google may return a page with no items but a nextPageToken for filtered
+  // queries; such a page is incomplete, not evidence of a remaining event.
+  // Follow tokens up to a fixed bound; every page must be empty and writable.
+  // Any item, an unbounded/repeated token or malformed page stays fail-closed.
+  async function confirmStudioProjectionAbsent(job) {
+    const seen = new Set();
+    let pageToken = null;
+    for (let page = 0; page < ABSENCE_MAX_PAGES; page += 1) {
+      const query = new URLSearchParams({
+        privateExtendedProperty: 'visharAvailabilityBlockId=' + job.availability_block_id,
+        showDeleted: 'false',
+        maxResults: '1',
+        fields: 'kind,accessRole,nextPageToken,items(id,status)',
+      });
+      if (pageToken) query.set('pageToken', pageToken);
+      const response = await fetchImpl(calendarPath + '?' + query, { method: 'GET', headers });
+      const body = await readProviderJson(response);
+      if (response.status === 404 || response.status === 410) {
+        throw new CalendarConnectorError('calendar_provider_rejected');
+      }
+      if (!response.ok) throw providerError(response.status, body);
+      if (body.kind !== 'calendar#events' || !Array.isArray(body.items)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      if (body.accessRole !== 'writer' && body.accessRole !== 'owner') {
+        throw new CalendarConnectorError('calendar_provider_rejected');
+      }
+      if (body.items.length !== 0) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      if (body.nextPageToken === undefined || body.nextPageToken === null || body.nextPageToken === '') return;
+      if (typeof body.nextPageToken !== 'string' || body.nextPageToken.length > 1024 || seen.has(body.nextPageToken)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      seen.add(body.nextPageToken);
+      pageToken = body.nextPageToken;
+    }
+    throw new CalendarConnectorError('calendar_provider_unavailable');
+  }
+
   return {
+    async removeOwnedStudioProjection(job) {
+      if (targetCalendarId !== 'info@labeltattooprivate.co.uk') {
+        throw new CalendarConnectorError('provider_route_invalid');
+      }
+      const eventId = await stableGoogleAvailabilityEventId(job.artist_id, job.availability_block_id);
+      if (job.calendar_event_id && job.calendar_event_id !== eventId) {
+        throw new CalendarConnectorError('calendar_event_identity_mismatch');
+      }
+      const eventPath = `${calendarPath}/${encodeURIComponent(eventId)}`;
+      const response = await fetchImpl(eventPath, { method: 'GET', headers });
+      if (response.status === 404 || response.status === 410) return confirmStudioProjectionAbsent(job);
+      const body = await readProviderJson(response);
+      if (!response.ok) throw providerError(response.status, body);
+      if (body.status === 'cancelled') {
+        if (body.id !== eventId) throw new CalendarConnectorError('calendar_event_identity_mismatch');
+        return confirmStudioProjectionAbsent(job);
+      }
+      const identity = body.extendedProperties?.private;
+      if (body.id !== eventId || identity?.visharAvailabilityBlockId !== job.availability_block_id
+          || identity?.visharArtistId !== job.artist_id || typeof body.etag !== 'string' || !body.etag
+          || !/^[0-9]{1,9}$/.test(identity?.visharCalendarVersion ?? '')) {
+        throw new CalendarConnectorError('calendar_event_identity_mismatch');
+      }
+      // A newer provider projection belongs to a concurrent later version.
+      if (Number(identity.visharCalendarVersion) > Number(job.calendar_version)) {
+        throw new CalendarConnectorError('calendar_provider_unavailable');
+      }
+      // Never use cleanupPrimaryEvent here: native personal events must remain.
+      const deletion = await fetchImpl(`${eventPath}?sendUpdates=none`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${accessToken}`, 'If-Match': body.etag },
+      });
+      if (deletion.ok) return;
+      if (deletion.status === 404 || deletion.status === 410) return confirmStudioProjectionAbsent(job);
+      if (deletion.status === 412) throw new CalendarConnectorError('calendar_provider_unavailable');
+      throw providerError(deletion.status, await readProviderJson(deletion));
+    },
+
     async createEvent(job) {
       const result = await insertEvent(job);
       await cleanupPrimaryEvent(result.providerEventId);

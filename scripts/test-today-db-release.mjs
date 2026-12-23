@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { compareProductionMigrationLedger } from './check-production-migration-ledger.mjs';
-import { verifyTodayLineage, deferredTodayMigration } from './verify-today-db-release.mjs';
+import { verifyTodayLineage, deferredTodayMigration, verifyTodayReleaseLineage } from './verify-today-db-release.mjs';
 const valid = ' Local | Remote | Time\n 20261010080000 | 20261010080000 | t\n 20261010170000 | | t';
 assert.equal(verifyTodayLineage(valid), '20261010170000');
 // Captured format from the pinned CLI 2.110.0 in the production runner.
@@ -1170,4 +1170,102 @@ for (const invalid of [
   }
   assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
   assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+// PR #1588: only optional operator email after the full suggestions prefix.
+{
+  const pending = '20261212213013';
+  const files = readdirSync('supabase/migrations').filter((file) =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map((file) => file.split('_', 1)[0]).sort()
+    .filter((version) => version < pending);
+  assert.equal(predecessor.length, 458);
+  assert.equal(predecessor.at(-1), '20261212213011');
+  assert.equal(createHash('md5').update(predecessor.join(',')).digest('hex'),
+    'f9e05a87463f39d3bc4b3436fb0e9365');
+  const ledger = predecessor.map((version) => ` ${version} | ${version} | t`).join('\n');
+  const first = ledger + `\n ${pending} | | t`;
+  assert.equal(verifyTodayLineage(first), pending);
+  assert.equal(deferredTodayMigration(first), null);
+  assert.deepEqual(compareProductionMigrationLedger(first, files).pending, [pending]);
+  for (const next of ['20261207013003', '20261209220000', '20261212213014']) {
+    assert.throws(() => verifyTodayLineage(first + `\n ${next} | | t`));
+    assert.throws(() => deferredTodayMigration(first + `\n ${next} | | t`));
+    assert.throws(() => verifyTodayLineage(ledger + `\n ${next} | | t`));
+  }
+  assert.throws(() => verifyTodayLineage(first.replace(`${pending} | |`, `${pending} | ${pending} |`)));
+  assert.throws(() => compareProductionMigrationLedger(first.replace('0001 | 0001', '0001 |'), files));
+}
+
+
+// #1629: exact checked-in pair; preserve legacy one-pending behavior.
+{
+  const first = '20261214021117', second = '20261214090117';
+  const files = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= second);
+  const versions = files.map(file => file.split('_', 1)[0]).sort();
+  const prefix = versions.slice(0,-2);
+  assert.equal(prefix.length,463);
+  assert.equal(createHash('sha256').update(prefix.join('\n')).digest('hex'),
+    '4e76e3a66d188b7ad50bf51974126ec9230d729b872d1383ba0e1615dc5f50de');
+  const ledger = prefix.map(v => v+' | '+v+' | t').join('\n');
+  const pair = ledger+'\n'+first+' | | t\n'+second+' | | t';
+  const partial = pair.replace(first+' | |',first+' | '+first+' |');
+  assert.deepEqual(verifyTodayReleaseLineage(pair),[first,second]);
+  assert.deepEqual(verifyTodayReleaseLineage(partial),[second]);
+  assert.deepEqual(compareProductionMigrationLedger(pair,files).pending,[first,second]);
+  assert.equal(deferredTodayMigration(pair),null);
+  assert.equal(deferredTodayMigration(partial),null);
+  assert.throws(()=>verifyTodayLineage(pair));
+  assert.throws(()=>verifyTodayLineage(partial));
+  for (const invalid of [
+    pair+'\n20261214090118 | | t',
+    pair.replace(first+' | |', '20261214021118 | |'),
+    pair.replace(second+' | |', '20261214090118 | |'),
+    pair.replace('0001 | 0001 |','0001 | |'),
+    pair.replace('0001 | 0001 |','0001 | 0002 |'),
+    pair.replace(first+' | | t\n'+second+' | | t',second+' | | t\n'+first+' | | t'),
+    pair.replace(second+' | |',second+' | '+second+' |'),
+    pair.replace('0001 | 0001 | t\n',''),
+    pair+'\n'+second+' | | t',
+    ledger+'\n'+first+' | | t',
+    ledger+'\n'+second+' | | t',
+  ]) {
+    assert.throws(()=>verifyTodayReleaseLineage(invalid));
+    assert.throws(()=>deferredTodayMigration(invalid));
+  }
+  assert.deepEqual(verifyTodayReleaseLineage(valid), ['20261010170000']);
+  console.log('Manual confirmation exact ordered pair and partial readback: PASS; 11 rejected variants; legacy unchanged');
+}
+
+
+// PR #1646: the sole reviewed lifecycle evidence migration, after the
+// exact observed 465-version production prefix. No unrelated DDL.
+{
+  const pending = '20261214235153';
+  const files = readdirSync('supabase/migrations').filter(file =>
+    file.endsWith('.sql') && file.split('_', 1)[0] <= pending);
+  const predecessor = files.map(file => file.split('_', 1)[0]).sort()
+    .filter(version => version < pending);
+  assert.equal(predecessor.length, 465);
+  assert.equal(predecessor.at(-1), '20261214090117');
+  assert.equal(createHash('sha256').update(predecessor.join(',')).digest('hex'),
+    '40cf1ae20f5672411ce38174765ed8f434adec54128ba23f85163ce9113eb29b');
+  const ledger = predecessor.map(v => v + ' | ' + v + ' | t').join('\n');
+  const candidate = ledger + '\n' + pending + ' | | t';
+  assert.equal(verifyTodayLineage(candidate), pending);
+  assert.deepEqual(verifyTodayReleaseLineage(candidate), [pending]);
+  assert.equal(deferredTodayMigration(candidate), null);
+  assert.deepEqual(compareProductionMigrationLedger(candidate, files).pending, [pending]);
+  for (const invalid of [
+    candidate + '\n20261215000000 | | t',
+    candidate.replace(pending + ' | |', '20261214235154 | |'),
+    candidate.replace('20261214090117 | 20261214090117 |', '20261214090117 | |'),
+    candidate.replace(pending + ' | |', pending + ' | ' + pending + ' |'),
+  ]) {
+    assert.throws(() => verifyTodayReleaseLineage(invalid));
+    assert.throws(() => deferredTodayMigration(invalid));
+  }
+  assert.throws(() => compareProductionMigrationLedger(candidate.replace('0001 | 0001 |', '0001 | |'), files));
+  console.log('Lifecycle channel evidence: exact next migration and production prefix PASS');
 }

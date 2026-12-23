@@ -1,0 +1,56 @@
+name: Muse inbound operator projection candidate
+on:
+  pull_request:
+    paths:
+      - 'specs/muse-inbound-ui/**'
+      - 'admin/src/components/InboundReview*'
+      - 'admin/src/lib/muse-inbound-view*'
+      - '.github/workflows/muse-inbound-operator-projection.yml'
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Verify UI candidate
+        env:
+          EXPECTED_SHA: ${{ github.event.pull_request.head.sha }}
+        run: test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 721a27c1a5b23b28df1bacdd9a5be714b36a91d0
+          path: pinned-inbound-db
+          persist-credentials: false
+      - name: Verify pinned queue migration
+        run: test "$(git -C pinned-inbound-db rev-parse HEAD)" = "721a27c1a5b23b28df1bacdd9a5be714b36a91d0"
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Start disposable local Supabase
+        working-directory: pinned-inbound-db
+        shell: bash
+        run: |
+          set -uo pipefail
+          for registry in docker.io ghcr.io public.ecr.aws; do
+            export SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry"
+            if supabase start -x studio,edge-runtime,imgproxy,logflare,vector,mailpit,supavisor; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            supabase stop --no-backup || true
+          done
+          exit 1
+      - name: Install full pinned migration history
+        working-directory: pinned-inbound-db
+        run: supabase db reset --local --no-seed
+      - name: Check operator projection scope and privacy
+        run: PGPASSWORD=postgres psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 54322 -U postgres -d postgres -f specs/muse-inbound-ui/review-projection-test.sql
+      - name: Stop local stack
+        if: always()
+        working-directory: pinned-inbound-db
+        run: supabase stop --no-backup

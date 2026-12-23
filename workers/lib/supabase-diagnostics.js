@@ -89,6 +89,9 @@ export async function readSafeSupabaseError(response) {
       return {
         supabase_code: CODES.has(json?.code) ? json.code : null,
         auth_reason: typeof json?.message === 'string' && Object.hasOwn(REASONS, json.message) ? REASONS[json.message] : null,
+        // Closed, non-user-text discriminator; never included in sanitized logs.
+        rejection_reason: response.status === 400 && json?.code === '22023'
+          && json?.message === 'a valid client email is required' ? 'invalid_client_email' : null,
         body_state: 'parsed',
       };
     };

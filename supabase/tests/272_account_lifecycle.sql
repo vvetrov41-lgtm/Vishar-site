@@ -407,6 +407,50 @@ select t.artist_id, 'telegram', 'telegram', 'al-solo-telegram',
        'Studio Two chat', true
 from al_solo t;
 
+-- Google Contacts fence rows are synthetic private DB fixtures; no provider
+-- action. Both states must be removed by real tenant deletion, while another
+-- tenant and the guard against deleting a generation in isolation survive.
+create temporary table al_contacts as
+with connections as (
+  insert into public.artist_integrations (
+    artist_id, integration_type, provider, integration_key,
+    external_account_label, is_enabled
+  )
+  select a.id, 'calendar', 'google', 'google_calendar_' || a.slug,
+         'al-contacts-' || a.id || '@example.test', false
+  from public.artists a
+  where a.id in (select artist_id from al_solo union select artist_id from al_artist)
+  returning id, artist_id, updated_at
+)
+select id as integration_id, artist_id, updated_at as binding,
+       gen_random_uuid() as generation,
+       sha256(convert_to(artist_id::text, 'UTF8')) as account_hash
+from connections;
+
+insert into crm_private.google_contacts_oauth_generations
+ (generation, integration_id, account_hash, binding_updated_at)
+select generation, integration_id, account_hash, binding from al_contacts;
+
+insert into crm_private.google_contacts_send_intents
+ (artist_id, phone_hash, account_hash, integration_id, outbox_id,
+  worker_id, binding_updated_at, oauth_generation, state)
+select c.artist_id, sha256(convert_to(c.artist_id::text || v.state, 'UTF8')),
+       c.account_hash, c.integration_id, gen_random_uuid(), 'al-synthetic-worker',
+       c.binding, c.generation, v.state
+from al_contacts c cross join (values ('reserved'), ('confirmed')) v(state);
+
+select is(
+  (select count(*)::int from crm_private.google_contacts_send_intents i
+    join al_solo t on t.artist_id = i.artist_id), 2,
+  'account deletion starts with both reserved and confirmed Contacts intents'
+);
+select throws_ok(
+  $$delete from crm_private.google_contacts_oauth_generations
+    where generation in (select c.generation from al_contacts c join al_solo t using (artist_id))$$,
+  '23503', null,
+  'a generation alone cannot be deleted while durable send intents refer to it'
+);
+
 create temporary table al_before as
 select count(*) as n from public.activity_log;
 
@@ -461,6 +505,29 @@ select is(
   (select count(*)::int from public.artist_integrations i join al_solo t on t.artist_id = i.artist_id),
   0,
   'every provider connection is gone, so nothing keeps delivering'
+);
+
+select is(
+  (select count(*)::int from crm_private.google_contacts_send_intents i
+    join al_solo t on t.artist_id = i.artist_id), 0,
+  'tenant deletion removes reserved and confirmed Contacts intents'
+);
+select is(
+  (select count(*)::int from crm_private.google_contacts_oauth_generations g
+    join al_contacts c on c.generation = g.generation
+    join al_solo t on t.artist_id = c.artist_id), 0,
+  'tenant deletion removes its OAuth generation'
+);
+select is(
+  (select count(*)::int from crm_private.google_contacts_send_intents i
+    join al_artist t on t.artist_id = i.artist_id), 2,
+  'other tenant retains both Contacts intent states'
+);
+select is(
+  (select count(*)::int from crm_private.google_contacts_oauth_generations g
+    join al_contacts c on c.generation = g.generation
+    join al_artist t on t.artist_id = c.artist_id), 1,
+  'other tenant retains its OAuth generation'
 );
 
 select is(
