@@ -674,27 +674,159 @@ function initMobileMenuA11y() {
   });
 }
 
-/* ── Shared Lightbox Zoom ── */
+/* ── Shared photo viewer gestures: tap to zoom, drag, pinch, swipe ── */
+window.VisharViewer = {
+attach: function (surface, img, options) {
+  const MAX = 3, TAP = 2, SLOP = 10, SWIPE = 50;
+  const enabled = options.enabled || function () { return true; };
+  const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const pointers = new Map();
+  let scale = 1, x = 0, y = 0;
+  let gesture = null, pinch = null, moved = false, multi = false;
+
+  const clamp = function (value, low, high) { return Math.min(high, Math.max(low, value)); };
+  function centre() {
+    const r = surface.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+  }
+  function apply(animate) {
+    const view = centre();
+    const maxX = Math.max(0, (img.offsetWidth * scale - view.width) / 2);
+    const maxY = Math.max(0, (img.offsetHeight * scale - view.height) / 2);
+    x = scale > 1 ? clamp(x, -maxX, maxX) : 0;
+    y = scale > 1 ? clamp(y, -maxY, maxY) : 0;
+    img.style.transition = animate && !(reduced && reduced.matches) ? 'transform .2s ease' : 'none';
+    img.style.transform = scale > 1 ? 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' : '';
+    if (enabled()) img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
+    img.dataset.zoomed = scale > 1 ? 'true' : 'false';
+  }
+  function reset() {
+    scale = 1; x = 0; y = 0;
+    pointers.clear(); gesture = null; pinch = null;
+    apply(false);
+  }
+  function startDrag(point) { gesture = { sx: point.x, sy: point.y, x: x, y: y, target: point.target }; }
+  function toggle(event) {
+    if (scale > 1) { scale = 1; }
+    else {
+      const view = centre();
+      scale = TAP;
+      x = (event.clientX - view.x) * (1 - TAP);
+      y = (event.clientY - view.y) * (1 - TAP);
+    }
+    moved = true; // swallow the click that follows, even if the photo shrank away from it
+    apply(true);
+  }
+  function startPinch() {
+    const p = Array.from(pointers.values());
+    pinch = {
+      distance: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1,
+      mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2,
+      scale: scale, x: x, y: y
+    };
+  }
+
+  surface.style.touchAction = 'none';
+  img.draggable = false;
+
+  surface.addEventListener('pointerdown', function (event) {
+    if (!enabled() || event.button > 0 || event.target.closest('button')) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, target: event.target });
+    if (pointers.size === 1) { moved = false; multi = false; startDrag(pointers.get(event.pointerId)); }
+    else if (pointers.size === 2) { multi = true; moved = true; startPinch(); }
+  });
+  window.addEventListener('pointermove', function (event) {
+    const point = pointers.get(event.pointerId);
+    if (!point) return;
+    point.x = event.clientX; point.y = event.clientY;
+    if (pointers.size > 1) {
+      const p = Array.from(pointers.values());
+      const view = centre();
+      const next = clamp(pinch.scale * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / pinch.distance, 1, MAX);
+      // Keep the spot between the two fingers under the fingers.
+      x = (p[0].x + p[1].x) / 2 - view.x - next * (pinch.mx - view.x - pinch.x) / pinch.scale;
+      y = (p[0].y + p[1].y) / 2 - view.y - next * (pinch.my - view.y - pinch.y) / pinch.scale;
+      scale = next;
+      apply(false);
+      return;
+    }
+    const dx = point.x - gesture.sx, dy = point.y - gesture.sy;
+    if (Math.hypot(dx, dy) > SLOP) moved = true;
+    if (scale > 1 && moved) { x = gesture.x + dx; y = gesture.y + dy; apply(false); }
+  });
+  function release(event) {
+    const point = pointers.get(event.pointerId);
+    if (!point) return;
+    pointers.delete(event.pointerId);
+    if (pointers.size === 1) { startDrag(pointers.values().next().value); return; }
+    if (pointers.size > 1) { startPinch(); return; }
+    if (multi && scale < 1.05) reset();
+    if (event.type !== 'pointerup' || multi) return;
+    // Toggle here rather than on click: browsers may drop the click that follows a quick swipe.
+    if (!moved) { if (gesture.target === img) toggle(event); return; }
+    if (scale > 1 || event.pointerType === 'mouse') return;
+    const dx = event.clientX - gesture.sx, dy = event.clientY - gesture.sy;
+    if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) options.swipe(dx < 0 ? 1 : -1);
+  }
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  window.addEventListener('resize', reset);
+
+  // A tap, drag or pinch must not also reach the backdrop and close the viewer.
+  surface.addEventListener('click', function (event) {
+    if (event.target.closest('button') || !enabled()) return;
+    if (!moved && event.target !== img) return;
+    moved = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  return { reset: reset };
+}
+};
+
+/* ── Single-image lightbox used by the homepage, colour and black & grey ── */
 window.initLightboxZoom = function () {
 const lb = document.getElementById('lightbox');
 const img = document.getElementById('lightbox-img');
 if (!lb || !img || img.dataset.zoomBound === 'true') return;
 
-function setZoom(isZoomed) {
-  img.style.transform = isZoomed ? 'scale(2)' : 'scale(1)';
-  img.style.cursor = isZoomed ? 'zoom-out' : 'zoom-in';
-  img.dataset.zoomed = isZoomed ? 'true' : 'false';
-}
-
-window.resetLightboxZoom = function () { setZoom(false); };
-window.toggleLightboxZoom = function () { setZoom(img.dataset.zoomed !== 'true'); };
-
-setZoom(false);
-img.addEventListener('click', function (e) {
-  e.stopPropagation();
-  window.toggleLightboxZoom();
+const viewer = window.VisharViewer.attach(lb, img, {
+  swipe: function (step) {
+    const button = lb.querySelector(step > 0 ? '.lb-nav--next' : '.lb-nav--prev');
+    if (button) button.click();
+  }
 });
+window.resetLightboxZoom = viewer.reset;
+viewer.reset();
 img.dataset.zoomBound = 'true';
+};
+
+window.showLightboxImage = function (source, alt, fallback) {
+const lb = document.getElementById('lightbox');
+const img = document.getElementById('lightbox-img');
+if (!lb || !img) return;
+let status = lb.querySelector('[data-lightbox-status]');
+if (!status) {
+  status = document.createElement('p');
+  status.setAttribute('data-lightbox-status', '');
+  status.setAttribute('role', 'status');
+  status.style.cssText = 'position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0;text-align:center;color:rgba(255,255,255,.7);font:14px/1.4 system-ui,-apple-system,sans-serif;pointer-events:none;';
+  lb.appendChild(status);
+}
+status.textContent = 'Loading…';
+img.style.visibility = 'hidden';
+let retry = fallback;
+img.onload = function () {
+  status.textContent = '';
+  img.style.visibility = '';
+};
+img.onerror = function () {
+  if (retry) { const next = retry; retry = null; img.src = next; return; }
+  status.textContent = 'Image could not be loaded.';
+};
+img.alt = alt || 'Tattoo image preview';
+img.src = source;
 };
 
 /* ── Shared FAQ accordion accessibility wiring ── */

@@ -38,15 +38,10 @@
     const counter = overlay.querySelector('[data-gallery-counter]');
     let galleryItems = [];
     let galleryIndex = 0;
-    let zoomed = false;
-    let touchX = 0;
-    let touchY = 0;
+    let viewer = null;
     function resetZoom() {
-      zoomed = false;
-      if (image) {
-        image.style.transform = '';
-        image.style.cursor = galleryItems.length ? 'zoom-in' : '';
-      }
+      if (viewer) viewer.reset();
+      if (image && !galleryItems.length) image.style.cursor = '';
     }
     function updateNavigation() {
       const show = galleryItems.length > 1;
@@ -139,25 +134,11 @@
     };
     if (previousButton) previousButton.addEventListener('click', function () { moveGallery(-1); });
     if (nextButton) nextButton.addEventListener('click', function () { moveGallery(1); });
-    if (image) {
-      image.style.transition = 'transform .2s ease';
-      image.addEventListener('click', function () {
-        if (!galleryItems.length) return;
-        zoomed = !zoomed;
-        image.style.transform = zoomed ? 'scale(1.7)' : '';
-        image.style.cursor = zoomed ? 'zoom-out' : 'zoom-in';
+    if (image && window.VisharViewer) {
+      viewer = window.VisharViewer.attach(overlay, image, {
+        enabled: function () { return galleryItems.length > 0; },
+        swipe: moveGallery
       });
-      image.addEventListener('touchstart', function (event) {
-        if (!galleryItems.length || event.touches.length !== 1) return;
-        touchX = event.touches[0].clientX;
-        touchY = event.touches[0].clientY;
-      }, { passive: true });
-      image.addEventListener('touchend', function (event) {
-        if (!galleryItems.length || event.changedTouches.length !== 1) return;
-        const dx = event.changedTouches[0].clientX - touchX;
-        const dy = event.changedTouches[0].clientY - touchY;
-        if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) moveGallery(dx < 0 ? 1 : -1);
-      }, { passive: true });
     }
     if (closeButton) closeButton.addEventListener('click', closePreview);
     overlay.addEventListener('click', function (event) {

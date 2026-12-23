@@ -13,6 +13,50 @@ import { rootDir, esc } from './site-content.mjs';
 
 const THUMB_WIDTHS = [320, 480, 720, 960];
 
+/* What each numbered photo shows. Update with the photo when a slot changes. */
+const HOME_SUBJECTS = [
+  'Colour portrait of a dark-haired character with a red scarf',
+  'Colour portrait with orange hair, neon horns and “God Save the Queen” lettering',
+  'Red and blue skull with a glowing eye',
+  'Flaming sword and glowing ring',
+  'Portrait of a long-haired man smoking',
+  'Dark hooded figure holding a green glowing orb',
+  'Veiled woman with a skeletal jaw and rosary',
+  'Colour film portrait with a white dove',
+  'Full-back piece with a woman’s face, horns and mask',
+  'Red reptile eye with scales on the hand',
+  'Black and grey horror portrait with an “Elm St” sign',
+  'Warm-toned portrait with a rose on the forearm'
+];
+const COLOUR_SUBJECTS = [
+  'Horror portrait of a pale-masked face with a raised hand',
+  'Mechanical skull-like mask with metal claw fingers',
+  'Horror portrait with a brimmed hat and bladed glove',
+  'Colour film portrait with a white dove',
+  'Portrait of a dark-haired character with a red scarf',
+  'Portrait with orange hair, neon horns and “God Save the Queen” lettering',
+  'Veiled woman with a skeletal jaw and rosary',
+  'Portrait of a bearded long-haired man with clasped hands',
+  'Portrait of a long-haired man smoking',
+  'Dark hooded figure holding a green glowing orb',
+  'Sleeve with a flaming sword and glowing ring',
+  'Warm-toned portrait with a rose on the forearm'
+];
+const BLACK_GREY_SUBJECTS = [
+  'Sleeve with a bearded skull warrior holding an axe',
+  'Sleeve with a hooded bearded figure and curled ram horns',
+  'Egyptian-themed sleeve with a jackal-headed figure and ankh',
+  'Sleeve with a raven and Norse rune symbols',
+  'Sleeve with a wolf, round shields and a pale rune',
+  'Bearded Norse figure with a Celtic knot on the forearm',
+  'Red reptile eye with scales on the hand',
+  'Cracked pharaoh statue face and Eye of Horus',
+  'Full-back piece with a woman’s face, horns and mask',
+  'Full-back piece with a warrior swinging an axe',
+  'Viking portrait with a longship and rune symbols',
+  'Horror portrait with an “Elm St” sign'
+];
+
 function thumbSrcset(basePath, stem) {
   return THUMB_WIDTHS.map((w) => `${basePath}thumbs/${stem}-${w}.webp ${w}w`).join(', ');
 }
@@ -29,7 +73,7 @@ export function renderHomepagePortfolioGrid() {
 
   return files.map((file, i) => {
     const stem = file.replace(/\.jpg$/i, '');
-    const alt = `Realism tattoo by Vladimir Vishar, London — portfolio piece ${i + 1}`;
+    const alt = `Realism tattoo by Vladimir Vishar, London: ${HOME_SUBJECTS[i]}`;
     return `            <button type="button" data-portfolio-index="${i}" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image ${i + 1} of ${files.length}"><picture><source type="image/webp" srcset="${thumbSrcset('/assets/portfolio/', stem)}" sizes="${sizes}"><img src="/assets/portfolio/${file}" loading="lazy" decoding="async" width="900" height="1200" alt="${esc(alt)}" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>`;
   }).join('\n');
 }
@@ -74,7 +118,7 @@ const SIMPLE_GALLERIES = {
       { file: '11.jpg', stem: '11' }, { file: '12.jpg', stem: '12' }
     ],
     ariaLabel: (i) => `Open colour realism tattoo photo ${i + 1}`,
-    alt: (i) => `Colour realism tattoo by Vladimir Vishar, London — piece ${i + 1}`
+    alt: (i) => `Colour realism tattoo by Vladimir Vishar, London: ${COLOUR_SUBJECTS[i]}`
   },
   'black-grey': {
     base: '/assets/black-grey/',
@@ -87,7 +131,7 @@ const SIMPLE_GALLERIES = {
       { file: '11.jpg', stem: '11' }, { file: '12.jpg', stem: '12' }
     ],
     ariaLabel: (i) => `Open black and grey tattoo photo ${i + 1}`,
-    alt: (i) => `Black and grey realism tattoo by Vladimir Vishar London – ${i + 1}`
+    alt: (i) => `Black and grey realism tattoo by Vladimir Vishar, London: ${BLACK_GREY_SUBJECTS[i]}`
   }
 };
 
