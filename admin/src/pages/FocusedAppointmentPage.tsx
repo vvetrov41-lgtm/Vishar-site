@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAsync } from '../components/AsyncData';
-import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { can } from '../lib/permissions';
 import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
@@ -85,11 +85,11 @@ export function FocusedAppointmentPage({ appointmentId }: { appointmentId: strin
 
   return (
     <div className="stack">
-      <Section title={language === 'ru' ? 'Запись из уведомления' : 'Appointment from notification'}>
-        <div className="actions">
-          <Link to="/appointments">{language === 'ru' ? 'Все записи' : 'All appointments'}</Link>
-        </div>
-      </Section>
+      {/* Opened from Today, the calendar and a notification alike. */}
+      <div className="back-line">
+        <Link to="/appointments"><span aria-hidden="true">←</span> {language === 'ru' ? 'Все записи' : 'All appointments'}</Link>
+        <h2 className="visually-hidden">{language === 'ru' ? 'Запись' : 'Appointment'}</h2>
+      </div>
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 

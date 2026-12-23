@@ -40,8 +40,8 @@ export function ClientsPage() {
 
   return (
     <>
-      <div className="card">
-        <label htmlFor="client-search">{t('clients.searchByName')}</label>
+      <div className="list-search">
+        <label htmlFor="client-search" className="visually-hidden">{t('clients.searchByName')}</label>
         <input
           id="client-search" type="search" inputMode="search"
           value={search} onChange={(event) => setSearch(event.target.value)}
@@ -63,6 +63,7 @@ export function ClientsPage() {
           {data.map((client) => (
             <RecordRow
               key={client.id}
+              plain
               to={`/clients/${client.id}`}
               title={client.full_name}
               summary={<>{client.email ?? t('clients.noEmail')} · {t('common.firstSeen', { date: formatDate(client.created_at, language) })}</>}

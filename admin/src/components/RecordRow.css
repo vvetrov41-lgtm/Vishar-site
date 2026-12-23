@@ -24,3 +24,13 @@
 .crm-record-row-chevron {
   color: var(--muted);
 }
+/* A list is scanned, so only a state that asks for something keeps its pill.
+   The neutral ones read as one line of facts. */
+.is-plain .crm-record-row-content .meta .badge:not(.ok, .warn, .danger) {
+  padding: 0;
+  border: 0;
+  font-size: inherit;
+}
+@media (hover: hover) {
+  .row.crm-record-row:hover .crm-record-row-chevron { color: var(--text); }
+}

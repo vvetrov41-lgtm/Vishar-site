@@ -11,6 +11,9 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { RecordRow } from '../components/RecordRow';
+import { TodayNextUp } from '../components/TodayNextUp';
+import { compactMoment, countTodayGroups, TODAY_GROUPS, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
+import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { useTodayResource } from '../lib/today-resource';
@@ -111,6 +114,7 @@ export function DashboardPage() {
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedVisits, setSavedVisits] = useState<string[]>([]);
+  const [group, setGroup] = useState<TodayGroup | null>(null);
 
   // Every cache key includes the authenticated profile, capabilities, artist
   // and calendar day. Customer data stays in memory, never browser storage.
@@ -315,6 +319,12 @@ export function DashboardPage() {
     ...triage.filter((item) => !WAITING_ON_CLIENT_KINDS.includes(item.kind) && item.kind !== 'visit_outcome'),
     ...calendarSyncItems(data.appointments, { now, language, clientName: (clientId) => data.clientNames.get(clientId) ?? null }),
   ];
+  // Everything is shown until the operator narrows it, and the filter lets go
+  // by itself once its last row is dealt with, so no row can stay hidden.
+  const groupCounts = countTodayGroups(needsYou);
+  const showGroups = needsYou.length > 4 && TODAY_GROUPS.filter((value) => groupCounts[value] > 0).length > 1;
+  const activeGroup = showGroups && group && groupCounts[group] > 0 ? group : null;
+  const shownNeedsYou = activeGroup ? needsYou.filter((item) => todayGroupFor(item.kind) === activeGroup) : needsYou;
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
 
   // Saying nothing needs attention is a claim about every source this person
@@ -368,6 +378,16 @@ export function DashboardPage() {
         {formatDate(now.toISOString(), language)} · {sessionCountLabel(language, snapshot.today.length)}
       </p>
 
+      {scheduleState.data ? (
+        <TodayNextUp
+          today={snapshot.today}
+          ahead={snapshot.ahead}
+          clientName={(clientId) => data.clientNames.get(clientId) ?? t('today.noSubject')}
+        />
+      ) : null}
+
+      <div className="today-grid">
+      <div>
       {visitOutcomes.length > 0 || savedVisits.length > 0 ? (
         <Section title={`${t('today.visitOutcomes')}${visitOutcomes.length ? ` · ${visitOutcomes.length}` : ''}`}>
           {savedVisits.map((name, index) => (
@@ -419,8 +439,21 @@ export function DashboardPage() {
               </>
             ) : <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
         ) : (
+          <>
+          {showGroups ? (
+            <div className="today-filter" role="group" aria-label={language === 'ru' ? 'Показать' : 'Show'}>
+              {([null, ...TODAY_GROUPS] as (TodayGroup | null)[])
+                .filter((value) => value === null || groupCounts[value] > 0)
+                .map((value) => (
+                  <button key={value ?? 'all'} type="button" aria-pressed={activeGroup === value} onClick={() => setGroup(value)}>
+                    {GROUP_LABELS[language][value ?? 'all']}
+                    <span className="today-filter-count">{value ? groupCounts[value] : needsYou.length}</span>
+                  </button>
+                ))}
+            </div>
+          ) : null}
           <div className="list">
-            {needsYou.map((item) => (
+            {shownNeedsYou.map((item) => (
               <NeedsYouRow
                 key={item.key}
                 item={item}
@@ -432,8 +465,12 @@ export function DashboardPage() {
               />
             ))}
           </div>
+          </>
         )}
       </Section>
+      </div>
+
+      <div>
 
       <Section
         title={t('today.schedule')}
@@ -449,11 +486,12 @@ export function DashboardPage() {
             {snapshot.today.map((appointment) => (
               <RecordRow
                 key={appointment.id}
+                plain
                 to={`/appointments/${appointment.id}`}
                 title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
                 summary={<>
                   {formatDateTime(appointment.start_at, language)}{' · '}
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
+                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
                   <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
                 </>}
                 context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
@@ -502,11 +540,12 @@ export function DashboardPage() {
             {snapshot.ahead.map((appointment) => (
               <RecordRow
                 key={appointment.id}
+                plain
                 to={`/appointments/${appointment.id}`}
                 title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
                 summary={<>
                   {formatDateTime(appointment.start_at, language)}{' · '}
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
+                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
                   <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
                 </>}
                 context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
@@ -540,9 +579,16 @@ export function DashboardPage() {
           )}
         </Section>
       ) : null}
+      </div>
+      </div>
     </>
   );
 }
+
+const GROUP_LABELS: Record<Language, Record<TodayGroup | 'all', string>> = {
+  en: { all: 'All', clients: 'Clients', bookings: 'Bookings', money: 'Money', system: 'System' },
+  ru: { all: 'Все', clients: 'Клиенты', bookings: 'Записи', money: 'Деньги', system: 'Система' },
+};
 
 /** A studio-confirmed booking is not proof of client attendance. */
 function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
@@ -591,7 +637,7 @@ function NeedsYouRow({
   const when = item.kind === 'overdue_follow_up' && item.at
     ? relativeDue(item.at, now, language).label
     : item.at
-      ? formatDateTime(item.at, language)
+      ? compactMoment(item.at, now, language)
       : null;
 
   const detail = item.kind === 'deposit_outstanding' && item.detail
@@ -621,7 +667,7 @@ function NeedsYouRow({
           <><span className={kindBadgeClass}>{kindLabel}</span>{' '}</>
         ) : null}
         {detail ? <><span className="badge">{detail}</span>{' '}</> : null}
-        {when}
+        {when ? <span className="today-when" title={item.at ? formatDateTime(item.at, language) : undefined}>{when}</span> : null}
       </div>
       {suggestion ? <div className="meta today-ai-suggestion">{suggestion}</div> : null}
     </>
@@ -630,18 +676,23 @@ function NeedsYouRow({
   if (!item.href || navigationPending) return <div className="row" aria-busy={navigationPending}>{content}</div>;
 
   return (
-    <div className="row today-attention-row">
-      <Link to={item.href} className="today-attention-main">{content}</Link>
+    <div className={item.urgent ? 'row today-attention-row is-urgent' : 'row today-attention-row'}>
+      <Link to={item.href} className="today-attention-main has-verb">
+        <div>{content}</div>
+        <span className="today-verb">{todayVerb(item.kind, language)}</span>
+      </Link>
       {canDismiss && item.acknowledgement ? (
         <button
           type="button"
           className="badge today-dismiss"
+          aria-label={t('today.dismiss')}
+          title={t('today.dismiss')}
           disabled={dismissing}
           onClick={() => onDismiss(item.acknowledgement!)}
         >
-          {t('today.dismiss')}
+          ×
         </button>
-      ) : null}
+      ) : <span className="today-no-dismiss" aria-hidden="true" />}
     </div>
   );
 }

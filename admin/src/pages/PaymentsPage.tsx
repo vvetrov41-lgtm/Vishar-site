@@ -12,6 +12,7 @@ import {
   monzoSetupUrl,
   readMonzoConnectorOrigin,
 } from '../lib/monzo-connector';
+import { formatDateTime } from '../lib/format';
 import { paymentCopy, type PaymentCopy } from '../lib/payment-copy';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import type {
@@ -930,9 +931,12 @@ function PaymentsWorkspace() {
                     <div className={`list-row payment-row${isHistory ? ' payment-row-compact' : ''}`} key={candidate.id}>
                       <div>
                         <strong>
-                          {money(candidate.amount, candidate.currency, locale)} · {candidateStatusLabel(candidate, language, copy)}
+                          <span className="payment-amount">{money(candidate.amount, candidate.currency, locale)}</span>
+                          <span className={`payment-state ${candidate.confirmed ? 'tone-ok' : isHistory ? '' : 'tone-warn'}`}>
+                            {candidateStatusLabel(candidate, language, copy)}
+                          </span>
                         </strong>
-                        <div className="muted">{copy.received} {new Date(candidate.occurred_at).toLocaleString(locale)}</div>
+                        <div className="muted">{copy.received} {formatDateTime(candidate.occurred_at, language)}</div>
                         {matched ? (
                           <div className="muted">{copy.matched}: {requestSummaryLabel(matched, locale, copy)}</div>
                         ) : candidate.suggested_payment_request ? (
@@ -1222,7 +1226,7 @@ function PaymentsWorkspace() {
                     <div className="payments-session-copy">
                       <strong>{clientNames.get(appointment.client_id) ?? copy.clientUnknown}</strong>
                       <div className="payments-session-meta">
-                        {new Date(appointment.start_at).toLocaleString(locale)}
+                        {formatDateTime(appointment.start_at, language)}
                         {' · '}
                         {label('sessionStatus', appointment.status)} · {label('paymentStatus', appointment.payment_status)}
                         {depositAmount == null ? '' : ` · ${money(depositAmount, settings.currency || 'GBP', locale)}`}
@@ -1230,7 +1234,7 @@ function PaymentsWorkspace() {
                     </div>
                     <button
                       type="button"
-                      className="primary-button payments-session-action"
+                      className="secondary-button payments-session-action"
                       disabled={busySession === appointment.id || !settings.enabled || depositAmount == null}
                       onClick={() => setDepositSheetSessionId(appointment.id)}
                     >

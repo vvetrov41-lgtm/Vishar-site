@@ -9,15 +9,17 @@ import './RecordRow.css';
  * Callers own the authorized data and localized labels; this is presentation only.
  */
 export function RecordRow({
-  to, title, summary, context,
+  to, title, summary, context, plain = false,
 }: {
   to: string;
   title: string;
   summary?: ReactNode;
   context?: ReactNode;
+  /** Neutral badges read as text; the caller separates the facts itself. */
+  plain?: boolean;
 }) {
   return (
-    <Link to={to} className="row crm-record-row">
+    <Link to={to} className={plain ? 'row crm-record-row is-plain' : 'row crm-record-row'}>
       <span className="crm-record-row-avatar" aria-hidden="true">{avatarInitials(title)}</span>
       <div className="crm-record-row-content">
         <div className="title">{title}</div>

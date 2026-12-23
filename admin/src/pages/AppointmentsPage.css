@@ -1,16 +1,18 @@
 .calendar-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
-.calendar-toolbar h3 { margin: 0; min-width: 0; font-size: 1rem; text-transform: capitalize; }
+.calendar-toolbar h3 { margin: 0; min-width: 0; font-size: 1rem; }
+/* First letter only: "capitalize" turned the Russian «г.» into «Г.». */
+.calendar-toolbar h3::first-letter { text-transform: uppercase; }
 .calendar-toolbar-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .calendar-toolbar button { min-height: 38px; padding: 7px 11px; font-size: 0.78rem; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-width: 0; overflow: hidden; border: 1px solid var(--border); border-radius: 12px; background: var(--border); gap: 1px; }
-.calendar-weekday { min-width: 0; padding: 7px 2px; background: var(--surface-raised); color: var(--muted); font-size: 0.64rem; font-weight: 650; text-align: center; text-transform: uppercase; letter-spacing: 0.025em; }
+.calendar-weekday { min-width: 0; padding: 7px 2px; background: var(--surface-raised); color: var(--muted); font-size: 0.72rem; font-weight: 600; text-align: center; text-transform: uppercase; letter-spacing: 0.025em; }
 .calendar-day { width: 100%; min-width: 0; min-height: 78px; padding: 4px; border: 0; border-radius: 0; background: var(--surface); color: var(--text); font: inherit; text-align: left; overflow: hidden; }
-.calendar-day.outside-month { background: rgba(255,255,255,0.018); color: var(--muted); }
+.calendar-day.outside-month { background: var(--bg); color: var(--faint); }
 .calendar-day.selected { box-shadow: inset 0 0 0 2px var(--accent); }
-.calendar-day-number { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: inherit; font-size: 0.72rem; font-weight: 650; }
-.calendar-day.today .calendar-day-number { background: var(--accent); color: #fff; }
+.calendar-day-number { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; color: inherit; font-size: 0.72rem; font-weight: 600; }
+.calendar-day.today .calendar-day-number { background: var(--accent); color: var(--on-accent); }
 .calendar-day-events { display: flex; flex-direction: column; gap: 3px; margin-top: 2px; min-width: 0; }
-.calendar-event,.calendar-more { width: 100%; min-width: 0; display: block; padding: 3px 4px; border: 1px solid rgba(76,141,255,0.26); border-radius: 5px; background: rgba(76,141,255,0.11); color: var(--text); font-size: 0.62rem; line-height: 1.25; font-weight: 550; text-align: left; overflow: hidden; }
+.calendar-event,.calendar-more { width: 100%; min-width: 0; display: block; padding: 3px 4px; border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 11%, transparent); color: var(--text); font-size: 0.7rem; line-height: 1.25; font-weight: 500; text-align: left; overflow: hidden; }
 .calendar-event.status-completed { border-color: rgba(93,219,160,0.25); background: rgba(93,219,160,0.08); }
 .calendar-event.status-cancelled,.calendar-event.status-no_show { opacity: 0.55; }
 .calendar-event.time-off { border-style: dashed; border-color: rgba(255,204,102,0.34); background: rgba(255,204,102,0.08); }
@@ -23,29 +25,29 @@
 .calendar-event { flex-wrap: wrap; }
 .calendar-event-client { display: block; margin-left: 0; overflow: hidden; text-overflow: clip; white-space: nowrap; }
 .calendar-more { border-color: transparent; background: transparent; color: var(--muted); }
-.calendar-selected-day .row + .row { margin-top: 10px; }
-.calendar-time-off-detail { border-style: dashed; }
-@media (min-width: 640px) { .calendar-toolbar h3 { font-size: 1.08rem; } .calendar-weekday { padding: 8px 4px; font-size: 0.7rem; } .calendar-day { min-height: 112px; padding: 6px; } .calendar-day-number { width: 30px; height: 30px; font-size: 0.78rem; } .calendar-event,.calendar-more { padding: 4px 6px; font-size: 0.68rem; } .calendar-event { display: flex; align-items: baseline; } .calendar-event-client { display: inline; margin-left: 3px; text-overflow: ellipsis; } }
+.calendar-selected-day .row { padding: 14px 0; border: 0; border-radius: 0; background: transparent; }
+.calendar-selected-day .row + .row { border-top: 1px solid var(--border); }
+@media (min-width: 640px) { .calendar-toolbar h3 { font-size: 1.08rem; } .calendar-weekday { padding: 8px 4px; font-size: 0.7rem; } .calendar-day { min-height: 112px; padding: 6px; } .calendar-day-number { width: 30px; height: 30px; font-size: 0.78rem; } .calendar-event,.calendar-more { padding: 4px 6px; font-size: 0.78rem; } .calendar-event { display: flex; align-items: baseline; } .calendar-event-client { display: inline; margin-left: 3px; text-overflow: ellipsis; } }
 
 /* Week and day grid. One slot row is --week-slot-height tall, so an entry can
    state its length as a multiple of a slot rather than in pixels. */
 .calendar-view-switch { display: inline-flex; gap: 4px; align-self: end; }
 .calendar-view-switch button { min-width: 44px; min-height: 44px; padding: 7px 11px; font-size: 0.78rem; }
 @media (min-width: 640px) { .calendar-view-switch button { min-width: auto; min-height: 38px; } }
-.calendar-view-switch button[aria-pressed="true"] { border-color: var(--accent); background: rgba(76,141,255,0.16); }
+.calendar-view-switch button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .week-grid { --week-slot-height: 34px; display: grid; grid-template-columns: 44px repeat(var(--week-days, 7), minmax(0, 1fr)); gap: 1px; border: 1px solid var(--border); border-radius: 12px; background: var(--border); overflow-x: auto; }
 .week-gutter,.week-day { display: flex; flex-direction: column; min-width: 0; background: var(--surface); }
-.week-gutter-head,.week-day-head { position: sticky; top: 0; z-index: 3; padding: 7px 4px; background: var(--surface-raised); color: var(--muted); font-size: 0.64rem; font-weight: 650; text-align: center; text-transform: uppercase; letter-spacing: 0.025em; }
+.week-gutter-head,.week-day-head { position: sticky; top: 0; z-index: 3; padding: 7px 4px; background: var(--surface-raised); color: var(--muted); font-size: 0.72rem; font-weight: 600; text-align: center; text-transform: uppercase; letter-spacing: 0.025em; }
 .week-day.today .week-day-head { color: var(--text); box-shadow: inset 0 -2px 0 var(--accent); }
-.week-gutter-slot { height: var(--week-slot-height); padding-right: 4px; color: var(--muted); font-size: 0.6rem; text-align: right; }
+.week-gutter-slot { height: var(--week-slot-height); padding-right: 4px; color: var(--muted); font-size: 0.7rem; text-align: right; }
 /* The slots are the ruler. They keep their exact row height no matter what is
    booked, so the hour labels in the gutter line up with every column; the
    events float above them in their own layer. */
 .week-day-body { position: relative; flex: 1 1 auto; min-width: 0; }
 .week-slots { display: flex; flex-direction: column; }
 .week-slot { position: relative; height: var(--week-slot-height); border-top: 1px solid rgba(255,255,255,0.045); }
-.week-slot-target { position: absolute; inset: 1px; z-index: 2; width: auto; padding: 0; border: 1px dashed rgba(76,141,255,0.38); border-radius: 4px; background: rgba(76,141,255,0.18); color: var(--muted); font-size: 0.6rem; }
-.week-slot-target:hover,.week-slot-target:focus-visible { background: rgba(76,141,255,0.32); color: var(--text); }
+.week-slot-target { position: absolute; inset: 1px; z-index: 2; width: auto; padding: 0; border: 1px dashed color-mix(in srgb, var(--accent) 38%, transparent); border-radius: 4px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--muted); font-size: 0.7rem; }
+.week-slot-target:hover,.week-slot-target:focus-visible { background: color-mix(in srgb, var(--accent) 32%, transparent); color: var(--text); }
 .week-slot.resize-target { background: rgba(93,219,160,0.08); box-shadow: inset 0 -2px 0 rgba(93,219,160,0.5); }
 .week-slot-target.resize-target-button { border-color: rgba(93,219,160,0.46); background: rgba(93,219,160,0.16); }
 .week-day-events { position: absolute; inset: 0; pointer-events: none; }
@@ -54,8 +56,8 @@
    the pointer rather than on whichever block happens to cover it. */
 .week-day-events.dragging,.week-day-events.resizing { pointer-events: none; }
 .week-day-events.dragging > *,.week-day-events.resizing > * { pointer-events: none; }
-.week-all-day { margin: 2px; padding: 3px 4px; border: 1px dashed rgba(255,204,102,0.34); border-radius: 5px; background: rgba(255,204,102,0.08); font-size: 0.6rem; }
-.week-event { position: absolute; left: 1px; right: 1px; display: flex; flex-direction: column; gap: 1px; padding: 3px 4px; border: 1px solid rgba(76,141,255,0.26); border-radius: 5px; background: rgba(76,141,255,0.22); color: var(--text); font-size: 0.62rem; line-height: 1.2; overflow: hidden; cursor: grab; }
+.week-all-day { margin: 2px; padding: 3px 4px; border: 1px dashed rgba(255,204,102,0.34); border-radius: 5px; background: rgba(255,204,102,0.08); font-size: 0.7rem; }
+.week-event { position: absolute; left: 1px; right: 1px; display: flex; flex-direction: column; gap: 1px; padding: 3px 4px; border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); border-radius: 5px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); font-size: 0.7rem; line-height: 1.2; overflow: hidden; cursor: grab; }
 .week-event[draggable="false"] { cursor: default; }
 .week-event.status-completed { border-color: rgba(93,219,160,0.25); background: rgba(93,219,160,0.1); }
 .week-event.status-cancelled,.week-event.status-no_show { opacity: 0.55; }
@@ -65,11 +67,47 @@
 .week-event.resizing { opacity: 0.72; }
 .week-event.resizable { padding-bottom: 20px; }
 .week-event.busy { opacity: 0.6; }
-.week-event-time { font-weight: 650; white-space: nowrap; }
-.week-event-title { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.week-event-time { font-weight: 600; white-space: nowrap; }
+.week-event-title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .week-event-meta { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.week-event-move { margin-top: 3px; min-height: 30px; padding: 3px 6px; font-size: 0.6rem; }
+.week-event-move { margin-top: 3px; min-height: 30px; padding: 3px 6px; font-size: 0.7rem; }
 .week-event-resize { position: absolute; left: 50%; bottom: 1px; z-index: 2; width: 44px; min-width: 44px; height: 18px; min-height: 18px; padding: 0; transform: translateX(-50%); border-color: rgba(93,219,160,0.5); background: rgba(14,22,31,0.82); color: var(--muted); font-size: 0.72rem; line-height: 1; cursor: ns-resize; touch-action: manipulation; }
 .week-event-resize:hover,.week-event-resize:focus-visible,.week-event-resize[aria-pressed="true"] { background: rgba(93,219,160,0.22); color: var(--text); border-color: rgba(93,219,160,0.8); }
 .week-event-resize:disabled { cursor: default; }
-@media (min-width: 640px) { .week-grid { --week-slot-height: 40px; } .week-day-head { font-size: 0.7rem; } .week-event { font-size: 0.68rem; } }
+@media (min-width: 640px) { .week-grid { --week-slot-height: 40px; } .week-day-head { font-size: 0.7rem; } .week-event { font-size: 0.78rem; } }
+
+/* Controls in one line: how much to see, then which kind. */
+.calendar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.calendar-controls label { flex: 1 1 170px; max-width: 260px; margin: 0; }
+.calendar-controls .calendar-view-switch { gap: 0; padding: 3px; border-radius: 999px; background: var(--surface-raised); }
+.calendar-controls .calendar-view-switch button { padding: 0 15px; border-color: transparent; color: var(--muted); font-size: 0.85rem; }
+.calendar-controls .calendar-view-switch button[aria-pressed="true"] { background: var(--text); color: #000; }
+.calendar-new { margin: -4px 0 10px; min-height: var(--tap); padding: 0 16px; font-size: 0.88rem; }
+#new-booking { scroll-margin-top: calc(var(--topbar-height) + 12px); }
+@media (min-width: 1240px) {
+  .calendar-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(330px, 1fr); gap: 20px; align-items: start; }
+  .calendar-layout > * { min-width: 0; }
+}
+
+/* One booking: who and when first, the facts as a quiet line, then actions. */
+.appointment-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.row .appointment-head .title { color: var(--accent); font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.appointment-client {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  font-size: 1.35rem;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  text-decoration: none;
+}
+.appointment-client:hover { color: var(--accent); }
+.row .appointment-facts { margin-top: 0; font-size: 0.88rem; }
+.appointment-facts > * + *::before { content: '·'; margin: 0 0.45em; color: var(--faint); }
+.appointment-links { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.row .appointment-links { margin-top: 2px; }
+.appointment-links a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--text); text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+.appointment-links span { display: inline-flex; align-items: center; min-height: var(--tap); }
+/* Cancelling is the one step that cannot be taken back: away from the rest. */
+.appointment-actions .danger { margin-left: auto; border-color: transparent; }

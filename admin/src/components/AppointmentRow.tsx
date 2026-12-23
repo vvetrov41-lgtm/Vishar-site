@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import '../pages/AppointmentsPage.css';
 import { calendarSyncLabel } from '../lib/calendar-sync';
 import { SessionCheckout } from './SessionCheckout';
 import { VisitOutcomePanel } from './VisitOutcomeCard';
@@ -57,33 +58,35 @@ export function AppointmentRow({
   const rescheduleValid = Boolean(nextStartIso && nextEndIso && nextEndIso > nextStartIso);
 
   return (
-    <div className="row">
-      <div className="title">{displayTime}</div>
-      <div className="meta">
-        <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
-        <AppointmentAttendanceBadge appointment={appointment} language={language} lifecycleLabel={statusLabel} />{' '}
+    <div className="row appointment-row">
+      <div className="appointment-head">
+        <div className="title">{displayTime}</div>
+        <AppointmentAttendanceBadge appointment={appointment} language={language} lifecycleLabel={statusLabel} />
+      </div>
+      {client ? (
+        <Link to={`/clients/${client.id}`} className="appointment-client" ariaLabel={`${copy.client}: ${client.full_name}`}>
+          {client.full_name}
+        </Link>
+      ) : null}
+      <div className="meta appointment-facts">
+        <span>{typeLabel(appointment.appointment_type, language)}</span>
+        <span>{durationValue(appointment.duration_hours, language)}</span>
+        <span>{paymentLabel}</span>
         {appointment.status === 'confirmed' && appointment.client_response && appointment.client_response_calendar_version === appointment.calendar_version && appointment.client_response_at ? (
-          <span className="badge">
-            {formatDateTime(appointment.client_response_at, language)}
-          </span>
-        ) : null}{' '}
-        <span className="badge">{durationValue(appointment.duration_hours, language)}</span>{' '}
-        <span className="badge">{paymentLabel}</span>{' '}
-        <span className={appointment.calendar_sync_status === 'failed' ? 'badge warn' : 'badge'}>
+          <span>{copy.answered} {formatDateTime(appointment.client_response_at, language)}</span>
+        ) : null}
+        <span className={appointment.calendar_sync_status === 'failed' ? 'tone-warn' : undefined}>
           {copy.calendar}: {calendarSyncLabel(appointment, language)}
         </span>
       </div>
-      <div className="meta" style={{ marginTop: 8 }}>
-        {client ? (
-          <Link to={`/clients/${client.id}`} className="badge">{copy.client}: {client.full_name}</Link>
-        ) : null}{' '}
+      <div className="meta appointment-links">
         {enquiry ? (
-          <Link to={`/enquiries/${enquiry.id}`} className="badge">{copy.enquiry}: {enquiry.reference_number}</Link>
-        ) : null}{' '}
+          <Link to={`/enquiries/${enquiry.id}`}>{copy.enquiry}: {enquiry.reference_number}</Link>
+        ) : null}
         {project ? (
-          <Link to={`/projects/${project.id}`} className="badge">{copy.project}: {project.title}</Link>
+          <Link to={`/projects/${project.id}`}>{copy.project}: {project.title}</Link>
         ) : (
-          <span className="badge">{copy.noProject}</span>
+          <span>{copy.noProject}</span>
         )}
       </div>
       <VisitOutcomePanel appointment={appointment} initiallyOpen={outcomeOpen} onSaved={onOutcomeSaved} />
@@ -91,11 +94,11 @@ export function AppointmentRow({
       <CancelledSlotPanel appointment={appointment} />
       {mayManage && isActive ? (
         <>
-          <div className="actions">
-            <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => { if (!rescheduleOpen && timeZone) { setNextStartAt(inputValue(appointment.start_at)); setNextEndAt(inputValue(appointment.end_at)); } setRescheduleOpen((open) => !open); }}>{copy.reschedule}</button>
+          <div className="actions appointment-actions">
             {['draft', 'proposed'].includes(appointment.status) ? (
-              <button type="button" disabled={changing} aria-label={`${copy.confirm}: ${appointmentName}`} onClick={() => onStatus('confirmed')}>{copy.confirm}</button>
+              <button type="button" className="primary" disabled={changing} aria-label={`${copy.confirm}: ${appointmentName}`} onClick={() => onStatus('confirmed')}>{copy.confirm}</button>
             ) : null}
+            <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => { if (!rescheduleOpen && timeZone) { setNextStartAt(inputValue(appointment.start_at)); setNextEndAt(inputValue(appointment.end_at)); } setRescheduleOpen((open) => !open); }}>{copy.reschedule}</button>
             {appointment.status === 'confirmed' ? (
               <>
                 <button type="button" disabled={changing} aria-label={`${copy.markCompleted}: ${appointmentName}`} onClick={() => onStatus('completed')}>{copy.markCompleted}</button>
@@ -134,4 +137,4 @@ function durationValue(hours: number | null, language: Language): string { if (h
 function inputToIso(value: string): string | null { if (!value) return null; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString(); }
 function toDateTimeLocal(value: Date): string { const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16); }
 const TYPE_LABELS: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } };
-const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', calendar: 'Calendar' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', calendar: 'Календарь' } };
+const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', calendar: 'Calendar', answered: 'client replied' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', calendar: 'Календарь', answered: 'ответ клиента' } };

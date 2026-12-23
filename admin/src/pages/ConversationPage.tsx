@@ -11,6 +11,8 @@
 // the server. Every action names the conversation and lets the database
 // resolve the rest.
 
+import { InboxSplit } from '../components/InboxSplit';
+import { InboxList } from './InboxPage';
 import { useBlockingLoad } from '../lib/detail-loading';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
@@ -259,7 +261,11 @@ const COPY = {
 
 type Panel = 'none' | 'link' | 'client' | 'enquiry';
 
-export function ConversationPage({ conversationId }: { conversationId: string }) {
+export function ConversationPage(props: { conversationId: string }) {
+  return <InboxSplit list={<InboxList />}><ConversationView {...props} /></InboxSplit>;
+}
+
+function ConversationView({ conversationId }: { conversationId: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();

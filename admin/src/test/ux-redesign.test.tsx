@@ -1,0 +1,210 @@
+// The daily paths the 2026-12 redesign changed: finding a client from any
+// screen, narrowing Today, answering from a list that stays, starting a
+// booking, and seeing which deposits are still owed.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { App } from '../App';
+import { upcomingBookings } from '../components/TodayNextUp';
+import type { Appointment } from '../lib/appointment-api';
+import { countTodayGroups, todayGroupFor, todayVerb } from '../lib/today-groups';
+import type { TodayItemKind } from '../lib/today-workspace';
+import {
+  CLIENT_ID, ENQUIRY_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
+} from './fixtures';
+
+const FIRST = 'ba000000-0000-4000-8000-000000000011';
+const SECOND = 'ba000000-0000-4000-8000-000000000012';
+
+function conversation(id: string, name: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id, artist_id: VLADIMIR_ARTIST_ID, channel: 'whatsapp', link_state: 'linked', state: 'open',
+    client_id: CLIENT_ID, client_name: name, enquiry_id: ENQUIRY_ID,
+    external_username: null, external_display_label: null,
+    last_message_at: '2026-08-30T09:00:00Z', last_inbound_at: '2026-08-30T09:00:00Z',
+    last_outbound_at: '2026-08-29T09:00:00Z', operator_read_at: null, has_unread: true,
+    latest_preview: `Hello from ${name}`, latest_direction: 'inbound', latest_message_type: 'text',
+    ...overrides,
+  };
+}
+
+describe('quick find', () => {
+  it('opens with Ctrl K on any keyboard layout, finds a client and opens the card', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/enquiries' });
+    const trigger = await screen.findByRole('button', { name: /^Quick find/ });
+    // The physical K key on a Russian layout.
+    fireEvent.keyDown(document, { key: 'л', code: 'KeyK', ctrlKey: true });
+    const field = await screen.findByRole('combobox', { name: 'Client, phone or section' });
+    expect(field).toHaveFocus();
+
+    fireEvent.change(field, { target: { value: 'Fixture' } });
+    const option = await screen.findByRole('option', { name: /Fixture Client/ });
+    expect(option).toHaveAttribute('aria-selected', 'true');
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(await screen.findByText('Next action')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Search and jump' })).not.toBeInTheDocument();
+    expect(trigger).toBeInTheDocument();
+  });
+
+  it('does not open a section while the client answer is still out, and Escape gives focus back', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/enquiries' });
+    const trigger = await screen.findByRole('button', { name: /^Quick find/ });
+    fireEvent.click(trigger);
+    const field = await screen.findByRole('combobox', { name: 'Client, phone or section' });
+    fireEvent.change(field, { target: { value: 'cal' } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+    expect(screen.getByRole('dialog', { name: 'Search and jump' })).toBeInTheDocument();
+    fireEvent.keyDown(field, { key: 'Escape' });
+    expect(screen.queryByRole('dialog', { name: 'Search and jump' })).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+  });
+
+  it('offers only the sections this role may open', async () => {
+    renderWithSession(<App />, { role: 'read_only', path: '/enquiries' });
+    fireEvent.click(await screen.findByRole('button', { name: /^Quick find/ }));
+    const list = await screen.findByRole('listbox');
+    expect(within(list).getByRole('option', { name: 'Calendar' })).toBeInTheDocument();
+    expect(within(list).queryByRole('option', { name: 'Users' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Today', () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') }); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('puts a new kind from the server in a group instead of dropping it', () => {
+    expect(todayGroupFor('something_new' as TodayItemKind)).toBe('system');
+    expect(todayVerb('something_new' as TodayItemKind, 'ru')).toBe('Открыть');
+    expect(countTodayGroups([{ kind: 'reply' }, { kind: 'deposit_outstanding' }, { kind: 'reply' }]))
+      .toEqual({ clients: 2, bookings: 0, money: 1, system: 0 });
+  });
+
+  it('skips finished and cancelled bookings when it looks for the next one', () => {
+    const at = (id: string, start: string, end: string, status = 'confirmed') => (
+      { ...SESSION, id, start_at: start, end_at: end, status } as unknown as Appointment
+    );
+    const rows = [
+      at('late', '2026-09-01T15:00:00Z', '2026-09-01T16:00:00Z'),
+      at('over', '2026-09-01T06:00:00Z', '2026-09-01T07:00:00Z'),
+      at('off', '2026-09-01T09:00:00Z', '2026-09-01T10:00:00Z', 'cancelled'),
+      at('running', '2026-09-01T07:30:00Z', '2026-09-01T09:00:00Z'),
+    ];
+    expect(upcomingBookings(rows, Date.now()).map((row) => row.id)).toEqual(['running', 'late']);
+  });
+
+  it('leads with the next booking and narrows the list by group', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/' });
+    const next = await screen.findByRole('region', { name: 'Next booking' });
+    expect(within(next).getByRole('link', { name: /Fixture Client/ }))
+      .toHaveAttribute('href', `#/appointments/${SESSION_ID}`);
+
+    const needs = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' })).closest('section') as HTMLElement;
+    await within(needs).findByText('Waiting for your reply');
+    const filter = within(needs).getByRole('group', { name: 'Show' });
+    const all = within(filter).getByRole('button', { name: /^All/ });
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    const other = within(filter).getAllByRole('button').find((b) => !/^(All|Clients)/.test(b.textContent ?? ''));
+    fireEvent.click(other as HTMLElement);
+    expect(within(needs).queryByText('Waiting for your reply')).not.toBeInTheDocument();
+    fireEvent.click(all);
+    expect(within(needs).getByText('Waiting for your reply')).toBeInTheDocument();
+  });
+});
+
+describe('inbox beside the conversation', () => {
+  const original = window.matchMedia;
+  let wide = true;
+  let listeners: (() => void)[] = [];
+  beforeEach(() => {
+    wide = true;
+    listeners = [];
+    window.matchMedia = ((query: string) => ({
+      get matches() { return query.includes('1180') ? wide : false; },
+      media: query, onchange: null,
+      addEventListener: (_: string, listener: () => void) => { if (query.includes('1180')) listeners.push(listener); },
+      removeEventListener: (_: string, listener: () => void) => { listeners = listeners.filter((item) => item !== listener); },
+      addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => true,
+    })) as unknown as typeof window.matchMedia;
+  });
+  afterEach(() => { window.matchMedia = original; });
+
+  const conversations = [conversation(FIRST, 'Ada Example'), conversation(SECOND, 'Bo Example')];
+
+  it('keeps the list and its filter, and marks the open row', async () => {
+    renderWithSession(<App />, { role: 'owner', path: `/inbox/${FIRST}?view=needs_reply`, conversations });
+    const other = (await screen.findByText('Hello from Bo Example')).closest('a') as HTMLElement;
+    expect(other).toHaveAttribute('href', `#/inbox/${SECOND}?view=needs_reply`);
+    const open = document.querySelector('.msg-row[aria-current="page"]');
+    expect(open).toHaveAttribute('href', `#/inbox/${FIRST}?view=needs_reply`);
+    expect(open?.querySelector('.msg-dot')).toBeNull();
+    expect(other.querySelector('.msg-dot')).not.toBeNull();
+  });
+
+  it('asks for a conversation when none is open', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/inbox', conversations });
+    expect(await screen.findByText('Choose a conversation')).toBeInTheDocument();
+    expect(await screen.findAllByText('Hello from Bo Example')).toHaveLength(1);
+  });
+
+  it('keeps a half-typed reply when the window becomes narrow', async () => {
+    renderWithSession(<App />, { role: 'owner', path: `/inbox/${FIRST}`, conversations });
+    const main = await waitFor(() => {
+      const node = document.querySelector('.inbox-split-main textarea');
+      expect(node).not.toBeNull();
+      return node as HTMLTextAreaElement;
+    });
+    fireEvent.change(main, { target: { value: 'Yes, Friday' } });
+    wide = false;
+    act(() => { listeners.forEach((listener) => listener()); });
+    expect(document.querySelector('.inbox-split-list')).toBeNull();
+    expect(document.querySelector('.inbox-split-main textarea')).toBe(main);
+    expect(main).toHaveValue('Yes, Friday');
+  });
+});
+
+describe('inbox on a phone', () => {
+  it('says who is waiting in words', async () => {
+    renderWithSession(<App />, {
+      role: 'owner', path: '/inbox',
+      conversations: [
+        conversation(FIRST, 'Ada Example'),
+        conversation(SECOND, 'Bo Example', { latest_direction: 'outbound', has_unread: false, last_outbound_at: '2026-08-30T10:00:00Z', last_message_at: '2026-08-30T10:00:00Z' }),
+      ],
+    });
+    const waiting = (await screen.findByText('Hello from Ada Example')).closest('a') as HTMLElement;
+    expect(within(waiting).getByText('Needs reply')).toBeInTheDocument();
+    const answered = screen.getByText(/Hello from Bo Example/).closest('a') as HTMLElement;
+    expect(within(answered).queryByText('Needs reply')).not.toBeInTheDocument();
+  });
+});
+
+describe('calendar', () => {
+  it('goes from the button to the first question of a new booking', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/appointments' });
+    fireEvent.click(await screen.findByRole('button', { name: 'New booking' }));
+    const section = document.getElementById('new-booking') as HTMLElement;
+    const artist = within(section).getAllByRole('button')[0]!;
+    expect(artist).toHaveFocus();
+    fireEvent.click(artist);
+    expect(await screen.findByText('Who is this for?')).toBeInTheDocument();
+    // The data reload in between must not drop the person at the top again.
+    await waitFor(() => expect(document.getElementById('smart-booking-client-search')).toHaveFocus());
+  });
+
+  it('offers no booking button to a role that may not book', async () => {
+    renderWithSession(<App />, { role: 'read_only', path: '/appointments' });
+    await screen.findByRole('grid');
+    expect(screen.queryByRole('button', { name: 'New booking' })).not.toBeInTheDocument();
+  });
+});
+
+describe('projects', () => {
+  it('narrows to requested deposits and colours the state', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/projects' });
+    const filter = await screen.findByRole('group', { name: 'Show' });
+    const deposit = within(filter).getByRole('button', { name: /^Deposit requested/ });
+    fireEvent.click(deposit);
+    expect(deposit).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Deposit: requested')).toHaveClass('tone-warn');
+  });
+});
