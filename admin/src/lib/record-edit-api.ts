@@ -248,6 +248,14 @@ export function createRecordEditApi(client: CrmClient) {
       );
     },
 
+    /** Drops a pending row. The database refuses when its object exists. */
+    async cancelEnquiryReferenceUpload(fileId: string) {
+      return rpcResult(
+        await client.rpc('cancel_enquiry_reference_upload', { p_file_id: fileId }),
+        'remove that unfinished upload'
+      );
+    },
+
     async removeEnquiryReference(file: Pick<EnquiryFile, 'id' | 'storage_path'>) {
       const removed = await bucket.remove([file.storage_path]);
       storageError(removed.error, 'remove that reference image');
