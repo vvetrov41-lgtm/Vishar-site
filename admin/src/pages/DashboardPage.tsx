@@ -38,13 +38,14 @@ import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
 import type { IntegrationStatus } from '../lib/integration-health';
+import { visibleIntegrationArtistIds } from '../lib/integration-visibility';
 import { operationalLabel } from '../lib/operational-labels';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 interface TodayData {
   appointments: Appointment[];
-  integrationStatuses: IntegrationStatus[];
+  integrationStatuses: IntegrationStatus[] | null;
   enquiries: Enquiry[];
   projects: Project[];
   followUps: FollowUp[];
@@ -67,7 +68,8 @@ interface TodayCoreData {
 }
 
 interface TodaySupplementalData {
-  integrationStatuses: IntegrationStatus[];
+  /** Null when the status could not be read, which must not look like health. */
+  integrationStatuses: IntegrationStatus[] | null;
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
@@ -98,6 +100,7 @@ export function DashboardPage() {
   const healingArtistIds = selectedArtistId ? [selectedArtistId] : artists.map((artist) => artist.id);
   const mayManageReviews = can(role, 'manageFollowUps');
   const mayManageFinance = canAccess(role, 'manageFinance', memberships);
+  const mayManageIntegrations = canAccess(role, 'manageIntegrations', memberships);
   const mayDismissAttention = can(role, 'manageNotifications');
   const mayViewEnquiries = can(role, 'viewEnquiries');
   const [dismissing, setDismissing] = useState<string | null>(null);
@@ -171,7 +174,8 @@ export function DashboardPage() {
       : Promise.resolve([]);
 
     const [integrationStatuses, projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
-      can(role, 'viewIntegrationJobs') ? api.listIntegrationStatus().catch(() => []) : Promise.resolve([]),
+      // The same people, and below the same rows, as the Integrations page.
+      mayManageIntegrations ? api.listIntegrationStatus().catch(() => null) : Promise.resolve([]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
@@ -249,6 +253,11 @@ export function DashboardPage() {
   );
   const gmailAwaitingReply = gmailState.data ?? [];
 
+  const visibleIntegrationArtists = visibleIntegrationArtistIds(profile, artists, memberships);
+  const integrationStatuses = (data.integrationStatuses ?? []).filter(
+    (status) => status.owner_kind !== 'artist' || visibleIntegrationArtists.has(status.owner_id));
+  const integrationStatusUnavailable = mayManageIntegrations
+    && (data.integrationStatuses === null || Boolean(supplementalState.error));
   const snapshot = summariseToday({
     now,
     appointments: data.appointments,
@@ -263,7 +272,7 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
-    integrationStatuses: data.integrationStatuses,
+    integrationStatuses,
     artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
@@ -273,7 +282,7 @@ export function DashboardPage() {
     serverPulse
       // Authorised integration status is added beside the server rows, never merged into them:
       // the server's integration_failure counts failed jobs, integration_attention means a grant needs action.
-      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(data.integrationStatuses, selectedArtistId ?? null)]
+      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(integrationStatuses, selectedArtistId ?? null)]
       : fallbackReady ? snapshot.needsYou : [],
     data.enquiries,
     conversations,
@@ -348,6 +357,7 @@ export function DashboardPage() {
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
         {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?
             <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :

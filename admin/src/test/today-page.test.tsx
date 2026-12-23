@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
-import {
+import { PROFILES,
   CLIENT_ID,
   VLADIMIR_ARTIST_ID,
   CONVERSATION_ID,
@@ -31,6 +31,9 @@ afterEach(() => {
 });
 
 describe('today workspace', () => {
+  const ownerName = PROFILES.owner.display_name;
+  afterEach(() => { PROFILES.owner.display_name = ownerName; });
+
   it('leads with work rather than counters', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/' });
 
@@ -110,6 +113,8 @@ describe('today workspace', () => {
   });
 
   it('puts a revoked integration grant in Needs you even when its last sync was recent', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
     renderWithSession(<App />, {
       role: 'owner',
       path: '/',
@@ -168,6 +173,8 @@ describe('today workspace', () => {
   });
 
   it('keeps a revoked grant visible while the server pulse is on, separate from failed jobs', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
     const pulse = {
       generated_at: '2026-09-01T08:00:00Z',
       enabled: true,
@@ -219,6 +226,30 @@ describe('today workspace', () => {
       .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
     expect(rpcCalls.map((call) => call.name)).not.toContain('list_integration_status');
+  });
+
+  const revokedMail = (ownerId: string, label: string) => ({
+    integration_id: `p-${ownerId}`, owner_kind: 'artist' as const, owner_id: ownerId, owner_label: null,
+    integration_type: 'email' as const, provider: 'google', display_label: label, is_enabled: false,
+    connected_at: '2026-08-01T09:00:00Z', last_success_at: null, last_error_at: '2026-08-31T23:30:00Z',
+    last_error_category: 'permission_revoked' as const, assigned_artist_ids: [], is_selected_route: true,
+  });
+
+  it('shows a revoked mailbox only where the Integrations page would', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    const statuses = [
+      revokedMail(VLADIMIR_ARTIST_ID, 'mine@example.test'),
+      revokedMail('a2222222-2222-4222-8222-222222222222', 'colleague@example.test'),
+    ];
+    renderWithSession(<App />, { role: 'owner', path: '/', integrationStatuses: statuses });
+    expect(await screen.findByText('mine@example.test')).toBeInTheDocument();
+    expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
+  });
+
+  it('says the status is unknown instead of looking healthy when the read fails', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
+    expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
   });
 
   it("names the client on today's schedule and links to the appointment", async () => {

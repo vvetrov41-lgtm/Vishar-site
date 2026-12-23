@@ -190,11 +190,15 @@ export function integrationAttentionItems(
     if (seen.has(status.integration_id)) continue;
     seen.add(status.integration_id);
     if (artistId && status.owner_kind === 'artist' && status.owner_id !== artistId) continue;
+    // A workspace connection that names its artists concerns only them.
+    if (artistId && status.owner_kind !== 'artist' && status.assigned_artist_ids.length
+      && !status.assigned_artist_ids.includes(artistId)) continue;
     if (integrationHealth(status) !== 'needs_attention') continue;
     items.push({
       key: `integration-attention-${status.integration_id}`,
       kind: 'integration_attention',
-      href: '/integrations',
+      // Telegram has its own page; the Integrations list leaves it out.
+      href: status.integration_type === 'telegram' ? '/integrations/telegram' : '/integrations',
       subject: status.display_label ?? status.provider,
       at: status.last_error_at,
       detail: null,
