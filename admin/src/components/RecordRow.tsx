@@ -9,7 +9,7 @@ import './RecordRow.css';
  * Callers own the authorized data and localized labels; this is presentation only.
  */
 export function RecordRow({
-  to, title, summary, context, plain = false,
+  to, title, summary, context, plain = false, columns = false, lead, leadLabel,
 }: {
   to: string;
   title: string;
@@ -17,10 +17,18 @@ export function RecordRow({
   context?: ReactNode;
   /** Neutral badges read as text; the caller separates the facts itself. */
   plain?: boolean;
+  /** A wide screen sets the facts side by side; a phone keeps two short lines. */
+  columns?: boolean;
+  /** Shown where the initials would be: the hour or the date of a booking. */
+  lead?: string;
+  /** The same moment in full, for whoever hears the row instead of seeing it. */
+  leadLabel?: string;
 }) {
   return (
-    <Link to={to} className={plain ? 'row crm-record-row is-plain' : 'row crm-record-row'}>
-      <span className="crm-record-row-avatar" aria-hidden="true">{avatarInitials(title)}</span>
+    <Link to={to} className={['row crm-record-row', plain ? 'is-plain' : '', columns ? 'is-columns' : '', lead ? 'has-lead' : ''].filter(Boolean).join(' ')}>
+      {lead
+        ? <span className="crm-record-row-lead"><span className="visually-hidden">{leadLabel}</span>{lead.split(', ').map((part) => <span key={part} aria-hidden={leadLabel ? true : undefined}>{part}</span>)}</span>
+        : <span className="crm-record-row-avatar" aria-hidden="true">{avatarInitials(title)}</span>}
       <div className="crm-record-row-content">
         <div className="title">{title}</div>
         {summary != null ? <div className="meta">{summary}</div> : null}

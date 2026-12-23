@@ -1487,3 +1487,51 @@ section.card[id] { scroll-margin-top: 56px; }
 .healing-channel-choice { display: grid; gap: .4rem; min-width: 0; }
 .healing-channel-choice select { width: 100%; min-width: 0; max-width: 100%; font-size: 16px; }
 .healing-channel-choice .meta { margin: 0; }
+
+/* Second pass: shared feel ------------------------------------------------ */
+
+button:not(:disabled):active, .action-link:active { transform: scale(.97); }
+button { transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease); }
+.card { border-radius: 22px; }
+.nav-sheet { border-radius: 28px; transition: transform .28s var(--ease); }
+.nav-sheet-head { margin: -8px -14px 0; padding: 10px 14px 0; touch-action: none; }
+.card select, .calendar-type select {
+  appearance: none;
+  padding-right: 34px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+  background-position: calc(100% - 19px) 55%, calc(100% - 14px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* A client's page opens with the person, then what is true about them now. */
+.card.client-workspace-header { padding: 8px 0 0; background: none; }
+/* A project carries its client's name the same way, over its own controls. */
+.card.record-hero { padding: 8px 0 12px; background: none; }
+.card h2.record-headline { margin: 0 0 6px; }
+.card h2.record-headline,
+.client-workspace-header .client-workspace-name { font-size: clamp(2.5rem, 1.7rem + 3.4vw, 4.6rem); line-height: 1; font-weight: 600; letter-spacing: -.055em; }
+.client-workspace-contact { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.client-workspace-contact a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: .92rem; text-decoration: none; }
+.client-workspace-state { margin-top: 20px; padding-top: 0; border-top: 0; gap: 0; }
+.client-workspace-state > div { padding: 10px 0; border-top: 1px solid var(--border); }
+.client-workspace-state dt { font-size: .84rem; }
+.client-workspace-fact { font-size: 1rem; }
+.client-next-action h2 { margin-bottom: 4px; }
+@media (hover: hover) { .client-workspace-contact a:hover { border-color: var(--border-strong); } }
+@media (min-width: 640px) { .client-workspace-state { gap: 0 28px; } }
+@media (min-width: 1100px) { .client-workspace-state { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.card.is-bare { padding: 0; background: none; }
+/* A project's own controls sit on one line under its name on a wide screen. */
+.record-hero select { max-width: 280px; }
+.record-hero h2 + p { font-size: 1.1rem !important; color: var(--text) !important; }
+@media (min-width: 900px) {
+  .client-next-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
+  .client-next-action > h2, .client-next-action > .client-next-action-why { grid-column: 1; }
+  .client-next-action > .actions { grid-area: 1 / 2 / span 2; margin: 0; }
+}
+.record-hero { display: flex; flex-wrap: wrap; align-items: end; gap: 0 10px; }
+.record-hero > * { flex: 1 1 100%; }
+.record-hero > div:has(> button), .record-hero > .actions, .record-hero > div:has(> select) { flex: 0 0 auto; }
+.record-hero > .actions .badge { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; font-size: .92rem; }
+@media (min-width: 900px) { .record-hero > div:has(> select) { min-width: 220px; margin-left: auto; } }

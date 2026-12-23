@@ -82,7 +82,6 @@
 .calendar-controls .calendar-view-switch { gap: 0; padding: 3px; border-radius: 999px; background: var(--surface-raised); }
 .calendar-controls .calendar-view-switch button { padding: 0 15px; border-color: transparent; color: var(--muted); font-size: 0.85rem; }
 .calendar-controls .calendar-view-switch button[aria-pressed="true"] { background: var(--text); color: #000; }
-.calendar-new { margin: -4px 0 10px; min-height: var(--tap); padding: 0 16px; font-size: 0.88rem; }
 #new-booking { scroll-margin-top: calc(var(--topbar-height) + 12px); }
 @media (min-width: 1240px) {
   .calendar-layout { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(330px, 1fr); gap: 20px; align-items: start; }
@@ -111,3 +110,77 @@
 .appointment-links span { display: inline-flex; align-items: center; min-height: var(--tap); }
 /* Cancelling is the one step that cannot be taken back: away from the rest. */
 .appointment-actions .danger { margin-left: auto; border-color: transparent; }
+
+/* Second pass ------------------------------------------------------------- */
+
+/* One moving thumb, so the eye follows the change of view. */
+.calendar-controls .calendar-view-switch { position: relative; display: grid; grid-template-columns: repeat(var(--segments), minmax(0, 1fr)); }
+.calendar-view-switch::before {
+  content: '';
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / var(--segments));
+  border-radius: 999px;
+  background: var(--text);
+  transform: translateX(calc(var(--segment) * 100%));
+  transition: transform .32s var(--ease);
+}
+.calendar-controls .calendar-view-switch button { position: relative; min-width: 0; white-space: nowrap; background: transparent; transition: color .2s var(--ease); }
+/* Solid once the thumb has arrived, so the label never rests on a guess. */
+.calendar-controls .calendar-view-switch button[aria-pressed="true"] { background: var(--text); transition: color .2s var(--ease), background-color 0s .3s; }
+.calendar-controls { flex-wrap: nowrap; margin-bottom: 20px; }
+.calendar-controls .calendar-type { flex: 1 1 auto; min-width: 0; }
+.calendar-type select { min-height: 46px; border-radius: 999px; text-overflow: ellipsis; }
+.calendar-new { display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: 0 0 auto; min-height: 46px; margin-left: auto; }
+.calendar-new > :first-child { font-size: 1.4rem; line-height: 1; font-weight: 400; }
+.card .calendar-toolbar h3 { font-size: clamp(1.7rem, 1.4rem + 1.4vw, 2.6rem); font-weight: 600; line-height: 1.05; letter-spacing: -.05em; }
+.calendar-toolbar button { min-width: var(--tap); min-height: var(--tap); font-size: .88rem; }
+.calendar-grid { touch-action: pan-y; animation: month-in .26s var(--ease); transition: transform .26s var(--ease); }
+@keyframes month-in { from { opacity: 0; } }
+.calendar-grid-pending { display: grid; place-items: center; min-height: 340px; color: var(--muted); }
+
+@media (max-width: 639px) {
+  .card.calendar-card { padding: 0; background: none; }
+  .calendar-controls { gap: 6px; }
+  .calendar-type select { padding: 0 26px 0 12px; }
+  .calendar-new { width: 46px; padding: 0; }
+  .calendar-new-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .calendar-controls .calendar-view-switch { flex: 0 0 auto; }
+  .calendar-controls .calendar-view-switch button { padding: 0 7px; }
+  /* A phone month answers "which days"; the day below it answers "who". */
+  .calendar-grid { gap: 2px 0; border: 0; border-radius: 0; background: none; }
+  .calendar-weekday { background: none; font-weight: 500; }
+  .calendar-day, .calendar-day.outside-month { display: grid; grid-template-rows: 32px 8px; justify-items: center; align-content: center; gap: 3px; min-height: 50px; padding: 0; border-radius: 16px; background: none; }
+  .calendar-day-number { width: 32px; height: 32px; font-size: .95rem; font-weight: 500; }
+  .calendar-day.selected { box-shadow: none; background: var(--surface-overlay); }
+  .calendar-day-events { flex-direction: row; justify-content: center; margin: 0; }
+  .calendar-day .calendar-event, .calendar-day .calendar-event.status-confirmed { width: 6px; height: 6px; padding: 0; border: 0; border-radius: 50%; background: var(--accent); }
+  .calendar-day .calendar-event.status-completed { background: var(--ok); opacity: .6; }
+  .calendar-day .calendar-event.time-off { border-radius: 1px; background: var(--warn); }
+  .calendar-event > *, .calendar-day .calendar-more { display: none; }
+  .calendar-day .calendar-event:has(.attendance-reschedule_requested) { background: var(--danger); }
+  .calendar-day .calendar-event:has(.attendance-awaiting_client), .calendar-day .calendar-event:has(.attendance-outcome_pending) { background: var(--warn); }
+  .calendar-day .calendar-event:has(.attendance-client_confirmed) { background: var(--ok); }
+}
+@media (min-width: 640px) {
+  .calendar-day { display: flex; flex-direction: column; justify-content: flex-start; min-height: 104px; transition: background-color .18s var(--ease); }
+  .calendar-day-events { width: 100%; }
+  /* The name gets the full width of the day; the hour sits above it. */
+  .calendar-event { display: block; border-color: transparent; border-radius: 7px; line-height: 1.2; }
+  .calendar-event-time { display: block; color: var(--muted); font-size: .7rem; }
+  .calendar-event-client { display: block; margin: 0; }
+}
+@media (min-width: 640px) and (hover: hover) { .calendar-day:hover { background: var(--surface-raised); } }
+
+.appointment-row .appointment-client { font-size: 1.6rem; font-weight: 600; letter-spacing: -.045em; }
+.appointment-foot { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 14px; }
+.appointment-foot > .actions { margin-top: 0; align-items: center; }
+.appointment-foot > .session-checkout { margin-top: 0 !important; min-width: 0; }
+.appointment-foot > .session-checkout:has([role="region"]) { flex: 1 1 100%; }
+/* Opened by itself, a booking is a page about one person on one day. */
+[data-focused-appointment-id] > .appointment-row { max-width: 860px; }
+[data-focused-appointment-id] .appointment-head .title { font-size: 1.1rem; }
+[data-focused-appointment-id] .appointment-client { margin: 8px 0 10px; font-size: clamp(2.7rem, 1.8rem + 3.6vw, 4.8rem); line-height: 1; letter-spacing: -.055em; }
+[data-focused-appointment-id] .appointment-facts { font-size: 1rem; }
+[data-focused-appointment-id] .appointment-foot { margin-top: 22px; }
+.calendar-zone { margin: 12px 0 0; color: var(--faint); font-size: .8rem; }

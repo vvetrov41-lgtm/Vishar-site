@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import '../pages/AppointmentsPage.css';
 import { calendarSyncLabel } from '../lib/calendar-sync';
+import { MoreActions, type MoreAction } from './MoreActions';
 import { SessionCheckout } from './SessionCheckout';
 import { VisitOutcomePanel } from './VisitOutcomeCard';
 import { CancelledSlotPanel } from './CancelledSlotPanel';
@@ -57,6 +58,21 @@ export function AppointmentRow({
   const nextEndIso = timeZone ? diaryInputIso(nextEndAt, timeZone, appointment.end_at) : inputToIso(nextEndAt);
   const rescheduleValid = Boolean(nextStartIso && nextEndIso && nextEndIso > nextStartIso);
 
+  // One step stays in view: the one this booking is waiting for. A visit that
+  // has not begun cannot be finished yet, so finishing it moves behind "more".
+  const step = (status: SessionStatus, label: string): MoreAction => (
+    { label, ariaLabel: `${label}: ${appointmentName}`, onSelect: () => onStatus(status) });
+  const begun = appointment.status === 'confirmed' && Date.parse(appointment.start_at) <= Date.now();
+  const complete = step('completed', copy.markCompleted);
+  const steps = [
+    ...(['draft', 'proposed'].includes(appointment.status) ? [{ ...step('confirmed', copy.confirm), primary: true }] : []),
+    ...(begun ? [{ ...complete, primary: true }] : []),
+  ];
+  const rest: MoreAction[] = [
+    ...(appointment.status === 'confirmed' ? [...(begun ? [] : [complete]), step('no_show', copy.markNoShow)] : []),
+    { ...step('cancelled', copy.cancel), danger: true },
+  ];
+
   return (
     <div className="row appointment-row">
       <div className="appointment-head">
@@ -90,23 +106,21 @@ export function AppointmentRow({
         )}
       </div>
       <VisitOutcomePanel appointment={appointment} initiallyOpen={outcomeOpen} onSaved={onOutcomeSaved} />
+      <div className="appointment-foot">
+      {mayManage && isActive ? (
+        <div className="actions appointment-actions">
+          {steps.map((step) => (
+            <button key={step.label} type="button" className={step.primary ? 'primary' : undefined} disabled={changing} aria-label={step.ariaLabel} onClick={step.onSelect}>{step.label}</button>
+          ))}
+          <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => { if (!rescheduleOpen && timeZone) { setNextStartAt(inputValue(appointment.start_at)); setNextEndAt(inputValue(appointment.end_at)); } setRescheduleOpen((open) => !open); }}>{copy.reschedule}</button>
+          <MoreActions label={appointmentName} title={client?.full_name ?? typeLabel(appointment.appointment_type, language)} detail={appointmentName} actions={rest} disabled={changing} />
+        </div>
+      ) : null}
       <SessionCheckout appointment={appointment} />
+      </div>
       <CancelledSlotPanel appointment={appointment} />
       {mayManage && isActive ? (
         <>
-          <div className="actions appointment-actions">
-            {['draft', 'proposed'].includes(appointment.status) ? (
-              <button type="button" className="primary" disabled={changing} aria-label={`${copy.confirm}: ${appointmentName}`} onClick={() => onStatus('confirmed')}>{copy.confirm}</button>
-            ) : null}
-            <button type="button" disabled={changing} aria-expanded={rescheduleOpen} onClick={() => { if (!rescheduleOpen && timeZone) { setNextStartAt(inputValue(appointment.start_at)); setNextEndAt(inputValue(appointment.end_at)); } setRescheduleOpen((open) => !open); }}>{copy.reschedule}</button>
-            {appointment.status === 'confirmed' ? (
-              <>
-                <button type="button" disabled={changing} aria-label={`${copy.markCompleted}: ${appointmentName}`} onClick={() => onStatus('completed')}>{copy.markCompleted}</button>
-                <button type="button" disabled={changing} aria-label={`${copy.markNoShow}: ${appointmentName}`} onClick={() => onStatus('no_show')}>{copy.markNoShow}</button>
-              </>
-            ) : null}
-            <button type="button" className="danger" disabled={changing} aria-label={`${copy.cancel}: ${appointmentName}`} onClick={() => onStatus('cancelled')}>{copy.cancel}</button>
-          </div>
           {rescheduleOpen ? (
             <div className="notice" style={{ marginTop: 12 }}>
               {timeZone ? <p className="meta">{language === 'ru' ? 'Часовой пояс: ' : 'Time zone: '}{timeZone}</p> : null}

@@ -12,7 +12,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { RecordRow } from '../components/RecordRow';
 import { TodayNextUp } from '../components/TodayNextUp';
-import { compactMoment, countTodayGroups, TODAY_GROUPS, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
+import { compactMoment, countTodayGroups, TODAY_GROUPS, gatherByClient, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
@@ -324,7 +324,7 @@ export function DashboardPage() {
   const groupCounts = countTodayGroups(needsYou);
   const showGroups = needsYou.length > 4 && TODAY_GROUPS.filter((value) => groupCounts[value] > 0).length > 1;
   const activeGroup = showGroups && group && groupCounts[group] > 0 ? group : null;
-  const shownNeedsYou = activeGroup ? needsYou.filter((item) => todayGroupFor(item.kind) === activeGroup) : needsYou;
+  const shownNeedsYou = gatherByClient(activeGroup ? needsYou.filter((item) => todayGroupFor(item.kind) === activeGroup) : needsYou);
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
 
   // Saying nothing needs attention is a claim about every source this person
@@ -453,10 +453,12 @@ export function DashboardPage() {
             </div>
           ) : null}
           <div className="list">
-            {shownNeedsYou.map((item) => (
+            {shownNeedsYou.map((item, index) => (
               <NeedsYouRow
                 key={item.key}
                 item={item}
+                continued={Boolean(item.clientId && item.subject) && shownNeedsYou[index - 1]?.clientId === item.clientId
+                  && shownNeedsYou[index - 1]?.subject === item.subject}
                 now={now}
                 navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
                 canDismiss={mayDismissAttention}
@@ -487,14 +489,15 @@ export function DashboardPage() {
               <RecordRow
                 key={appointment.id}
                 plain
+                lead={compactMoment(appointment.start_at, now, language)}
+                leadLabel={formatDateTime(appointment.start_at, language)}
                 to={`/appointments/${appointment.id}`}
                 title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
                 summary={<>
-                  {formatDateTime(appointment.start_at, language)}{' · '}
                   <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
                   <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
                 </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
+                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
               />
             ))}
           </div>
@@ -541,14 +544,15 @@ export function DashboardPage() {
               <RecordRow
                 key={appointment.id}
                 plain
+                lead={compactMoment(appointment.start_at, now, language)}
+                leadLabel={formatDateTime(appointment.start_at, language)}
                 to={`/appointments/${appointment.id}`}
                 title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
                 summary={<>
-                  {formatDateTime(appointment.start_at, language)}{' · '}
                   <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
                   <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
                 </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
+                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
               />
             ))}
           </div>
@@ -612,6 +616,7 @@ function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
  */
 function NeedsYouRow({
   item,
+  continued = false,
   now,
   canDismiss,
   navigationPending,
@@ -619,6 +624,8 @@ function NeedsYouRow({
   onDismiss,
 }: {
   item: TodayItem;
+  /** The row above is about the same client, so the name is not shown twice. */
+  continued?: boolean;
   now: Date;
   canDismiss: boolean;
   navigationPending?: boolean;
@@ -661,7 +668,7 @@ function NeedsYouRow({
 
   const content = (
     <>
-      <div className="title">{title}</div>
+      <div className={continued ? 'title visually-hidden' : 'title'}>{title}</div>
       <div className="meta">
         {item.subject ? (
           <><span className={kindBadgeClass}>{kindLabel}</span>{' '}</>
@@ -676,7 +683,7 @@ function NeedsYouRow({
   if (!item.href || navigationPending) return <div className="row" aria-busy={navigationPending}>{content}</div>;
 
   return (
-    <div className={item.urgent ? 'row today-attention-row is-urgent' : 'row today-attention-row'}>
+    <div className={['row today-attention-row', item.urgent ? 'is-urgent' : '', continued ? 'is-continued' : ''].filter(Boolean).join(' ')}>
       <Link to={item.href} className="today-attention-main has-verb">
         <div>{content}</div>
         <span className="today-verb">{todayVerb(item.kind, language)}</span>

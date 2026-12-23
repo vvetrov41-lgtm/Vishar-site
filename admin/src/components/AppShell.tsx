@@ -16,6 +16,7 @@ import { useArtistScope } from '../lib/artist-scope';
 import { useControlPlaneAccess } from '../lib/control-plane-access';
 import { isPathAvailableOnSurface, useSurface } from '../lib/surface';
 import { ACCOUNT_PATH } from '../lib/account-api';
+import { useSheetDrag } from '../lib/use-sheet-drag';
 import { QuickSwitcher, type QuickDestination } from './QuickSwitcher';
 
 // Every navigation destination, so a label can never fall through to its
@@ -133,6 +134,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreSheetRef = useRef<HTMLElement | null>(null);
+  const moreDrag = useSheetDrag(moreSheetRef, () => setMoreOpen(false));
   const currentPathRef = useRef(path);
   currentPathRef.current = path;
 
@@ -372,8 +374,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label={t('nav.sections')}
             tabIndex={-1}
           >
-            <div className="nav-sheet-handle" aria-hidden="true" />
-            <h2>{t('nav.sections')}</h2>
+            <div className="nav-sheet-head" {...moreDrag}>
+              <div className="nav-sheet-handle" aria-hidden="true" />
+              <h2>{t('nav.sections')}</h2>
+            </div>
             <nav className="nav-sheet-groups" aria-label={t('nav.sections')}>
               {overflowGroups.map((group) => {
                 const headingId = `mobile-more-${group.id}`;

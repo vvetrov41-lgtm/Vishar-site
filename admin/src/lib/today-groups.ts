@@ -77,6 +77,20 @@ export function countTodayGroups(items: Pick<TodayItem, 'kind'>[]): Record<Today
   return counts;
 }
 
+/**
+ * Everything about one client in one place, where the first of it already was.
+ * Matched on the record id, never the name: two people may share one.
+ */
+export function gatherByClient<T extends Pick<TodayItem, 'clientId'>>(items: T[]): T[] {
+  const seen = new Set<string>();
+  return items.flatMap((item) => {
+    if (!item.clientId) return [item];
+    if (seen.has(item.clientId)) return [];
+    seen.add(item.clientId);
+    return items.filter((other) => other.clientId === item.clientId);
+  });
+}
+
 /** Time alone for today, no year for this year: the row has to stay one line. */
 export function compactMoment(value: string, now: Date, language: Language): string {
   const date = new Date(value);

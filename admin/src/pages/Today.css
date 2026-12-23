@@ -84,3 +84,20 @@
 }
 .today-attention-row .today-dismiss:hover { color: var(--text); }
 .today-no-dismiss { width: 36px; }
+
+/* The list is the page, not a box on it. */
+.today-grid > :first-child > .card { padding: 0; background: none; }
+.today-grid > :first-child > .card h2 { font-size: 1.5rem; letter-spacing: -.04em; }
+.today-attention-row .title { font-size: 1.06rem; }
+.today-attention-row .today-attention-main { padding: 14px 0; }
+/* A second matter about the same client continues the first. */
+.list > .row.today-attention-row.is-continued { border-top-color: transparent; }
+.today-attention-row.is-continued .today-attention-main { padding-top: 0; margin-top: -4px; }
+.today-attention-row.is-continued .meta { margin-top: 0; }
+.today-attention-row.is-continued .today-dismiss { margin-top: -18px; }
+.is-continued.is-urgent .today-verb { border-color: var(--border-strong); background: transparent; color: var(--text); }
+.today-verb { transition: background-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease); }
+.today-attention-main:active .today-verb { transform: scale(.95); }
+@media (max-width: 639px) {
+  .today-attention-row .today-verb { min-width: 74px; justify-content: center; }
+}

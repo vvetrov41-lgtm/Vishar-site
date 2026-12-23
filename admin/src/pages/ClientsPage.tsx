@@ -64,15 +64,14 @@ export function ClientsPage() {
             <RecordRow
               key={client.id}
               plain
+              columns
               to={`/clients/${client.id}`}
               title={client.full_name}
-              summary={<>{client.email ?? t('clients.noEmail')} · {t('common.firstSeen', { date: formatDate(client.created_at, language) })}</>}
-              context={clientArtistIds ? (
-                <ArtistRelationship
-                  artistIds={clientArtistIds.get(client.id) ?? []}
-                  showEmpty
-                />
-              ) : null}
+              summary={client.email ?? t('clients.noEmail')}
+              context={<>
+                {clientArtistIds ? <><ArtistRelationship artistIds={clientArtistIds.get(client.id) ?? []} showEmpty bare /><span className="record-date">{' · '}</span></> : null}
+                <span className="record-date">{t('common.firstSeen', { date: formatDate(client.created_at, language) })}</span>
+              </>}
             />
           ))}
         </div>

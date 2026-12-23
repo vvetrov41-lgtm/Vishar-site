@@ -33,3 +33,38 @@ licence next to the files), as its CSP requires.
 - Text contrast at least 4.5:1, touch targets 44 px on phones, no horizontal
   overflow from 320 px.
 - Resizing the window never remounts a conversation with a typed reply.
+
+## Second pass (2026-12)
+
+The first pass put things in the right order. This one gives them scale, density
+and movement, taking its look from the public site (black, large tight headlines,
+white pills, large radii) and its interactions from OpenUI.
+
+- **Today** opens with the next client as the headline, a countdown, and the day
+  as one line: length is duration, overlaps take a second lane, the rule is now.
+  Everything about one client is gathered where the first of it stood, matched on
+  the record id. A follow-up keeps its own title.
+- **Calendar.** On a phone a month is seven round days with dots for the state of
+  each booking, so the chosen day starts on the first screen. Swiping changes the
+  month; the buttons do the same and now keep focus, because the toolbar and a
+  started booking stay while the next month loads. No day is drawn until it has.
+- **Booking actions.** One step stays visible (Confirm, or Mark completed once the
+  visit has begun) with Reschedule. The rest open from "More actions": a sheet on
+  a phone, a menu at the button on a wide screen. Names and calls are unchanged.
+- **Clients and projects** are columns on a wide screen, two lines on a phone. The
+  "first seen" and "updated" dates are left to the record on a phone.
+- **Client, project and booking pages** open with the name at headline size.
+
+### OpenUI references read (`21ar/open-ui` at `e12565d`)
+
+| Code | Observed there | Used here |
+|---|---|---|
+| 1379141033 Linear issue actions | secondary actions in a sheet, focus kept and returned | More actions |
+| 1622896589 Slack channel options | options card names what it belongs to | client and time heading the sheet |
+| 1597364899 Fold calendar tabs | sliding segment, swipe beside buttons | Month / Week / Day thumb, month swipe |
+| 1522334663 uCal time scales | short drag cancels, flick commits; now as a line | swipe thresholds, the day line |
+| 1637014975 Apple Calendar morph, 1815092257 Timepage day | one anchor from list to detail | month above its day |
+| 1281036628 Slack swipe to read | swipe marks as read | read, not used: it would change unread state by gesture |
+
+Only the written notes and two poster frames were studied, not the recordings.
+Thresholds, timing, colours and layout are our own choices.

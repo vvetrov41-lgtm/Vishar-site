@@ -232,10 +232,10 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
     <>
       <DetailHeader to="/projects" sectionLabel={t('nav.projects')} artistId={project.artist_id} />
 
-      <div className="card">
+      <div className="card record-hero">
         <div style={{ display: 'flex', gap: 10, justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap' }}>
           <div style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: '1.2rem', marginBottom: clientName ? 3 : 8 }}>{clientName ?? project.title}</h2>
+            <h2 className="record-headline">{clientName ?? project.title}</h2>
             {clientName ? (
               <p style={{ color: 'var(--muted)', fontSize: '0.9rem', margin: '0 0 8px' }}>{project.title}</p>
             ) : null}

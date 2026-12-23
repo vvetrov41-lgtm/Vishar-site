@@ -444,11 +444,8 @@ function ClientStatusHeader({
       <h2 className="client-workspace-name">{client.full_name}</h2>
       {/* One tap to call, write or open the profile. */}
       <p className="client-workspace-contact">
-        {contactLinks.length === 0 ? '—' : contactLinks.map((link, index) => (
-          <span key={link.href}>
-            {index > 0 ? ' · ' : null}
-            <a href={link.href} {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
-          </span>
+        {contactLinks.length === 0 ? '—' : contactLinks.map((link) => (
+          <a key={link.href} href={link.href} {...(link.external ? { target: '_blank', rel: 'noreferrer' } : {})}>{link.label}</a>
         ))}
       </p>
       <div className="client-workspace-artists">

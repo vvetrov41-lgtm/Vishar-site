@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { AppointmentRow } from '../components/AppointmentRow';
 import { appointmentDisplayStatus } from '../lib/appointment-display-status';
@@ -175,7 +175,8 @@ export function AppointmentsPage() {
   if (!data) return <EmptyState title={copy.none} />;
   // useAsync retains the last successful snapshot during a reload. Never
   // render the previous artist's appointment controls in a new scope.
-  if (data.artistId !== selectedArtistId || data.windowKey !== windowKey) return <LoadingState label={copy.loading} />;
+  const pending = data.windowKey !== windowKey;
+  if (data.artistId !== selectedArtistId || (pending && view !== 'month')) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones, timeZone });
@@ -308,12 +309,17 @@ export function AppointmentsPage() {
     setAnchor(current.getTime());
   }
 
+  // Booking sat below the month and the day, two screens down on a phone.
+  const newBooking = mayManage ? (
+    <button type="button" className="primary calendar-new" onClick={showBooking}><span aria-hidden="true">+</span><span className="calendar-new-label">{copy.newBooking}</span></button>
+  ) : null;
+
   // One card holds the controls and the grid they control. Two cards, titled
   // "Calendar" and then "Month", spent a heading saying what the button row
   // already said.
   const controls = (
         <div className="calendar-controls">
-          <div className="calendar-view-switch" role="group" aria-label={copy.viewLabel}>
+          <div className="calendar-view-switch" role="group" aria-label={copy.viewLabel} style={{ '--segment': VIEWS.indexOf(view), '--segments': VIEWS.length } as CSSProperties}>
             {VIEWS.map((option) => (
               <button
                 key={option}
@@ -325,18 +331,14 @@ export function AppointmentsPage() {
               </button>
             ))}
           </div>
-          <label><span className="visually-hidden">{copy.filterType}</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)}><option value="all">{copy.allTypes}</option>{TYPES.map((type) => <option key={type} value={type}>{appointmentTypeLabel(type, language)}</option>)}</select></label>
+          <label className="calendar-type"><span className="visually-hidden">{copy.filterType}</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)}><option value="all">{copy.allTypes}</option>{TYPES.map((type) => <option key={type} value={type}>{appointmentTypeLabel(type, language)}</option>)}</select></label>
+          {newBooking}
         </div>
   );
   const bookingSection = mayManage ? <Section title={copy.findTime} id="new-booking">{!bookingArtistId ? <>
       <p className="meta">{copy.chooseArtistFirst}</p>
       <div className="actions">{artists.map((artist) => <button key={artist.id} type="button" onClick={() => { resumeBooking.current = true; setSelectedArtistId(artist.id); }}>{artist.display_name}</button>)}</div>
     </> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} onBooked={() => reload()} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
-  // Booking sat below the month and the day, two screens down on a phone.
-  const newBooking = mayManage ? (
-    <button type="button" className="primary calendar-new" onClick={showBooking}>{copy.newBooking}</button>
-  ) : undefined;
-
   return (
     <>
       {statusError ? <p className="notice warn" role="alert">{statusError}</p> : null}
@@ -349,13 +351,14 @@ export function AppointmentsPage() {
       <ConsultationOutcomes artistId={selectedArtistId ?? null} mayManage={mayManage} onChanged={reload} />
       {view === 'month' ? (
         <div className="calendar-layout">
-          <Section title={copy.title} action={newBooking}>
+          <section className="card calendar-card">
+            <h2 className="visually-hidden">{copy.title}</h2>
             {controls}
-            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} timeZone={timeZone} />
-            <p className="meta">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
-          </Section>
+            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} timeZone={timeZone} pending={pending ? copy.loading : null} />
+            <p className="calendar-zone">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
+          </section>
           <div className="calendar-rail">
-          <Section title={dayHeading(effectiveSelectedDay, language)}>
+          {pending ? null : <Section title={dayHeading(effectiveSelectedDay, language)}>
             <div className="calendar-selected-day">
               {!selectedCalendarDay || selectedCalendarDay.entries.length === 0 ? <EmptyState compact title={copy.dayFree} /> : selectedCalendarDay.entries.map((entry) => entry.kind === 'time_off' ? (
                 <div key={entry.key} className="row calendar-time-off-detail"><div className="title">{timeOffLabel(entry.block.block_kind, language)}</div><div className="meta">{entry.block.is_all_day ? copy.allDay : `${diaryDateTime(entry.block.start_at, language, timeZone)} - ${diaryDateTime(entry.block.end_at, language, timeZone)}`}{entry.block.note ? ` · ${entry.block.note}` : ''}</div></div>
@@ -363,13 +366,14 @@ export function AppointmentsPage() {
                 <AppointmentRow key={entry.key} timeZone={timeZone} appointment={entry.appointment} client={data.clients.find((client) => client.id === entry.appointment.client_id) ?? null} enquiry={data.enquiries.find((enquiry) => enquiry.id === entry.appointment.enquiry_id) ?? null} project={data.projects.find((project) => project.id === entry.appointment.project_id) ?? null} language={language} statusLabel={label('sessionStatus', entry.appointment.status)} paymentLabel={label('paymentStatus', entry.appointment.payment_status)} mayManage={mayManage} changing={changingAppointmentId === entry.appointment.id} onStatus={(status) => { void changeStatus(entry.appointment.id, status); }} onReschedule={(nextStartAt, nextEndAt) => rescheduleAppointment(entry.appointment.id, nextStartAt, nextEndAt)} />
               ))}
             </div>
-          </Section>
+          </Section>}
           {bookingSection}
           </div>
         </div>
       ) : (
         <>
-        <Section title={copy.title} action={newBooking}>
+        <section className="card calendar-card">
+            <h2 className="visually-hidden">{copy.title}</h2>
           {controls}
           <WeekCalendarView
             calendar={week}
@@ -387,8 +391,8 @@ export function AppointmentsPage() {
             onToday={showToday}
             heading={weekHeading(week, language)}
           />
-          <p className="meta">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
-        </Section>
+          <p className="calendar-zone">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
+        </section>
         {bookingSection}
         </>
       )}

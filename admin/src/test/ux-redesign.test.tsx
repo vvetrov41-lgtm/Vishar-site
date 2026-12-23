@@ -5,9 +5,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
-import { upcomingBookings } from '../components/TodayNextUp';
+import { timeUntil, upcomingBookings } from '../components/TodayNextUp';
 import type { Appointment } from '../lib/appointment-api';
-import { countTodayGroups, todayGroupFor, todayVerb } from '../lib/today-groups';
+import { buildDayLine } from '../lib/day-line';
+import { swipeResult } from '../lib/use-swipe';
+import { countTodayGroups, gatherByClient, todayGroupFor, todayVerb } from '../lib/today-groups';
 import type { TodayItemKind } from '../lib/today-workspace';
 import {
   CLIENT_ID, ENQUIRY_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
@@ -237,5 +239,66 @@ describe('projects', () => {
     fireEvent.click(deposit);
     expect(deposit).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Deposit: requested')).toHaveClass('tone-warn');
+  });
+});
+
+describe('second pass', () => {
+  it('keeps one client together without mixing up two people of one name', () => {
+    const rows = [
+      { key: 'a1', clientId: 'a' }, { key: 'b1', clientId: 'b' }, { key: 'none', clientId: null }, { key: 'a2', clientId: 'a' },
+    ];
+    expect(gatherByClient(rows).map((row) => row.key)).toEqual(['a1', 'a2', 'b1', 'none']);
+  });
+
+  it('counts down only to a booking that is close', () => {
+    const now = Date.parse('2026-09-01T08:00:00Z');
+    expect(timeUntil('2026-09-01T09:40:00Z', now, 'en')).toBe('in 1 h 40 min');
+    expect(timeUntil('2026-09-01T08:20:00Z', now, 'ru')).toBe('через 20 мин');
+    expect(timeUntil('2026-09-03T08:00:00Z', now, 'en')).toBeNull();
+    expect(timeUntil('2026-09-01T07:00:00Z', now, 'en')).toBeNull();
+  });
+
+  it('puts overlapping bookings on separate lanes and keeps a short one wide enough to press', () => {
+    const at = (time: string) => Date.parse(`2026-09-01T${time}:00Z`);
+    const line = buildDayLine([
+      { id: 'long', start: at('10:00'), end: at('16:00') },
+      { id: 'over', start: at('11:00'), end: at('14:00') },
+      { id: 'short', start: at('16:45'), end: at('17:00') },
+    ])!;
+    expect(line.lanes).toBe(2);
+    expect(line.blocks.find((block) => block.id === 'over')?.lane).toBe(1);
+    const short = line.blocks.find((block) => block.id === 'short')!;
+    expect(short.width).toBeCloseTo(1 / 6);
+    expect(short.left + short.width).toBeLessThanOrEqual(1);
+    expect(buildDayLine([])).toBeNull();
+  });
+
+  it('treats a short sideways drag as no swipe and a quick flick as one', () => {
+    expect(swipeResult(-40, 600, 360)).toBeNull();
+    expect(swipeResult(-50, 60, 360)).toBe('next');
+    expect(swipeResult(130, 900, 360)).toBe('previous');
+  });
+
+  it('keeps the rarer booking steps one tap away, closes on Escape and sends the chosen one', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
+    try {
+      const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+      renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', rpcCalls });
+      const more = await screen.findByRole('button', { name: /^More actions: / });
+      fireEvent.click(more);
+      const sheet = screen.getByRole('dialog', { name: /^More actions: / });
+      const cancel = within(sheet).getByRole('button', { name: /^Cancel: / });
+      expect(cancel).toHaveFocus();
+      fireEvent.keyDown(document, { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(more).toHaveFocus();
+      expect(rpcCalls.some((call) => call.name === 'set_appointment_status')).toBe(false);
+
+      fireEvent.click(more);
+      fireEvent.click(screen.getByRole('button', { name: /^Cancel: / }));
+      await waitFor(() => expect(rpcCalls).toContainEqual({
+        name: 'set_appointment_status', args: { p_appointment_id: SESSION_ID, p_status: 'cancelled' },
+      }));
+    } finally { vi.useRealTimers(); }
   });
 });

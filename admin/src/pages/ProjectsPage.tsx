@@ -109,6 +109,7 @@ export function ProjectsPage() {
 
   return (
     <>
+      <div className="list-tools">
       {searchField}
       <div className="list-filter" role="group" aria-label={language === 'ru' ? 'Показать' : 'Show'}>
         {(Object.keys(FILTERS) as ProjectFilter[]).map((value) => (
@@ -116,6 +117,7 @@ export function ProjectsPage() {
             {FILTER_LABELS[language][value]}<span>{found.filter(FILTERS[value]).length}</span>
           </button>
         ))}
+      </div>
       </div>
       {matchingProjects.length === 0 ? (
         <EmptyState
@@ -128,6 +130,7 @@ export function ProjectsPage() {
           <RecordRow
             key={project.id}
             plain
+            columns
             to={`/projects/${project.id}`}
             title={data.clientNames.get(project.client_id) ?? project.title}
             summary={<>
@@ -138,8 +141,8 @@ export function ProjectsPage() {
               </span>
             </>}
             context={<>
-              <ArtistRelationship artistIds={[project.artist_id]} showEmpty />{' · '}
-              {t('common.updated', { date: formatDate(project.updated_at, language) })}
+              <ArtistRelationship artistIds={[project.artist_id]} showEmpty bare />
+              <span className="record-date">{' · '}{t('common.updated', { date: formatDate(project.updated_at, language) })}</span>
             </>}
           />
         ))}

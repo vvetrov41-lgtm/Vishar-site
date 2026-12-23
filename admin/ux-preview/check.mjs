@@ -104,13 +104,52 @@ try {
   const outline = await page.evaluate(() => getComputedStyle(document.activeElement).outlineStyle);
   await page.keyboard.press('Enter');
   await page.locator('.inbox-split-main .chat-head').waitFor();
-  const head = await page.evaluate(() => {
+  const chatTop = await page.evaluate(() => {
     scrollTo(0, 400);
     return document.querySelector('.chat-head').getBoundingClientRect().top - document.querySelector('.topbar').getBoundingClientRect().bottom;
   });
   check('conversation opens beside the list from the keyboard', await page.locator('.inbox-split-list .msg-row').count() > 3);
-  check('conversation header stays below the app bar', head >= -1, `${head}px`);
+  check('conversation header stays below the app bar', chatTop >= -1, `${chatTop}px`);
   console.log('     focus outline on a row (programmatic focus):', outline);
+
+  // Touch, as a finger sends it: a short drag cancels, a long one commits.
+  const drag = async (from, to, steps = 8) => {
+    const touch = await page.context().newCDPSession(page);
+    const send = (type, x, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    await send('touchStart', ...from);
+    for (let n = 1; n <= steps; n += 1) {
+      await send('touchMove', from[0] + ((to[0] - from[0]) * n) / steps, from[1] + ((to[1] - from[1]) * n) / steps);
+      await page.waitForTimeout(30);
+    }
+    await send('touchEnd');
+    await page.waitForTimeout(900);
+  };
+  page = await open(390, '/appointments', true);
+  const month = () => page.locator('.calendar-toolbar h3').innerText();
+  const box = await page.locator('.calendar-grid').boundingBox();
+  const mid = box.y + box.height / 2;
+  await drag([220, mid], [190, mid]);
+  check('a short sideways drag keeps the month', await month() === 'October 2026', await month());
+  await drag([320, mid], [90, mid]);
+  check('a swipe opens the next month', await month() === 'November 2026', await month());
+  await page.getByRole('button', { name: 'Previous month' }).click();
+  await page.waitForTimeout(900);
+  check('the button does the same and keeps focus', await month() === 'October 2026'
+    && await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Previous month'));
+
+  const more = page.getByRole('button', { name: /^More actions/ }).first();
+  await more.click();
+  await page.waitForTimeout(400);
+  const sheet = page.getByRole('dialog');
+  const small = await sheet.evaluate((node) => [...node.querySelectorAll('button')].filter((b) => b.offsetHeight < 44).length);
+  check('booking actions open as a sheet with full-size targets', small === 0 && await sheet.getByRole('button', { name: /^Cancel:/ }).count() === 1);
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'phone-sheet-en.png') });
+  const head = await sheet.locator('.more-actions-head').boundingBox();
+  await drag([195, head.y + 20], [195, head.y + 50]);
+  check('a short pull keeps the sheet', await sheet.count() === 1);
+  await drag([195, head.y + 20], [195, head.y + 190]);
+  check('a long pull closes it and focus returns', await sheet.count() === 0
+    && await page.evaluate(() => document.activeElement?.classList.contains('more-actions-trigger')));
 
   for (const [width, mobile] of [[1440, false], [390, true]]) {
     page = await open(width, '/appointments', mobile);

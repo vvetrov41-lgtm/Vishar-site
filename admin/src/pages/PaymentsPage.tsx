@@ -72,7 +72,7 @@ function requestSummaryLabel(
   copy: PaymentCopy,
 ): string {
   const session = request.session_start_at
-    ? new Date(request.session_start_at).toLocaleString(locale)
+    ? new Date(request.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
     : copy.noSessionDate;
   return `${request.client_name} · ${session} · ${money(request.outstanding_amount, request.currency, locale)} ${copy.outstanding}`;
 }
@@ -962,7 +962,7 @@ function PaymentsWorkspace() {
                               new Date(candidate.occurred_at).toLocaleDateString(locale),
                               candidate.suggested_payment_request.client_name,
                               candidate.suggested_payment_request.session_start_at
-                                ? new Date(candidate.suggested_payment_request.session_start_at).toLocaleString(locale)
+                                ? new Date(candidate.suggested_payment_request.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
                                 : copy.noSessionDate,
                             )}
                           </p>
@@ -1040,7 +1040,7 @@ function PaymentsWorkspace() {
                                     <option key={option.payment_transaction_id} value={option.payment_transaction_id}>
                                       {option.client_name}
                                       {option.invoice_number ? ` · ${option.invoice_number}` : option.session_start_at ? ` · ${new Date(option.session_start_at).toLocaleDateString(locale)}` : ''}
-                                      {option.purpose === 'deposit' ? ` · ${copy.depositSuffix}` : ''} · {money(option.amount, option.currency, locale)} · {new Date(option.occurred_at).toLocaleString(locale)}
+                                      {option.purpose === 'deposit' ? ` · ${copy.depositSuffix}` : ''} · {money(option.amount, option.currency, locale)} · {new Date(option.occurred_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}
                                     </option>
                                   ))}
                                 </select>
@@ -1075,7 +1075,7 @@ function PaymentsWorkspace() {
                                   <option value="">{language === 'ru' ? 'Выбери клиента и сеанс' : 'Choose client and session'}</option>
                                   {legacyOptions.map((option) => (
                                     <option key={option.session_id} value={option.session_id}>
-                                      {option.client_name} · {new Date(option.session_start_at).toLocaleString(locale)} · {money(option.amount, option.currency, locale)}
+                                      {option.client_name} · {new Date(option.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })} · {money(option.amount, option.currency, locale)}
                                     </option>
                                   ))}
                                 </select>
@@ -1120,7 +1120,7 @@ function PaymentsWorkspace() {
                                       <option value="">{language === 'ru' ? 'Выбери сеанс' : 'Choose a session'}</option>
                                       {bankSessionOptions.map((entry) => (
                                           <option key={entry.id} value={entry.id}>
-                                            {clientNames.get(entry.client_id) ?? copy.clientUnknown} · {new Date(entry.start_at).toLocaleString(locale)}
+                                            {clientNames.get(entry.client_id) ?? copy.clientUnknown} · {new Date(entry.start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}
                                           </option>
                                         ))}
                                     </select>
