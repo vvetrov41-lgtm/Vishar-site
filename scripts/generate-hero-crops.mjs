@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /*
- * Opening-frame crops for the portfolio pages.
+ * Opening frames that need a crop or size the galleries do not provide.
  *
- * Every frame is a plain crop and resize of a published tattoo photograph:
+ * Every frame is a plain crop and resize of a published photograph:
  * no colour, contrast or retouching changes. Sources stay untouched; the
  * output in assets/hero/ is committed.
  *
@@ -24,6 +24,8 @@ const FRAMES = [
   { out: 'eyes-5', src: 'colour-realism/08.jpg', x: 0.57, y: 0.352, w: 0.36, ...EYES },
   { out: 'eyes-6', src: 'colour-realism/04.jpg', x: 0.5, y: 0.405, w: 0.4, ...EYES },
   { out: 'black-grey', src: 'black-grey/11.jpg', x: 0.5, y: 0.42, w: 1, ratio: 1.12, widths: [800, 1280, 1800] },
+  { out: 'artist', src: 'gallery/02.jpg', x: 0.5, y: 0.5, w: 1, ratio: 0.8, widths: [640, 960, 1228] },
+  { out: 'magazine', src: 'gallery/03.jpg', x: 0.5, y: 0.5, w: 1, ratio: 0.7285, widths: [480, 800, 1200] },
   { out: 'large-scale', src: 'large-scale/04.jpg', x: 0.5, y: 0.5, w: 1, ratio: 0.75, widths: [640, 1080, 1600] }
 ];
 

@@ -114,6 +114,7 @@
     @media(prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
   </style>
   <script>window.PAGE_ID = 'booking';</script>
+<link rel="stylesheet" href="/assets/css/studio.css?v=20261223"><link rel="stylesheet" href="/assets/css/studio-forms.css?v=20261223">
 </head>
 <body class="antialiased">
   <a class="skip-link" href="#main-content">Skip to main content</a>
@@ -229,31 +230,23 @@
     <!-- /build:nav -->
   </div>
   <main id="main-content" tabindex="-1">
-    <div class="pt-20 px-6 max-w-[1100px] mx-auto">
-      <nav aria-label="Breadcrumb" class="text-xs text-white/50"><a href="/" class="text-white/60 hover:text-white">Home</a><span class="mx-2">/</span><span class="text-white/70">Tattoo enquiry</span></nav>
-    </div>
+    <div class="crumbs wrap"><nav aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Tattoo enquiry</span></nav></div>
 
-    <header class="pt-6 pb-8 md:pt-10 md:pb-12 px-6">
-      <div class="max-w-[900px] mx-auto text-center">
-        <h1 class="hero-title text-3xl md:text-5xl font-semibold mb-3">Tell me about your tattoo.</h1>
-        <p class="text-sm md:text-base leading-relaxed text-white/70">
-          <span class="block sm:inline">Private studio in West Kensington, London</span>
-          <span class="hidden sm:inline" aria-hidden="true"> · </span><span>£140/hour · £980 for 7 hours</span>
-        </p>
-      </div>
-    </header>
+    <div class="enquiry wrap">
+      <header>
+        <h1 class="display hero-title">Tell me about your tattoo.</h1>
+        <p class="enquiry-rate"><span>Private studio in West Kensington, London</span> <span aria-hidden="true">·</span> <span>£140/hour · £980 for 7 hours</span></p>
+      </header>
 
-    <section class="px-6 pb-24">
-      <div class="max-w-[1200px] mx-auto grid md:grid-cols-2 gap-8 lg:gap-12 items-start">
-        <div>
-          <div id="booking-calculator-option" class="rounded-2xl border border-white/10 bg-white/[0.03] p-4 mb-4">
+      <div class="enquiry-main">
+          <div id="booking-calculator-option" class="calculator-option">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div><p class="text-sm font-medium">Want to check the price first?</p><p class="text-xs text-white/50 mt-1">Optional · Estimate your total project budget before sending an enquiry. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront.</p></div>
               <a id="booking-calculator-open" class="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-3 text-sm font-medium hover:bg-white/10" href="/tattoo-price-calculator/">Open calculator</a>
             </div>
           </div>
           <div id="enquiry-v2" aria-live="off"></div>
-          <form id="tattoo-enquiry-form" class="rounded-3xl border border-white/10 bg-white/[0.03] p-6 md:p-10" novalidate>
+          <form id="tattoo-enquiry-form" class="legacy-form" novalidate>
             <div class="grid md:grid-cols-2 gap-5">
               <label><span class="field-label">Full name <span class="required">*</span></span><input class="form-field" type="text" name="name" autocomplete="name" maxlength="120" required></label>
               <label><span class="field-label">Email <span class="required">*</span></span><input class="form-field" type="email" name="email" autocomplete="email" maxlength="320" required></label>
@@ -278,31 +271,27 @@
             <button id="enquiry-submit" type="submit" class="mt-7 w-full rounded-full bg-white px-6 py-4 font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Send enquiry to Vladimir</button>
             <p id="enquiry-status" class="status-box mt-4 text-sm text-white/50" role="status" aria-live="polite"></p>
           </form>
-          <div id="enquiry-success" class="hidden rounded-3xl border border-green-400/30 bg-green-400/10 p-6 md:p-10" role="status" aria-live="polite" tabindex="-1">
-            <p class="text-xs uppercase tracking-[0.25em] text-green-400 mb-4">Enquiry sent</p>
-            <h2 class="text-2xl md:text-3xl font-semibold mb-4">Thank you. Your enquiry has been sent.</h2>
+          <div id="enquiry-success" class="hidden enquiry-success" role="status" aria-live="polite" tabindex="-1">
+            <p class="kicker">Enquiry sent</p>
+            <h2 class="section-title">Thank you. Your enquiry has been sent.</h2>
             <p id="enquiry-success-message" class="text-sm md:text-base leading-relaxed text-white/60"></p>
           </div>
-        </div>
-        <aside>
-          <div id="booking-consent"></div>
-          <div class="space-y-5">
-            <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-              <p class="text-xs uppercase tracking-[0.25em] text-white/35 mb-4">Before you send</p>
-              <ul class="space-y-3 text-sm leading-relaxed text-white/50">
-                <li>I focus on medium and large colour or black-and-grey realism projects.</li>
-                <li>For cover-ups, please attach at least one clear photo of the existing tattoo. A close-up and a wider placement photo are recommended.</li>
-                <li>I’ll confirm the exact studio address with your appointment.</li>
-              </ul>
-            </div>
-            <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-              <p class="text-sm font-medium mb-2">What happens next?</p>
-              <p class="text-sm leading-relaxed text-white/50">I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
-            </div>
-          </div>
-        </aside>
       </div>
-    </section>
+
+      <aside>
+          <div id="booking-consent"></div>
+          <div class="enquiry-notes">
+            <h2>What happens next?</h2>
+            <p>I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
+            <h2>Before you send</h2>
+            <ul>
+              <li>I focus on medium and large colour or black-and-grey realism projects.</li>
+              <li>For cover-ups, please attach at least one clear photo of the existing tattoo. A close-up and a wider placement photo are recommended.</li>
+              <li>I’ll confirm the exact studio address with your appointment.</li>
+            </ul>
+          </div>
+      </aside>
+    </div>
 </main>
 <dialog id="booking-calculator-dialog" aria-labelledby="booking-calculator-title">
   <div class="booking-calculator-header"><h2 id="booking-calculator-title" class="text-lg font-semibold">Tattoo price calculator</h2><button id="booking-calculator-close" type="button" aria-label="Close calculator">×</button></div>
