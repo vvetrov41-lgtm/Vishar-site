@@ -247,6 +247,11 @@ describe('today workspace', () => {
     expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
   });
 
+  it.each(['gmail_client_metadata_snapshots', 'email_messages'])('warns when %s cannot be read', async (table) => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failTable: table });
+    expect(await screen.findByText(/Email could not be read/)).toBeInTheDocument();
+  });
+
   it('says the status is unknown instead of looking healthy when the read fails', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
     expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();

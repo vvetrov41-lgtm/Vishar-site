@@ -65,6 +65,7 @@ interface TodayCoreData {
   conversations: ConversationSummary[];
   emailThreads: EmailThread[];
   clientNames: Map<string, string>;
+  emailUnavailable?: boolean;
 }
 
 interface TodaySupplementalData {
@@ -139,10 +140,10 @@ export function DashboardPage() {
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? todayRequest('enquiries', () => api.listEnquiries({ artistId })) : Promise.resolve([]),
       mayViewEnquiries ? todayRequest('conversations', () => api.listConversations({ limit: 50 })) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => []) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => null) : Promise.resolve([]),
     ]);
 
-    const emailThreads = groupEmailThreads(emailMessages);
+    const emailThreads = groupEmailThreads(emailMessages ?? []);
 
     // Resolve only names needed by the critical path. Project/follow-up-only
     // clients are resolved in the supplemental lane and merged later.
@@ -155,6 +156,7 @@ export function DashboardPage() {
       enquiries,
       conversations,
       emailThreads,
+      emailUnavailable: emailMessages === null,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
   });
@@ -203,13 +205,14 @@ export function DashboardPage() {
     };
   });
 
-  const gmailState = useTodayResource<GmailAwaitingReply[]>(api, readyKey, 'gmail', async () => {
+  // Null when the read failed: an empty list would look like nothing is waiting.
+  const gmailState = useTodayResource<GmailAwaitingReply[] | null>(api, readyKey, 'gmail', async () => {
     if (!mayViewEnquiries) return [];
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
       .then((snapshots) => snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      }))).catch(() => []);
+      }))).catch(() => null);
   });
 
   const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
@@ -357,6 +360,9 @@ export function DashboardPage() {
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
         {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {/* The server pulse carries its own Gmail notice. */}
+        {!serverPulse && (coreData?.emailUnavailable || (gmailState.data === null && !gmailState.loading))
+          ? <p className="notice warn" role="alert">{t('today.messagesUnknown')}</p> : null}
         {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?
