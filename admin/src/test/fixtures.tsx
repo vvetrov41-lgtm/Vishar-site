@@ -1036,11 +1036,12 @@ export function createFakeClient(options: FakeClientOptions): CrmClient {
         return chain;
       },
       maybeSingle: () => {
-        const filtered = applyFilters(result.data);
-        return Promise.resolve({
-          data: Array.isArray(filtered) ? (filtered[0] ?? null) : filtered,
-          error: result.error,
-        });
+        const read = () => {
+          const filtered = applyFilters(result.data);
+          return { data: Array.isArray(filtered) ? (filtered[0] ?? null) : filtered, error: result.error };
+        };
+        const barrier = options.tableBarrier?.[table];
+        return barrier ? barrier.then(read) : Promise.resolve(read());
       },
       // Match a real thenable: a rejected controlled read must reach the
       // awaiting loader, rather than become an unhandled test rejection.

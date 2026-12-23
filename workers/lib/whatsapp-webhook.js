@@ -321,6 +321,10 @@ async function ingestMessages(value, route, supabase) {
       // RPC. Until storage accepts longer text, its rejection must produce
       // a retryable response, never an acknowledged silent drop.
     }
+    // Canonical media ingestion accepts only a null body. Persist signed
+    // video/document captions separately after its idempotent receipt.
+    const mediaCaption = (messageType === 'video' || messageType === 'document')
+      ? boundedMediaCaption(message?.[messageType]) : null;
 
     const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
       p_artist_id: route.artistId,
@@ -342,6 +346,23 @@ async function ingestMessages(value, route, supabase) {
       const error = new Error('whatsapp_inbound_receipt_invalid');
       error.code = 'whatsapp_inbound_receipt_invalid';
       throw error;
+    }
+
+    if (mediaCaption !== null) {
+      const captionReceipt = await supabase.rpc('service_record_whatsapp_media_caption', {
+        p_artist_id: route.artistId,
+        p_integration_key: route.integrationKey,
+        p_provider_message_id: providerMessageId,
+        p_external_contact_id: contactWaId,
+        p_message_type: messageType,
+        p_direction: 'inbound',
+        p_caption: mediaCaption,
+      });
+      // Do not ACK a lost or ambiguous caption. Meta retries are safe because
+      // the canonical message is unique on artist/channel/provider id.
+      if (captionReceipt?.recorded !== true) {
+        throw receiptFailure('whatsapp_inbound_caption_receipt_invalid');
+      }
     }
 
     // The signed webhook carries a short-lived Meta media identifier, never
@@ -399,12 +420,24 @@ export function normaliseEcho(echo) {
     body = typeof echo?.text?.body === 'string' ? echo.text.body : '';
     if (!body.trim() || body.length > 4096) return null;
   }
-  // Photos and voice notes the artist sent from the app are queued for the
-  // media drain like inbound ones; the source never reaches the message row.
-  const media = messageType === 'image' || messageType === 'audio' ? echo?.[messageType] : null;
-  const mediaId = typeof media?.id === 'string' && /^[0-9]{5,32}$/.test(media.id.trim()) ? media.id.trim() : null;
-  const caption = messageType === 'image' ? imageCaption(media) : null;
+  // Only image/audio have a download queue. Video/document captions still
+  // belong to a recorded provider-app echo, never to an invented media row.
+  const media = ['image', 'audio', 'video', 'document'].includes(messageType)
+    ? echo?.[messageType] : null;
+  const mediaId = (messageType === 'image' || messageType === 'audio')
+    && typeof media?.id === 'string' && /^[0-9]{5,32}$/.test(media.id.trim())
+    ? media.id.trim() : null;
+  const caption = messageType === 'image' ? imageCaption(media)
+    : (messageType === 'video' || messageType === 'document')
+      ? boundedMediaCaption(media) : null;
   return { contactWaId, providerMessageId, providerTimestamp, messageType, body, mediaId, caption };
+}
+
+/** Never silently truncate a signed video/document caption. */
+function boundedMediaCaption(media) {
+  const caption = typeof media?.caption === 'string' ? media.caption.trim() : '';
+  if (caption.length > 4096) throw receiptFailure('whatsapp_media_caption_too_long');
+  return caption || null;
 }
 
 /** A photo caption, trimmed; null when absent or longer than a message body. */
@@ -418,7 +451,7 @@ async function ingestEchoes(value, route, supabase) {
   for (const echo of echoes) {
     const normalised = normaliseEcho(echo);
     if (!normalised) continue;
-    await supabase.rpc('record_communication_outbound_echo', {
+    const echoReceipt = await supabase.rpc('record_communication_outbound_echo', {
       p_artist_id: route.artistId,
       p_channel: 'whatsapp',
       p_integration_key: route.integrationKey,
@@ -429,6 +462,28 @@ async function ingestEchoes(value, route, supabase) {
       p_body: normalised.body,
       p_attachments: [],
     });
+    if (normalised.caption !== null
+        && (normalised.messageType === 'video' || normalised.messageType === 'document')) {
+      const captionReceipt = await supabase.rpc('service_record_whatsapp_media_caption', {
+        p_artist_id: route.artistId,
+        p_integration_key: route.integrationKey,
+        p_provider_message_id: normalised.providerMessageId,
+        p_external_contact_id: normalised.contactWaId,
+        p_message_type: normalised.messageType,
+        p_direction: 'outbound',
+        p_caption: normalised.caption,
+      });
+      // The legacy echo RPC returns the same null message_id both for
+      // duplicate provider IDs and ignored unknown contacts. Only an
+      // explicit artist-scoped SQL "unknown_contact" result may be ACKed.
+      const explicitlyIgnored = echoReceipt?.changed === false
+        && echoReceipt?.message_id === null
+        && captionReceipt?.recorded === false
+        && captionReceipt?.reason === 'unknown_contact';
+      if (captionReceipt?.recorded !== true && !explicitlyIgnored) {
+        throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
+      }
+    }
     if (normalised.mediaId) {
       await queueCommunicationMedia(supabase, {
         artistId: route.artistId, channel: 'whatsapp', integrationKey: route.integrationKey,

@@ -18,6 +18,7 @@ import { conversationNeedsReply, type ConversationSummary } from './communicatio
 import { clientEmailThreadKey, emailThreadRouteKey, threadNeedsOperator, type EmailThread } from './email-threads';
 import { isActionableConversation } from './inbox-items';
 import type { MonzoReconciliationCandidate } from './payment-api';
+import { integrationHealth, type IntegrationStatus } from './integration-health';
 import { enquiryHeadline } from './enquiry-summary';
 import type { Enquiry, FollowUp, Project } from './types';
 
@@ -32,6 +33,9 @@ export type TodayItemKind =
   | 'new_enquiry'
   | 'overdue_follow_up'
   | 'integration_failure'
+  | 'integration_attention'
+  // A booking Google Calendar does not show as the CRM has it.
+  | 'calendar_sync'
   // Only the server pulse produces these (Phase 4): they need the
   // deterministic attention layer, which the browser cannot compute.
   | 'conflict'
@@ -63,6 +67,7 @@ const KIND_ORDER: TodayItemKind[] = [
   'new_enquiry',
   'overdue_follow_up',
   'integration_failure',
+  'integration_attention',
 ];
 
 export interface TodayItem {
@@ -145,6 +150,15 @@ export interface TodayInput {
   acknowledgements: AttentionAcknowledgement[];
   reconciliationCandidates: MonzoReconciliationCandidate[];
   failedJobCount: number;
+  /**
+   * Server-authorised integration status (list_integration_status). Only rows
+   * that integrationHealth() classes as needs_attention become Today items, so
+   * a revoked grant stays visible whatever the cached last success says, and an
+   * intentionally disabled integration stays silent.
+   */
+  integrationStatuses?: IntegrationStatus[];
+  /** When set, only that artist's own integrations, plus workspace-owned ones, appear. */
+  artistId?: string | null;
   /** Resolves a client id to a name, so no row is identified by a uuid. */
   clientName: (clientId: string) => string | null;
 }
@@ -399,6 +413,25 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       subject: null,
       at: null,
       detail: String(input.failedJobCount),
+      urgent: false,
+      acknowledgement: null,
+    });
+  }
+
+  // One row per integration, distinct from the failed-delivery row above.
+  const seenIntegrations = new Set<string>();
+  for (const status of input.integrationStatuses ?? []) {
+    if (seenIntegrations.has(status.integration_id)) continue;
+    seenIntegrations.add(status.integration_id);
+    if (input.artistId && status.owner_kind === 'artist' && status.owner_id !== input.artistId) continue;
+    if (integrationHealth(status) !== 'needs_attention') continue;
+    items.push({
+      key: `integration-attention-${status.integration_id}`,
+      kind: 'integration_attention',
+      href: '/integrations',
+      subject: status.display_label ?? status.provider,
+      at: status.last_error_at,
+      detail: null,
       urgent: false,
       acknowledgement: null,
     });

@@ -30,6 +30,7 @@ test('snapshot keeps only matched known clients and the newest metadata', () => 
     client_id: '22222222-2222-4222-8222-222222222222',
     subject: 'newer',
     last_message_at: '2026-09-17T12:00:00.000Z',
+    last_inbound_at: '2026-09-17T10:00:00.000Z',
     direction: 'outbound',
     refreshed_at: refreshedAt,
   }]);
@@ -157,16 +158,17 @@ test('a run stays inside the Worker subrequest limit even in the worst case', ()
     + 1 // message list
     + __testing.METADATA_MESSAGES_PER_RUN
     + 1 // match known clients
-    + 2 // snapshot upsert and prune
+    + 3 // snapshot upsert, old-schema retry, prune
     + 1 // history candidates
-    + __testing.HISTORY_CLIENTS_PER_RUN * (1 + __testing.HISTORY_MESSAGES_PER_CLIENT + 1)
+    + (__testing.HISTORY_CLIENTS_PER_RUN + __testing.HISTORY_INBOUND_LOOKUPS_PER_RUN)
+      * (1 + __testing.HISTORY_MESSAGES_PER_CLIENT + 1)
     + 1 + 2 * MAX_CAPTURE_PER_RUN; // selector + two full reads and writes
   assert.ok(worstCase <= __testing.SUBREQUEST_BUDGET, `worst case ${worstCase}`);
   assert.ok(__testing.SUBREQUEST_BUDGET < 50, 'below the free-plan cap of 50 subrequests');
 });
 
 test('a reply run stays inside the same subrequest limit', () => {
-  const worstCase = 1 + 1 + 1 + 1 + __testing.METADATA_MESSAGES_PER_RUN + 1 + 2
+  const worstCase = 1 + 1 + 1 + 1 + __testing.METADATA_MESSAGES_PER_RUN + 1 + 3
     + 1 // outbound evidence
     + 1 // reply candidates
     + __testing.REPLY_ENQUIRIES_PER_RUN * (1 + 1 + 1) // list, oldest message, record
@@ -439,4 +441,89 @@ test('domain alias metadata and history only match the verified owner mailbox', 
   const sentCopy={...m,payload:{headers:[{name:'From',value:'info@vishartattoo.com'},{name:'To',value:'known@example.com'}]}};
   assert.equal(__testing.metadataCorrespondent(sentCopy,'vvetrov41@gmail.com')?.direction,'outbound');
   assert.equal(__testing.metadataCorrespondent(sentCopy,'vvetrov41@gmail.com')?.sent,undefined);
+});
+
+
+test('history lookup recovers incoming correspondence hidden behind outgoing mail', async () => {
+  const recorded = [];
+  const fetchImpl = async (url, init = {}) => {
+    const href = String(url);
+    if (href.includes('/rpc/service_list_gmail_history_candidates')) {
+      return jsonResponse([{ client_id: CLIENT, client_email: 'client@example.com' }]);
+    }
+    if (href.includes('/rpc/service_record_gmail_client_history')) {
+      recorded.push(JSON.parse(init.body));
+      return jsonResponse(null);
+    }
+    if (href.includes('/messages?')) {
+      const q = new URL(href).searchParams.get('q');
+      return jsonResponse({ messages: [{ id: q.startsWith('from:') ? 'incoming123' : 'outgoing123' }] });
+    }
+    const inbound = href.includes('incoming123');
+    return jsonResponse({
+      internalDate: String(Date.parse(inbound ? '2026-09-10T12:00:00Z' : '2026-09-17T12:00:00Z')),
+      payload: { headers: [
+        { name: 'From', value: inbound ? 'client@example.com' : 'studio@example.com' },
+        { name: 'To', value: inbound ? 'studio@example.com' : 'client@example.com' },
+      ] },
+    });
+  };
+  assert.equal(await __testing.backfillClientHistory(ENV, ARTIST, 'token', 'studio@example.com', fetchImpl), 1);
+  assert.deepEqual(recorded.map(r => [r.p_direction, r.p_last_message_at]), [
+    ['inbound', '2026-09-10T12:00:00.000Z'],
+    ['outbound', '2026-09-17T12:00:00.000Z'],
+  ]);
+});
+
+test('old schema compatibility retries only the exact missing inbound column', async () => {
+  const posts = [];
+  const row = { artist_id: ARTIST, client_id: CLIENT, last_inbound_at: '2026-09-17T10:00:00Z' };
+  await __testing.persistSnapshot(ENV, ARTIST, [row], '2026-09-18T00:00:00Z', async (_url, init) => {
+    if (init.method === 'DELETE') return jsonResponse(null);
+    posts.push(JSON.parse(init.body));
+    return posts.length === 1
+      ? jsonResponse({code:'PGRST204', message:"Could not find the 'last_inbound_at' column"}, 400)
+      : jsonResponse(null);
+  });
+  assert.deepEqual(posts, [[row], [{artist_id: ARTIST, client_id: CLIENT}]]);
+  let attempts = 0;
+  await assert.rejects(__testing.persistSnapshot(ENV, ARTIST, [row], '2026-09-18T00:00:00Z', async () => {
+    attempts++;
+    return jsonResponse({ code:'PGRST204', message:"Could not find the 'unrelated' column" }, 400);
+  }));
+  assert.equal(attempts, 1);
+});
+
+
+test('history bounds independent incoming searches and does not mark deferred candidates checked', async () => {
+  const recorded = [];
+  const lookups = [];
+  const second = '33333333-3333-4333-8333-333333333333';
+  const fetchImpl = async (url, init = {}) => {
+    const href = String(url);
+    if (href.includes('/rpc/service_list_gmail_history_candidates')) {
+      return jsonResponse([{ client_id: CLIENT, client_email: 'client@example.com' },
+        {client_id: second, client_email: 'second@example.com'}]);
+    }
+    if (href.includes('/rpc/service_record_gmail_client_history')) {
+      recorded.push(JSON.parse(init.body));
+      return jsonResponse(null);
+    }
+    if (href.includes('/messages?')) {
+      const q = new URL(href).searchParams.get('q');
+      lookups.push(q);
+      if (q.startsWith('from:')) return jsonResponse({});
+      return jsonResponse({messages:[{id:q.includes('second@') ? 'secondout123' : 'clientout123'}]});
+    }
+    return jsonResponse({
+      internalDate: String(Date.parse('2026-09-17T12:00:00Z')),
+      payload:{headers:[
+        {name:'From',value:'studio@example.com'},
+        {name:'To',value:href.includes('secondout123') ? 'second@example.com' : 'client@example.com'},
+      ]},
+    });
+  };
+  assert.equal(await __testing.backfillClientHistory(ENV, ARTIST, 'token', 'studio@example.com', fetchImpl), 1);
+  assert.equal(lookups.filter(q => q.startsWith('from:')).length, 1);
+  assert.deepEqual(recorded.map(r => r.p_client_id), [CLIENT]);
 });
