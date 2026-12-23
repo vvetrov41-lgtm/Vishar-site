@@ -389,13 +389,13 @@ html.motion-ready main .reveal:not(.visible) { opacity: 0; transform: translateY
 .opening-artist { min-height: 100svh; display: flex; flex-direction: column; isolation: isolate; overflow: hidden; }
 .opening-artist .opening-photo { position: absolute; inset: 56px 0 0 auto; width: 100%; z-index: -1; }
 .opening-artist .opening-photo img { object-position: 50% 12%; }
-.opening-artist .opening-photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #000 3%, rgb(0 0 0 / 62%) 26%, transparent 55%); }
+.opening-artist .opening-photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #000 3%, rgb(0 0 0 / 62%) 26%, transparent 55%), linear-gradient(180deg, #000, transparent 12%); }
 .opening-artist .opening-copy { margin-top: auto; padding-bottom: clamp(2rem, 6svh, 4rem); }
 .opening-artist .display { font-size: clamp(3.25rem, 11.4vw, 12.5rem); line-height: .9; letter-spacing: -.055em; }
 .opening-artist .lead { margin-top: 1.4rem; }
 @media (min-width: 900px) {
   .opening-artist .opening-photo { width: 62vw; }
-  .opening-artist .opening-photo::after { background: linear-gradient(0deg, #000 2%, rgb(0 0 0 / 45%) 30%, transparent 58%), linear-gradient(90deg, #000, transparent 28%); }
+  .opening-artist .opening-photo::after { background: linear-gradient(0deg, #000 2%, rgb(0 0 0 / 45%) 30%, transparent 58%), linear-gradient(90deg, #000, transparent 28%), linear-gradient(180deg, #000, transparent 14%), linear-gradient(270deg, #000, transparent 10%); }
 }
 .statement { font-size: clamp(1.5rem, 2.9vw, 2.75rem); line-height: 1.24; letter-spacing: -.035em; text-wrap: pretty; color: var(--muted); }
 .statement a, .statement .text-white { color: var(--paper); }
