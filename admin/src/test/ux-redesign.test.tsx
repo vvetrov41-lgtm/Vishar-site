@@ -312,4 +312,29 @@ describe('second pass', () => {
       }));
     } finally { vi.useRealTimers(); }
   });
+
+  it('asks before marking a no-show and sends it only on the second answer', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
+    try {
+      const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+      const booked = { ...SESSION, id: 'booked', status: 'confirmed', start_at: '2026-09-01T18:00:00Z', end_at: '2026-09-01T19:00:00Z' };
+      renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', rpcCalls, extraSessions: [booked] });
+      await waitFor(() => expect(screen.getAllByRole('button', { name: /^More actions: / })).toHaveLength(2));
+      const more = screen.getAllByRole('button', { name: /^More actions: / })[1]!;
+      const ask = () => {
+        fireEvent.click(more);
+        fireEvent.click(screen.getByRole('button', { name: /^Mark no-show: / }));
+        return screen.getByRole('alertdialog', { name: 'Mark as no-show?' });
+      };
+
+      fireEvent.click(within(ask()).getByRole('button', { name: 'Keep booking' }));
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(rpcCalls.some((call) => call.name === 'set_appointment_status')).toBe(false);
+
+      fireEvent.click(within(ask()).getByRole('button', { name: 'Mark no-show' }));
+      await waitFor(() => expect(rpcCalls).toContainEqual({
+        name: 'set_appointment_status', args: { p_appointment_id: 'booked', p_status: 'no_show' },
+      }));
+    } finally { vi.useRealTimers(); }
+  });
 });

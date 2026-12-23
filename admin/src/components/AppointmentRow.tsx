@@ -63,18 +63,19 @@ export function AppointmentRow({
   // has not begun cannot be finished yet, so finishing it moves behind "more".
   const step = (status: SessionStatus, label: string): MoreAction => (
     { label, ariaLabel: `${label}: ${appointmentName}`, onSelect: () => onStatus(status) });
-  // The server lets no cancelled booking back to an active state. Only a visit
-  // whose time has passed can still be corrected, through its outcome.
-  const askToCancel = async () => {
+  // The server lets neither a cancelled nor a no-show booking back to an active
+  // state, and both sit one tap away, so each asks first.
+  const askThenClose = async (status: 'cancelled' | 'no_show') => {
     const which = client ? `${client.full_name} · ${appointmentName}` : appointmentName;
-    const final = Date.parse(appointment.start_at) > Date.now() ? ` ${copy.cancelFinal}` : '';
+    const final = Date.parse(appointment.start_at) > Date.now() ? ` ${copy.closeFinal}` : '';
+    const noShow = status === 'no_show';
     if (await confirmDialog({
-      title: copy.cancelTitle!,
+      title: noShow ? copy.noShowTitle! : copy.cancelTitle!,
       message: `${which}.${final}`,
-      confirmLabel: copy.cancelBooking!,
+      confirmLabel: noShow ? copy.markNoShow! : copy.cancelBooking!,
       cancelLabel: copy.keepBooking!,
       tone: 'danger',
-    })) onStatus('cancelled');
+    })) onStatus(status);
   };
   const begun = appointment.status === 'confirmed' && Date.parse(appointment.start_at) <= Date.now();
   const complete = step('completed', copy.markCompleted);
@@ -83,8 +84,8 @@ export function AppointmentRow({
     ...(begun ? [{ ...complete, primary: true }] : []),
   ];
   const rest: MoreAction[] = [
-    ...(appointment.status === 'confirmed' ? [...(begun ? [] : [complete]), step('no_show', copy.markNoShow)] : []),
-    { ...step('cancelled', copy.cancel), danger: true, onSelect: () => { void askToCancel(); } },
+    ...(appointment.status === 'confirmed' ? [...(begun ? [] : [complete]), { ...step('no_show', copy.markNoShow), onSelect: () => { void askThenClose('no_show'); } }] : []),
+    { ...step('cancelled', copy.cancel), danger: true, onSelect: () => { void askThenClose('cancelled'); } },
   ];
 
   return (
@@ -165,4 +166,4 @@ function durationValue(hours: number | null, language: Language): string { if (h
 function inputToIso(value: string): string | null { if (!value) return null; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString(); }
 function toDateTimeLocal(value: Date): string { const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16); }
 const TYPE_LABELS: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } };
-const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', cancelTitle: 'Cancel this booking?', cancelFinal: 'A cancelled booking cannot be restored, only booked again.', cancelBooking: 'Cancel booking', keepBooking: 'Keep booking', calendar: 'Calendar', answered: 'client replied' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', cancelTitle: 'Отменить запись?', cancelFinal: 'Вернуть отменённую запись нельзя, только создать новую.', cancelBooking: 'Отменить запись', keepBooking: 'Оставить запись', calendar: 'Календарь', answered: 'ответ клиента' } };
+const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', cancelTitle: 'Cancel this booking?', closeFinal: 'This booking cannot be restored afterwards, only booked again.', noShowTitle: 'Mark as no-show?', cancelBooking: 'Cancel booking', keepBooking: 'Keep booking', calendar: 'Calendar', answered: 'client replied' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', cancelTitle: 'Отменить запись?', closeFinal: 'Вернуть эту запись потом нельзя, только создать новую.', noShowTitle: 'Отметить, что клиент не пришёл?', cancelBooking: 'Отменить запись', keepBooking: 'Оставить запись', calendar: 'Календарь', answered: 'ответ клиента' } };
