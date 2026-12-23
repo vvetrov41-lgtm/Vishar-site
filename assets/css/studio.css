@@ -174,6 +174,8 @@ a.fact-link:hover { border-color: var(--paper); }
 .pair-healed .pair-frames > div { display: flex; flex-direction: column-reverse; }
 .pair-healed .pair-frames > :last-child .pair-label { color: var(--accent); }
 .pair-note { border-block: 1px solid var(--line); padding-block: clamp(2.5rem, 5vw, 4.5rem); }
+.guide-link { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 2rem; margin-bottom: clamp(1.75rem, 3.5vw, 3rem); padding-block: 1.1rem; border-block: 1px solid var(--line); font-size: 1.0625rem; }
+.guide-link a { display: inline-flex; align-items: center; min-height: 44px; }
 .pair-note-lead { margin-top: 1rem; font-size: 1.25rem; letter-spacing: -.02em; }
 .pair-note > div > p:not([class]) { color: var(--muted); line-height: 1.65; }
 .pair-note .fine { margin-top: 1.5rem; }
@@ -202,7 +204,13 @@ a.fact-link:hover { border-color: var(--paper); }
   .opening-colour .opening-copy { grid-template-columns: 7fr 5fr; align-items: end; gap: 3rem; padding-block: 1.25rem 2.25rem; }
   .opening-colour .display { max-width: 9em; }
 }
-@media (max-width: 767px) { .spectrum a:nth-child(n + 6) { display: none; } .spectrum a.is-open { flex-grow: 4.4; } }
+/* Phones get whole photographs to swipe through, never slivers of them. */
+@media (max-width: 767px) {
+  .opening-colour { min-height: 0; }
+  .spectrum { flex: none; min-height: 0; gap: 2px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; }
+  .spectrum::-webkit-scrollbar { display: none; }
+  .spectrum a, .spectrum a.is-open { flex: 0 0 86vw; aspect-ratio: 3 / 4; scroll-snap-align: start; transition: none; }
+}
 
 /* Black and grey: a single macro frame, title across the foot. */
 .opening-mono { min-height: 100svh; display: flex; flex-direction: column; isolation: isolate; overflow: hidden; }
@@ -253,6 +261,15 @@ a.fact-link:hover { border-color: var(--paper); }
 .cover-after figcaption { right: 1rem; bottom: 1.25rem; }
 .cover-before figcaption { left: .75rem; top: .55rem; }
 .opening-cover .opening-copy { padding-block: 1.75rem 0; }
+/* Phones and tablets: before and after side by side, neither covering the other. */
+@media (max-width: 899px) {
+  .opening-cover .cover-frames { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
+  .opening-cover .cover-after, .opening-cover .cover-before { aspect-ratio: 2 / 3; overflow: hidden; }
+  .opening-cover .cover-after { position: relative; }
+  .opening-cover .cover-before { order: -1; position: relative; left: auto; bottom: auto; width: auto; }
+  .opening-cover .cover-before img { aspect-ratio: auto; outline: 0; }
+  .opening-cover figcaption { inset: auto auto .75rem .75rem; }
+}
 .opening-cover .lead { margin-top: 1.4rem; }
 @media (min-width: 900px) {
   .opening-cover { display: grid; grid-template-columns: 46fr 54fr; height: min(100svh, 1000px); min-height: 660px; }

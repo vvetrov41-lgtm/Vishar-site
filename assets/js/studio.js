@@ -34,7 +34,8 @@
     strip.addEventListener('focus', function () { openStrip(strip); });
     strip.addEventListener('click', function (event) {
       if (event.metaKey || event.ctrlKey || event.shiftKey) return;
-      var ready = event.detail === 0 || pressedWhileOpen;
+      // On phones every photograph is already whole, so one tap is enough.
+      var ready = event.detail === 0 || pressedWhileOpen || window.matchMedia('(max-width: 767px)').matches;
       if (!ready) { event.preventDefault(); openStrip(strip); return; }
       if (openInGallery(strip)) event.preventDefault();
     });
