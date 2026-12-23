@@ -8,13 +8,13 @@ cannot read anything older. The data is intact; only this reader cuts it off.
 
 - `history-continuation-candidate.sql`: new `gpt_list_communication_messages_page`
   with `p_before_message_id` and `has_more`. Same artist pin, whole bodies.
-- `history-continuation-test.sql`: 13 pgTAP assertions, synthetic messages.
+- `history-continuation-test.sql`: 14 pgTAP assertions, synthetic messages.
 - `history-continuation-worker.patch`: gateway route, three action schemas,
   parity records, gateway test.
 
 ## Verified locally
 
-All 469 migrations on PG16, then the fixture: 13/13. With the patch applied:
+All 469 migrations on PG16, then the fixture: 14/14. With the patch applied:
 gateway, OpenAPI split, domain operation, MCP contract, MCP plugin tool,
 production config and action validation tests pass. `test-gpt-operator-parity`
 fails on purpose: no migration defines the new function yet.
@@ -29,7 +29,7 @@ Promotion adds a migration and a `supabase/function-manifest.tsv` line. #1668 an
 1. Copy the candidate to `supabase/migrations/<version newer than the tip>_…sql`.
 2. Add the manifest line and the ACL inventory entry.
 3. `git apply specs/whatsapp-inbound-reliability/history-continuation-worker.patch`.
-4. Move the fixture into `supabase/tests/`.
+4. Move the fixture into `supabase/tests/` and delete its `\ir` line.
 
 The database must be released before the Worker: the patched route calls the new
 function. #1609 stays open for receipts, health and recovery.
