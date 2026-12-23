@@ -192,7 +192,7 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
       <ClientMobileTabs active={mobileTab} onChange={setMobileTab} />
 
       <ClientMobileTabPanel tab="work" active={mobileTab}>
-        <NextActionCard snapshot={snapshot} />
+        <NextActionCard snapshot={snapshot} appointments={appointments} />
 
         {!client.archived_at && can(role, 'manageProjects') ? (
           <ClientProjectCreatePanel
@@ -470,28 +470,26 @@ function ClientStatusHeader({
           </dd>
         </div>
 
+        {deposit ? (
         <div>
           <dt>{t('clientWorkspace.deposit')}</dt>
           <dd>
-            {deposit ? (
               <Link to={`/projects/${deposit.id}`} className="client-workspace-fact">
                 <span className={depositTone(deposit.deposit_status)}>
                   {label('depositStatus', deposit.deposit_status)}
                 </span>
                 {' '}{deposit.title}
               </Link>
-            ) : (
-              <span className="client-workspace-fact muted">{t('clientWorkspace.noDeposit')}</span>
-            )}
           </dd>
         </div>
+        ) : null}
 
         {next ? <SessionDepositFact appointment={next} /> : null}
 
+        {conversation ? (
         <div>
           <dt>{language === 'ru' ? 'Последнее сообщение (WhatsApp / Instagram)' : 'Last WhatsApp / Instagram message'}</dt>
           <dd>
-            {conversation ? (
               <Link to={`/inbox/${conversation.id}`} className="client-workspace-fact">
                 {formatDateTime(conversation.last_message_at, language)}
                 {' '}
@@ -500,11 +498,9 @@ function ClientStatusHeader({
                   <> <span className="badge warn">{t('clientWorkspace.awaitingReply')}</span></>
                 ) : null}
               </Link>
-            ) : (
-              <span className="client-workspace-fact muted">{language === 'ru' ? 'Нет сообщений WhatsApp / Instagram' : 'No WhatsApp / Instagram messages'}</span>
-            )}
           </dd>
         </div>
+        ) : null}
 
         {replyConversation && replyConversation.id !== conversation?.id ? (
           <div>
@@ -523,13 +519,11 @@ function ClientStatusHeader({
             artistName={artist.display_name} onOpenMessages={onOpenMessages} />
         ))}
 
+        {open > 0 ? (
         <div>
           <dt>{t('clientWorkspace.followUps')}</dt>
           <dd>
             <span className="client-workspace-fact">
-              {open === 0 ? (
-                <span className="muted">{t('clientWorkspace.followUpsNone')}</span>
-              ) : (
                 <>
                   {overdue > 0 ? (
                     <span className="badge danger">
@@ -539,10 +533,10 @@ function ClientStatusHeader({
                   {overdue > 0 ? ' ' : null}
                   <span className="badge">{t('clientWorkspace.followUpsOpen', { count: open })}</span>
                 </>
-              )}
             </span>
           </dd>
         </div>
+        ) : null}
       </dl>
     </section>
   );
@@ -552,13 +546,17 @@ function ClientStatusHeader({
  * One recommended action. Not a row of equal-weight buttons: the point is that
  * the CRM has already read the state and has an opinion about what comes next.
  */
-function NextActionCard({ snapshot }: { snapshot: ClientWorkspaceSnapshot }) {
-  const { t } = useLanguage();
+function NextActionCard({ snapshot, appointments }: { snapshot: ClientWorkspaceSnapshot; appointments: Appointment[] }) {
+  const { t, language } = useLanguage();
   const { kind, href } = snapshot.nextAction;
+  // An action about one booking names it: it need not be the next one, and
+  // "not confirmed" beside a confirmed next booking reads as a contradiction.
+  const about = appointments.find((row) => href === `/appointments/${row.id}`);
 
   return (
     <section className="card client-next-action">
       <h2>{t('clientWorkspace.nextAction')}</h2>
+      {about ? <p className="client-next-action-when">{language === 'ru' ? 'Запись' : 'Booking'} {formatDateTime(about.start_at, language)}</p> : null}
       <p className="client-next-action-why">{t(`clientWorkspace.action.${kind}Why`)}</p>
       {href ? (
         <div className="actions">

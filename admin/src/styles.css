@@ -1535,3 +1535,20 @@ button { transition: background-color .18s var(--ease), border-color .18s var(--
 .record-hero > div:has(> button), .record-hero > .actions, .record-hero > div:has(> select) { flex: 0 0 auto; }
 .record-hero > .actions .badge { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; font-size: .92rem; }
 @media (min-width: 900px) { .record-hero > div:has(> select) { min-width: 220px; margin-left: auto; } }
+.client-next-action-when { margin: 0 0 2px; font-weight: 500; }
+@media (max-width: 640px) {
+  .enquiry-toolbar .enquiry-view-toggle button { padding-inline: 10px; }
+  .enquiry-toolbar .toolbar-status { flex-basis: 110px; }
+  .enquiry-toolbar-card { padding: 0; background: none; }
+  details.card.enquiry-manual { padding-block: 8px; }
+}
+.project-session-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.project-session-tools > * { margin: 0; }
+.project-session-tools > :has(input, select, textarea) { flex-basis: 100%; }
+@media (max-width: 640px) {
+  /* Short facts sit two to a row, so the work starts a screen sooner. */
+  .client-workspace-state { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .client-workspace-state > .client-email-fact { grid-column: 1 / -1; }
+}
+/* The checkout carries its own top spacing for the places where it stands alone. */
+.project-session-tools > .session-checkout { margin-top: 0 !important; }

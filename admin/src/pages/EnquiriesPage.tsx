@@ -224,7 +224,7 @@ export function EnquiriesPage() {
   return (
     <>
       {mayCreate ? (
-        <details className="card">
+        <details className="card enquiry-manual">
           <summary className="title">{copy.newManual}</summary>
           <p className="notice">{copy.intro}</p>
           {!selectedArtistId ? <p className="notice warn">{copy.chooseArtist}</p> : null}

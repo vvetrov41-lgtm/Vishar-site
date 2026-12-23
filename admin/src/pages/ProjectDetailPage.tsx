@@ -22,12 +22,15 @@ import { ProjectSourceEnquiry } from '../components/ProjectSourceEnquiry';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { calendarSyncLabel } from '../lib/calendar-sync';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
+import { confirmCloseBooking } from '../lib/confirm-close-booking';
+import { MoreActions } from '../components/MoreActions';
 import { Link } from '../lib/router';
 import { can, canAccess } from '../lib/permissions';
 import { formatDateTime, formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { typeLabel } from './AppointmentsPage';
 import type { Appointment } from '../lib/appointment-api';
+import type { SessionStatus } from '../lib/types';
 import type {
   InternalNote, Project, ProjectFinance, ProjectStatus, SessionFinance,
 } from '../lib/types';
@@ -386,14 +389,16 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
                     {mayViewFinance && price !== null ? ` · ${formatMoney(price, appointment.currency, language)}` : ''}
                     {` · ${copy.calendar}: ${calendarSyncLabel(appointment, language)}`}
                   </div>
-                  {!isArchived ? <SessionCheckout appointment={appointment} onChanged={reloadAfterFinancialChange} /> : null}
-
                   {active ? (
                     <BookingCardStatusLine
                       sessionId={appointment.id}
                       refreshKey={`${appointment.status}:${appointment.start_at}:${appointment.calendar_version}:${price ?? ''}:${project.deposit_status}:${appointment.payment_status}:${worked ?? ''}`}
                     />
                   ) : null}
+
+                  {/* The session's buttons share one row; an opened form takes a row of its own. */}
+                  <div className="project-session-tools">
+                  {!isArchived ? <SessionCheckout appointment={appointment} onChanged={reloadAfterFinancialChange} /> : null}
 
                   {mayManageAppointments && active ? (
                     <ProjectAppointmentEditor
@@ -406,30 +411,33 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
                     />
                   ) : null}
 
-                  {mayManageAppointments ? (
-                    <div className="actions" style={{ marginTop: 10 }}>
-                      {['draft', 'proposed'].includes(appointment.status) ? (
-                        <button type="button" disabled={busy} onClick={() => { void run(() => api.setAppointmentStatus(appointment.id, 'confirmed')); }}>
-                          {t('project.confirm')}
-                        </button>
-                      ) : null}
-                      {appointment.status === 'confirmed' ? (
-                        <>
-                          <button type="button" disabled={busy} onClick={() => { void run(() => api.setAppointmentStatus(appointment.id, 'completed')); }}>
-                            {t('project.markCompleted')}
-                          </button>
-                          <button type="button" disabled={busy} onClick={() => { void run(() => api.setAppointmentStatus(appointment.id, 'no_show')); }}>
-                            {t('project.markNoShow')}
-                          </button>
-                        </>
-                      ) : null}
-                      {active ? (
-                        <button type="button" className="danger" disabled={busy} onClick={() => { void run(() => api.setAppointmentStatus(appointment.id, 'cancelled')); }}>
-                          {t('project.cancel')}
-                        </button>
-                      ) : null}
-                    </div>
-                  ) : null}
+                  {mayManageAppointments && active ? (() => {
+                    // One step stays in view, the one the booking is waiting
+                    // for; the rest open from "more" and the final ones ask.
+                    const name = `${typeLabel(appointment.appointment_type, language)} · ${formatDateTime(appointment.start_at, language)}`;
+                    const set = (status: SessionStatus) => { void run(() => api.setAppointmentStatus(appointment.id, status)); };
+                    const close = async (status: 'cancelled' | 'no_show') => {
+                      const which = clientName ? `${clientName} · ${name}` : name;
+                      if (await confirmCloseBooking(status, which, appointment.start_at, language)) set(status);
+                    };
+                    const confirmed = appointment.status === 'confirmed';
+                    const begun = confirmed && Date.parse(appointment.start_at) <= Date.now();
+                    const complete = { label: t('project.markCompleted'), onSelect: () => set('completed') };
+                    return (
+                      <div className="actions">
+                        {!confirmed ? (
+                          <button type="button" className="primary" disabled={busy} onClick={() => set('confirmed')}>{t('project.confirm')}</button>
+                        ) : null}
+                        {begun ? <button type="button" className="primary" disabled={busy} onClick={complete.onSelect}>{complete.label}</button> : null}
+                        <MoreActions label={name} title={clientName ?? project.title} detail={name} disabled={busy} actions={[
+                          ...(confirmed && !begun ? [complete] : []),
+                          ...(confirmed ? [{ label: t('project.markNoShow'), onSelect: () => { void close('no_show'); } }] : []),
+                          { label: t('project.cancel'), danger: true, onSelect: () => { void close('cancelled'); } },
+                        ]} />
+                      </div>
+                    );
+                  })() : null}
+                  </div>
                 </div>
               );
             })}

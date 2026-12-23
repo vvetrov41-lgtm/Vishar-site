@@ -50,6 +50,10 @@ white pills, large radii) and its interactions from OpenUI.
   one filled button. Today's and the week's bookings are one line each until
   opened, since they hold attendance and artist that the day line does not. The
   activity feed is left to its own section.
+- **Project, client card, enquiries.** Cancel and no-show ask first everywhere
+  they are offered. A project session shows one step, the rest under "more". A
+  client's next action names its booking's date; empty facts are left out. On a
+  phone the facts sit two to a row and the enquiry filters are shorter.
 - **Calendar.** On a phone a month is seven round days with dots for the state of
   each booking, so the chosen day starts on the first screen. Swiping changes the
   month; the buttons do the same and now keep focus, because the toolbar and a

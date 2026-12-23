@@ -13,7 +13,7 @@ import { clientGroupTitle, countTodayGroups, gatherByClient, groupByClient, toda
 import { clearTodayCache } from '../lib/today-resource';
 import type { TodayItemKind } from '../lib/today-workspace';
 import {
-  CLIENT_ID, ENQUIRY_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
+  CLIENT_ID, ENQUIRY_ID, PROJECT_ID, SESSION, SESSION_ID, VLADIMIR_ARTIST_ID, renderWithSession,
 } from './fixtures';
 
 const FIRST = 'ba000000-0000-4000-8000-000000000011';
@@ -401,6 +401,40 @@ describe('second pass', () => {
       fireEvent.click(within(ask()).getByRole('button', { name: 'Mark no-show' }));
       await waitFor(() => expect(rpcCalls).toContainEqual({
         name: 'set_appointment_status', args: { p_appointment_id: 'booked', p_status: 'no_show' },
+      }));
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('asks on the project page too, and keeps one step per session in view', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
+    try {
+      const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+      const booked = { ...SESSION, id: 'booked', status: 'confirmed', start_at: '2026-09-01T18:00:00Z', end_at: '2026-09-01T19:00:00Z' };
+      renderWithSession(<App />, { role: 'owner', path: `/projects/${PROJECT_ID}`, rpcCalls, extraSessions: [booked] });
+      const openMore = async (item: RegExp) => {
+        const triggers = await screen.findAllByRole('button', { name: /^More actions: / });
+        for (const trigger of triggers) {
+          fireEvent.click(trigger);
+          const found = screen.queryByRole('button', { name: item });
+          if (found && screen.queryByRole('button', { name: 'Mark no-show' })) return found;
+          fireEvent.keyDown(document, { key: 'Escape' });
+        }
+        throw new Error('no confirmed booking');
+      };
+      expect(screen.queryByRole('button', { name: 'Mark no-show' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+
+      for (const [item, title] of [['Mark no-show', 'Mark as no-show?'], ['Cancel', 'Cancel this booking?']] as const) {
+        const name = new RegExp(`^${item}$`);
+        fireEvent.click(await openMore(name));
+        fireEvent.click(within(screen.getByRole('alertdialog', { name: title })).getByRole('button', { name: 'Keep booking' }));
+        await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+        expect(rpcCalls.some((call) => call.name === 'set_appointment_status')).toBe(false);
+      }
+      fireEvent.click(await openMore(/^Cancel$/));
+      fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Cancel this booking?' })).getByRole('button', { name: 'Cancel booking' }));
+      await waitFor(() => expect(rpcCalls).toContainEqual({
+        name: 'set_appointment_status', args: { p_appointment_id: 'booked', p_status: 'cancelled' },
       }));
     } finally { vi.useRealTimers(); }
   });
