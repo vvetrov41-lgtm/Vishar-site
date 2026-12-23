@@ -1,31 +1,6 @@
 /* Homepage only. The navigation and gallery contents are generated at build time. */
 :root {
-  --gutter: max(6vw, (100vw - 1440px) / 2);
-  --paper: #f6f4ef;
-  --accent: #88a8bb;
-  --muted: #b2b0ac;
-  --line: rgb(255 255 255 / 17%);
   --seq-overlap: 0px;
-}
-body { color: var(--paper); }
-:focus-visible { outline-color: #ffd4b9; }
-#site-nav nav { background: rgb(0 0 0 / 82%); }
-#site-nav nav > div:first-child { max-width: none; padding-inline: var(--gutter); }
-#site-nav nav > div:first-child > a { letter-spacing: -.045em; font-weight: 600; }
-#site-nav nav > div:first-child > div { color: #c5c5c5; }
-.mobile-enquiry { display: none; }
-@media (max-width: 1023px) {
-  .mobile-enquiry {
-    position: fixed;
-    display: flex;
-    align-items: center;
-    z-index: 101;
-    top: 6px;
-    right: calc(var(--gutter) + 44px);
-    height: 44px;
-    font-size: .875rem;
-    gap: .4rem;
-  }
 }
 .showcase {
   position: relative;
@@ -38,22 +13,7 @@ body { color: var(--paper); }
   background: black;
 }
 .showcase-copy { position: relative; z-index: 1; width: fit-content; }
-.studio-location, .section-label {
-  font-size: .7rem;
-  text-transform: uppercase;
-  letter-spacing: .18em;
-  font-weight: 500;
-  color: #dbd8d4;
-}
-.studio-location::before, .section-label::before {
-  content: "";
-  display: inline-block;
-  width: 2rem;
-  height: 1px;
-  margin-right: .8rem;
-  vertical-align: middle;
-  background: var(--accent);
-}
+.studio-location { font-size: .9375rem; font-weight: 500; color: #dbd8d4; }
 /* Keep size stable when the shared script adds its tablet title rule. */
 .showcase h1 {
   font-size: clamp(5rem, min(9.7vw, 16svh), 11rem) !important;
@@ -130,7 +90,6 @@ body { color: var(--paper); }
 .work-number {
   font-size: .75rem;
   font-variant-numeric: tabular-nums;
-  letter-spacing: .1em;
   color: #ccc;
   padding-right: 1.1rem;
   margin-right: .9rem;
@@ -172,8 +131,7 @@ body { color: var(--paper); }
   .work-controls p { flex: 1; margin: 0; font-size: .8125rem; }
   .work-number { padding-right: .6rem; margin-right: .45rem; font-size: .6875rem; }
   .showcase-copy { padding: 1rem var(--gutter) 0; width: 100%; }
-  .studio-location { font-size: .625rem; }
-  .section-label { text-wrap: balance; }
+  .studio-location { font-size: .875rem; }
   .showcase h1 { font-size: clamp(2.375rem, 12.2vw, 5rem) !important; margin: 1rem 0; }
   .studio-intro { font-size: 1rem; }
   .studio-actions { margin: 1.35rem 0 .875rem; gap: 1.25rem; }
@@ -186,7 +144,6 @@ body { color: var(--paper); }
   .studio-actions a { font-size: .8125rem; }
   .studio-actions .enquiry-link { padding-inline: .8rem; }
   .studio-actions .enquiry-link span { display: none; }
-  #site-nav nav > div:first-child > a { font-size: 1rem; }
   .studio-intro br { display: none; }
   .studio-intro { font-size: .9375rem; }
 }
@@ -203,64 +160,58 @@ body { color: var(--paper); }
 #portfolio.reveal { transform: none; opacity: 1; filter: none; transition: none; }
 #portfolio { padding: 5rem var(--gutter); border: 0; }
 .portfolio-heading, .portfolio-end {
-  max-width: 1400px;
+  max-width: 1440px;
   margin: 0 auto 2.5rem;
   display: flex;
   justify-content: space-between;
   align-items: end;
   gap: 1.5rem;
 }
-main h2, #portfolio-collections > div:first-child p {
-  font-size: clamp(2.5rem, 5vw, 5.25rem);
-  line-height: 1.05;
-  font-weight: 500;
-  letter-spacing: -.06em;
-  text-transform: none;
-  color: var(--paper);
-  text-align: left;
-}
-.portfolio-heading h2 { margin-top: 1.125rem; }
+main h2 { font-size: clamp(2.25rem, 4.6vw, 4.75rem); line-height: 1.02; font-weight: 500; letter-spacing: -.04em; text-wrap: balance; }
 .portfolio-heading > a, .portfolio-end > a:last-child { font-size: .9375rem; padding-block: .75rem; }
-#portfolio-grid { gap: clamp(6px, 1vw, 1rem); }
-#portfolio-collections { margin-block: clamp(4rem, 9vw, 9rem) 3rem; }
-#portfolio-collections > div:first-child { margin-bottom: 2.5rem; }
-#portfolio-collections .grid { gap: 2.25rem 1.25rem; }
-#portfolio-collections a { border: none; border-radius: 0; background: none; }
-#portfolio-collections a > div:last-child { padding: 1.25rem 0 0; }
-#portfolio-collections h3 { font-size: 1.5rem; letter-spacing: -.035em; font-weight: 500; }
-#portfolio-collections a p { color: var(--muted); }
-.portfolio-end { align-items: center; border-top: 1px solid var(--line); margin-bottom: 0; padding-top: 2rem; }
-#reviews, #about, #booking-process, #faq, #contact { padding: clamp(4rem, 7vw, 9rem) var(--gutter); }
-#reviews > div, #about > div, #booking-process > div, #contact > div { max-width: 1400px; }
-#reviews > div > div { background: none; border: 0; border-radius: 0; padding: 0; box-shadow: none; }
-#reviews-grid, #booking-process .grid { gap: 2rem; }
-#reviews-grid > div, #booking-process .grid > div {
-  background: none;
-  border: none;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  padding: 1.5rem 0 0;
+#portfolio-grid { max-width: 1440px; gap: clamp(6px, 1vw, 1rem); }
+#portfolio-collections { max-width: 1440px; margin: clamp(5rem, 10vw, 9.5rem) auto clamp(3rem, 5vw, 5rem); }
+@media (max-width: 639px) {
+  #portfolio-collections .shelf { grid-auto-flow: row; grid-template-columns: 1fr 1fr; gap: 1.75rem var(--gap); margin-inline: 0; padding: 0; overflow: visible; }
+  #portfolio-collections .shelf-item p { display: none; }
 }
-#reviews-grid p, #booking-process .grid p, #faq .faq-content { color: var(--muted); }
-#reviews-grid > div > p { font-size: 1rem; line-height: 1.6; color: #ddd; }
-#about img { border-radius: 0; }
-#about > div { gap: 6vw; }
-#about .recognition { margin-top: 2rem; font-size: .875rem; line-height: 1.6; color: var(--muted); }
-#booking-process .enquiry-link { margin-top: 2rem; }
-#faq { background: transparent; }
-#contact h2 { max-width: 10em; }
-#reviews .text-white\/40 { color: var(--muted); }
-#reviews-grid p:first-child { color: var(--paper); }
-@media (min-width: 960px) {
-  #reviews-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (min-width: 640px) { #portfolio-collections .shelf-photo { aspect-ratio: 3 / 4; } }
+@media (min-width: 1024px) {
+  #portfolio-collections .shelf { margin-inline: 0; padding-inline: 0; }
+  #portfolio-collections .shelf-photo { aspect-ratio: 5 / 9; }
+}
+.portfolio-end { align-items: center; border-top: 1px solid var(--line); margin-bottom: 0; padding-top: 2rem; }
+
+/* Reviews: quotes first, names after. */
+.reviews-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: end; gap: 1rem 3rem; }
+.reviews-head .section-sub { max-width: 34rem; }
+.reviews-score { font-size: .9375rem; color: var(--muted); }
+.reviews-score > span:first-child { color: var(--accent); letter-spacing: .1em; }
+#reviews-grid { display: grid; gap: 0 clamp(1.5rem, 3vw, 3rem); margin-top: clamp(2.5rem, 5vw, 4rem); }
+.review { display: flex; flex-direction: column; border-top: 1px solid var(--line); padding: 1.6rem 0 1.5rem; }
+.review-text { font-size: 1.1875rem; line-height: 1.5; letter-spacing: -.015em; }
+.review-by { margin-top: auto; padding-top: 1.5rem; font-size: .9375rem; color: var(--muted); }
+.review-by span:first-child { color: var(--paper); margin-right: .4rem; }
+.reviews-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.25rem 2rem; margin-top: 1.5rem; }
+@media (min-width: 900px) { #reviews-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+/* The artist: portrait to the page edge. */
+.about-photos { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); }
+.about-photos img { width: 100%; aspect-ratio: 1; object-fit: cover; }
+.about-photos img:first-child { grid-column: 1 / -1; aspect-ratio: 16 / 11; object-position: 50% 18%; }
+.about-copy { padding: 2.25rem var(--gutter) 0; }
+.about-copy .lead { margin-top: 1.5rem; }
+.about-copy .prose { margin-top: 1.75rem; }
+.about-copy .prose > * + * { margin-top: .75rem; }
+.about-copy .recognition { margin-top: 1.25rem; }
+@media (min-width: 900px) {
+  #about { display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+  .about-copy { padding: 0 var(--gutter) 0 clamp(2.5rem, 6vw, 6rem); }
 }
 @media (max-width: 767px) {
   #portfolio { padding: 3rem var(--gutter); }
   .portfolio-heading, .portfolio-end { align-items: start; flex-direction: column; gap: .75rem; margin-bottom: 1.5rem; }
   .portfolio-end { margin-bottom: 0; }
-  #portfolio-collections .grid { gap: 2rem; }
-  #portfolio-collections > div:first-child { margin-bottom: 1.5rem; }
-  #reviews-grid, #booking-process .grid { gap: 2.5rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   html.scroll-smooth { scroll-behavior: auto; }

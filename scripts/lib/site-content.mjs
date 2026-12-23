@@ -308,25 +308,18 @@ ${tiles}
 </section>`;
 }
 
-/* ── Homepage: portfolio collection cards under the main grid ── */
+/* ── Homepage: one tall frame per gallery, under the main grid ── */
 export function renderHomepagePortfolioCollections() {
-  const cards = COLLECTION_LINKS.map((item) => `      <a href="${item.href}" class="group overflow-hidden rounded-3xl border border-white/10 bg-white/[0.03] transition-colors hover:bg-white/[0.06]">
-        <div class="aspect-[16/10] overflow-hidden bg-white/5">
-          <img src="${item.image}" alt="${esc(item.alt)}" loading="lazy" decoding="async" class="h-full w-full object-cover transition-transform duration-700 group-hover:scale-105"${item.objectPosition ? ` style="object-position:${item.objectPosition}"` : ''}>
-        </div>
-        <div class="p-5 text-left">
-          <h3 class="text-lg font-semibold text-white">${esc(item.label)}</h3>
-          <p class="mt-2 text-sm leading-relaxed text-white/50">${esc(item.description)}</p>
-          <span class="mt-4 inline-block text-sm text-white/70">View gallery →</span>
-        </div>
-      </a>`).join('\n');
+  const tiles = COLLECTION_LINKS.map((item) => `    <a href="${item.href}" class="shelf-item">
+      <span class="shelf-photo"><img src="${item.image}" alt="${esc(item.alt)}" loading="lazy" decoding="async"${item.objectPosition ? ` style="object-position:${item.objectPosition}"` : ''}></span>
+      <h3>${esc(item.label)}</h3>
+      <p>${esc(item.description)}</p>
+    </a>`).join('\n');
 
-  return `<div id="portfolio-collections" class="max-w-[1400px] mx-auto mt-10">
-  <div class="mb-5 text-center">
-    <p class="text-xs uppercase tracking-[0.28em] text-white/60">Portfolio galleries</p>
-  </div>
-  <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-${cards}
+  return `<div id="portfolio-collections">
+  <h2>Portfolio galleries</h2>
+  <div class="shelf">
+${tiles}
   </div>
 </div>`;
 }
