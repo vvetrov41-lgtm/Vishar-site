@@ -26,9 +26,11 @@ import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
 import { summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
 import { WaitingOnClients } from '../components/WaitingOnClients';
 import { HealingReviews } from '../components/HealingReviews';
+import { TodayScheduledCheckins } from '../components/TodayScheduledCheckins';
 import { VisitOutcomeCard } from '../components/VisitOutcomeCard';
 import { pulseToTodayItems, type TodayPulse } from '../lib/today-pulse';
 import { typeLabel } from './AppointmentsPage';
+import { calendarSyncItems } from '../lib/today-calendar';
 import { daysAgoIso } from '../lib/appointment-api';
 import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
@@ -84,7 +86,7 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
 
 export function DashboardPage() {
   const api = useApi();
-  const { profile, memberships } = useSession();
+  const { profile, memberships, checkinHost, checkinDue } = useSession();
   const { t, label, language } = useLanguage();
   const role = profile?.role;
   const { selectedArtistId, artists, loading: scopeLoading } = useArtistScope();
@@ -270,7 +272,11 @@ export function DashboardPage() {
   // Visit outcomes are their own block of interactive cards, never mixed into
   // the urgent list: a missing outcome is ordinary work, not a CRM fault.
   const visitOutcomes = triage.filter((item) => item.kind === 'visit_outcome');
-  const needsYou = triage.filter((item) => !WAITING_ON_CLIENT_KINDS.includes(item.kind) && item.kind !== 'visit_outcome');
+  // Calendar rows come from the schedule, not from either triage engine.
+  const needsYou = [
+    ...triage.filter((item) => !WAITING_ON_CLIENT_KINDS.includes(item.kind) && item.kind !== 'visit_outcome'),
+    ...calendarSyncItems(data.appointments, { now, language, clientName: (clientId) => data.clientNames.get(clientId) ?? null }),
+  ];
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
 
   async function dismissAttention(item: AttentionItemRef, key: string) {
@@ -380,6 +386,14 @@ export function DashboardPage() {
           </div>
         )}
       </Section>
+
+      {import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true' && !scopeLoading && profile?.id && checkinHost && checkinDue ? (
+        <TodayScheduledCheckins actorId={profile.id} artists={artists.filter(artist=>!selectedArtistId||artist.id===selectedArtistId)}
+          reader={checkinDue} factory={checkinHost} language={language}
+          clientNamesBySession={new Map(data.appointments.flatMap(appointment=>{
+            const name=data.clientNames.get(appointment.client_id);return name?[[appointment.id,name] as const]:[];
+          }))}/>
+      ):null}
 
       <WaitingOnClients
         // A new artist scope is a new list: no undo carried over from another artist.

@@ -14,7 +14,9 @@
 import { isBlockingDetailLoad } from '../lib/detail-loading';
 import { appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
+import { ManagedScheduledCheckin } from '../components/ManagedScheduledCheckin';
+import type {CheckinHostFactory} from '../lib/scheduled-checkin-controller';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { ClientEmailFact } from '../components/ClientEmailFact';
 import { ClientEditPanel } from '../components/ClientEditPanel';
@@ -83,7 +85,7 @@ const CHANNEL_LABELS: Record<'en' | 'ru', Record<ClientConversation['channel'], 
 export function ClientDetailPage({ clientId }: { clientId: string }) {
   const { selectedArtistId, artists } = useArtistScope();
   const api = useApi();
-  const { profile } = useSession();
+  const { profile, checkinHost } = useSession();
   const { t, language } = useLanguage();
   const role = profile?.role;
   const [mobileTab, setMobileTab] = useState<ClientMobileTab>('work');
@@ -207,6 +209,13 @@ export function ClientDetailPage({ clientId }: { clientId: string }) {
         {can(role, 'viewSessions') ? (
           <BookingsSection appointments={appointments} />
         ) : null}
+
+        {import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true' && !loading && mobileTab==='work'
+          && can(role,'viewSessions') && profile?.id && checkinHost ? (
+          <ClientCheckinSection key={JSON.stringify([profile.id,clientId,selectedArtistId])}
+            actorId={profile.id} clientId={clientId} selectedArtistId={selectedArtistId}
+            appointments={appointments} factory={checkinHost}/>
+        ):null}
 
         {/* Booking starts where the operator realises they need it. The artist
             comes from the client's own work when it is unambiguous, and from the
@@ -660,6 +669,37 @@ function WorkSection({
       ) : null}
     </Section>
   );
+}
+
+// One explicit selection, never a discovery request for every historical
+// appointment. Scope is taken from the authorized appointment row, not from
+// a free-form field or the global artist selector.
+function ClientCheckinSection({actorId,clientId,selectedArtistId,appointments,factory}:{
+ actorId:string;clientId:string;selectedArtistId:string|null;appointments:Appointment[];factory:CheckinHostFactory;
+}){
+ const {language}=useLanguage(),ru=language==='ru';
+ const [selected,setSelected]=useState('');
+ const [opened,setOpened]=useState<string|null>(null);
+ const candidates=appointments.filter(row=>row.client_id===clientId&&(!selectedArtistId||row.artist_id===selectedArtistId)
+   &&row.appointment_type==='tattoo_session'&&row.cancelled_at===null&&['confirmed','completed'].includes(row.status))
+   .sort((a,b)=>timeOf(b.end_at)-timeOf(a.end_at));
+ const current=candidates.find(row=>row.id===selected);
+ const exact=current?JSON.stringify([actorId,clientId,current.artist_id,current.id,current.status,current.start_at,current.end_at,current.calendar_version]):null;
+ useLayoutEffect(()=>setOpened(null),[exact]);
+ if(!candidates.length)return null;
+ return <Section title={ru?'Проверки самочувствия':'Wellbeing checks'}>
+   <label>{ru?'Выбери сеанс':'Select session'}
+    <select value={current?selected:''} onChange={event=>{setOpened(null);setSelected(event.target.value);}}>
+     <option value="">{ru?'Выбрать запись':'Choose appointment'}</option>
+     {candidates.map(row=><option key={row.id} value={row.id}>{formatDateTime(row.start_at,language)}</option>)}
+    </select>
+   </label>
+   <button type="button" disabled={!exact} onClick={()=>setOpened(opened===exact?null:exact)}>
+    {opened===exact&&exact?(ru?'Закрыть':'Close'):(ru?'Проверить сообщение':'Check message')}
+   </button>
+   {current&&exact&&opened===exact?<ManagedScheduledCheckin key={exact} factory={factory}
+     scope={{actorId,artistId:current.artist_id,sessionId:current.id}} language={language}/>:null}
+ </Section>;
 }
 
 function upcomingClientAppointments(appointments: Appointment[]): Appointment[] {

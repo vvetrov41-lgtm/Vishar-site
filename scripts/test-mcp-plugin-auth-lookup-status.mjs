@@ -113,4 +113,30 @@ for (const [label, authFetch] of [
   }
 }
 
+// 5. The private image tools sit behind the same gate: without a confirmed sign-in nothing is read from the CRM.
+for (const [name, args] of [
+  ['crm_view_original_image', { source: 'enquiry', parent_id: DRAFT, image_id: DRAFT }],
+  ['crm_list_conversation_images', { conversation_id: DRAFT }],
+]) {
+  for (const [authAnswer, expected, challenged] of [
+    [lookup(200), 'image_unavailable', false],
+    [lookup(401), 'authentication_required', true],
+    [lookup(503), 'auth_service_unavailable', false],
+  ]) {
+    const reads = [];
+    const authFetch = async (input, init) => {
+      if (String(input).endsWith('/auth/v1/user')) return authAnswer(input, init);
+      reads.push(String(input));
+      return new Response(null, { status: 404 });
+    };
+    const response = await handlePluginMcpRequest(call(token(), name, args),
+      { ...env({ async fetch() { throw new Error('no action service for image reads'); } }),
+        MCP_PRIVATE_IMAGE_READ_ENABLED: 'true', MCP_PRIVATE_IMAGE_MAX_BYTES: '1000000' }, authFetch);
+    const { result } = await response.json();
+    assert.equal(JSON.parse(result.content[0].text).error, expected, name);
+    assert.equal(Boolean(result._meta?.['mcp/www_authenticate']), challenged, `${name}: ${expected}`);
+    assert.equal(reads.length > 0, expected === 'image_unavailable', `${name}: reads only after a confirmed sign-in`);
+  }
+}
+
 console.log('MCP plugin auth lookup status tests passed: rejected vs unverifiable sign-in vs post-submit transport failure.');
