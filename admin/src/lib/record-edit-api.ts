@@ -215,6 +215,20 @@ export function createRecordEditApi(client: CrmClient) {
       return prepared;
     },
 
+    /**
+     * Sends the bytes for a prepared reference whose upload never happened (the
+     * prepare answer was lost, or the page closed). It reuses the pending row's
+     * path and deletes nothing.
+     */
+    async resumeEnquiryReference(pending: Pick<EnquiryFile, 'id' | 'storage_path'>, file: File) {
+      const uploaded = await bucket.upload(pending.storage_path, file, { contentType: file.type, upsert: false });
+      const finalized = await client.rpc('finalize_enquiry_reference_upload', { p_file_id: pending.id });
+      // An object that is already there makes the upload fail, so finalize is
+      // what says whether the reference is whole.
+      if (finalized.error && uploaded.error) storageError(uploaded.error, 'upload that reference image');
+      rpcResult(finalized, 'finalize that reference image');
+    },
+
     /** Staff category and body areas of one image; Storage is not touched. */
     async setEnquiryFileClassification(fileId: string, intakeRole: EnquiryFile['intake_role'], bodyAreas: string[]) {
       return rpcResult(

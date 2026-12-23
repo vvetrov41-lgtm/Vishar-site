@@ -25,6 +25,7 @@ import { useApi, useSession } from '../lib/session';
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
 import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api';
 import { ClientContextStrip } from '../components/ClientContextStrip';
+import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
@@ -691,6 +692,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           language={language}
           conversationId={conversationId}
           translationAvailable={translationAvailable === true}
+          referenceTarget={chatPhotoReferencesEnabled() && can(profile?.role, 'manageEnquiryFiles')
+            && conversation.enquiry_id && conversation.client_id
+            ? { enquiryId: conversation.enquiry_id, artistId: conversation.artist_id, clientId: conversation.client_id }
+            : null}
           scrollKey={history.scrollKey}
           onLatestSeen={markSeen}
         />
@@ -897,7 +902,7 @@ function mergeMessages(first: ConversationMessage[], second: ConversationMessage
 }
 
 function MessageStream({
-  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey, onLatestSeen,
+  messages, firstUnreadId, copy, language, conversationId, translationAvailable, referenceTarget, scrollKey, onLatestSeen,
 }: {
   messages: ConversationMessage[];
   firstUnreadId: string | null;
@@ -905,6 +910,7 @@ function MessageStream({
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
   scrollKey: ScrollIntent;
   onLatestSeen?: () => void;
 }) {
@@ -1015,6 +1021,7 @@ function MessageStream({
                 language={language}
                 conversationId={conversationId}
                 translationAvailable={translationAvailable}
+                referenceTarget={referenceTarget}
               />
             </Fragment>
           );
@@ -1036,13 +1043,14 @@ function MessageStream({
 }
 
 function MessageBubble({
-  message, copy, language, conversationId, translationAvailable,
+  message, copy, language, conversationId, translationAvailable, referenceTarget,
 }: {
   message: ConversationMessage;
   copy: Copy;
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
 }) {
   const api = useApi();
   const [translation, setTranslation] = useState<string | null>(null);
@@ -1108,6 +1116,15 @@ function MessageBubble({
         </div>
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
+      {!outbound && photoPath && referenceTarget ? (
+        <ChatPhotoReference
+          key={`${referenceTarget.enquiryId}:${message.id}`}
+          messageId={message.id}
+          path={photoPath}
+          target={referenceTarget}
+          language={language}
+        />
+      ) : null}
       {!outbound && message.body && translationAvailable ? (
         <div className="chat-bubble-actions">
           {translation ? (
