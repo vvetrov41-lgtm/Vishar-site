@@ -164,7 +164,9 @@ export function PaymentsPage() {
   const [legacyDepositSelection, setLegacyDepositSelection] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(false);
   const [readFailed, setReadFailed] = useState(false);
-  const [policyUnread, setPolicyUnread] = useState(false);
+  // Whether this artist's policy was read: null until the first answer. The form
+  // saves over the stored policy, so it appears only after a successful read.
+  const [policyRead, setPolicyRead] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [busySession, setBusySession] = useState<string | null>(null);
   const [busyGroup, setBusyGroup] = useState(false);
@@ -338,7 +340,7 @@ export function PaymentsPage() {
       if (superseded()) return;
       setClientNames(new Map(nextClients.map((entry) => [entry.id, entry.full_name])));
       setDestinations(nextCatalogue);
-      setPolicyUnread(nextPolicy === 'unread');
+      setPolicyRead(nextPolicy !== 'unread');
       setPolicy(nextPolicy === 'unread' ? null : nextPolicy);
       if (nextPolicy !== 'unread' && nextPolicy?.configured) {
         setPolicyMode(nextPolicy.mode ?? 'percentage_of_estimate');
@@ -352,6 +354,7 @@ export function PaymentsPage() {
     } catch (cause) {
       if (superseded()) return;
       setReadFailed(true);
+      setPolicyRead((read) => read === true);
       setError(cause instanceof Error ? cause.message : copy.loadError);
     } finally {
       if (!superseded()) setLoading(false);
@@ -376,7 +379,7 @@ export function PaymentsPage() {
     // Nothing of the previous artist stays on screen or in a form, whether or
     // not the next read succeeds.
     setReadFailed(false);
-    setPolicyUnread(false);
+    setPolicyRead(null);
     setPolicyMode('percentage_of_estimate');
     setPolicyFixed('');
     setPolicyPercentage('');
@@ -1630,7 +1633,7 @@ export function PaymentsPage() {
                   <p>{copy.policyDescription(selectedArtist.display_name)}</p>
                 </div>
               </div>
-              {loading && !policy ? <LoadingState label={copy.loadingCatalogue} /> : policyUnread || (readFailed && !policy) ? (
+              {policyRead === null ? <LoadingState label={copy.loadingCatalogue} /> : !policyRead ? (
                 <div className="notice warn">
                   {copy.unread}{' '}
                   <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
@@ -1642,7 +1645,7 @@ export function PaymentsPage() {
               )}
               {policyNotice ? <div className="notice ok" role="status">{policyNotice}</div> : null}
 
-              {(loading && !policy) || policyUnread || (readFailed && !policy) ? null : canManageReconciliation ? (
+              {!policyRead ? null : canManageReconciliation ? (
                 <form onSubmit={savePolicy} className="form-grid">
                   <label className="field field-wide">
                     <span>{copy.policyMode}</span>
