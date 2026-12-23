@@ -34,6 +34,8 @@ export type TodayItemKind =
   | 'overdue_follow_up'
   | 'integration_failure'
   | 'integration_attention'
+  // A booking Google Calendar does not show as the CRM has it.
+  | 'calendar_sync'
   // Only the server pulse produces these (Phase 4): they need the
   // deterministic attention layer, which the browser cannot compute.
   | 'conflict'

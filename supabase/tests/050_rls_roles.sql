@@ -1000,6 +1000,7 @@ insert into expected_function_acl values
   ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
   ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
   ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+  ('public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', false, false, true),
 
   -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
   ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
@@ -1026,6 +1027,9 @@ insert into expected_function_acl values
   ('crm_private.muse_m08_transaction(text,text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
+
+  -- Browser check-in cancellation is authenticated-only and server-default-off.
+  ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, true, false),
 
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
