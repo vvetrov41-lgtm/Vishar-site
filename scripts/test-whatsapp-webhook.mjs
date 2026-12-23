@@ -1259,6 +1259,110 @@ await test('unavailable database stops after a bounded number of independent fai
   assert.equal(calls.length,5);
 });
 
+// ---------------------------------------------------------------------------
+// Inbound accounting: received against stored, counts only.
+// ---------------------------------------------------------------------------
+
+async function deliver(payload, supabase = fakeSupabase()) {
+  const logged = [];
+  const originalWarn = console.warn;
+  const originalError = console.error;
+  console.warn = (...args) => logged.push(args.join(' '));
+  console.error = () => {};
+  try {
+    const response = await handleWhatsappWebhook(postRequest(payload), env(), supabase);
+    const line = logged.find((entry) => entry.startsWith('whatsapp inbound accounting '));
+    return { status: response.status, line, counts: line ? JSON.parse(line.slice(line.indexOf('{'))) : null };
+  } finally {
+    console.warn = originalWarn;
+    console.error = originalError;
+  }
+}
+
+await test('a fully stored delivery is quiet, and so is its retry', async () => {
+  const payload = payloadFor({ messages: [inboundText()] });
+  assert.equal((await deliver(payload)).line, undefined);
+  const retry = { rpc: async () => inboundReceipt(false) };
+  assert.equal((await deliver(payload, retry)).line, undefined);
+});
+
+await test('acknowledged messages that store nothing are counted by reason, without content', async () => {
+  const result = await deliver(payloadFor({ messages: [
+    inboundText({ id: 'wamid.SYNTHETICACCOUNT0001', body: 'private words' }),
+    inboundText({ from: 'GB.synthetic-scoped-id', id: 'wamid.SYNTHETICACCOUNT0002' }),
+    inboundText({ id: 'x' }),
+    inboundText({ id: 'wamid.SYNTHETICACCOUNT0003', body: '   ' }),
+    { ...inboundText({ id: 'wamid.SYNTHETICACCOUNT0004' }), timestamp: 'now' },
+  ] }));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.counts, { received: 5, stored: 1, already_stored: 0, unconfirmed: 0, booking_actions: 0,
+    not_stored: { sender_unreadable: 1, message_id_unreadable: 1, text_empty: 1, timestamp_unreadable: 1 },
+    unfinished: 0, followup_failed: 0, changes_not_read: 0 });
+  assert.doesNotMatch(result.line, /private|4477|wamid|synthetic/i);
+});
+
+await test('unread change types and unrouted numbers are counted', async () => {
+  const history = await deliver(payloadFor({ field: 'history' }));
+  assert.equal(history.counts.changes_not_read, 1);
+  const unrouted = await deliver(payloadFor({ phoneNumberId: '999999999999', messages: [inboundText()] }));
+  assert.deepEqual(unrouted.counts.not_stored, { unrouted: 1 });
+});
+
+await test('a failed or abandoned message is unfinished, not stored', async () => {
+  const messages = Array.from({ length: 7 }, (_, n) => inboundText({ id: `wamid.SYNTHETICFAILED000${n}` }));
+  const result = await deliver(payloadFor({ messages }), { rpc: async () => { throw new Error('down'); } });
+  assert.equal(result.status, 503);
+  assert.equal(result.counts.received, 7);
+  assert.equal(result.counts.unfinished, 7);
+  assert.equal(result.counts.stored, 0);
+});
+
+const echoEvent = { to: '447700900001', from: '440000000000', id: 'wamid.SYNTHETICECHO0001', timestamp: TS, type: 'text', text: { body: 'x' } };
+const echoPayload = payloadFor({ field: 'smb_message_echoes', messageEchoes: [echoEvent] });
+
+await test('an echo alone, acknowledged without a receipt, is reported as unconfirmed', async () => {
+  const result = await deliver(echoPayload, { rpc: async () => ({ changed: false, message_id: null }) });
+  assert.equal(result.status, 200);
+  assert.equal(result.counts.unconfirmed, 1);
+  assert.equal(result.counts.stored, 0);
+  assert.deepEqual(result.counts.not_stored, {});
+});
+
+await test('an echo is stored only with a changed receipt that names the message', async () => {
+  assert.equal((await deliver(echoPayload, { rpc: async () => inboundReceipt(true) })).line, undefined);
+  const nameless = await deliver(echoPayload, { rpc: async () => ({ changed: true, message_id: null }) });
+  assert.equal(nameless.counts.unconfirmed, 1);
+  assert.equal(nameless.counts.stored, 0);
+});
+
+await test('an unreadable echo is counted by reason', async () => {
+  const result = await deliver(payloadFor({ field: 'smb_message_echoes', messageEchoes: [{ ...echoEvent, id: 'x' }] }));
+  assert.deepEqual(result.counts.not_stored, { echo_unreadable: 1 });
+});
+
+await test('a failed caption step keeps the message stored and says the follow-up failed', async () => {
+  const video = { from: '447700900001', id: 'wamid.SYNTHETICFOLLOWUP01', timestamp: TS, type: 'video', video: { id: '300000000001', caption: 'x' } };
+  const result = await deliver(payloadFor({ messages: [video] }), { rpc: async (name) => {
+    if (name === 'record_whatsapp_inbound_message') return inboundReceipt(true);
+    throw new Error('down');
+  } });
+  assert.equal(result.status, 503);
+  assert.equal(result.counts.stored, 1);
+  assert.equal(result.counts.followup_failed, 1);
+  assert.equal(result.counts.unfinished, 0);
+});
+
+await test('a booking button the action took, or replayed, stays quiet', async () => {
+  for (const answer of [
+    { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' },
+    { applied: false, replayed: true, reason: 'provider_event_replayed' },
+  ]) {
+    const result = await deliver(payloadFor({ messages: [inboundBookingButton()] }), { rpc: async () => answer });
+    assert.equal(result.status, 200);
+    assert.equal(result.line, undefined);
+  }
+});
+
 if (failures > 0) {
   console.error(`WhatsApp webhook tests failed: ${failures} of ${passes + failures}`);
   process.exit(1);
