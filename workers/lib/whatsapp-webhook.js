@@ -266,8 +266,19 @@ async function readBoundedBody(request) {
 // Counts only: where each delivered message ended up. Meta is told 200 for most
 // of the outcomes that store nothing and does not resend those, so without this
 // line a lost message leaves no trace. Never add ids, numbers or content.
+//
+// stored / already_stored: the database returned a message receipt.
+// unconfirmed: acknowledged without one, so it may be a duplicate. Not proven lost.
+// booking_actions: a button the booking action took; it returns no receipt.
+// followup_failed: of the accounted messages, a later caption or media step failed.
 function newAccounting() {
-  return { received: 0, stored: 0, already_stored: 0, unconfirmed: 0, not_stored: {}, unfinished: 0, changes_not_read: 0 };
+  return { received: 0, stored: 0, already_stored: 0, unconfirmed: 0, booking_actions: 0,
+    not_stored: {}, unfinished: 0, followup_failed: 0, changes_not_read: 0 };
+}
+
+function accountedMessages(accounting) {
+  return accounting.stored + accounting.already_stored + accounting.unconfirmed + accounting.booking_actions
+    + Object.values(accounting.not_stored).reduce((sum, n) => sum + n, 0);
 }
 
 function countNotStored(accounting, reason, count = 1) {
@@ -325,7 +336,7 @@ async function ingestMessages(value, route, supabase, accounting) {
       const replayed = actionResult?.applied === false && actionResult?.replayed === true
         && actionResult?.reason === 'provider_event_replayed';
       if (applied || replayed) {
-        accounting[applied ? 'stored' : 'already_stored'] += 1;
+        accounting.booking_actions += 1;
         continue;
       }
       if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable'
@@ -493,6 +504,8 @@ async function ingestEchoes(value, route, supabase, accounting) {
       p_body: normalised.body,
       p_attachments: [],
     });
+    const echoStored = echoReceipt?.changed === true && UUID.test(echoReceipt?.message_id ?? '');
+    if (echoStored) accounting.stored += 1;
     if (normalised.caption !== null
         && (normalised.messageType === 'video' || normalised.messageType === 'document')) {
       const captionReceipt = await supabase.rpc('service_record_whatsapp_media_caption', {
@@ -515,10 +528,10 @@ async function ingestEchoes(value, route, supabase, accounting) {
         throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
       }
       if (explicitlyIgnored) countNotStored(accounting, 'unknown_contact');
-      else accounting[echoReceipt?.changed === true ? 'stored' : 'unconfirmed'] += 1;
-    } else {
+      else if (!echoStored) accounting.unconfirmed += 1;
+    } else if (!echoStored) {
       // The echo RPC answers a duplicate and an unknown contact alike.
-      accounting[echoReceipt?.changed === true ? 'stored' : 'unconfirmed'] += 1;
+      accounting.unconfirmed += 1;
     }
     if (normalised.mediaId) {
       await queueCommunicationMedia(supabase, {
@@ -574,9 +587,11 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
   let failures = 0;
   let firstFailureCode;
   async function attempt(run) {
+    const before = accountedMessages(accounting);
     try {
       await run();
     } catch (error) {
+      if (accountedMessages(accounting) > before) accounting.followup_failed += 1;
       failures++;
       firstFailureCode ??= safeFailureCode(error);
     }
@@ -634,9 +649,9 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
     }
   }
   // Failed, or never attempted after the failure limit. Meta retries these.
-  accounting.unfinished = accounting.received - accounting.stored - accounting.already_stored
-    - accounting.unconfirmed - Object.values(accounting.not_stored).reduce((sum, n) => sum + n, 0);
-  if (accounting.unfinished || accounting.changes_not_read || Object.keys(accounting.not_stored).length) {
+  accounting.unfinished = accounting.received - accountedMessages(accounting);
+  if (accounting.unfinished || accounting.unconfirmed || accounting.followup_failed
+      || accounting.changes_not_read || Object.keys(accounting.not_stored).length) {
     console.warn('whatsapp inbound accounting', JSON.stringify(accounting));
   }
   if (failures) {
