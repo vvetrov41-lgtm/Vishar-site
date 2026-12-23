@@ -46,6 +46,8 @@ export interface PaymentCopy {
   catalogueSecurity: string;
   loadingCatalogue: string;
   noDestinations: string;
+  unread: string;
+  writesPaused: string;
   destinationConfigured: string;
   destinationFingerprint: string;
   destinationIssuedRequests: (count: number) => string;
@@ -172,6 +174,8 @@ const EN: PaymentCopy = {
   catalogueSecurity: 'A reusable link is looked up by artist, amount and currency only. It carries no hours, session length, session count, project or client. Replacing or removing a link only affects requests created afterwards: a request already sent to a client keeps the destination it was issued with.',
   loadingCatalogue: 'Loading reusable payment links…',
   noDestinations: 'No reusable payment links yet.',
+  unread: 'Could not be read. This does not mean there is nothing here.',
+  writesPaused: 'This page could not be refreshed. Changes are paused until it loads.',
   destinationConfigured: 'Configured',
   destinationFingerprint: 'fingerprint',
   destinationIssuedRequests: (count) => `${count} issued request${count === 1 ? '' : 's'}`,
@@ -298,6 +302,8 @@ const RU: PaymentCopy = {
   catalogueSecurity: 'Многоразовая ссылка ищется только по мастеру, сумме и валюте. Она не связана с часами, длительностью сеанса, количеством сеансов, проектом или клиентом. Замена или удаление ссылки влияет только на запросы, созданные позже: уже отправленный клиенту запрос сохраняет своё платёжное назначение.',
   loadingCatalogue: 'Загружаем многоразовые ссылки…',
   noDestinations: 'Многоразовых ссылок пока нет.',
+  unread: 'Не загрузилось. Это не значит, что здесь пусто.',
+  writesPaused: 'Страница не обновилась. Изменения на паузе, пока она не загрузится.',
   destinationConfigured: 'Настроена',
   destinationFingerprint: 'отпечаток',
   destinationIssuedRequests: (count) => `запросов создано: ${count}`,
