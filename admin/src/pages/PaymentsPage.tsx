@@ -369,6 +369,8 @@ function PaymentsWorkspace() {
     } catch (cause) {
       setReadFailed(true);
       setPolicyRead((read) => read === true);
+      // Writes are paused now, the sheet's own close button with them.
+      setDepositSheetSessionId(null);
       setError(cause instanceof Error ? cause.message : copy.loadError);
     } finally {
       setLoading(false);
@@ -1553,7 +1555,9 @@ function PaymentsWorkspace() {
               {loading ? <LoadingState label={copy.loadingCatalogue} /> : destinations === null || (readFailed && destinations.length === 0) ? (
                 <div className="notice warn">
                   {copy.unread}{' '}
-                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                  {readFailed ? null : (
+                    <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                  )}
                 </div>
               ) : destinations.length === 0 ? (
                 <div className="notice">{copy.noDestinations}</div>
@@ -1639,7 +1643,9 @@ function PaymentsWorkspace() {
               {policyRead === null ? <LoadingState label={copy.loadingCatalogue} /> : !policyRead ? (
                 <div className="notice warn">
                   {copy.unread}{' '}
-                  <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                  {readFailed ? null : (
+                    <button type="button" className="secondary-button" onClick={() => void reload(selectedArtist.id)}>{t('common.tryAgain')}</button>
+                  )}
                 </div>
               ) : policy?.configured ? (
                 <div className="notice">{copy.policyCurrent(policySummary(policy, locale, copy))}</div>
