@@ -100,6 +100,7 @@ const COPY = {
     reviewWarnings: 'AI found items worth checking. Edit the text or send manually if you are sure.',
     reviewUnavailable: 'AI check is unavailable. Check the details yourself before sending.',
     sendAnyway: 'Send anyway',
+    earlierFailed: 'The earlier attempt reached the queue but was not delivered. Check the thread, then send again if you still want to.',
     suggestReply: 'Suggest reply',
     suggesting: 'Writing a draft…',
     draftNotice: 'Draft from your past replies. Read and edit it before sending: nothing is sent until you press Send.',
@@ -199,6 +200,7 @@ const COPY = {
     reviewWarnings: 'AI нашёл спорные моменты. Исправь текст или отправь вручную, если всё верно.',
     reviewUnavailable: 'Проверка AI недоступна. Проверь детали самостоятельно перед отправкой.',
     sendAnyway: 'Всё равно отправить',
+    earlierFailed: 'Предыдущая попытка попала в очередь, но не доставлена. Проверь переписку и отправь ещё раз, если нужно.',
     suggestReply: 'Предложить ответ',
     suggesting: 'Пишем черновик…',
     draftNotice: 'Черновик по твоим прошлым ответам. Прочитай и поправь его: ничего не уйдёт, пока ты не нажмёшь «Отправить».',
@@ -268,6 +270,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [body, setBody] = useState('');
+  // Request ids of replies the server has not answered, by their exact text.
+  // It replays a repeated id instead of queueing a second copy, so a retry of
+  // the same words must carry the same one. Edited words are a new reply.
+  const unanswered = useRef(new Map<string, string>());
   // What the composer holds now, for answers that arrive after an edit.
   const liveComposer = useRef({ body, conversationId });
   liveComposer.current = { body, conversationId };
@@ -467,8 +473,22 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     }
     setBusy(true);
     setActionError(null);
+    const requestId = unanswered.current.get(text) ?? crypto.randomUUID();
+    unanswered.current.set(text, requestId);
     try {
-      await api.sendReply(conversationId, text, crypto.randomUUID());
+      const result = await api.sendReply(conversationId, text, requestId) as
+        { replayed?: boolean; status?: string } | null;
+      // The earlier attempt was queued and then failed: sending these words
+      // again is the operator's call, and it needs a request of its own.
+      if (result?.replayed && result.status === 'failed') {
+        unanswered.current.delete(text);
+        setActionError(copy.earlierFailed);
+        // The thread only, so the composer keeps the words to send again.
+        history.refreshLatest({ stickToBottom: true });
+        return;
+      }
+      // Only these words are answered. Another reply may still be waiting.
+      unanswered.current.delete(text);
       // Channel and outcome only. The reply text, the conversation id and the
       // recipient are never analytics data.
       captureEvent('crm_conversation_reply_outcome', {
@@ -487,6 +507,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
         outcome: 'failed',
       });
       setActionError(cause instanceof Error ? cause.message : 'That did not work.');
+      // It may be queued all the same: show the thread as the server has it.
+      // Only the thread; a failed page reload would take the composer away.
+      history.refreshLatest({ stickToBottom: true });
     } finally {
       setBusy(false);
     }
