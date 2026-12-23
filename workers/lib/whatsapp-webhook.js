@@ -263,13 +263,34 @@ async function readBoundedBody(request) {
   return bytes;
 }
 
-async function ingestMessages(value, route, supabase) {
+// Counts only: where each delivered message ended up. Meta is told 200 for most
+// of the outcomes that store nothing and does not resend those, so without this
+// line a lost message leaves no trace. Never add ids, numbers or content.
+function newAccounting() {
+  return { received: 0, stored: 0, already_stored: 0, unconfirmed: 0, not_stored: {}, unfinished: 0, changes_not_read: 0 };
+}
+
+function countNotStored(accounting, reason, count = 1) {
+  if (count > 0) accounting.not_stored[reason] = (accounting.not_stored[reason] || 0) + count;
+}
+
+function messagesIn(change) {
+  const value = change?.value;
+  return (Array.isArray(value?.messages) ? value.messages.length : 0)
+    + (Array.isArray(value?.message_echoes) ? value.message_echoes.length : 0);
+}
+
+async function ingestMessages(value, route, supabase, accounting) {
   const messages = Array.isArray(value?.messages) ? value.messages : [];
   for (const message of messages) {
     const contactWaId = typeof message?.from === 'string' ? message.from.trim() : '';
     const providerMessageId = typeof message?.id === 'string' ? message.id.trim() : '';
     const providerTimestamp = parseProviderTimestamp(message?.timestamp);
-    if (!WA_ID.test(contactWaId) || !MESSAGE_ID.test(providerMessageId) || !providerTimestamp) continue;
+    if (!WA_ID.test(contactWaId) || !MESSAGE_ID.test(providerMessageId) || !providerTimestamp) {
+      countNotStored(accounting, !WA_ID.test(contactWaId) ? 'sender_unreadable'
+        : !MESSAGE_ID.test(providerMessageId) ? 'message_id_unreadable' : 'timestamp_unreadable');
+      continue;
+    }
 
     const messageType = normaliseMessageType(message?.type);
 
@@ -303,7 +324,10 @@ async function ingestMessages(value, route, supabase) {
           || (actionResult.action === 'request_reschedule' && actionResult.outcome === 'reschedule_requested'));
       const replayed = actionResult?.applied === false && actionResult?.replayed === true
         && actionResult?.reason === 'provider_event_replayed';
-      if (applied || replayed) continue;
+      if (applied || replayed) {
+        accounting[applied ? 'stored' : 'already_stored'] += 1;
+        continue;
+      }
       if (actionResult?.applied !== false || actionResult?.reason !== 'action_unavailable'
           || actionResult?.replayed === true) {
         const error = new Error('whatsapp_booking_action_receipt_invalid');
@@ -315,7 +339,10 @@ async function ingestMessages(value, route, supabase) {
     let body = null;
     if (messageType === 'text') {
       body = typeof message?.text?.body === 'string' ? message.text.body : '';
-      if (!body.trim()) continue;
+      if (!body.trim()) {
+        countNotStored(accounting, 'text_empty');
+        continue;
+      }
       // The outbound API's 4096-character limit is not a safe inbound
       // filter. Pass the complete bounded request body to the canonical
       // RPC. Until storage accepts longer text, its rejection must produce
@@ -347,6 +374,7 @@ async function ingestMessages(value, route, supabase) {
       error.code = 'whatsapp_inbound_receipt_invalid';
       throw error;
     }
+    accounting[receipt.changed ? 'stored' : 'already_stored'] += 1;
 
     if (mediaCaption !== null) {
       const captionReceipt = await supabase.rpc('service_record_whatsapp_media_caption', {
@@ -446,11 +474,14 @@ export function imageCaption(image) {
   return caption && caption.length <= 4096 ? caption : null;
 }
 
-async function ingestEchoes(value, route, supabase) {
+async function ingestEchoes(value, route, supabase, accounting) {
   const echoes = Array.isArray(value?.message_echoes) ? value.message_echoes : [];
   for (const echo of echoes) {
     const normalised = normaliseEcho(echo);
-    if (!normalised) continue;
+    if (!normalised) {
+      countNotStored(accounting, 'echo_unreadable');
+      continue;
+    }
     const echoReceipt = await supabase.rpc('record_communication_outbound_echo', {
       p_artist_id: route.artistId,
       p_channel: 'whatsapp',
@@ -483,6 +514,11 @@ async function ingestEchoes(value, route, supabase) {
       if (captionReceipt?.recorded !== true && !explicitlyIgnored) {
         throw receiptFailure('whatsapp_echo_caption_receipt_invalid');
       }
+      if (explicitlyIgnored) countNotStored(accounting, 'unknown_contact');
+      else accounting[echoReceipt?.changed === true ? 'stored' : 'unconfirmed'] += 1;
+    } else {
+      // The echo RPC answers a duplicate and an unknown contact alike.
+      accounting[echoReceipt?.changed === true ? 'stored' : 'unconfirmed'] += 1;
     }
     if (normalised.mediaId) {
       await queueCommunicationMedia(supabase, {
@@ -521,8 +557,15 @@ async function ingestStatuses(value, route, supabase) {
 }
 
 async function processPayload(payload, routes, matchedBindings, supabase) {
-  const summary = { unrouted: 0 };
+  const accounting = newAccounting();
+  const summary = { unrouted: 0, accounting };
   if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload?.entry)) return summary;
+  // Counted up front, so a delivery cut short still knows what it was sent.
+  for (const entry of payload.entry) {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      accounting.received += messagesIn(change);
+    }
+  }
 
   // A single failed RPC must not starve independent siblings. Still refuse
   // to acknowledge the delivery; the durable journal is not active yet.
@@ -541,32 +584,47 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
   }
   delivery: for (const entry of payload.entry) {
     const wabaId = typeof entry?.id === 'string' ? entry.id.trim() : '';
-    if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry?.changes)) continue;
+    if (!PROVIDER_ID.test(wabaId) || !Array.isArray(entry?.changes)) {
+      for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+        countNotStored(accounting, 'route_unreadable', messagesIn(change));
+      }
+      continue;
+    }
 
     for (const change of entry.changes) {
-      if (change?.field !== 'messages' && change?.field !== 'smb_message_echoes') continue;
+      if (change?.field !== 'messages' && change?.field !== 'smb_message_echoes') {
+        accounting.changes_not_read += 1;
+        countNotStored(accounting, 'change_not_read', messagesIn(change));
+        continue;
+      }
       const value = change?.value;
       const phoneNumberId = typeof value?.metadata?.phone_number_id === 'string'
         ? value.metadata.phone_number_id.trim()
         : '';
-      if (!PROVIDER_ID.test(phoneNumberId)) continue;
+      if (!PROVIDER_ID.test(phoneNumberId)) {
+        countNotStored(accounting, 'route_unreadable', messagesIn(change));
+        continue;
+      }
 
       const route = resolveSignedRoute(routes, matchedBindings, wabaId, phoneNumberId);
       if (!route) {
         // Audit M-4: Meta receives 200 for this event and will not resend it.
         // Count it so a phone-number or WABA drift is visible in Worker logs.
         summary.unrouted += 1;
+        countNotStored(accounting, 'unrouted', messagesIn(change));
         continue;
       }
 
       if (change.field === 'smb_message_echoes') {
+        countNotStored(accounting, 'change_not_read', Array.isArray(value?.messages) ? value.messages.length : 0);
         for (const echo of Array.isArray(value?.message_echoes) ? value.message_echoes : []) {
-          if (!await attempt(() => ingestEchoes({ ...value, message_echoes: [echo] }, route, supabase))) break delivery;
+          if (!await attempt(() => ingestEchoes({ ...value, message_echoes: [echo] }, route, supabase, accounting))) break delivery;
         }
         continue;
       }
+      countNotStored(accounting, 'change_not_read', Array.isArray(value?.message_echoes) ? value.message_echoes.length : 0);
       for (const message of Array.isArray(value?.messages) ? value.messages : []) {
-        if (!await attempt(() => ingestMessages({ ...value, messages: [message] }, route, supabase))) break delivery;
+        if (!await attempt(() => ingestMessages({ ...value, messages: [message] }, route, supabase, accounting))) break delivery;
       }
       for (const status of Array.isArray(value?.statuses) ? value.statuses : []) {
         if (!await attempt(() => ingestStatuses({ ...value, statuses: [status] }, route, supabase))) break delivery;
@@ -574,6 +632,12 @@ async function processPayload(payload, routes, matchedBindings, supabase) {
       // history and smb_app_state_sync are not interpreted; unknown change
       // content is ignored without persistence.
     }
+  }
+  // Failed, or never attempted after the failure limit. Meta retries these.
+  accounting.unfinished = accounting.received - accounting.stored - accounting.already_stored
+    - accounting.unconfirmed - Object.values(accounting.not_stored).reduce((sum, n) => sum + n, 0);
+  if (accounting.unfinished || accounting.changes_not_read || Object.keys(accounting.not_stored).length) {
+    console.warn('whatsapp inbound accounting', JSON.stringify(accounting));
   }
   if (failures) {
     console.warn('whatsapp webhook partial delivery', JSON.stringify({
