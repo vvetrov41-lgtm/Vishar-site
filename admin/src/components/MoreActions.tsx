@@ -5,7 +5,7 @@
 // thumb on a phone, a small menu at the button on a wide screen.
 
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { useLanguage } from '../lib/i18n';
 import { useSheetDrag } from '../lib/use-sheet-drag';
 import './MoreActions.css';
@@ -109,7 +109,12 @@ export function MoreActions({ label, title, detail, actions, disabled = false }:
                 type="button"
                 className={action.danger ? 'danger' : undefined}
                 aria-label={action.ariaLabel}
-                onClick={() => { close(); action.onSelect(); }}
+                onClick={() => {
+                  // The sheet lets go of the page first: an action may open a
+                  // dialog, which keeps and later restores the scrolling it finds.
+                  flushSync(close);
+                  action.onSelect();
+                }}
               >
                 {action.label}
               </button>

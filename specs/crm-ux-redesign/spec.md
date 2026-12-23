@@ -51,6 +51,8 @@ white pills, large radii) and its interactions from OpenUI.
 - **Booking actions.** One step stays visible (Confirm, or Mark completed once the
   visit has begun) with Reschedule. The rest open from "More actions": a sheet on
   a phone, a menu at the button on a wide screen. Names and calls are unchanged.
+  Cancel asks first, in the CRM's shared dialog, since the server lets no
+  cancelled booking back.
 - **Clients and projects** are columns on a wide screen, two lines on a phone. The
   "first seen" and "updated" dates are left to the record on a phone.
 - **Client, project and booking pages** open with the name at headline size.

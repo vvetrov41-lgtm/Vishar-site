@@ -6,6 +6,7 @@ import { SessionCheckout } from './SessionCheckout';
 import { VisitOutcomePanel } from './VisitOutcomeCard';
 import { CancelledSlotPanel } from './CancelledSlotPanel';
 import { AppointmentAttendanceBadge } from './AppointmentAttendanceBadge';
+import { confirmDialog } from '../lib/confirm-dialog';
 import { formatDateTime } from '../lib/format';
 import { diaryDateTime, diaryInputValue, diaryInputIso } from '../lib/calendar-diary-time';
 import type { Language } from '../lib/i18n';
@@ -62,6 +63,19 @@ export function AppointmentRow({
   // has not begun cannot be finished yet, so finishing it moves behind "more".
   const step = (status: SessionStatus, label: string): MoreAction => (
     { label, ariaLabel: `${label}: ${appointmentName}`, onSelect: () => onStatus(status) });
+  // The server lets no cancelled booking back to an active state. Only a visit
+  // whose time has passed can still be corrected, through its outcome.
+  const askToCancel = async () => {
+    const which = client ? `${client.full_name} · ${appointmentName}` : appointmentName;
+    const final = Date.parse(appointment.start_at) > Date.now() ? ` ${copy.cancelFinal}` : '';
+    if (await confirmDialog({
+      title: copy.cancelTitle!,
+      message: `${which}.${final}`,
+      confirmLabel: copy.cancelBooking!,
+      cancelLabel: copy.keepBooking!,
+      tone: 'danger',
+    })) onStatus('cancelled');
+  };
   const begun = appointment.status === 'confirmed' && Date.parse(appointment.start_at) <= Date.now();
   const complete = step('completed', copy.markCompleted);
   const steps = [
@@ -70,7 +84,7 @@ export function AppointmentRow({
   ];
   const rest: MoreAction[] = [
     ...(appointment.status === 'confirmed' ? [...(begun ? [] : [complete]), step('no_show', copy.markNoShow)] : []),
-    { ...step('cancelled', copy.cancel), danger: true },
+    { ...step('cancelled', copy.cancel), danger: true, onSelect: () => { void askToCancel(); } },
   ];
 
   return (
@@ -151,4 +165,4 @@ function durationValue(hours: number | null, language: Language): string { if (h
 function inputToIso(value: string): string | null { if (!value) return null; const parsed = new Date(value); return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString(); }
 function toDateTimeLocal(value: Date): string { const local = new Date(value.getTime() - value.getTimezoneOffset() * 60_000); return local.toISOString().slice(0, 16); }
 const TYPE_LABELS: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } };
-const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', calendar: 'Calendar', answered: 'client replied' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', calendar: 'Календарь', answered: 'ответ клиента' } };
+const COPY: Record<Language, Record<string, string>> = { en: { project: 'Project', enquiry: 'Enquiry', client: 'Client', noProject: 'No project', reschedule: 'Reschedule', newStart: 'New start', newEnd: 'New end', saveReschedule: 'Save new time', goBack: 'Go back', saving: 'Saving…', confirm: 'Confirm', markCompleted: 'Mark completed', markNoShow: 'Mark no-show', cancel: 'Cancel', cancelTitle: 'Cancel this booking?', cancelFinal: 'A cancelled booking cannot be restored, only booked again.', cancelBooking: 'Cancel booking', keepBooking: 'Keep booking', calendar: 'Calendar', answered: 'client replied' }, ru: { project: 'Проект', enquiry: 'Заявка', client: 'Клиент', noProject: 'Без проекта', reschedule: 'Перенести', newStart: 'Новое начало', newEnd: 'Новое окончание', saveReschedule: 'Сохранить новое время', goBack: 'Назад', saving: 'Сохраняем…', confirm: 'Подтвердить', markCompleted: 'Завершить', markNoShow: 'Не пришёл', cancel: 'Отменить', cancelTitle: 'Отменить запись?', cancelFinal: 'Вернуть отменённую запись нельзя, только создать новую.', cancelBooking: 'Отменить запись', keepBooking: 'Оставить запись', calendar: 'Календарь', answered: 'ответ клиента' } };

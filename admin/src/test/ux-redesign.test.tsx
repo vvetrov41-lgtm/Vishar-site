@@ -279,7 +279,7 @@ describe('second pass', () => {
     expect(swipeResult(130, 900, 360)).toBe('previous');
   });
 
-  it('keeps the rarer booking steps one tap away, closes on Escape and sends the chosen one', async () => {
+  it('keeps the rarer booking steps one tap away, closes on Escape and asks before cancelling', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-09-01T08:00:00Z') });
     try {
       const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
@@ -296,6 +296,17 @@ describe('second pass', () => {
 
       fireEvent.click(more);
       fireEvent.click(screen.getByRole('button', { name: /^Cancel: / }));
+      const question = screen.getByRole('alertdialog', { name: 'Cancel this booking?' });
+      const keep = within(question).getByRole('button', { name: 'Keep booking' });
+      await waitFor(() => expect(keep).toHaveFocus());
+      fireEvent.click(keep);
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+      expect(document.body.style.overflow).toBe('');
+      expect(rpcCalls.some((call) => call.name === 'set_appointment_status')).toBe(false);
+
+      fireEvent.click(more);
+      fireEvent.click(screen.getByRole('button', { name: /^Cancel: / }));
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel booking' }));
       await waitFor(() => expect(rpcCalls).toContainEqual({
         name: 'set_appointment_status', args: { p_appointment_id: SESSION_ID, p_status: 'cancelled' },
       }));

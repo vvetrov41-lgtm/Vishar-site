@@ -150,6 +150,16 @@ try {
   await drag([195, head.y + 20], [195, head.y + 190]);
   check('a long pull closes it and focus returns', await sheet.count() === 0
     && await page.evaluate(() => document.activeElement?.classList.contains('more-actions-trigger')));
+  await more.click();
+  await sheet.getByRole('button', { name: /^Cancel:/ }).click();
+  const question = page.getByRole('alertdialog', { name: 'Cancel this booking?' });
+  await question.waitFor();
+  check('cancelling asks first, with the safe answer focused', await page.evaluate(() => document.activeElement?.textContent) === 'Keep booking');
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, 'phone-cancel-en.png') });
+  await page.keyboard.press('Escape');
+  await question.waitFor({ state: 'detached' });
+  check('Escape keeps the booking, frees the page and returns focus', await page.evaluate(() =>
+    document.body.style.overflow === '' && document.activeElement?.classList.contains('more-actions-trigger')));
 
   for (const [width, mobile] of [[1440, false], [390, true]]) {
     page = await open(width, '/appointments', mobile);
