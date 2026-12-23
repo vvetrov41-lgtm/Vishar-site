@@ -1,13 +1,13 @@
 // A money record whose answer has not arrived, remembered across a reload.
 //
-// Only the random idempotency key is stored, under who asked, on which invoice
-// or payment request, for which operation. A deposit payment also keeps the time
+// Only the random idempotency key is stored, under who asked, on which invoice,
+// payment request or session, for which operation. A deposit payment also keeps the time
 // it was first sent, which the database compares on a retry. No amount, reason
 // or client detail: what was written is read back from the server by that key.
 
 import { ApiError } from './api';
 
-export type MoneyKind = 'payment' | 'credit' | 'deposit';
+export type MoneyKind = 'payment' | 'credit' | 'deposit' | 'receipt-deposit' | 'receipt-session_balance';
 
 // What this tab has sent and not yet resolved. Storage is shared with other
 // tabs, and one of them reading the record back removes the entry while our own

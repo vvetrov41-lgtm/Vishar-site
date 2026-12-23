@@ -516,6 +516,22 @@ export function createPaymentApi(client: CrmClient) {
       return row ? { amount: Number(row.amount) } : null;
     },
 
+    /**
+     * What an unanswered session receipt left behind. A plain receipt puts the
+     * request id on the transaction; one taken against an invoice puts it on the
+     * payment request instead.
+     */
+    async findSessionReceipt(requestId: string): Promise<{ amount: number } | null> {
+      for (const table of ['payment_transactions', 'payment_requests']) {
+        const row = unwrap<{ amount: number | string } | null>(
+          await client.from(table).select('amount').eq('idempotency_key', requestId).maybeSingle(),
+          'load project payment history'
+        );
+        if (row) return { amount: Number(row.amount) };
+      }
+      return null;
+    },
+
     async recordSessionReceipt(input: {
       sessionId: string;
       requestId: string;
