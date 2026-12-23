@@ -155,7 +155,7 @@
 }
 
 /* Keep the images sharp while the background machine turns behind the work. */
-#machine-seq.is-background .machine-stage { opacity: calc(.14 * var(--bg-reveal, 0)); }
+#machine-seq.is-background .machine-stage { opacity: calc(.22 * var(--bg-reveal, 0)); }
 #portfolio, #portfolio-collections { scroll-margin-top: 80px; }
 /* Avoid transforming an entire multi-screen gallery or moving anchor targets. */
 #portfolio.reveal { transform: none; opacity: 1; filter: none; transition: none; }
