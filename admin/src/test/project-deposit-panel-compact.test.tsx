@@ -10,6 +10,7 @@ const apiMocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../lib/session', () => ({
+  useSession: () => ({ profile: { id: 'user-1' } }),
   useApi: () => ({
     listProjectPaymentRequests: apiMocks.listProjectPaymentRequests,
     previewProjectDeposit: apiMocks.previewProjectDeposit,

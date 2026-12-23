@@ -21,6 +21,7 @@ import {
   clearMoneyIntent,
   moneyIntentSlot,
   readMoneyIntent,
+  refusedByDatabase,
   sendMoneyIntent,
   wasSentOnce,
   type MoneyKind,
@@ -798,13 +799,6 @@ function usedForOtherTerms(cause: unknown): boolean {
     message === 'that payment reference was already used for different terms'
     || message === 'that credit note reference was already used for different terms'
   );
-}
-
-/** An SQL refusal rolled the transaction back. A dropped connection says nothing. */
-function refusedByDatabase(cause: unknown): boolean {
-  if (!(cause instanceof ApiError) || !cause.cause || typeof cause.cause !== 'object') return false;
-  const { code } = cause.cause as { code?: unknown };
-  return typeof code === 'string' && /^(22|23|42|P0)/.test(code);
 }
 
 function paymentKindLabel(purpose: string, language: Language): string {

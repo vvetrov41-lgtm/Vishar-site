@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { ProjectDepositPanel } from '../components/ProjectDepositPanel';
 import { ApiError } from '../lib/api';
+import { forgetMoneyIntentMemory } from '../lib/money-intent';
 import { RouterProvider } from '../lib/router';
 import type { Project } from '../lib/types';
 
@@ -13,8 +14,9 @@ const api = vi.hoisted(() => ({
   listProjectPaymentRequests: vi.fn(),
   previewProjectDeposit: vi.fn(),
   recordManualPayment: vi.fn(),
+  findManualPayment: vi.fn(),
 }));
-vi.mock('../lib/session', () => ({ useApi: () => api }));
+vi.mock('../lib/session', () => ({ useApi: () => api, useSession: () => ({ profile: { id: 'user-1' } }) }));
 vi.mock('../lib/confirm-dialog', () => ({ confirmDialog: async () => true, cancelLabelFor: () => 'Cancel' }));
 vi.mock('../lib/i18n', () => ({ useLanguage: () => ({ language: 'en' as const, label: (_: string, value: string) => value }) }));
 
@@ -27,10 +29,13 @@ beforeEach(() => {
   api.listProjectPaymentRequests.mockReset().mockResolvedValue([REQUEST]);
   api.previewProjectDeposit.mockReset().mockResolvedValue(null);
   api.recordManualPayment.mockReset().mockResolvedValue({ replayed: false });
+  api.findManualPayment.mockReset().mockResolvedValue(null);
+  forgetMoneyIntentMemory();
+  window.localStorage.clear();
 });
 
 async function panel() {
-  render(
+  const { unmount } = render(
     <RouterProvider initialPath="/projects/project-1">
       <ProjectDepositPanel project={PROJECT} finance={null} appointments={[]} onChanged={() => {}} />
     </RouterProvider>
@@ -47,7 +52,7 @@ async function panel() {
     await waitFor(() => expect(api.recordManualPayment).toHaveBeenCalledTimes(before + 1));
   };
   const sent = (call: number) => api.recordManualPayment.mock.calls[call][0];
-  return { record, sent };
+  return { record, sent, unmount };
 }
 
 describe('a manual deposit payment whose answer was lost', () => {
@@ -69,6 +74,26 @@ describe('a manual deposit payment whose answer was lost', () => {
     await view.record('80');
     expect(view.sent(1).idempotencyKey).toBe(view.sent(0).idempotencyKey);
     expect(await screen.findByText(/earlier attempt was already recorded/)).toBeInTheDocument();
+  });
+
+  it('keeps the key and time over a reload until the record is found', async () => {
+    api.recordManualPayment.mockRejectedValue(LOST());
+    const reload = (page: { unmount: () => void }) => { page.unmount(); forgetMoneyIntentMemory(); return panel(); };
+    let view = await panel();
+    await view.record('50');
+    expect(Object.values({ ...window.localStorage })).toEqual([
+      `${view.sent(0).idempotencyKey} ${view.sent(0).occurredAt}`,
+    ]);
+
+    view = await reload(view);
+    expect(await screen.findByText(/was not confirmed/)).toBeInTheDocument();
+    await view.record('50');
+    expect(view.sent(1)).toEqual(view.sent(0));
+
+    api.findManualPayment.mockResolvedValue({ amount: 50 });
+    await reload(view);
+    expect(await screen.findByText(/earlier attempt was recorded: £50/)).toBeInTheDocument();
+    expect(window.localStorage.length).toBe(0);
   });
 
   it('takes a new key for the next payment once one is answered', async () => {

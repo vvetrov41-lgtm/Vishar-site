@@ -4,7 +4,15 @@ import { formatMoney } from '../lib/format';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import { useLanguage } from '../lib/i18n';
 import { Link } from '../lib/router';
-import { useApi } from '../lib/session';
+import {
+  clearMoneyIntent,
+  moneyIntentSlot,
+  readMoneyIntent,
+  refusedByDatabase,
+  sendMoneyIntent,
+  wasSentOnce,
+} from '../lib/money-intent';
+import { useApi, useSession } from '../lib/session';
 import type { Appointment } from '../lib/appointment-api';
 import type {
   ProjectDepositPreview,
@@ -33,6 +41,7 @@ export function ProjectDepositPanel({
   onChanged: () => void;
 }) {
   const api = useApi();
+  const { profile } = useSession();
   const { language, label } = useLanguage();
   const copy = COPY[language];
   const [requests, setRequests] = useState<ProjectPaymentRequest[]>([]);
@@ -49,10 +58,12 @@ export function ProjectDepositPanel({
   const loadSequence = useRef(0);
   const loadedProject = useRef<string | null>(null);
   const lastOverride = useRef('');
-  // Manual payments the server has not answered, by request. It tells a retry
-  // from a second payment by the key, and also compares the time, so both are
-  // kept until an answer arrives.
-  const unanswered = useRef(new Map<string, { idempotencyKey: string; occurredAt: string }>());
+  // Unanswered manual payments found again on opening, by request. null: the
+  // server has no record of that attempt.
+  const [recovered, setRecovered] = useState<Record<string, number | null>>({});
+  // Requests paid from this panel since it opened: that answer decides, so a
+  // read-back must not retire the key under them.
+  const sentHere = useRef(new Set<string>());
 
   const depositRequests = useMemo(
     () => requests.filter((request) => request.purpose === 'deposit'),
@@ -135,6 +146,29 @@ export function ProjectDepositPanel({
     return () => { loadSequence.current += 1; };
   }, [project.id, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const intentSlot = (requestId: string) =>
+    moneyIntentSlot(profile?.id ?? '', project.artist_id, requestId, 'deposit');
+
+  useEffect(() => {
+    let cancelled = false;
+    for (const request of depositRequests) {
+      const slot = intentSlot(request.id);
+      const intent = sentHere.current.has(slot) ? null : readMoneyIntent(slot);
+      if (!intent) continue;
+      api.findManualPayment(request.id, intent.split(' ')[0])
+        .then((found) => {
+          if (cancelled || sentHere.current.has(slot)) return;
+          setRecovered((all) => ({ ...all, [request.id]: found?.amount ?? null }));
+          if (!found) return;
+          clearMoneyIntent(slot, intent);
+          void reload(true);
+        })
+        // Unread stays unresolved: the key is still there for the next attempt.
+        .catch(() => {});
+    }
+    return () => { cancelled = true; };
+  }, [depositRequests, profile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function run(key: string, action: () => Promise<unknown>, failure: string) {
     setBusy(key);
     setError(null);
@@ -214,22 +248,29 @@ export function ProjectDepositPanel({
       cancelLabel: cancelLabelFor(language),
     });
     if (!approved) return;
-    const attempt = unanswered.current.get(request.id)
-      ?? { idempotencyKey: crypto.randomUUID(), occurredAt: new Date().toISOString() };
-    unanswered.current.set(request.id, attempt);
+    // The database tells a retry from a second payment by the key, and compares
+    // the time as well, so both are stored until it answers.
+    const slot = intentSlot(request.id);
+    const intent = sendMoneyIntent(slot, () => `${crypto.randomUUID()} ${new Date().toISOString()}`);
+    const [idempotencyKey, occurredAt] = intent.split(' ');
+    sentHere.current.add(slot);
+    setRecovered(({ [request.id]: _, ...others }) => others);
     setBusy(`manual:${request.id}`);
     setError(null);
     setNotice(null);
     try {
-      const result = await api.recordManualPayment({ paymentRequestId: request.id, amount, ...attempt });
-      unanswered.current.delete(request.id);
+      const result = await api.recordManualPayment({
+        paymentRequestId: request.id, amount, idempotencyKey, occurredAt,
+      });
+      clearMoneyIntent(slot, intent);
       if (result.replayed) setNotice(copy.manualAlreadyRecorded);
       await reload();
       onChanged();
     } catch (cause) {
       // A changed amount under the same key is refused only if the first landed.
       const landed = keyAlreadyUsed(cause);
-      if (landed) unanswered.current.delete(request.id);
+      // A key sent once and refused by the database wrote nothing and never will.
+      if (landed || (refusedByDatabase(cause) && wasSentOnce(intent))) clearMoneyIntent(slot, intent);
       // The answer may be all that was lost: show what is owed now.
       await reload(true);
       setError(landed ? copy.manualEarlierRecorded : cause instanceof Error ? cause.message : copy.manualFailed);
@@ -395,6 +436,17 @@ export function ProjectDepositPanel({
         </div>
       ) : null}
       {notice ? <div className="notice" role="status">{notice}</div> : null}
+      {depositRequests.map((request) => {
+        const amount = recovered[request.id];
+        if (amount === undefined || (amount === null && request.outstanding_amount <= 0)) return null;
+        return (
+          <div key={request.id} className={amount === null ? 'notice warn' : 'notice'} role="status">
+            {amount === null
+              ? copy.manualUnconfirmed
+              : copy.manualRecovered.replace('{amount}', formatMoney(amount, request.currency, language))}
+          </div>
+        );
+      })}
 
       {!loading && depositRequests.length > 0 ? (
         <div style={{ marginTop: 18 }}>
@@ -690,6 +742,8 @@ const COPY = {
     manualConfirmAction: 'Record payment',
     manualFailed: 'Could not record the manual payment.',
     manualAlreadyRecorded: 'This was already recorded by the earlier attempt. Nothing was added twice.',
+    manualRecovered: 'Your earlier attempt was recorded: {amount}. Do not enter it again.',
+    manualUnconfirmed: 'Your earlier attempt to record a payment was not confirmed. Enter it again: it will not be recorded twice.',
     manualEarlierRecorded: 'The earlier attempt was already recorded with a different amount. Nothing new was added. Check what is still owed before entering it again.',
     destinationAdvanced: 'Payment link setup',
     destinationHelp: 'Normally this is configured once for an amount. A reusable link serves future requests for the same amount; a one-off link applies only to the current request.',
@@ -769,6 +823,8 @@ const COPY = {
     manualConfirmAction: 'Зафиксировать',
     manualFailed: 'Не удалось зафиксировать ручную оплату.',
     manualAlreadyRecorded: 'Это уже записано предыдущей попыткой. Дубля нет.',
+    manualRecovered: 'Предыдущая попытка записана: {amount}. Повторно не вводи.',
+    manualUnconfirmed: 'Предыдущая попытка записать оплату не подтверждена. Введи её ещё раз: дважды она не запишется.',
     manualEarlierRecorded: 'Предыдущая попытка уже записана с другой суммой. Ничего нового не добавлено. Проверь остаток, прежде чем вводить снова.',
     destinationAdvanced: 'Настройка платёжной ссылки',
     destinationHelp: 'Обычно это настраивается один раз для конкретной суммы. Многоразовая ссылка работает для будущих запросов на ту же сумму, одноразовая только для текущего запроса.',
