@@ -34,7 +34,8 @@ import './InvoicesPage.css';
 
 interface DetailData {
   document: InvoiceDocument;
-  linkable: ProjectPaymentRequest[];
+  /** Null when the read failed: an empty list would hide money already taken. */
+  linkable: ProjectPaymentRequest[] | null;
 }
 
 export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
@@ -52,7 +53,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
     // the invoice instead of being re-entered as a new payment.
     const requests = await api
       .listProjectPaymentRequests(document.invoice.project_id)
-      .catch(() => []);
+      .catch(() => null);
     return { document, linkable: requests };
   }, [api, invoiceId]);
 
@@ -323,6 +324,13 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
           </div>
         )}
 
+        {mayManage && !isDraft && !isVoid && data.linkable === null ? (
+          <>
+            <p className="notice warn" role="alert">{copy.depositsUnread}</p>
+            <button type="button" className="button" onClick={reload}>{copy.depositsRetry}</button>
+          </>
+        ) : null}
+
         {mayManage && !isDraft && !isVoid && !settled ? (
           <RecordPaymentForm
             language={language}
@@ -342,7 +350,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
             language={language}
             busy={busy}
             currency={invoice.currency}
-            requests={data.linkable.filter(
+            requests={(data.linkable ?? []).filter(
               (request) => request.status !== 'cancelled' && request.status !== 'expired'
             )}
             onLink={(paymentRequestId) => run(
@@ -880,6 +888,8 @@ const COPY: Record<Language, Record<string, string>> = {
     choosePayment: 'Choose a payment',
     link: 'Add to this invoice',
     linkedNotice: 'Payment added to this invoice.',
+    depositsUnread: 'Payments already requested on this project could not be read. Check them before recording one here, so the same money is not entered twice.',
+    depositsRetry: 'Try again',
     creditNotes: 'Credit notes',
     noCreditNotes: 'No corrections',
     newCreditNote: 'Issue credit note',
@@ -959,6 +969,8 @@ const COPY: Record<Language, Record<string, string>> = {
     choosePayment: 'Выберите платёж',
     link: 'Добавить к счёту',
     linkedNotice: 'Платёж добавлен к счёту.',
+    depositsUnread: 'Не удалось прочитать платежи, уже запрошенные по проекту. Проверьте их перед записью оплаты, чтобы не внести одни деньги дважды.',
+    depositsRetry: 'Повторить',
     creditNotes: 'Кредит-ноты',
     noCreditNotes: 'Корректировок нет',
     newCreditNote: 'Выписать кредит-ноту',

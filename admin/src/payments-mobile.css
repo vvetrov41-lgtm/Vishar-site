@@ -292,3 +292,6 @@
 .payments-artist-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
 .payments-artist-switch .button-row { margin: 0; }
 .payments-artist-switch button[aria-pressed='true'] { border-color: var(--accent); background: rgba(76, 141, 255, 0.16); }
+
+/* Disables every write below it without becoming a layout box. */
+.payments-writes { display: contents; }
