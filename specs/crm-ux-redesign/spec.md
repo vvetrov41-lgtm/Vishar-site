@@ -54,6 +54,18 @@ white pills, large radii) and its interactions from OpenUI.
   they are offered. A project session shows one step, the rest under "more". A
   client's next action names its booking's date; empty facts are left out. On a
   phone the facts sit two to a row and the enquiry filters are shorter.
+- **Payments.** Layout only; amounts, rules, writes and confirmations are
+  untouched. On a phone the three figures share a line, a session's amount button
+  sits under its name, and the two secondary answers to an incoming payment share
+  a line. Two paragraphs that only described the layout are gone.
+- **Small things.** Hours read "6,5 ч" / "6.5 h" everywhere. The day list under a
+  calendar shows the hour, the full date staying for screen readers. A project's
+  deposit state wraps instead of being cut. Money and Settings rows carry the
+  navigation's glyphs.
+- **Other screens.** Long screen names wrap in the top bar. Money, Settings and
+  Invoices no longer repeat that name. Staff are listed before the invite form.
+  Notification bullets, the oversized marketing checkbox and three sentences
+  about the database are gone.
 - **Calendar.** On a phone a month is seven round days with dots for the state of
   each booking, so the chosen day starts on the first screen. Swiping changes the
   month; the buttons do the same and now keep focus, because the toolbar and a
@@ -71,12 +83,23 @@ white pills, large radii) and its interactions from OpenUI.
 
 | Code | Observed there | Used here |
 |---|---|---|
-| 1379141033 Linear issue actions | secondary actions in a sheet, focus kept and returned | More actions |
-| 1622896589 Slack channel options | options card names what it belongs to | client and time heading the sheet |
-| 1597364899 Fold calendar tabs | sliding segment, swipe beside buttons | Month / Week / Day thumb, month swipe |
-| 1522334663 uCal time scales | short drag cancels, flick commits; now as a line | swipe thresholds, the day line |
-| 1637014975 Apple Calendar morph, 1815092257 Timepage day | one anchor from list to detail | month above its day |
-| 1281036628 Slack swipe to read | swipe marks as read | read, not used: it would change unread state by gesture |
+| [1379141033](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1379141033/DESIGN.md) Linear issue actions | secondary actions in a sheet, focus kept and returned | More actions |
+| [1622896589](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1622896589/DESIGN.md) Slack channel options | options card names what it belongs to | client and time heading the sheet |
+| [1597364899](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1597364899/DESIGN.md) Fold calendar tabs | sliding segment, swipe beside buttons | Month / Week / Day thumb, month swipe |
+| [1522334663](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1522334663/DESIGN.md) uCal time scales | short drag cancels, flick commits; now as a line | swipe thresholds, the day line |
+| [1637014975](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1637014975/DESIGN.md) Apple Calendar morph, [1815092257](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1815092257/DESIGN.md) Timepage day | one anchor from list to detail | month above its day |
+| [1281036628](https://github.com/21ar/open-ui/blob/e12565d59c7d980fa5bb6c4682a8d550dbc22db5/guides/references/1281036628/DESIGN.md) Slack swipe to read | swipe marks as read | read, not used: it would change unread state by gesture |
 
 Only the written notes and two poster frames were studied, not the recordings.
-Thresholds, timing, colours and layout are our own choices.
+Thresholds, timing, colours and layout are our own choices. The payments layout,
+duration format, hub glyphs and copy fixes borrow from no reference: they come
+from reading each screen at phone width.
+
+## Left for the owner to decide
+
+- Should "Ignore" on an incoming payment move behind "More"? It already asks
+  first; hiding it changes how reconciliation is worked.
+- The session page of a project is still long: prices, deposit and checkout are
+  separate blocks owned by the payment work. Folding them is a product choice.
+- The invite form and every artist's flags make the staff screen very long.
+  Folding each person's flags would hide who can do what.
