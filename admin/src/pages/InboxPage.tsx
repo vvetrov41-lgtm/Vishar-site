@@ -697,9 +697,9 @@ function InboxRow({
   /** The conversation open beside the list. */
   active: boolean;
 }) {
-  // Opening it marks it read on the server; the list learns that on its next
-  // refresh, so the open row does not wait for it.
-  const unread = item.unread && !active;
+  // Selection is not a read: a read-only person marks nothing, and the call can
+  // fail. Only the server's answer takes the mark away.
+  const { unread } = item;
   const preview = item.channel === 'email'
     ? (item.preview ?? copy.noSubject)
     : item.preview

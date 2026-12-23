@@ -136,8 +136,39 @@ describe('inbox beside the conversation', () => {
     expect(other).toHaveAttribute('href', `#/inbox/${SECOND}?view=needs_reply`);
     const open = document.querySelector('.msg-row[aria-current="page"]');
     expect(open).toHaveAttribute('href', `#/inbox/${FIRST}?view=needs_reply`);
-    expect(open?.querySelector('.msg-dot')).toBeNull();
     expect(other.querySelector('.msg-dot')).not.toBeNull();
+  });
+
+  const openRow = () => document.querySelector('.msg-row[aria-current="page"]') as HTMLElement;
+  const markReads = (calls: { name: string }[]) => calls.filter((call) => call.name === 'mark_communication_conversation_read');
+
+  it.each([
+    ['the read mark fails', { role: 'owner' as const, failRpc: 'mark_communication_conversation_read' }, true],
+    ['the person may only read', { role: 'read_only' as const }, false],
+  ])('keeps the open row unread when %s', async (_, options, asksServer) => {
+    const { rpcCalls } = renderWithSession(<App />, { ...options, path: `/inbox/${FIRST}`, conversations });
+    await screen.findByText('Hello from Bo Example');
+    if (asksServer) await waitFor(() => expect(markReads(rpcCalls).length).toBeGreaterThan(0));
+    // The list has asked the server again since the conversation was opened.
+    const reads = () => rpcCalls.filter((call) => call.name === 'list_communication_conversations').length;
+    const before = reads();
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(before).toBeGreaterThan(0);
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
+    if (!asksServer) expect(markReads(rpcCalls)).toHaveLength(0);
+    expect(openRow()).toHaveClass('is-unread');
+    expect(within(openRow()).getByRole('img', { name: 'Unread' })).toBeInTheDocument();
+  });
+
+  it('clears the open row once the server says it is read', async () => {
+    const rows = [conversation(FIRST, 'Ada Example'), conversation(SECOND, 'Bo Example')];
+    renderWithSession(<App />, { role: 'owner', path: `/inbox/${FIRST}`, conversations: rows });
+    await screen.findByText('Hello from Bo Example');
+    expect(within(openRow()).getByRole('img', { name: 'Unread' })).toBeInTheDocument();
+    rows[0]!.has_unread = false;
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    await waitFor(() => expect(within(openRow()).queryByRole('img', { name: 'Unread' })).not.toBeInTheDocument());
+    expect(openRow()).not.toHaveClass('is-unread');
   });
 
   it('asks for a conversation when none is open', async () => {
