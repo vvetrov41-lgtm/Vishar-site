@@ -37,7 +37,7 @@ import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
-import type { IntegrationStatus } from '../lib/integration-health';
+import { integrationHealth, type IntegrationStatus } from '../lib/integration-health';
 import { visibleIntegrationArtistIds } from '../lib/integration-visibility';
 import { operationalLabel } from '../lib/operational-labels';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
@@ -319,19 +319,28 @@ export function DashboardPage() {
 
   // Saying nothing needs attention is a claim about every source this person
   // may read, so it waits for all of them and is withheld if any failed.
-  // 'unavailable' means no Gmail read was ever recorded. That is a gap only
-  // where a mailbox is connected, or where this person cannot tell.
-  const pulseGmailGap = serverPulse?.artists.some((artist) => artist.sources?.gmail_snapshot === 'stale'
-    || (artist.sources?.gmail_snapshot === 'unavailable' && (!mayManageIntegrations || (data.integrationStatuses ?? []).some(
-      (status) => status.integration_type === 'email' && status.owner_kind === 'artist'
-        && status.owner_id === artist.artist_id && Boolean(status.is_enabled || status.connected_at))))) ?? false;
+  // Old or missing Gmail data is a gap only while the mailbox is in use: enabled,
+  // or waiting for someone to reconnect it. One switched off on purpose is not a
+  // source. A stale snapshot with no status to explain it stays a gap, and so does
+  // anything behind a status read this person lacks or that failed.
+  const gmailSources = (serverPulse?.artists ?? []).flatMap((artist) => {
+    const source = artist.sources?.gmail_snapshot;
+    if (!mayManageIntegrations || data.integrationStatuses === null) return [{ source, gap: source !== 'fresh' }];
+    const mailboxes = data.integrationStatuses.filter((status) => status.integration_type === 'email'
+      && status.owner_kind === 'artist' && status.owner_id === artist.artist_id);
+    const inUse = mailboxes.some((status) => status.is_enabled || integrationHealth(status) === 'needs_attention');
+    if (mailboxes.length > 0 && !inUse) return [];
+    return [{ source, gap: source === 'stale' || (source === 'unavailable' && inUse) }];
+  });
+  const pulseGmailGap = !gmailSources.some((entry) => entry.gap) ? null
+    : gmailSources.some((entry) => entry.source === 'unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
   const attentionPending = scopeLoading
     || (!scheduleState.data && !scheduleState.error)
     || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error
       : !fallbackReady || (!gmailState.data && !gmailState.error));
   const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
     || (serverPulse
-      ? pulseGmailGap
+      ? pulseGmailGap !== null
       : Boolean(pulseState.data === PULSE_FAILED || coreState.error || supplementalState.error
         || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
         || gmailState.data?.failed || gmailState.error));
@@ -391,7 +400,7 @@ export function DashboardPage() {
 
       <Section title={t('today.needsYou')}>
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
-        {serverPulse ? <PulseSummary pulse={serverPulse} gmailGap={pulseGmailGap} /> : null}
+        {serverPulse ? <PulseSummary pulse={serverPulse} gmailNotice={pulseGmailGap} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
         {/* The server pulse carries its own Gmail notice. */}
         {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
@@ -642,7 +651,10 @@ function NeedsYouRow({
  * pulse. A source that could not be read is said out loud rather than shown
  * as nothing having happened.
  */
-function PulseSummary({ pulse, gmailGap }: { pulse: TodayPulse; gmailGap: boolean }) {
+function PulseSummary({ pulse, gmailNotice }: {
+  pulse: TodayPulse;
+  gmailNotice: 'today.gmailStale' | 'today.gmailUnavailable' | null;
+}) {
   const { t } = useLanguage();
   if (pulse.artists.length === 0) return null;
   const sum = (pick: (a: TodayPulse['artists'][number]) => number) =>
@@ -650,9 +662,6 @@ function PulseSummary({ pulse, gmailGap }: { pulse: TodayPulse; gmailGap: boolea
   const medians = pulse.artists
     .map((artist) => artist.median_first_reply_hours)
     .filter((value): value is number => typeof value === 'number');
-  const gmailSnapshots = pulse.artists.map((artist) => artist.sources?.gmail_snapshot);
-  const gmailNotice = !gmailGap ? null
-    : gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
   return (
     <div className="today-pulse-summary">
       <p className="meta">
