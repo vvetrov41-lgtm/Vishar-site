@@ -356,41 +356,36 @@ body.bento-ready #mobile-fallback{display:none!important;}
 <body>
     <div id="site-nav">
       <!-- build:nav -->
-      <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-          <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-            <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-            <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60 items-center">
-              <a href="/" class="hover:text-white transition-colors">Home</a>
+      <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+          <div class="site-bar-row h-14 flex items-center">
+            <a href="/" class="site-name">Vladimir Vishar</a>
+            <div class="site-links hidden lg:flex items-center">
               <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
-                <summary class="portfolio-desktop-trigger">Portfolio
-                  <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </summary>
+                <summary class="portfolio-desktop-trigger">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
                 <div class="portfolio-desktop-menu">
-              <a href="/colour-realism-tattoo-london/">Colour Realism</a>
-              <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
-              <a href="/cover-up-tattoo-london/">Cover-ups</a>
-              <a href="/portrait-tattoo-artist-london/">Portraits</a>
-              <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
-              <a href="/healed-tattoos/">Fresh vs Healed</a>
+                  <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                  <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                  <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                  <a href="/portrait-tattoo-artist-london/">Portraits</a>
+                  <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                  <a href="/healed-tattoos/">Fresh vs Healed</a>
                 </div>
               </details>
-              <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
-              <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
               <a href="/about/" class="hover:text-white transition-colors">About</a>
-              <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+              <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
               <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
-                <summary class="portfolio-desktop-trigger text-white">Guides
-                  <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-                </summary>
+                <summary class="portfolio-desktop-trigger text-white">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
                 <div class="portfolio-desktop-menu">
-              <a href="/aftercare/" class="is-active">Aftercare</a>
-              <a href="/cover-up-guide/">Cover-up Guide</a>
+                  <a href="/aftercare/" class="is-active" aria-current="page">Aftercare</a>
+                  <a href="/cover-up-guide/">Cover-up Guide</a>
+                  <a href="/faq/">FAQ</a>
+                  <a href="/book/">The Book</a>
+                  <a href="/ai-tools/">Studio Tools</a>
                 </div>
               </details>
-              <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
-              <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
             </div>
-            <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+            <a class="site-enquire" href="/booking/">Enquire</a>
+            <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
                     aria-label="Toggle menu" aria-controls="mobile-overlay"
                     aria-expanded="false" id="mobile-menu-toggle">
               <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
@@ -408,33 +403,28 @@ body.bento-ready #mobile-fallback{display:none!important;}
                aria-hidden="true">
             <a href="/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Home</a>
             <details id="mobile-portfolio-menu" class="mobile-portfolio">
-              <summary class="mobile-portfolio-toggle">Portfolio
-                <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="mobile-portfolio-links">
-              <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
-              <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
-              <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
-              <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
-              <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
-              <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+                <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+                <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
               </div>
             </details>
-            <a href="/booking/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Book a Tattoo</a>
-            <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
             <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
-            <a href="/book/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">The Book</a>
+            <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
             <details id="mobile-guides-menu" class="mobile-portfolio is-active">
-              <summary class="mobile-portfolio-toggle">Guides
-                <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
+              <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
               <div class="mobile-portfolio-links">
-              <a href="/aftercare/" onclick="toggleMenu()" class="text-apple-blue">Aftercare</a>
-              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+                <a href="/aftercare/" onclick="toggleMenu()" class="text-apple-blue" aria-current="page">Aftercare</a>
+                <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+                <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+                <a href="/book/" onclick="toggleMenu()">The Book</a>
+                <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
               </div>
             </details>
-            <a href="/faq/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">FAQ</a>
-            <a href="/ai-tools/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Studio Tools</a>
             <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
               <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
               <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
@@ -470,7 +460,7 @@ body.bento-ready #mobile-fallback{display:none!important;}
               </div>
               <a href="/booking/"
                  class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-                 onclick="toggleMenu()">Start an inquiry</a>
+                 onclick="toggleMenu()">Send a tattoo enquiry</a>
             </div>
           </div>
         </nav>
