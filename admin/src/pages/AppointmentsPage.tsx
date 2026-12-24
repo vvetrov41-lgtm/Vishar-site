@@ -86,10 +86,12 @@ export function AppointmentsPage() {
     return { start, end: startOfZonedDay(addZonedDays(start, days, timeZone), timeZone), days };
   }, [anchor, timeZone, view]);
 
-  // Only the week and day grids bound the read. The month grid has always
-  // loaded the unbounded window and is left exactly as it was.
-  const readFrom = view === 'month' ? null : new Date(gridWindow.start).toISOString();
-  const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
+  // Every view reads only what it draws. An unbounded month read came back
+  // oldest first and capped, so a long history hid today's bookings. The month
+  // keys its days in this zone; the helper also covers the browser's midnights.
+  const readWindow = view === 'month' ? monthTimeOffReadWindow(monthWindow, timeZone) : gridWindow;
+  const readFrom = new Date(readWindow.start).toISOString();
+  const readTo = new Date(readWindow.end).toISOString();
 
   // Bind every successful snapshot to the calendar range that requested it.
   // useAsync deliberately retains data during reloads; a different range must
@@ -104,8 +106,8 @@ export function AppointmentsPage() {
     const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
       api.listAppointments({
         artistId: selectedArtistId ?? undefined,
-        from: readFrom ?? undefined,
-        to: readTo ?? undefined,
+        from: readFrom,
+        to: readTo,
       }),
       api.listProjects(undefined, selectedArtistId ?? undefined),
       api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
