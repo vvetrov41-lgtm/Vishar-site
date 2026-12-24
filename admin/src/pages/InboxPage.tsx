@@ -23,6 +23,7 @@ import { reveal, scrollWindowTo } from '../lib/use-chat-chrome';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './Inbox.css';
 import { PagedInboundReviewPanel } from '../components/InboundReviewPanel';
+import { NewEmailSenders } from '../components/NewEmailSenders';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { Avatar, ChannelIcon, DeliveryIcon, SearchIcon } from '../components/MessengerIcons';
 import { InboxSplit, useInboxSplit } from '../components/InboxSplit';
@@ -607,6 +608,9 @@ export function InboxList() {
           ))}
         </div>
       </div>
+
+      {/* #1554: inside the list pane, so the split layout keeps its two columns. */}
+      {channel === '' || channel === 'email' ? <NewEmailSenders /> : null}
 
       {import.meta.env.VITE_MUSE_INBOUND_REVIEW_ENABLED === 'true' && selectedArtistId && profile?.id ? (
         <PagedInboundReviewPanel key={profile.id+'|'+selectedArtistId} artistId={selectedArtistId}
