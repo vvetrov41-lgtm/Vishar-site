@@ -7,6 +7,7 @@ on:
       - 'workers/gmail-production-entrypoint.js'
       - 'workers/gmail-complete-discovery-api.js'
       - 'workers/gmail-new-senders-api.js'
+      - 'workers/lib/crm-origins.js'
       - 'scripts/test-gmail-new-senders.mjs'
       - 'workers/gmail-operator-api.js'
       - 'workers/gmail-metadata-snapshot.js'
