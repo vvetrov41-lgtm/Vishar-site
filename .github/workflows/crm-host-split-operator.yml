@@ -46,9 +46,16 @@ on:
         description: Required for every mutating manual stage
         required: false
         default: ''
+      backport_sha:
+        description: >-
+          deploy-internal only. A frontend-only commit on top of what app serves;
+          approved_sha must then be the canonical head that runs this gate
+        required: false
+        default: ''
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: crm-host-split-operator
@@ -224,6 +231,26 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # A presentation change that the canonical head cannot carry to production
+      # yet. The gate above already passed for the canonical commit that holds
+      # these rules; only then may it hand the build a narrower side commit.
+      - name: Admit a frontend-only backport
+        if: ${{ inputs.backport_sha != '' }}
+        shell: bash
+        env:
+          BACKPORT_SHA: ${{ inputs.backport_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CANONICAL_SHA="$(git ls-remote origin "refs/heads/$CANONICAL_BRANCH" | awk 'NR == 1 {print $1}')"
+          export CANONICAL_SHA
+          git fetch --no-tags origin "$BACKPORT_SHA"
+          node scripts/check-crm-frontend-backport.mjs
+          git checkout --detach "$BACKPORT_SHA"
+          [ "$(git rev-parse HEAD)" = "$BACKPORT_SHA" ]
+          [ -z "$(git status --short)" ]
+          echo "RELEASE_SHA=$BACKPORT_SHA" >> "$GITHUB_ENV"
 
       - name: Run the requested stage
         shell: bash
