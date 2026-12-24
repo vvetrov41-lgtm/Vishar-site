@@ -2,7 +2,7 @@
 // badge inside the appointment card is only seen by somebody already looking.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { calendarSyncItems } from '../lib/today-calendar';
 import type { Appointment } from '../lib/appointment-api';
@@ -84,6 +84,8 @@ describe('Today', () => {
     const section = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
       .closest('section') as HTMLElement;
     await waitFor(() => expect(within(section).queryByText('Loading today…')).not.toBeInTheDocument());
+    // A client's further matters are folded under the most urgent one.
+    for (const more of within(section).queryAllByRole('button', { name: /more:/ })) fireEvent.click(more);
     return section;
   };
   const failed = {

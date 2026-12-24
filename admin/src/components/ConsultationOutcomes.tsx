@@ -1,3 +1,4 @@
+import { confirmCloseBooking } from '../lib/confirm-close-booking';
 import { useState } from 'react';
 import { useAsync } from './AsyncData';
 import { ErrorState, LoadingState, Section } from './StateViews';
@@ -96,7 +97,8 @@ function ConsultationOutcomesContent({ artistId, mayManage, onChanged }: {
                   <button type="button" disabled={busyId !== null} aria-label={`${copy.held}: ${name}`}
                     onClick={() => { void record(appointment, 'completed'); }}>{copy.held}</button>
                   <button type="button" disabled={busyId !== null} aria-label={`${copy.noShow}: ${name}`}
-                    onClick={() => { void record(appointment, 'no_show'); }}>{copy.noShow}</button>
+                    onClick={() => { void confirmCloseBooking('no_show', name, appointment.start_at, language)
+                      .then((yes) => { if (yes) void record(appointment, 'no_show'); }); }}>{copy.noShow}</button>
                 </div>
               </div>
             );

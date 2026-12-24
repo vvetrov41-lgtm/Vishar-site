@@ -572,7 +572,7 @@ const EN = {
   'users.notice': 'Deactivating an account takes effect immediately at the database, even if the person still holds a valid session. Passwords are managed in Supabase, not here, and no access token is ever shown on this screen.',
 
   'activity.filter': 'Filter by event type',
-  'activity.notice': 'The activity log is append-only. There is no edit or delete control here because the database refuses both, for every role.',
+  'activity.notice': 'Entries cannot be edited or deleted, by any role.',
   'activity.loading': 'Loading activity…',
   'activity.noMatch': 'No matching activity',
   'activity.loadMore': 'Load more',
@@ -1345,7 +1345,7 @@ const RU: Record<TranslationKey, string> = {
   'users.notice': 'Деактивация применяется в базе данных немедленно, даже если у человека ещё действует сессия. Пароли управляются в Supabase, а токены доступа на этом экране никогда не показываются.',
 
   'activity.filter': 'Фильтр по типу события',
-  'activity.notice': 'Журнал действий доступен только для добавления записей. Здесь нет кнопок редактирования или удаления, потому что база данных запрещает оба действия для всех ролей.',
+  'activity.notice': 'Записи журнала нельзя изменить или удалить.',
   'activity.loading': 'Загружаем журнал…',
   'activity.noMatch': 'Подходящих событий нет',
   'activity.loadMore': 'Загрузить ещё',
@@ -1503,8 +1503,8 @@ const RU: Record<TranslationKey, string> = {
   'stats.kpi.booked': 'Тату забронировано',
   'stats.kpi.bookedHint': 'Тату-сеансы и коррекции, забронированные в этом периоде, по дате брони. Консультации не входят.',
   'stats.kpi.bookedDetail': '{cancelled} уже отменено',
-  'stats.kpi.conversionTooYoung': 'Рано: {pending} заявок моложе {days} дней',
-  'stats.conversionPending': '{pending} заявок моложе {days} дней и пока не входят в долю; из них уже забронировали {booked}.',
+  'stats.kpi.conversionTooYoung': 'Рано: заявок моложе {days} дней: {pending}',
+  'stats.conversionPending': 'Заявки моложе {days} дней пока не входят в долю. Таких сейчас {pending}, забронировали из них {booked}.',
   'stats.funnel.consultations': 'Была консультация',
   'stats.funnel.booked': 'Забронировали тату',
   'stats.funnel.completed': 'Тату сделано',

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, formatHoursShort } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { SessionPriceSuggestion, useSessionPriceSuggestion } from './SessionPriceSuggestion';
 import { useApi } from '../lib/session';
@@ -276,7 +276,7 @@ function parseMoneyInput(value: string): number | null {
 
 function durationShortcut(minutes: number, language: Language): string {
   if (minutes < 60) return language === 'ru' ? `${minutes} мин` : `${minutes} min`;
-  return language === 'ru' ? `${minutes / 60} ч` : `${minutes / 60} h`;
+  return formatHoursShort(minutes / 60, language);
 }
 
 const COPY = {
