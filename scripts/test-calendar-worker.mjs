@@ -621,6 +621,9 @@ for (const mode of ['rotated', 'retargeted', 'versioned', 'legacy']) await test(
           integrationId:'d6666666-6666-4666-8666-666666666666',enabled:true,
           bindingUpdatedAt:'2026-12-09T10:00:00.000Z',observedAt:'2026-12-09T10:00:01.000Z'});
       }
+      if (name === 'service_record_calendar_attempt') {
+        return Response.json({ recorded: true });
+      }
       if (name === 'record_calendar_outbox_result') {
         return Response.json({ status: 'succeeded' });
       }
@@ -735,6 +738,7 @@ await test('a backend outage while resolving the route stays database_unavailabl
 // use, before Google is asked for anything.
 async function drainOnce({
   appointmentType = 'tattoo_session',
+  kind = 'calendar_create',
   calendarId = sharedCalendarId,
   calendarIdAfterResolve = null,
   brokenRpcs = [],
@@ -743,7 +747,7 @@ async function drainOnce({
   requeued = false,
   receipt = { recorded: true },
   receiptDown = false,
-  // The answer to the second admission, asked after the token has come back.
+  // The answer to a second admission, asked after the token has come back.
   // 'down' is an RPC failure.
   recheck = null,
 } = {}) {
@@ -755,6 +759,8 @@ async function drainOnce({
   const events = [];
   let admissions = 0;
   let configuredCalendar = calendarId;
+  // Update and cancel act on an event that already exists.
+  const eventId = kind === 'calendar_create' ? null : 'visharexistingevent';
   const fetchImpl = async (url, init = {}) => {
     const value = String(url);
     if (value.includes('/rest/v1/rpc/')) {
@@ -764,13 +770,13 @@ async function drainOnce({
       if (brokenRpcs.includes(name)) return Response.json({ message: 'no function' }, { status: 404 });
       if (name === 'service_run_calendar_oauth_recovery') return Response.json({ recovered: 0 });
       if (name === 'claim_calendar_outbox') {
-        return Response.json(requeued ? [] : [job({ appointment_type: appointmentType })]);
+        return Response.json(requeued ? [] : [job({ kind, appointment_type: appointmentType, calendar_event_id: eventId })]);
       }
       if (name === 'service_claim_calendar_recovery_outbox') {
-        return Response.json(requeued ? [job({ appointment_type: appointmentType })] : []);
+        return Response.json(requeued ? [job({ kind, appointment_type: appointmentType, calendar_event_id: eventId })] : []);
       }
       if (name === 'resolve_outbox_route') {
-        const route = routeFor(vladimirId, args.p_outbox_id, 'calendar_create', {
+        const route = routeFor(vladimirId, args.p_outbox_id, kind, {
           configuration: { calendar_id: configuredCalendar },
         });
         // The route moves on while this attempt is in flight.
@@ -791,7 +797,11 @@ async function drainOnce({
       return Response.json({ access_token: 'access-token' });
     }
     // A shared destination also clears the old copy in `primary`, with no body.
-    if (!init.body) return new Response(null, { status: 404 });
+    if (!init.body) {
+      // For a cancellation the delete is the write itself.
+      if (kind === 'calendar_cancel') events.push({ type: 'google', url: value });
+      return new Response(null, { status: 404 });
+    }
     events.push({ type: 'google', url: value });
     return Response.json({ id: JSON.parse(init.body).id });
   };
@@ -821,9 +831,12 @@ await test('the attempt receipt is written for the validated route before the to
     'resolve_outbox_route',
     'service_record_calendar_attempt',
     'token',
+    'service_record_calendar_attempt',
     'google',
     'record_calendar_outbox_result',
   ]);
+  const [first, second] = run.events.filter((event) => event.type === 'service_record_calendar_attempt');
+  assert.deepEqual(second.args, first.args);
   assert.deepEqual(run.find('service_record_calendar_attempt').args, {
     p_outbox_id: 'outbox-1',
     p_worker_id: 'calendar-worker-test',
@@ -849,18 +862,31 @@ await test('a route change during the attempt does not change what the receipt s
   assert.equal(run.find('record_calendar_outbox_result').args.p_error_code, 'calendar_oauth_expired');
 });
 
-await test('sync carries on when the receipt and recovery functions are unavailable', async () => {
-  const run = await drainOnce({
-    brokenRpcs: [
-      'service_record_calendar_attempt',
-      'service_run_calendar_oauth_recovery',
-      'service_claim_calendar_recovery_outbox',
-    ],
-  });
-  assert.equal(run.result.succeeded, 1);
-  assert.equal(run.find('record_calendar_outbox_result').args.p_succeeded, true);
-  assert.equal(run.warnings.length, 3);
-  assert.ok(run.warnings.every((line) => !line.includes('vvetrov41') && !line.includes('outbox-1')));
+const unavailable = [
+  'service_record_calendar_attempt',
+  'service_run_calendar_oauth_recovery',
+  'service_claim_calendar_recovery_outbox',
+];
+
+await test('update and cancel carry on when the receipt and recovery functions are unavailable', async () => {
+  for (const kind of ['calendar_update', 'calendar_cancel']) {
+    const run = await drainOnce({ kind, brokenRpcs: unavailable });
+    assert.equal(run.result.succeeded, 1, kind);
+    assert.equal(run.find('record_calendar_outbox_result').args.p_succeeded, true);
+    assert.equal(run.warnings.length, 3);
+    assert.ok(run.warnings.every((line) => !line.includes('vvetrov41') && !line.includes('outbox-1')));
+  }
+});
+
+await test('a create waits when the database cannot be asked before the write', async () => {
+  const run = await drainOnce({ brokenRpcs: unavailable });
+  assert.ok(run.order.includes('token') && !run.order.includes('google'));
+  assert.equal(run.result.failed, 1);
+  assert.equal(run.result.succeeded, 0);
+  const recorded = run.find('record_calendar_outbox_result').args;
+  assert.equal(recorded.p_succeeded, false);
+  assert.equal(recorded.p_event_id, null);
+  assert.equal(recorded.p_error_code, 'calendar_admission_unverified');
 });
 
 await test('a requeued job is confirmed before the token request and again before the write', async () => {
@@ -916,10 +942,35 @@ await test('a requeued job without a confirmation makes no Google call', async (
   }
 });
 
-await test('an ordinary job still syncs when the database declines its receipt', async () => {
-  const run = await drainOnce({ receipt: { recorded: false } });
-  assert.equal(run.result.succeeded, 1);
-  assert.equal(run.order.filter((type) => type === 'service_record_calendar_attempt').length, 1);
+await test('a create refused during the token request is not written', async () => {
+  for (const appointmentType of ['tattoo_session', 'video_consultation']) {
+    for (const recheck of [{ recorded: false }, {}, { recorded: 'true' }, 'down']) {
+      const run = await drainOnce({ appointmentType, recheck });
+      assert.ok(run.order.includes('token') && !run.order.includes('google'), JSON.stringify(recheck));
+      assert.equal(run.result.succeeded, 0);
+      assert.equal(run.find('record_calendar_outbox_result').args.p_succeeded, false);
+      assert.equal(run.find('record_calendar_outbox_result').args.p_error_code, 'calendar_admission_unverified');
+    }
+  }
+});
+
+await test('a create is sent once the second answer is yes, whatever happened to the first', async () => {
+  for (const receipt of [{ recorded: false }, null]) {
+    const run = await drainOnce({
+      receipt, receiptDown: receipt === null, recheck: { recorded: true },
+    });
+    assert.ok(run.order.includes('google'), JSON.stringify(receipt));
+    assert.equal(run.result.succeeded, 1);
+  }
+});
+
+await test('update and cancel are asked once and do not depend on the answer', async () => {
+  for (const kind of ['calendar_update', 'calendar_cancel']) {
+    const run = await drainOnce({ kind, receipt: { recorded: false } });
+    assert.ok(run.order.includes('google'), kind);
+    assert.equal(run.result.succeeded, 1);
+    assert.equal(run.order.filter((type) => type === 'service_record_calendar_attempt').length, 1);
+  }
 });
 
 if (failures) {
