@@ -68,14 +68,24 @@ const inbox = {
   m010: message('Old Friend <friend@example.test>', 'Dinner', '2026-12-22T11:00:00Z', {
     To: `"${studio}" <${mailbox}>`, 'Reply-To': studio,
   }),
-  // A forwarder's header proves the route when To names somebody else.
-  m011: message('Walk In <walkin@example.test>', 'Sleeve enquiry', '2026-12-18T09:00:00Z', {
-    To: 'someone@example.test', 'X-Forwarded-To': studio,
+  // Forwarding headers are anybody's to write: without the studio address in
+  // To or Cc this stays unread, and the CRM does not claim to cover it.
+  m011: message('Forwarded Only <forwarded@example.test>', 'Header only', '2026-12-18T09:00:00Z', {
+    To: 'someone@example.test', 'X-Forwarded-To': studio, 'Delivered-To': studio,
+  }),
+  m012: message('Walk In <walkin@example.test>', 'Sleeve enquiry', '2026-12-18T08:00:00Z', {
+    To: 'someone@example.test', Cc: `Studio <${studio}>`,
   }),
 };
 
 // The listing repeats one id: a message counts once per mailbox.
-function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, malformed = [], integration = 'google_gmail_vladimir' } = {}) {
+const header = (id, name) => inbox[id].payload.headers.find((item) => item.name === name)?.value || '';
+function search(ids, q) {
+  const terms = [.../\{([^}]*)\}/.exec(q)[1].matchAll(/(to|cc):(\S+)/g)];
+  return ids.filter((id) => terms.some(([, field, value]) => header(id, field === 'to' ? 'To' : 'Cc').includes(value)));
+}
+
+function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, malformed = [], ignoreQuery = false, integration = 'google_gmail_vladimir' } = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -97,7 +107,8 @@ function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, 
     if (path.endsWith('/token')) return Response.json({ access_token: 'synthetic-access-token', expires_in: 3600 });
     if (path === '/gmail/v1/users/me/profile') return Response.json({ emailAddress: mailbox });
     if (path === '/gmail/v1/users/me/messages') {
-      return Response.json(listing ?? { messages: ids.map((id) => ({ id })), nextPageToken: 'older_1' });
+      const found = ignoreQuery ? ids : search(ids, url.searchParams.get('q'));
+      return Response.json(listing ?? { messages: found.map((id) => ({ id })), nextPageToken: 'older_1' });
     }
     if (path.startsWith('/gmail/v1/users/me/messages/')) {
       const id = path.split('/').pop();
@@ -131,7 +142,8 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
   ]);
   assert.equal(JSON.stringify(body).includes('friend@'), false, 'private mail never leaves the Worker');
   assert.equal(body.automated_hidden, 3);
-  assert.equal(body.scanned, 11);
+  assert.equal(body.scanned, 11, 'the query never fetched the header-only message');
+  assert.equal(calls.some((url) => url.pathname.endsWith('/m011')), false);
   const originals = body.senders.map((s) => new URL(s.original_url));
   assert.ok(originals.every((u) => u.origin === 'https://mail.google.com' && u.searchParams.get('authuser') === mailbox));
   const second = Date.parse('2026-12-22T08:00:00Z') / 1000;
@@ -144,8 +156,14 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
   assert.equal(body.next_page_token, 'older_1');
   assert.equal(JSON.stringify(body).includes('m00'), false, 'no provider message id leaves the Worker');
   const list = calls.find((url) => url.pathname === '/gmail/v1/users/me/messages');
-  assert.ok(list.searchParams.get('q').startsWith(`in:inbox newer_than:30d {to:${studio} cc:${studio} deliveredto:${studio}} `));
+  assert.ok(list.searchParams.get('q').startsWith(`in:inbox newer_than:30d {to:${studio} cc:${studio}} `));
   assert.ok(calls.length <= 45, 'stays inside the subrequest limit');
+}
+// Even if Gmail returned it, a forwarding header alone proves nothing.
+{
+  const { body } = await ask(artist, { ignoreQuery: true });
+  assert.equal(body.scanned, 12);
+  assert.equal(JSON.stringify(body).includes('forwarded@'), false);
 }
 // A partly unreadable page says so; a wholly unreadable one is an error, not "nobody wrote".
 assert.equal((await ask(artist, { broken: ['m004'] })).body.unread, 1);

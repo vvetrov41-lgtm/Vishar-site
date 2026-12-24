@@ -1,8 +1,9 @@
 // #1554: mail from somebody the CRM does not know yet.
 //
-// A mailbox may be the artist's private one as well, so only mail that reached
-// it through that artist's verified studio address is read. An artist without
-// one is not scanned at all.
+// A mailbox may be the artist's private one as well, so only mail addressed to
+// that artist's verified studio address is read. An artist without one is not
+// scanned at all. Nothing here proves a forward by any other path (Bcc, or an
+// envelope-only route), so such mail is left out and the CRM says so.
 //
 // The stored Inbox is built from known clients only, so a first enquiry by email
 // never appeared anywhere. This is a live, read-only answer to "who has written
@@ -24,8 +25,9 @@ const PATH = /^\/v1\/operator\/artists\/([0-9a-f-]{36})\/gmail\/new-senders\/?$/
 // Keyed by integration, so one artist's route never opens another's mailbox.
 // Vladimir's is the public address on the website, forwarded into the mailbox.
 const STUDIO_ROUTES = Object.freeze({ google_gmail_vladimir: 'info@vishartattoo.com' });
-// Sender-written headers such as Reply-To are deliberately not evidence.
-const ROUTE_HEADERS = ['To', 'Cc', 'Delivered-To', 'X-Forwarded-To'];
+// Direct recipients only. Reply-To, X-Forwarded-To, Delivered-To and the like
+// can be written by anyone and prove no forwarding.
+const ROUTE_HEADERS = ['To', 'Cc'];
 const MACHINE_LOCAL = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?)([+._-]|$)/;
 const HEADERS = ['From', 'Reply-To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted',
   ...ROUTE_HEADERS];
@@ -66,7 +68,7 @@ const recipients = (value) => String(value || '').replace(/"(?:[^"\\]|\\.)*"/g, 
   .map((part) => parseAddress(part)?.email).filter(Boolean);
 
 /**
- * 'private' for mail that did not come through the studio address,
+ * 'private' for mail not addressed to the studio,
  * 'own' for the studio's mail, 'automated' for bulk mail, 'unreadable' when the
  * answer cannot be trusted to say either, else the person.
  */
@@ -153,7 +155,7 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
 
   const params = new URLSearchParams({
     maxResults: String(PAGE_SIZE),
-    q: `in:inbox newer_than:${WINDOW_DAYS}d {to:${route} cc:${route} deliveredto:${route}} `
+    q: `in:inbox newer_than:${WINDOW_DAYS}d {to:${route} cc:${route}} `
       + '-category:promotions -category:social -category:forums',
   });
   if (pageToken) params.set('pageToken', pageToken);
