@@ -9,6 +9,7 @@ import {
 import { listClientImages, readClientImage } from './lib/gmail-attachments.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
 import { enqueueGmailEnquiryAnalysis } from './lib/gmail-enquiry-ai.js';
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 
 const PRODUCTION_SUPABASE_ORIGIN = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const GMAIL_PUBLIC_HOST = 'gmail.vishartattoo.com';
@@ -37,8 +38,9 @@ function bearer(request) {
 }
 
 function corsHeaders(request) {
-  return request.headers.get('origin') === CRM_ORIGIN
-    ? { 'access-control-allow-origin': CRM_ORIGIN, vary: 'Origin' }
+  const origin = request.headers.get('origin');
+  return CRM_ORIGINS.has(origin)
+    ? { 'access-control-allow-origin': origin, vary: 'Origin' }
     : {};
 }
 
@@ -242,13 +244,13 @@ export async function handleGmailOperatorRequest(request, env, fetchImpl = fetch
   if (url.hostname !== GMAIL_PUBLIC_HOST || !operatorPath(url.pathname)) return null;
 
   const origin = request.headers.get('origin');
-  if (origin && origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+  if (origin && !CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
   if (request.method === 'OPTIONS') {
-    if (origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+    if (!CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
     return new Response(null, {
       status: 204,
       headers: {
-        'access-control-allow-origin': CRM_ORIGIN,
+        'access-control-allow-origin': origin,
         'access-control-allow-methods': 'GET, OPTIONS',
         'access-control-allow-headers': 'authorization, content-type',
         'access-control-max-age': '600',
