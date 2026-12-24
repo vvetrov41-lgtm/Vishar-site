@@ -210,12 +210,14 @@ export interface GmailNewSender {
   subject: string;
   received_at: string | null;
   message_count: number;
+  original_url: string;
 }
 
 export interface GmailNewSenders {
   artist_id: string;
   senders: GmailNewSender[];
   unread: number;
+  automated_hidden: number;
   next_page_token: string | null;
 }
 
@@ -466,7 +468,9 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
       // Never render one artist's answer under another, and never call a
       // malformed answer "nobody new wrote".
       if (payload?.artist_id !== artistId || !Array.isArray(payload.senders)
-        || payload.senders.some((row) => typeof row?.email !== 'string' || typeof row.subject !== 'string')) {
+        || typeof payload.unread !== 'number' || typeof payload.automated_hidden !== 'number'
+        || payload.senders.some((row) => typeof row?.email !== 'string' || typeof row.subject !== 'string'
+          || typeof row.original_url !== 'string')) {
         throw new Error('gmail_live_invalid_response');
       }
       return payload as GmailNewSenders;

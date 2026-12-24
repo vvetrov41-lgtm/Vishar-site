@@ -13,7 +13,8 @@ const copy = {
     loading: 'Checking Gmail…', failed: 'Gmail could not be checked, so this list is unknown.',
     reconnect: 'Gmail needs to be reconnected for this artist.', forbidden: 'Your account cannot read this mailbox.',
     retry: 'Retry', older: 'Check older mail', empty: 'No unknown senders in the mail checked so far.',
-    hint: 'Last 30 days of the Inbox. Bulk mail is hidden. Nothing is saved until you create an enquiry.',
+    hint: 'Last 30 days of the Inbox. Nothing is saved until you create an enquiry. The CRM does not copy the email text or attachments: read the original and write the request yourself.',
+    original: 'Open the email in Gmail', hidden: 'bulk messages hidden; they are still in Gmail.',
     unread: 'messages could not be read; the list is incomplete.',
     start: 'Create enquiry', name: 'Name', idea: 'Request', confirm: 'Confirm enquiry', cancel: 'Cancel',
     saving: 'Creating…', created: 'Enquiry created:', messages: 'messages',
@@ -23,7 +24,8 @@ const copy = {
     loading: 'Проверяю Gmail…', failed: 'Gmail проверить не удалось, список неизвестен.',
     reconnect: 'Для этого мастера нужно переподключить Gmail.', forbidden: 'У твоего аккаунта нет доступа к этой почте.',
     retry: 'Повторить', older: 'Проверить письма раньше', empty: 'В проверенных письмах новых отправителей нет.',
-    hint: 'Входящие за 30 дней, рассылки скрыты. Ничего не сохраняется, пока не создашь заявку.',
+    hint: 'Входящие за 30 дней. Ничего не сохраняется, пока не создашь заявку. Текст и вложения CRM не переносит: открой оригинал и впиши запрос сам.',
+    original: 'Открыть письмо в Gmail', hidden: 'писем из рассылок скрыто, в Gmail они на месте.',
     unread: 'писем прочитать не удалось, список неполный.',
     start: 'Создать заявку', name: 'Имя', idea: 'Запрос', confirm: 'Подтвердить заявку', cancel: 'Отмена',
     saving: 'Создаю…', created: 'Заявка создана:', messages: 'писем',
@@ -48,6 +50,7 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
   const [error, setError] = useState<string | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [unread, setUnread] = useState(0);
+  const [hidden, setHidden] = useState(0);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -64,6 +67,7 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
       ]);
       setNext(page.next_page_token);
       setUnread((current) => current + page.unread);
+      setHidden((current) => current + page.automated_hidden);
       setStatus('ready');
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
@@ -106,6 +110,7 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
       <p className="meta">{text.hint}</p>
       {created ? <p className="notice" role="status">{text.created} {created}</p> : null}
       {unread > 0 ? <p className="notice warn">{unread} {text.unread}</p> : null}
+      {hidden > 0 ? <p className="meta">{hidden} {text.hidden}</p> : null}
       <ul className="list">
         {senders.map((sender) => (
           <li className="card" key={sender.email}>
@@ -116,6 +121,9 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
               {sender.message_count > 1 ? ` · ${sender.message_count} ${text.messages}` : ''}
             </p>
             <p>{sender.subject}</p>
+            {sender.original_url.startsWith('https://mail.google.com/') ? (
+              <p><a href={sender.original_url} target="_blank" rel="noopener noreferrer">{text.original}</a></p>
+            ) : null}
             {draft?.email === sender.email ? (
               <form onSubmit={(event) => void submit(event)}>
                 <label>{text.name}
@@ -146,7 +154,7 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
           {error} <button type="button" className="link-button" onClick={() => void load(next)}>{text.retry}</button>
         </p>
       ) : null}
-      {status === 'ready' && senders.length === 0 ? <p>{text.empty}</p> : null}
+      {status === 'ready' && senders.length === 0 && unread === 0 ? <p>{text.empty}</p> : null}
       {status === 'ready' && next ? (
         <button type="button" className="link-button" onClick={() => void load(next)}>{text.older}</button>
       ) : null}

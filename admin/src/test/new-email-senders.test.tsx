@@ -6,11 +6,12 @@ const artistId = 'a1111111-1111-4111-8111-111111111111';
 const sender = {
   email: 'first@example.test', name: 'New Person', subject: 'Raven on forearm',
   received_at: '2026-12-20T10:00:00Z', message_count: 2,
+  original_url: 'https://mail.google.com/mail/?authuser=studio%40example.test#search/from%3Afirst%40example.test',
 };
 
 describe('email from new people', () => {
   it('reads Gmail only when opened and creates an enquiry only after confirmation', async () => {
-    const read = vi.fn(async () => ({ artist_id: artistId, senders: [sender], unread: 0, next_page_token: null }));
+    const read = vi.fn(async () => ({ artist_id: artistId, senders: [sender], unread: 0, automated_hidden: 0, next_page_token: null }));
     const create = vi.fn(async () => ({
       enquiry_id: 'e', client_id: 'c', reference_number: 'VT-1001', intake_state: 'complete' as const,
       replayed: false, client_conflict: false, client_match_method: 'new',
@@ -22,6 +23,7 @@ describe('email from new people', () => {
     details.open = true;
     fireEvent(details, new Event('toggle'));
     fireEvent.click(await screen.findByRole('button', { name: 'Create enquiry' }));
+    expect(screen.getByRole('link', { name: 'Open the email in Gmail' }).getAttribute('href')).toBe(sender.original_url);
     expect(create).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm enquiry' }));

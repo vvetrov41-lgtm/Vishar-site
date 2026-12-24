@@ -50,13 +50,20 @@ const inbox = {
   // A display name that imitates a known client must not hide the real address.
   m004: message('"known@example.test" <stranger@example.test>', 'Quote please', '2026-12-19T09:00:00Z'),
   m005: message('Shop <news@shop.example.test>', 'Sale', '2026-12-21T12:00:00Z', { 'List-Unsubscribe': '<mailto:u@shop.example.test>' }),
-  m006: message('no-reply@forms.example.test', 'Contact form', '2026-12-22T08:00:00Z', { 'Reply-To': 'Form Sender <form@example.test>' }),
+  // A real form says it is automatic; the person in Reply-To still wrote.
+  m006: message('no-reply@forms.example.test', 'Contact form', '2026-12-22T08:00:00Z', {
+    'Reply-To': 'Form Sender <form@example.test>', 'Auto-Submitted': 'auto-generated',
+  }),
   m007: message('mailer-daemon@example.test', 'Undelivered', '2026-12-22T09:00:00Z'),
   m008: message(`Studio <${mailbox}>`, 'My own note', '2026-12-22T09:30:00Z'),
+  // A newsletter from a no-reply address with a Reply-To is still a newsletter.
+  m009: message('no-reply@list.example.test', 'Digest', '2026-12-22T10:00:00Z', {
+    'Reply-To': 'editor@list.example.test', 'List-Id': '<digest.list.example.test>',
+  }),
 };
 
 // The listing repeats one id: a message counts once per mailbox.
-function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [] } = {}) {
+function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, malformed = [] } = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -78,13 +85,13 @@ function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [] } = {}) {
     if (path.endsWith('/token')) return Response.json({ access_token: 'synthetic-access-token', expires_in: 3600 });
     if (path === '/gmail/v1/users/me/profile') return Response.json({ emailAddress: mailbox });
     if (path === '/gmail/v1/users/me/messages') {
-      return Response.json({ messages: ids.map((id) => ({ id })), nextPageToken: 'older_1' });
+      return Response.json(listing ?? { messages: ids.map((id) => ({ id })), nextPageToken: 'older_1' });
     }
     if (path.startsWith('/gmail/v1/users/me/messages/')) {
       const id = path.split('/').pop();
       assert.equal(url.searchParams.get('format'), 'metadata');
       if (broken.includes(id)) return Response.json({ error: {} }, { status: 503 });
-      return Response.json(inbox[id]);
+      return Response.json(malformed.includes(id) ? { id } : inbox[id]);
     }
     throw new Error(`unexpected downstream call: ${path}`);
   };
@@ -109,8 +116,16 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
     ['stranger@example.test', 1, 'Quote please'],
     ['form@example.test', 1, 'Contact form'],
   ]);
-  assert.equal(body.automated_hidden, 2);
-  assert.equal(body.scanned, 8);
+  assert.equal(body.automated_hidden, 3);
+  assert.equal(body.scanned, 9);
+  const originals = body.senders.map((s) => new URL(s.original_url));
+  assert.ok(originals.every((u) => u.origin === 'https://mail.google.com' && u.searchParams.get('authuser') === mailbox));
+  const second = Date.parse('2026-12-22T08:00:00Z') / 1000;
+  assert.deepEqual(originals.map((u) => decodeURIComponent(u.hash.slice('#search/'.length))), [
+    'from:first@example.test',
+    'from:stranger@example.test',
+    `from:no-reply@forms.example.test after:${second - 1} before:${second + 1}`,
+  ]);
   assert.equal(body.next_page_token, 'older_1');
   assert.equal(JSON.stringify(body).includes('m00'), false, 'no provider message id leaves the Worker');
   const list = calls.find((url) => url.pathname === '/gmail/v1/users/me/messages');
@@ -120,6 +135,13 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
 // A partly unreadable page says so; a wholly unreadable one is an error, not "nobody wrote".
 assert.equal((await ask(artist, { broken: ['m004'] })).body.unread, 1);
 assert.equal((await ask(artist, { broken: Object.keys(inbox) })).response.status, 502);
+// A broken listing or message is an error or a counted gap, never an empty inbox.
+for (const listing of [{}, { messages: 'oops' }, { resultSizeEstimate: 4 }, { messages: [{}] }]) {
+  assert.equal((await ask(artist, { listing })).response.status, 502, JSON.stringify(listing));
+}
+assert.deepEqual((await ask(artist, { listing: { resultSizeEstimate: 0 } })).body.senders, []);
+assert.equal((await ask(artist, { malformed: ['m004'] })).body.unread, 1);
+assert.equal((await ask(artist, { malformed: Object.keys(inbox) })).response.status, 502);
 // Another artist: refused before any mailbox is resolved or read.
 {
   const { response, calls } = await ask(other);

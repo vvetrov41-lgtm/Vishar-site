@@ -51,33 +51,58 @@ function parseAddress(value) {
 
 const isMachine = (email) => MACHINE_LOCAL.test(email.split('@')[0]);
 
-/** 'own' for the studio's mail, 'automated' for bulk mail, else the person. */
+/**
+ * 'own' for the studio's mail, 'automated' for bulk mail, 'unreadable' when the
+ * answer cannot be trusted to say either, else the person.
+ */
 function classify(message, owned) {
+  const headers = message?.payload?.headers;
+  if (!Array.isArray(headers)) return { kind: 'unreadable' };
   const header = new Map();
-  for (const item of Array.isArray(message?.payload?.headers) ? message.payload.headers : []) {
+  for (const item of headers) {
     const key = String(item?.name || '').toLowerCase();
     if (!header.has(key) && typeof item?.value === 'string') header.set(key, item.value);
   }
-  let sender = parseAddress(header.get('from'));
-  if (sender && owned.has(sender.email)) return { kind: 'own' };
-  const auto = String(header.get('auto-submitted') || 'no').trim().toLowerCase();
-  if (header.has('list-unsubscribe') || header.has('list-id') || auto !== 'no'
-    || /^(bulk|list|junk)$/i.test(String(header.get('precedence') || '').trim())) {
-    return { kind: 'automated' };
-  }
-  // A contact form writes from a no-reply address and names the person in Reply-To.
-  if (!sender || isMachine(sender.email)) {
+  if (!header.has('from')) return { kind: 'unreadable' };
+  const from = parseAddress(header.get('from'));
+  if (from && owned.has(from.email)) return { kind: 'own' };
+
+  // A contact form writes from a no-reply address and names the person in
+  // Reply-To. That person is resolved first: the form is allowed to say it is
+  // automatic, though a mailing list is not.
+  let sender = from && !isMachine(from.email) ? from : null;
+  let viaForm = null;
+  if (!sender) {
     const reply = parseAddress(header.get('reply-to'));
-    if (!reply || owned.has(reply.email) || isMachine(reply.email)) return { kind: 'automated' };
-    sender = reply;
+    if (reply && !owned.has(reply.email) && !isMachine(reply.email)) {
+      sender = reply;
+      viaForm = from?.email || null;
+    }
   }
+  const list = header.has('list-unsubscribe') || header.has('list-id');
+  const auto = String(header.get('auto-submitted') || 'no').trim().toLowerCase() !== 'no'
+    || /^(bulk|list|junk)$/i.test(String(header.get('precedence') || '').trim());
+  if (list || (auto && !viaForm)) return { kind: 'automated' };
+  if (!sender) return { kind: from ? 'automated' : 'unreadable' };
+
   const at = Number(message?.internalDate);
   return {
     kind: 'person',
     ...sender,
+    via_form: viaForm,
     subject: clean(header.get('subject'), 200) || '(no subject)',
     received_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
   };
+}
+
+// The original stays in Gmail: a search in the operator's own session opens it,
+// so no body and no provider identifier passes through the CRM. A form's mail
+// is not from the person, so it is found by the form's address and its second.
+function originalUrl(mailboxEmail, item) {
+  const second = Math.floor(Date.parse(item.received_at || '') / 1000);
+  const search = !item.via_form ? `from:${item.email}`
+    : `from:${item.via_form}${Number.isFinite(second) ? ` after:${second - 1} before:${second + 1}` : ''}`;
+  return `https://mail.google.com/mail/?authuser=${encodeURIComponent(mailboxEmail)}#search/${encodeURIComponent(search)}`;
 }
 
 async function gmailGet(path, accessToken, fetchImpl) {
@@ -109,26 +134,34 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
   });
   if (pageToken) params.set('pageToken', pageToken);
   const listing = await gmailGet(`/gmail/v1/users/me/messages?${params}`, accessToken, fetchImpl);
-  const ids = [...new Set((Array.isArray(listing.messages) ? listing.messages : [])
-    .map((item) => providerId(item?.id)).filter(Boolean))].slice(0, PAGE_SIZE);
+  // Gmail leaves `messages` out only when it found nothing. Any other shape is
+  // a failed read, never "nobody wrote".
+  const listed = listing.messages === undefined && listing.resultSizeEstimate === 0 ? [] : listing.messages;
+  if (!Array.isArray(listed)) throw new Error('gmail_api_error');
+  const valid = listed.map((item) => providerId(item?.id));
+  const ids = [...new Set(valid.filter(Boolean))].slice(0, PAGE_SIZE);
 
   const owned = mailboxAddresses(mailbox.mailbox_email);
   const query = `format=metadata&${HEADERS.map((name) => `metadataHeaders=${name}`).join('&')}`;
   const messages = [];
-  let unread = 0;
+  let unread = valid.filter((id) => !id).length;
   for (let offset = 0; offset < ids.length; offset += CONCURRENCY) {
     messages.push(...await Promise.all(ids.slice(offset, offset + CONCURRENCY).map(async (id) => {
       try {
-        return classify(await gmailGet(
+        const item = classify(await gmailGet(
           `/gmail/v1/users/me/messages/${encodeURIComponent(id)}?${query}`, accessToken, fetchImpl,
         ), owned);
+        if (item.kind === 'unreadable') unread += 1;
+        return item;
       } catch {
         unread += 1;
         return null;
       }
     })));
   }
-  if (ids.length > 0 && unread === ids.length) throw new Error('gmail_api_error');
+  if (unread > 0 && !messages.some((item) => item && item.kind !== 'unreadable')) {
+    throw new Error('gmail_api_error');
+  }
 
   const people = messages.filter((item) => item?.kind === 'person');
   const emails = [...new Set(people.map((item) => item.email))];
@@ -149,6 +182,7 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
       subject: newer ? item.subject : current.subject,
       received_at: newer ? item.received_at : current.received_at,
       message_count: (current?.message_count || 0) + 1,
+      original_url: newer ? originalUrl(mailbox.mailbox_email, item) : current.original_url,
       untrusted_content: true,
     });
   }
