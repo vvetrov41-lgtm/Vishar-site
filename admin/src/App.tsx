@@ -42,7 +42,6 @@ import { FocusedAppointmentPage } from './pages/FocusedAppointmentPage';
 import { FollowUpsPage } from './pages/FollowUpsPage';
 import { HubPage } from './pages/HubPage';
 import { InboxPage } from './pages/InboxPage';
-import { NewEmailSenders } from './components/NewEmailSenders';
 import { InvoiceDetailPage } from './pages/InvoiceDetailPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { InstagramConnectionsPage } from './pages/InstagramConnectionsPage';
@@ -251,7 +250,7 @@ function Routes() {
     case '/oauth/consent':
       return <OAuthConsentPage />;
     case '/inbox':
-      return <RequireCapability capability="viewEnquiries"><NewEmailSenders /><InboxPage /></RequireCapability>;
+      return <RequireCapability capability="viewEnquiries"><InboxPage /></RequireCapability>;
     case '/enquiries':
       return <RequireCapability capability="viewEnquiries"><EnquiriesPage /></RequireCapability>;
     case '/clients':
