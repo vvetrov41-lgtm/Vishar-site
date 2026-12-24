@@ -204,6 +204,21 @@ function validImage(value: unknown): value is GmailClientImage {
     && typeof row.byte_size === 'number' && typeof row.too_large === 'boolean';
 }
 
+export interface GmailNewSender {
+  email: string;
+  name: string | null;
+  subject: string;
+  received_at: string | null;
+  message_count: number;
+}
+
+export interface GmailNewSenders {
+  artist_id: string;
+  senders: GmailNewSender[];
+  unread: number;
+  next_page_token: string | null;
+}
+
 export function createEmailApi(client: CrmClient, fetcher: typeof fetch = globalThis.fetch.bind(globalThis)) {
   /** A GET on the Gmail gateway's image routes, as the signed-in operator. */
   async function gmailImages(enquiryId: string, ref?: string): Promise<Response> {
@@ -426,6 +441,35 @@ export function createEmailApi(client: CrmClient, fetcher: typeof fetch = global
         throw new Error(typeof code === 'string' ? code : 'gmail_live_unavailable');
       }
       return parseInboxDiscovery(payload, artistId);
+    },
+
+    /** #1554: recent mail from addresses the CRM cannot name. Read live, stored nowhere. */
+    async listGmailNewSenders(artistId: string, pageToken: string | null = null): Promise<GmailNewSenders> {
+      if (!/^[0-9a-f-]{36}$/i.test(artistId)) throw new Error('gmail_live_invalid_artist');
+      const sessionResult = await client.auth.getSession();
+      const accessToken = sessionResult.data?.session?.access_token;
+      if (typeof accessToken !== 'string' || accessToken.length < 16) {
+        throw new Error('gmail_live_authentication_required');
+      }
+      const url = new URL(`/v1/operator/artists/${encodeURIComponent(artistId)}/gmail/new-senders`, GMAIL_OPERATOR_ORIGIN);
+      if (pageToken) url.searchParams.set('page_token', pageToken);
+      const response = await fetcher(url, {
+        method: 'GET',
+        headers: { accept: 'application/json', authorization: `Bearer ${accessToken}` },
+        credentials: 'omit', cache: 'no-store', redirect: 'error',
+      });
+      const payload = await response.json().catch(() => null) as
+        (Partial<GmailNewSenders> & { error?: unknown }) | null;
+      if (!response.ok) {
+        throw new Error(typeof payload?.error === 'string' ? payload.error : 'gmail_live_unavailable');
+      }
+      // Never render one artist's answer under another, and never call a
+      // malformed answer "nobody new wrote".
+      if (payload?.artist_id !== artistId || !Array.isArray(payload.senders)
+        || payload.senders.some((row) => typeof row?.email !== 'string' || typeof row.subject !== 'string')) {
+        throw new Error('gmail_live_invalid_response');
+      }
+      return payload as GmailNewSenders;
     },
 
     /** Release a draft towards the existing send pipeline. */
