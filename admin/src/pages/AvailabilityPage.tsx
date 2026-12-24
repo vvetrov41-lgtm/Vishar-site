@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { LoadingState } from '../components/StateViews';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import type {
@@ -33,7 +33,14 @@ export function AvailabilityPage() {
     selectedArtistId,
     loading: artistScopeLoading,
   } = useArtistScope();
-  const [blocks, setBlocks] = useState<AvailabilityBlock[]>([]);
+  // Rows belong to the artist they were read for. None for this artist means
+  // "not read", which is a different answer from an empty list.
+  const [loaded, setLoaded] = useState<{ artistId: string; rows: AvailabilityBlock[] } | null>(null);
+  const [unreadFor, setUnreadFor] = useState<string | null>(null);
+  const shownArtist = useRef(selectedArtistId);
+  shownArtist.current = selectedArtistId;
+  const blocks = loaded && loaded.artistId === selectedArtistId ? loaded.rows : null;
+  const unread = unreadFor !== null && unreadFor === selectedArtistId;
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,8 +57,9 @@ export function AvailabilityPage() {
     setEditingId(null);
     setForm(defaultForm());
     setError(null);
+    setUnreadFor(null);
     if (!selectedArtistId) {
-      setBlocks([]);
+      setLoaded(null);
       setLoading(false);
       return;
     }
@@ -68,9 +76,11 @@ export function AvailabilityPage() {
       from: from.toISOString(),
       to: to.toISOString(),
     }).then((rows) => {
-      if (!cancelled) setBlocks(rows);
+      if (!cancelled) setLoaded({ artistId: selectedArtistId, rows });
     }).catch((cause) => {
-      if (!cancelled) setError(cause instanceof Error ? cause.message : copy.loadBlocksError);
+      if (cancelled) return;
+      setError(cause instanceof Error ? cause.message : copy.loadBlocksError);
+      setUnreadFor(selectedArtistId);
     }).finally(() => {
       if (!cancelled) setLoading(false);
     });
@@ -79,24 +89,29 @@ export function AvailabilityPage() {
   }, [api, selectedArtistId, copy.loadBlocksError]);
 
   async function loadBlocks() {
-    if (!selectedArtistId) return;
+    const artistId = selectedArtistId;
+    // A reload that follows a save may finish after the artist was changed.
+    if (!artistId || shownArtist.current !== artistId) return;
     setLoading(true);
     setError(null);
+    setUnreadFor(null);
     const from = new Date();
     from.setDate(from.getDate() - 30);
     const to = new Date();
     to.setDate(to.getDate() + 365);
     try {
       const rows = await api.listAvailabilityBlocks({
-        artistId: selectedArtistId,
+        artistId,
         from: from.toISOString(),
         to: to.toISOString(),
       });
-      setBlocks(rows);
+      if (shownArtist.current === artistId) setLoaded({ artistId, rows });
     } catch (cause) {
+      if (shownArtist.current !== artistId) return;
       setError(cause instanceof Error ? cause.message : copy.loadBlocksError);
+      setUnreadFor(artistId);
     } finally {
-      setLoading(false);
+      if (shownArtist.current === artistId) setLoading(false);
     }
   }
 
@@ -203,7 +218,7 @@ export function AvailabilityPage() {
               <p>{copy.preferencesSubtitle}</p>
             </div>
           </div>
-          <SchedulingPreferencesPanel artistId={selectedArtistId} canEdit={mayManage} />
+          <SchedulingPreferencesPanel key={selectedArtistId} artistId={selectedArtistId} canEdit={mayManage} />
         </section>
       ) : null}
 
@@ -334,11 +349,17 @@ export function AvailabilityPage() {
           </div>
         </div>
 
-        {loading ? <LoadingState label={copy.loadingBlocks} /> : null}
-        {!loading && blocks.length === 0 ? <div className="notice">{copy.none}</div> : null}
+        {loading || (blocks === null && !unread) ? <LoadingState label={copy.loadingBlocks} /> : null}
+        {!loading && unread ? (
+          <div className="notice warn">
+            {copy.unread}{' '}
+            <button type="button" className="secondary" onClick={() => { void loadBlocks(); }}>{copy.retry}</button>
+          </div>
+        ) : null}
+        {!loading && !unread && blocks?.length === 0 ? <div className="notice">{copy.none}</div> : null}
 
         <div className="stack">
-          {blocks.map((block) => (
+          {(blocks ?? []).map((block) => (
             <article key={block.block_id} className="panel" style={{ margin: 0 }}>
               <div className="panel-heading">
                 <div>
@@ -541,7 +562,7 @@ function pageCopy(language: 'en' | 'ru') {
         upcoming: 'Предстоящие блокировки', chooseArtist: 'Выберите мастера', none: 'Предстоящих блокировок нет.',
         edit: 'Изменить', remove: 'Убрать', readOnly: 'У вас есть доступ к просмотру, но нет права управлять расписанием.',
         loading: 'Загрузка доступности...', loadingBlocks: 'Загрузка блокировок...',
-        loadBlocksError: 'Не удалось загрузить доступность.', saveError: 'Не удалось сохранить блокировку.',
+        loadBlocksError: 'Не удалось загрузить доступность.', unread: 'Выходные не прочитаны.', retry: 'Повторить', saveError: 'Не удалось сохранить блокировку.',
         cancelError: 'Не удалось убрать блокировку.', invalidRange: 'Проверьте даты и время.',
         chooseOneArtist: 'Выберите одного мастера в верхнем фильтре. Блокировка времени всегда относится только к одному мастеру.',
         cancelConfirm: 'Убрать эту блокировку времени? После этого интервал снова можно будет использовать для записей.',
@@ -559,7 +580,7 @@ function pageCopy(language: 'en' | 'ru') {
         upcoming: 'Upcoming blocks', chooseArtist: 'Choose an artist', none: 'No upcoming availability blocks.',
         edit: 'Edit', remove: 'Remove', readOnly: 'You can view availability but do not have schedule-management access.',
         loading: 'Loading availability...', loadingBlocks: 'Loading blocks...',
-        loadBlocksError: 'Could not load availability.', saveError: 'Could not save that block.',
+        loadBlocksError: 'Could not load availability.', unread: 'Time off could not be read.', retry: 'Try again', saveError: 'Could not save that block.',
         cancelError: 'Could not remove that block.', invalidRange: 'Check the dates and times.',
         chooseOneArtist: 'Choose one artist in the top filter. A time-off block always belongs to exactly one artist.',
         cancelConfirm: 'Remove this time-off block? The interval will become schedulable again.',
