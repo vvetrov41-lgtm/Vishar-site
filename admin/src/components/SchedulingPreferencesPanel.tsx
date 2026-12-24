@@ -19,7 +19,13 @@ import type { SchedulingPreferences } from '../lib/scheduling-api';
 /** Starts an operator can toggle. Any of them may be habitual; none is forced. */
 const START_CHOICES = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00'];
 
-export function SchedulingPreferencesPanel({
+// Keyed by artist: an unsaved edit kept across a switch would be shown as the
+// next artist's hours and saved to them.
+export function SchedulingPreferencesPanel(props: { artistId: string; canEdit: boolean }) {
+  return <ArtistSchedulingPreferences key={props.artistId} {...props} />;
+}
+
+function ArtistSchedulingPreferences({
   artistId,
   canEdit,
 }: {
