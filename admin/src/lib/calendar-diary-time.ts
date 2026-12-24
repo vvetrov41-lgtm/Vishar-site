@@ -35,3 +35,10 @@ export function diaryInputIso(value: string, timeZone: string, original: string)
     diaryInputValue(new Date(instant).toISOString(), timeZone) === value);
   return candidates.length === 1 ? new Date(candidates[0]).toISOString() : null;
 }
+
+/** The hour alone, for a list that already stands under its date. */
+export function diaryTime(value: string, language: Language, timeZone: string): string {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return '—';
+  return new Intl.DateTimeFormat(language === 'ru' ? 'ru-RU' : 'en-GB', { hour: '2-digit', minute: '2-digit', timeZone }).format(date);
+}

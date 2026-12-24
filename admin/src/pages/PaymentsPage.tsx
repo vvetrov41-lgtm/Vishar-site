@@ -12,6 +12,7 @@ import {
   monzoSetupUrl,
   readMonzoConnectorOrigin,
 } from '../lib/monzo-connector';
+import { formatDateTime } from '../lib/format';
 import { paymentCopy, type PaymentCopy } from '../lib/payment-copy';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import type {
@@ -71,7 +72,7 @@ function requestSummaryLabel(
   copy: PaymentCopy,
 ): string {
   const session = request.session_start_at
-    ? new Date(request.session_start_at).toLocaleString(locale)
+    ? new Date(request.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
     : copy.noSessionDate;
   return `${request.client_name} · ${session} · ${money(request.outstanding_amount, request.currency, locale)} ${copy.outstanding}`;
 }
@@ -872,10 +873,7 @@ export function PaymentsPage() {
           <div className="panel-heading">
             <div>
               <h2>{copy.reconciliationTitle}</h2>
-              <p>{language === 'ru'
-                ? 'Крупно показываются только платежи, которые требуют решения.'
-                : 'Only payments that need a decision stay prominent.'}</p>
-            </div>
+              </div>
           </div>
           <details className="payments-help">
             <summary>{language === 'ru' ? 'Как работает сопоставление' : 'How matching works'}</summary>
@@ -903,9 +901,12 @@ export function PaymentsPage() {
                     <div className={`list-row payment-row${isHistory ? ' payment-row-compact' : ''}`} key={candidate.id}>
                       <div>
                         <strong>
-                          {money(candidate.amount, candidate.currency, locale)} · {candidateStatusLabel(candidate, language, copy)}
+                          <span className="payment-amount">{money(candidate.amount, candidate.currency, locale)}</span>
+                          <span className={`payment-state ${candidate.confirmed ? 'tone-ok' : isHistory ? '' : 'tone-warn'}`}>
+                            {candidateStatusLabel(candidate, language, copy)}
+                          </span>
                         </strong>
-                        <div className="muted">{copy.received} {new Date(candidate.occurred_at).toLocaleString(locale)}</div>
+                        <div className="muted">{copy.received} {formatDateTime(candidate.occurred_at, language)}</div>
                         {matched ? (
                           <div className="muted">{copy.matched}: {requestSummaryLabel(matched, locale, copy)}</div>
                         ) : candidate.suggested_payment_request ? (
@@ -931,7 +932,7 @@ export function PaymentsPage() {
                               new Date(candidate.occurred_at).toLocaleDateString(locale),
                               candidate.suggested_payment_request.client_name,
                               candidate.suggested_payment_request.session_start_at
-                                ? new Date(candidate.suggested_payment_request.session_start_at).toLocaleString(locale)
+                                ? new Date(candidate.suggested_payment_request.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
                                 : copy.noSessionDate,
                             )}
                           </p>
@@ -1009,7 +1010,7 @@ export function PaymentsPage() {
                                     <option key={option.payment_transaction_id} value={option.payment_transaction_id}>
                                       {option.client_name}
                                       {option.invoice_number ? ` · ${option.invoice_number}` : option.session_start_at ? ` · ${new Date(option.session_start_at).toLocaleDateString(locale)}` : ''}
-                                      {option.purpose === 'deposit' ? ` · ${copy.depositSuffix}` : ''} · {money(option.amount, option.currency, locale)} · {new Date(option.occurred_at).toLocaleString(locale)}
+                                      {option.purpose === 'deposit' ? ` · ${copy.depositSuffix}` : ''} · {money(option.amount, option.currency, locale)} · {new Date(option.occurred_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}
                                     </option>
                                   ))}
                                 </select>
@@ -1044,7 +1045,7 @@ export function PaymentsPage() {
                                   <option value="">{language === 'ru' ? 'Выбери клиента и сеанс' : 'Choose client and session'}</option>
                                   {legacyOptions.map((option) => (
                                     <option key={option.session_id} value={option.session_id}>
-                                      {option.client_name} · {new Date(option.session_start_at).toLocaleString(locale)} · {money(option.amount, option.currency, locale)}
+                                      {option.client_name} · {new Date(option.session_start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })} · {money(option.amount, option.currency, locale)}
                                     </option>
                                   ))}
                                 </select>
@@ -1089,7 +1090,7 @@ export function PaymentsPage() {
                                       <option value="">{language === 'ru' ? 'Выбери сеанс' : 'Choose a session'}</option>
                                       {bankSessionOptions.map((entry) => (
                                           <option key={entry.id} value={entry.id}>
-                                            {clientNames.get(entry.client_id) ?? copy.clientUnknown} · {new Date(entry.start_at).toLocaleString(locale)}
+                                            {clientNames.get(entry.client_id) ?? copy.clientUnknown} · {new Date(entry.start_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })}
                                           </option>
                                         ))}
                                     </select>
@@ -1174,9 +1175,6 @@ export function PaymentsPage() {
         <div className="panel-heading">
           <div>
             <h2>{copy.requestTitle}</h2>
-            <p>{language === 'ru'
-              ? 'По умолчанию показаны ближайшие четыре. Сумма по-прежнему рассчитывается существующими правилами CRM.'
-              : 'The nearest four are shown by default. The amount still comes from the existing CRM rules.'}</p>
           </div>
         </div>
         {!settings.enabled ? (
@@ -1192,7 +1190,7 @@ export function PaymentsPage() {
                     <div className="payments-session-copy">
                       <strong>{clientNames.get(appointment.client_id) ?? copy.clientUnknown}</strong>
                       <div className="payments-session-meta">
-                        {new Date(appointment.start_at).toLocaleString(locale)}
+                        {formatDateTime(appointment.start_at, language)}
                         {' · '}
                         {label('sessionStatus', appointment.status)} · {label('paymentStatus', appointment.payment_status)}
                         {depositAmount == null ? '' : ` · ${money(depositAmount, settings.currency || 'GBP', locale)}`}
@@ -1200,7 +1198,7 @@ export function PaymentsPage() {
                     </div>
                     <button
                       type="button"
-                      className="primary-button payments-session-action"
+                      className="secondary-button payments-session-action"
                       disabled={busySession === appointment.id || !settings.enabled || depositAmount == null}
                       onClick={() => setDepositSheetSessionId(appointment.id)}
                     >

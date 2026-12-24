@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useAsync } from '../components/AsyncData';
-import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { can } from '../lib/permissions';
 import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
@@ -12,9 +12,9 @@ import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-r
 
 type PageData = {
   appointments: Appointment[];
-  projects: Project[];
-  enquiries: Enquiry[];
-  clients: Client[];
+  project: Project | null;
+  enquiry: Enquiry | null;
+  client: Client | null;
 };
 
 export function FocusedAppointmentPage({ appointmentId }: { appointmentId: string }) {
@@ -29,14 +29,23 @@ export function FocusedAppointmentPage({ appointmentId }: { appointmentId: strin
   // usability scope. Load the caller's full RLS-authorised appointment surface,
   // then render only the exact session encoded by the notification entity id.
   const state = useAsync<PageData>(async () => {
-    const [appointments, projects, enquiries, clients] = await Promise.all([
-      // Audit M-5: read the exact session instead of the first 300 by start.
-      api.listAppointments({ id: appointmentId }),
-      api.listProjects(),
-      api.listEnquiries({}),
-      api.listClients(),
+    // Audit M-5: read the exact session instead of the first 300 by start.
+    const appointments = await api.listAppointments({ id: appointmentId });
+    const found = appointments.find((item) => item.id === appointmentId);
+    // Its records by id too: the list reads stop at 200, so an older client,
+    // project or enquiry would go unnamed. RLS still decides what comes back.
+    const [project, enquiry, client] = await Promise.all([
+      found?.project_id ? api.getProject(found.project_id) : null,
+      found?.enquiry_id ? api.getEnquiry(found.enquiry_id) : null,
+      found ? api.getClient(found.client_id) : null,
     ]);
-    return { appointments, projects, enquiries, clients };
+    // Archived and unfinished records stay unlinked, as the lists had them.
+    return {
+      appointments,
+      project: project && !project.archived_at ? project : null,
+      enquiry: enquiry && !enquiry.archived_at && enquiry.intake_state === 'complete' ? enquiry : null,
+      client,
+    };
   }, [api, appointmentId]);
 
   useAppointmentResponseRefresh(state.reload);
@@ -84,11 +93,11 @@ export function FocusedAppointmentPage({ appointmentId }: { appointmentId: strin
 
   return (
     <div className="stack">
-      <Section title={language === 'ru' ? 'Запись из уведомления' : 'Appointment from notification'}>
-        <div className="actions">
-          <Link to="/appointments">{language === 'ru' ? 'Все записи' : 'All appointments'}</Link>
-        </div>
-      </Section>
+      {/* Opened from Today, the calendar and a notification alike. */}
+      <div className="back-line">
+        <Link to="/appointments"><span aria-hidden="true">←</span> {language === 'ru' ? 'Все записи' : 'All appointments'}</Link>
+        <h2 className="visually-hidden">{language === 'ru' ? 'Запись' : 'Appointment'}</h2>
+      </div>
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 
@@ -103,9 +112,9 @@ export function FocusedAppointmentPage({ appointmentId }: { appointmentId: strin
         <div className="list" data-focused-appointment-id={appointment.id}>
           <AppointmentRow
             appointment={appointment}
-            client={data.clients.find((client) => client.id === appointment.client_id) ?? null}
-            enquiry={data.enquiries.find((enquiry) => enquiry.id === appointment.enquiry_id) ?? null}
-            project={data.projects.find((project) => project.id === appointment.project_id) ?? null}
+            client={data.client}
+            enquiry={data.enquiry}
+            project={data.project}
             language={language}
             statusLabel={label('sessionStatus', appointment.status)}
             paymentLabel={label('paymentStatus', appointment.payment_status)}

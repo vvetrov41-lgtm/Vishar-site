@@ -1,3 +1,4 @@
+import { formatHoursShort } from '../lib/format';
 import { useCallback, useEffect, useId, useState } from 'react';
 import { useLanguage, type Language } from '../lib/i18n';
 import { Link } from '../lib/router';
@@ -131,7 +132,7 @@ function CandidateRow({ candidate, slotHours, language }: { candidate: SlotCandi
 
 function hours(value: number, language: Language): string {
   if (value < 1) return language === 'ru' ? `${Math.round(value * 60)} мин` : `${Math.round(value * 60)} min`;
-  return language === 'ru' ? `${value} ч` : `${value} h`;
+  return formatHoursShort(value, language);
 }
 
 function fitLabel(fit: SlotFit, needed: number | null, slotHours: number, language: Language): string {
