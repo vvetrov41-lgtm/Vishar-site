@@ -28,7 +28,6 @@ const GROUP_BY_KIND: Record<TodayItemKind, TodayGroup> = {
   deposit_outstanding: 'money',
   conflict: 'system',
   integration_failure: 'system',
-  integration_attention: 'system',
 };
 
 export function todayGroupFor(kind: TodayItemKind): TodayGroup {
