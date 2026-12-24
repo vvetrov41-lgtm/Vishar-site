@@ -46,6 +46,12 @@ on:
         description: Required for every mutating manual stage
         required: false
         default: ''
+      backport_sha:
+        description: >-
+          deploy-internal only. The single admitted CRM build named in
+          scripts/check-crm-frontend-backport.mjs; approved_sha stays canonical HEAD
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -224,6 +230,27 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # One reviewed build the canonical head cannot carry to production yet.
+      # The gate above already passed for the canonical commit holding this rule.
+      # Canonical keeps the release scripts and tooling; only admin/ is replaced.
+      - name: Admit the pinned CRM backport
+        if: ${{ inputs.backport_sha != '' }}
+        shell: bash
+        env:
+          BACKPORT_SHA: ${{ inputs.backport_sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          CANONICAL_SHA="$(git ls-remote origin "refs/heads/$CANONICAL_BRANCH" | awk 'NR == 1 {print $1}')"
+          export CANONICAL_SHA
+          node scripts/check-crm-frontend-backport.mjs
+          git fetch --no-tags origin "$BACKPORT_SHA"
+          git rm -r -q admin
+          git checkout "$BACKPORT_SHA" -- admin
+          [ "$(git write-tree --prefix=admin/)" = "$(git rev-parse "$BACKPORT_SHA:admin")" ]
+          [ -z "$(git ls-files --others --exclude-standard admin)" ]
+          echo "RELEASE_SHA=$BACKPORT_SHA" >> "$GITHUB_ENV"
 
       - name: Run the requested stage
         shell: bash
