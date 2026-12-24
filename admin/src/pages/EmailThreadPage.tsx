@@ -6,6 +6,8 @@
 // creates a human draft; the existing review -> confirm -> approve path and
 // the protected outbox remain the only way an email leaves.
 
+import { InboxSplit } from '../components/InboxSplit';
+import { InboxList } from './InboxPage';
 import { useBlockingLoad } from '../lib/detail-loading';
 import { reveal, useChatChrome } from '../lib/use-chat-chrome';
 import './Inbox.css';
@@ -44,7 +46,11 @@ interface ThreadView {
   liveGmailError: string | null;
 }
 
-export function EmailThreadPage({ threadKey }: { threadKey: string }) {
+export function EmailThreadPage(props: { threadKey: string }) {
+  return <InboxSplit list={<InboxList />}><EmailThreadView {...props} /></InboxSplit>;
+}
+
+function EmailThreadView({ threadKey }: { threadKey: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();

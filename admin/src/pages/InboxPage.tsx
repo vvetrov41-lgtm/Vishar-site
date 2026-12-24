@@ -25,6 +25,7 @@ import './Inbox.css';
 import { PagedInboundReviewPanel } from '../components/InboundReviewPanel';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { Avatar, ChannelIcon, DeliveryIcon, SearchIcon } from '../components/MessengerIcons';
+import { InboxSplit, useInboxSplit } from '../components/InboxSplit';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { Link, useQueryState, useRouter } from '../lib/router';
@@ -113,6 +114,8 @@ const COPY = {
     searchScope: 'Text search covers the conversations loaded on this screen.',
     channelGroup: 'Channel',
     viewGroup: 'Show',
+    pick: 'Choose a conversation',
+    pickHint: 'It opens here and the list stays where it is.',
   },
   ru: {
     title: 'Сообщения',
@@ -157,6 +160,8 @@ const COPY = {
     searchScope: 'Поиск по тексту охватывает загруженные на экране диалоги.',
     channelGroup: 'Канал',
     viewGroup: 'Показать',
+    pick: 'Выбери диалог',
+    pickHint: 'Он откроется здесь, а список останется на месте.',
   },
 } as const;
 
@@ -183,7 +188,28 @@ interface InboxData {
   emailFailed: boolean;
 }
 
+// Where the list pane was, per scope. The pane scrolls on its own, so the
+// window position the phone layout remembers says nothing about it.
+const paneScroll = new Map<string, number>();
+
 export function InboxPage() {
+  const { language } = useLanguage();
+  const copy = COPY[language];
+  const wide = useInboxSplit();
+  return (
+    // Narrow: the list is the page. Wide: it is the pane, and the page asks
+    // for a conversation.
+    <InboxSplit list={<InboxList />}>
+      {wide ? (
+        <div className="inbox-split-empty">
+          <p><strong>{copy.pick}</strong>{copy.pickHint}</p>
+        </div>
+      ) : <InboxList />}
+    </InboxSplit>
+  );
+}
+
+export function InboxList() {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();
@@ -191,7 +217,12 @@ export function InboxPage() {
   const { selectedArtistId } = useArtistScope();
   const [channelParam] = useQueryState('channel');
   const [viewParam, setView] = useQueryState('view');
-  const { replaceQuery } = useRouter();
+  const { replaceQuery, path, search: query } = useRouter();
+  const wide = useInboxSplit();
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  // The open conversation keeps the list's filters in its address, so moving
+  // to the next person does not reset "Needs reply" to everything.
+  const rowQuery = wide && query.toString() ? `?${query.toString()}` : '';
   const [searchParam, setSearchParam] = useQueryState('q');
   const channel = (['', 'whatsapp', 'instagram', 'email'].includes(channelParam) ? channelParam : '') as ChannelFilter;
   const view = (VIEWS.includes(viewParam as ViewFilter) ? viewParam : '') as ViewFilter;
@@ -390,12 +421,24 @@ export function InboxPage() {
   useEffect(() => {
     if (restoredRef.current || !data) return;
     restoredRef.current = true;
+    if (wide) {
+      const pane = rootRef.current?.parentElement;
+      if (pane) pane.scrollTop = paneScroll.get(scopeKey) ?? 0;
+      return;
+    }
     const memory = restore.current;
     if (memory && memory.y > 0) {
       window.requestAnimationFrame(() => scrollWindowTo(memory.y));
     }
   }, [data]);
   useEffect(() => {
+    if (wide) {
+      const pane = rootRef.current?.parentElement;
+      if (!pane) return undefined;
+      const onPaneScroll = () => { paneScroll.set(scopeKey, pane.scrollTop); };
+      pane.addEventListener('scroll', onPaneScroll, { passive: true });
+      return () => pane.removeEventListener('scroll', onPaneScroll);
+    }
     let frame = 0;
     const onScroll = () => {
       window.cancelAnimationFrame(frame);
@@ -406,7 +449,7 @@ export function InboxPage() {
       window.cancelAnimationFrame(frame);
       window.removeEventListener('scroll', onScroll);
     };
-  }, [scopeKey]);
+  }, [scopeKey, wide]);
 
   const loadMore = useCallback(async () => {
     if (!data?.hasMore || loadingMore) return;
@@ -485,7 +528,7 @@ export function InboxPage() {
   }, [view]);
 
   return (
-    <div className="messenger-list">
+    <div className="messenger-list" ref={rootRef}>
       <div className="msg-toolbar">
         <div className="msg-search">
           <SearchIcon />
@@ -595,6 +638,8 @@ export function InboxPage() {
                 conversation={item.channel === 'email' ? undefined : conversationById.get(item.key.replace('conversation-', ''))}
                 copy={copy}
                 language={language}
+                query={rowQuery}
+                active={item.href.replace(/^#/, '') === path}
               />
             </li>
           ))}
@@ -642,13 +687,19 @@ function emptyCopy(copy: Copy, view: ViewFilter, filtered: boolean): { title: st
 }
 
 function InboxRow({
-  item, conversation, copy, language,
+  item, conversation, copy, language, query, active,
 }: {
   item: InboxItem;
   conversation: ConversationSummary | undefined;
   copy: Copy;
   language: Language;
+  query: string;
+  /** The conversation open beside the list. */
+  active: boolean;
 }) {
+  // Selection is not a read: a read-only person marks nothing, and the call can
+  // fail. Only the server's answer takes the mark away.
+  const { unread } = item;
   const preview = item.channel === 'email'
     ? (item.preview ?? copy.noSubject)
     : item.preview
@@ -668,8 +719,9 @@ function InboxRow({
 
   return (
     <Link
-      to={item.href.replace(/^#/, '')}
-      className={['msg-row', item.unread ? 'is-unread' : '', waiting ? 'is-waiting' : ''].filter(Boolean).join(' ')}
+      to={`${item.href.replace(/^#/, '')}${query}`}
+      ariaCurrent={active ? 'page' : undefined}
+      className={['msg-row', unread ? 'is-unread' : '', waiting ? 'is-waiting' : ''].filter(Boolean).join(' ')}
     >
       <Avatar label={item.title} hue={avatarHue(item.title)} initials={avatarInitials(item.title)} />
       <span className="msg-row-body">
@@ -697,10 +749,12 @@ function InboxRow({
           </span>
           {flag ? <span className={`msg-flag ${flag.tone}`}>{flag.label}</span> : null}
           {conversation?.state === 'archived' ? <span className="msg-flag muted">{copy.archived}</span> : null}
-          {item.unread ? (
+          {/* In words: a hollow ring next to a filled dot had to be learned. */}
+          {waiting && !flag ? (
+            <span className="msg-waiting" role="img" aria-label={copy.awaitingReply}>{copy.awaitingReply}</span>
+          ) : null}
+          {unread ? (
             <span className="msg-dot" role="img" aria-label={copy.unreadMark} title={copy.unreadMark} />
-          ) : waiting ? (
-            <span className="msg-dot waiting" role="img" aria-label={copy.awaitingReply} title={copy.awaitingReply} />
           ) : null}
         </span>
       </span>

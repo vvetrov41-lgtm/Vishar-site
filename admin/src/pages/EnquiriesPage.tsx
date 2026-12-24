@@ -224,7 +224,7 @@ export function EnquiriesPage() {
   return (
     <>
       {mayCreate ? (
-        <details className="card">
+        <details className="card enquiry-manual">
           <summary className="title">{copy.newManual}</summary>
           <p className="notice">{copy.intro}</p>
           {!selectedArtistId ? <p className="notice warn">{copy.chooseArtist}</p> : null}
@@ -421,10 +421,11 @@ export function EnquiriesPage() {
           {data.enquiries.map((enquiry) => (
             <RecordRow
               key={enquiry.id}
+              plain
               to={`/enquiries/${enquiry.id}`}
               title={data.clientNames.get(enquiry.client_id) ?? enquiry.reference_number}
               summary={<>
-                <span className="badge">{label('enquiryStatus', enquiry.status)}</span>{' '}
+                <span className="badge">{label('enquiryStatus', enquiry.status)}</span>{' · '}
                 {enquiryHeadline(enquiry) ?? t('enquiries.projectTypeMissing')} · {formatDateTime(enquiry.last_action_at, language)}
               </>}
               context={<>
