@@ -11,9 +11,10 @@ const copy = {
   en: {
     title: 'Email from new people', chooseArtist: 'Choose an artist to check new email senders.',
     loading: 'Checking Gmail…', failed: 'Gmail could not be checked, so this list is unknown.',
+    off: 'Checking new senders is switched off.', noRoute: 'This mailbox has no verified studio address, so the CRM does not scan it.',
     reconnect: 'Gmail needs to be reconnected for this artist.', forbidden: 'Your account cannot read this mailbox.',
     retry: 'Retry', older: 'Check older mail', empty: 'No unknown senders in the mail checked so far.',
-    hint: 'Last 30 days of the Inbox. Nothing is saved until you create an enquiry. The CRM does not copy the email text or attachments: read the original and write the request yourself.',
+    hint: 'Only mail to the studio address still in the Inbox, last 30 days. Archived and older mail is not checked. Nothing is saved until you create an enquiry. The CRM does not copy the email text or attachments: read the original and write the request yourself.',
     original: 'Open the email in Gmail', hidden: 'bulk messages hidden; they are still in Gmail.',
     unread: 'messages could not be read; the list is incomplete.',
     start: 'Create enquiry', name: 'Name', idea: 'Request', confirm: 'Confirm enquiry', cancel: 'Cancel',
@@ -22,9 +23,10 @@ const copy = {
   ru: {
     title: 'Письма от новых людей', chooseArtist: 'Выбери мастера, чтобы проверить новых отправителей.',
     loading: 'Проверяю Gmail…', failed: 'Gmail проверить не удалось, список неизвестен.',
+    off: 'Проверка новых отправителей пока выключена.', noRoute: 'У этого ящика нет подтверждённого студийного адреса, поэтому CRM его не просматривает.',
     reconnect: 'Для этого мастера нужно переподключить Gmail.', forbidden: 'У твоего аккаунта нет доступа к этой почте.',
     retry: 'Повторить', older: 'Проверить письма раньше', empty: 'В проверенных письмах новых отправителей нет.',
-    hint: 'Входящие за 30 дней. Ничего не сохраняется, пока не создашь заявку. Текст и вложения CRM не переносит: открой оригинал и впиши запрос сам.',
+    hint: 'Только письма на студийный адрес из «Входящих» за 30 дней. Архив и старые письма не проверяются. Ничего не сохраняется, пока не создашь заявку. Текст и вложения CRM не переносит: открой оригинал и впиши запрос сам.',
     original: 'Открыть письмо в Gmail', hidden: 'писем из рассылок скрыто, в Gmail они на месте.',
     unread: 'писем прочитать не удалось, список неполный.',
     start: 'Создать заявку', name: 'Имя', idea: 'Запрос', confirm: 'Подтвердить заявку', cancel: 'Отмена',
@@ -71,7 +73,8 @@ export function NewEmailSendersPanel({ artistId, language, canCreate, read, crea
       setStatus('ready');
     } catch (cause) {
       const code = cause instanceof Error ? cause.message : '';
-      setError(code === 'gmail_reconnect_required' ? text.reconnect
+      setError(code === 'not_found' ? text.off : code === 'studio_route_unverified' ? text.noRoute
+        : code === 'gmail_reconnect_required' ? text.reconnect
         : code === 'artist_scope_denied' ? text.forbidden : text.failed);
       setStatus('idle');
     }

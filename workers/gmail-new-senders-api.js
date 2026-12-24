@@ -1,5 +1,9 @@
 // #1554: mail from somebody the CRM does not know yet.
 //
+// A mailbox may be the artist's private one as well, so only mail that reached
+// it through that artist's verified studio address is read. An artist without
+// one is not scanned at all.
+//
 // The stored Inbox is built from known clients only, so a first enquiry by email
 // never appeared anywhere. This is a live, read-only answer to "who has written
 // that we cannot name?" for an operator who may manage that artist's
@@ -17,8 +21,14 @@ const PAGE_SIZE = 25; // keeps one request inside the Worker subrequest limit
 const CONCURRENCY = 5;
 const WINDOW_DAYS = 30;
 const PATH = /^\/v1\/operator\/artists\/([0-9a-f-]{36})\/gmail\/new-senders\/?$/i;
+// Keyed by integration, so one artist's route never opens another's mailbox.
+// Vladimir's is the public address on the website, forwarded into the mailbox.
+const STUDIO_ROUTES = Object.freeze({ google_gmail_vladimir: 'info@vishartattoo.com' });
+// Sender-written headers such as Reply-To are deliberately not evidence.
+const ROUTE_HEADERS = ['To', 'Cc', 'Delivered-To', 'X-Forwarded-To'];
 const MACHINE_LOCAL = /^(no-?reply|do-?not-?reply|mailer-daemon|postmaster|bounces?|notifications?)([+._-]|$)/;
-const HEADERS = ['From', 'Reply-To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted'];
+const HEADERS = ['From', 'Reply-To', 'Subject', 'List-Unsubscribe', 'List-Id', 'Precedence', 'Auto-Submitted',
+  ...ROUTE_HEADERS];
 
 function json(request, status, body) {
   return new Response(JSON.stringify(body), {
@@ -51,18 +61,29 @@ function parseAddress(value) {
 
 const isMachine = (email) => MACHINE_LOCAL.test(email.split('@')[0]);
 
+// Exact addresses only: a display name that quotes the studio address is not it.
+const recipients = (value) => String(value || '').replace(/"(?:[^"\\]|\\.)*"/g, ' ').split(',')
+  .map((part) => parseAddress(part)?.email).filter(Boolean);
+
 /**
+ * 'private' for mail that did not come through the studio address,
  * 'own' for the studio's mail, 'automated' for bulk mail, 'unreadable' when the
  * answer cannot be trusted to say either, else the person.
  */
-function classify(message, owned) {
+function classify(message, owned, route) {
   const headers = message?.payload?.headers;
   if (!Array.isArray(headers)) return { kind: 'unreadable' };
   const header = new Map();
+  const reached = new Set();
   for (const item of headers) {
     const key = String(item?.name || '').toLowerCase();
-    if (!header.has(key) && typeof item?.value === 'string') header.set(key, item.value);
+    if (typeof item?.value !== 'string') continue;
+    if (!header.has(key)) header.set(key, item.value);
+    if (ROUTE_HEADERS.some((name) => name.toLowerCase() === key)) {
+      for (const address of recipients(item.value)) reached.add(address);
+    }
   }
+  if (!reached.has(route)) return { kind: 'private' };
   if (!header.has('from')) return { kind: 'unreadable' };
   const from = parseAddress(header.get('from'));
   if (from && owned.has(from.email)) return { kind: 'own' };
@@ -121,6 +142,8 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
   if (!mailbox || mailbox.artist_id !== artistId || typeof mailbox.mailbox_email !== 'string') {
     throw new Error('gmail_target_scope_invalid');
   }
+  const route = STUDIO_ROUTES[mailbox.integration_key];
+  if (!route) throw new Error('gmail_studio_route_unverified');
   const { accessToken, stored } = await refreshAccessToken(env, artistId, fetchImpl);
   if (stored.integration_key !== mailbox.integration_key || stored.mailbox_email !== mailbox.mailbox_email) {
     throw new Error('gmail_token_binding_mismatch');
@@ -130,7 +153,8 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
 
   const params = new URLSearchParams({
     maxResults: String(PAGE_SIZE),
-    q: `in:inbox newer_than:${WINDOW_DAYS}d -category:promotions -category:social -category:forums`,
+    q: `in:inbox newer_than:${WINDOW_DAYS}d {to:${route} cc:${route} deliveredto:${route}} `
+      + '-category:promotions -category:social -category:forums',
   });
   if (pageToken) params.set('pageToken', pageToken);
   const listing = await gmailGet(`/gmail/v1/users/me/messages?${params}`, accessToken, fetchImpl);
@@ -141,7 +165,7 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
   const valid = listed.map((item) => providerId(item?.id));
   const ids = [...new Set(valid.filter(Boolean))].slice(0, PAGE_SIZE);
 
-  const owned = mailboxAddresses(mailbox.mailbox_email);
+  const owned = new Set([...mailboxAddresses(mailbox.mailbox_email), route]);
   const query = `format=metadata&${HEADERS.map((name) => `metadataHeaders=${name}`).join('&')}`;
   const messages = [];
   let unread = valid.filter((id) => !id).length;
@@ -150,7 +174,7 @@ async function listNewSenders(env, db, artistId, pageToken, fetchImpl) {
       try {
         const item = classify(await gmailGet(
           `/gmail/v1/users/me/messages/${encodeURIComponent(id)}?${query}`, accessToken, fetchImpl,
-        ), owned);
+        ), owned, route);
         if (item.kind === 'unreadable') unread += 1;
         return item;
       } catch {
@@ -214,9 +238,9 @@ export async function handleGmailNewSendersRequest(request, env, fetchImpl = fet
       vary: 'Origin',
     } });
   }
-  // GMAIL_NEW_SENDERS_ENABLED="false" switches this route off on its own.
+  // Off until GMAIL_NEW_SENDERS_ENABLED is set to "true" through a reviewed release.
   if (env?.VISHAR_ENVIRONMENT !== 'production' || env?.SUPABASE_URL !== PRODUCTION_SUPABASE_ORIGIN
-    || env?.GMAIL_READ_ENABLED !== 'true' || env?.GMAIL_NEW_SENDERS_ENABLED === 'false') {
+    || env?.GMAIL_READ_ENABLED !== 'true' || env?.GMAIL_NEW_SENDERS_ENABLED !== 'true') {
     return json(request, 404, { error: 'not_found' });
   }
   if (env.GMAIL_RATE_LIMIT?.limit) {
@@ -250,6 +274,7 @@ export async function handleGmailNewSendersRequest(request, env, fetchImpl = fet
     if (reason === 'gmail_operator_token_invalid' || reason === 'gmail_operator_unauthorized') {
       return json(request, 401, { error: 'authentication_required' });
     }
+    if (reason === 'gmail_studio_route_unverified') return json(request, 409, { error: 'studio_route_unverified' });
     if (/scope|forbidden|binding_mismatch/.test(reason)) return json(request, 403, { error: 'artist_scope_denied' });
     if (reason === 'gmail_refresh_token_missing' || reason === 'gmail_refresh_token_revoked') {
       return json(request, 409, { error: 'gmail_reconnect_required' });

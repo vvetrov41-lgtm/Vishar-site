@@ -7,12 +7,14 @@ import { __testing as gmailCrypto } from '../workers/lib/google-gmail.js';
 const artist = 'a1111111-1111-4111-8111-111111111111';
 const other = 'a2222222-2222-4222-8222-222222222222';
 const token = 'synthetic.crm.session.token.1234567890';
+// Stands in for the artist's own, partly private, mailbox.
 const mailbox = 'studio@example.test';
+const studio = 'info@vishartattoo.com';
 const key = gmailCrypto.b64urlEncode(new Uint8Array(32).fill(7));
 
-async function env(extra = {}) {
+async function env(extra = {}, integration = 'google_gmail_vladimir') {
   const sealed = await gmailCrypto.sealToken({
-    v: 1, artist_id: artist, integration_key: 'google_gmail_vladimir', mailbox_email: mailbox,
+    v: 1, artist_id: artist, integration_key: integration, mailbox_email: mailbox,
     refresh_token: ['synthetic', 'refresh', 'token', 'value'].join('-'),
     scope: 'https://www.googleapis.com/auth/gmail.readonly https://www.googleapis.com/auth/gmail.send',
   }, key);
@@ -23,6 +25,7 @@ async function env(extra = {}) {
     SUPABASE_SECRET_KEY: ['sb', 'secret', 'synthetic', 'test', 'value'].join('_'),
     SUPABASE_PUBLISHABLE_KEY: ['sb', 'publishable', 'synthetic', 'test', 'value'].join('_'),
     GMAIL_READ_ENABLED: 'true',
+    GMAIL_NEW_SENDERS_ENABLED: 'true',
     GOOGLE_OAUTH_CLIENT_ID: ['synthetic', 'client', 'id'].join('-') + '.apps.googleusercontent.com',
     GOOGLE_OAUTH_CLIENT_SECRET: ['synthetic', 'client', 'secret', 'value'].join('-'),
     GMAIL_TOKEN_ENCRYPTION_KEY: key,
@@ -39,7 +42,7 @@ const message = (from, subject, at, extra = {}) => ({
   internalDate: String(Date.parse(at)),
   payload: { headers: [
     { name: 'From', value: from }, { name: 'Subject', value: subject },
-    ...Object.entries(extra).map(([name, value]) => ({ name, value })),
+    ...Object.entries({ To: studio, ...extra }).map(([name, value]) => ({ name, value })),
   ] },
 });
 
@@ -60,10 +63,19 @@ const inbox = {
   m009: message('no-reply@list.example.test', 'Digest', '2026-12-22T10:00:00Z', {
     'Reply-To': 'editor@list.example.test', 'List-Id': '<digest.list.example.test>',
   }),
+  // Private mail in the same mailbox. Neither a quoted display name nor the
+  // sender's own Reply-To puts it on the studio route.
+  m010: message('Old Friend <friend@example.test>', 'Dinner', '2026-12-22T11:00:00Z', {
+    To: `"${studio}" <${mailbox}>`, 'Reply-To': studio,
+  }),
+  // A forwarder's header proves the route when To names somebody else.
+  m011: message('Walk In <walkin@example.test>', 'Sleeve enquiry', '2026-12-18T09:00:00Z', {
+    To: 'someone@example.test', 'X-Forwarded-To': studio,
+  }),
 };
 
 // The listing repeats one id: a message counts once per mailbox.
-function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, malformed = [] } = {}) {
+function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, malformed = [], integration = 'google_gmail_vladimir' } = {}) {
   const calls = [];
   const fetchImpl = async (input, init = {}) => {
     const url = new URL(String(input));
@@ -75,7 +87,7 @@ function backend({ ids = [...Object.keys(inbox), 'm001'], broken = [], listing, 
         ? [{ artist_id: artist, capability: 'manage_communications' }] : []);
     }
     if (path === '/rest/v1/rpc/service_resolve_gmail_mailbox') {
-      return Response.json([{ artist_id: artist, integration_key: 'google_gmail_vladimir', mailbox_email: mailbox }]);
+      return Response.json([{ artist_id: artist, integration_key: integration, mailbox_email: mailbox }]);
     }
     if (path === '/rest/v1/rpc/service_match_gmail_clients') {
       assert.equal(body().p_artist_id, artist);
@@ -103,7 +115,7 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
   const response = await handleGmailNewSendersRequest(new Request(
     `https://gmail.vishartattoo.com/v1/operator/artists/${artistId}/gmail/new-senders${query}`,
     { headers: { origin: 'https://crm.vishartattoo.com', authorization: `Bearer ${token}` } },
-  ), await env(envExtra), api.fetchImpl);
+  ), await env(envExtra, options.integration), api.fetchImpl);
   return { response, body: await response.json(), calls: api.calls };
 };
 
@@ -115,9 +127,11 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
     ['first@example.test', 2, 'One more photo'],
     ['stranger@example.test', 1, 'Quote please'],
     ['form@example.test', 1, 'Contact form'],
+    ['walkin@example.test', 1, 'Sleeve enquiry'],
   ]);
+  assert.equal(JSON.stringify(body).includes('friend@'), false, 'private mail never leaves the Worker');
   assert.equal(body.automated_hidden, 3);
-  assert.equal(body.scanned, 9);
+  assert.equal(body.scanned, 11);
   const originals = body.senders.map((s) => new URL(s.original_url));
   assert.ok(originals.every((u) => u.origin === 'https://mail.google.com' && u.searchParams.get('authuser') === mailbox));
   const second = Date.parse('2026-12-22T08:00:00Z') / 1000;
@@ -125,11 +139,12 @@ const ask = async (artistId, { envExtra = {}, query = '', ...options } = {}) => 
     'from:first@example.test',
     'from:stranger@example.test',
     `from:no-reply@forms.example.test after:${second - 1} before:${second + 1}`,
+    'from:walkin@example.test',
   ]);
   assert.equal(body.next_page_token, 'older_1');
   assert.equal(JSON.stringify(body).includes('m00'), false, 'no provider message id leaves the Worker');
   const list = calls.find((url) => url.pathname === '/gmail/v1/users/me/messages');
-  assert.match(list.searchParams.get('q'), /^in:inbox newer_than:30d /);
+  assert.ok(list.searchParams.get('q').startsWith(`in:inbox newer_than:30d {to:${studio} cc:${studio} deliveredto:${studio}} `));
   assert.ok(calls.length <= 45, 'stays inside the subrequest limit');
 }
 // A partly unreadable page says so; a wholly unreadable one is an error, not "nobody wrote".
@@ -148,7 +163,16 @@ assert.equal((await ask(artist, { malformed: Object.keys(inbox) })).response.sta
   assert.equal(response.status, 403);
   assert.equal(calls.some((url) => url.pathname.includes('gmail')), false);
 }
-assert.equal((await ask(artist, { envExtra: { GMAIL_NEW_SENDERS_ENABLED: 'false' } })).response.status, 404);
+// Off unless switched on, and a mailbox with no verified studio route is not read.
+for (const value of ['false', undefined]) {
+  assert.equal((await ask(artist, { envExtra: { GMAIL_NEW_SENDERS_ENABLED: value } })).response.status, 404);
+}
+{
+  const { response, body, calls } = await ask(artist, { integration: 'google_gmail_kristina' });
+  assert.equal(response.status, 409);
+  assert.equal(body.error, 'studio_route_unverified');
+  assert.equal(calls.some((url) => url.pathname.startsWith('/gmail/')), false);
+}
 assert.equal((await ask(artist, { query: '?q=x' })).response.status, 400);
 
 console.log('gmail new senders: ok');
