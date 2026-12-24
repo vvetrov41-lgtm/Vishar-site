@@ -6,6 +6,8 @@ on:
       - 'workers/gmail-production.js'
       - 'workers/gmail-production-entrypoint.js'
       - 'workers/gmail-complete-discovery-api.js'
+      - 'workers/gmail-new-senders-api.js'
+      - 'scripts/test-gmail-new-senders.mjs'
       - 'workers/gmail-operator-api.js'
       - 'workers/gmail-metadata-snapshot.js'
       - 'workers/gmail-metadata-snapshot.test.js'
@@ -88,6 +90,9 @@ jobs:
       - name: Complete known-client discovery regression
         run: node scripts/test-gmail-complete-discovery.mjs
 
+      - name: New sender (unknown enquiry) regression
+        run: node scripts/test-gmail-new-senders.mjs
+
       - name: Test Gmail metadata snapshot and history lookup
         run: |
           node --test workers/gmail-metadata-snapshot.test.js
@@ -120,6 +125,7 @@ jobs:
           node --check workers/gmail-production-entrypoint.js
           node --check workers/gmail-complete-discovery-api.js
           node --check workers/gmail-operator-api.js
+          node --check workers/gmail-new-senders-api.js
           node --check workers/gmail-client-ai-background.js
           node --check workers/gmail-client-ai-background.test.js
           node --check workers/lib/google-gmail.js

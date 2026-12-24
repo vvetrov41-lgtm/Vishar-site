@@ -43,6 +43,8 @@ GMAIL_READ_ENABLED = "false"
 GMAIL_DRAIN_ENABLED = "false"
 GMAIL_VLADIMIR_ENABLED = "false"
 GMAIL_KRISTINA_ENABLED = "false"
+# #1554 live list of unknown senders (studio-address mail only). Off until reviewed.
+GMAIL_NEW_SENDERS_ENABLED = "false"
 
 # Production KV bindings are appended only by the guarded production deploy
 # workflow. Gmail uses dedicated production OAuth-state and encrypted-token KV
