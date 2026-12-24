@@ -58,9 +58,24 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$CAPTION_SNAPSHOT_ONLY" = 'true' ]; then
-            [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]
-            [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          # Caption dry run: a ref whose push starts no release (#1665). From it
+          # only the owner's dispatch with the snapshot and deploy=false passes.
+          if [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-caption-dry-run$ ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$CAPTION_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'The caption dry-run ref admits only the owner dispatch with caption_snapshot_only=true and deploy=false.' >&2
+              exit 1
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$CAPTION_SNAPSHOT_ONLY" = 'true' ]; then
+            # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
+            if ! [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]; then
+              echo 'This route requires the database-only release ref.' >&2
+              exit 1
+            fi
+            if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'This route may be run only by the repository owner.' >&2
+              exit 1
+            fi
           fi
 
           case "$GITHUB_REF_NAME" in
