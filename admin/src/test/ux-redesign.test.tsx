@@ -35,9 +35,14 @@ describe('quick find', () => {
   it('opens with Ctrl K on any keyboard layout, finds a client and opens the card', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/enquiries' });
     const trigger = await screen.findByRole('button', { name: /^Quick find/ });
-    // The physical K key on a Russian layout.
-    fireEvent.keyDown(document, { key: 'л', code: 'KeyK', ctrlKey: true });
-    const field = await screen.findByRole('combobox', { name: 'Client, phone or section' });
+    // The physical K key on a Russian layout. The shell starts listening in an
+    // effect, which a slow machine may run after the button is already there.
+    const name = 'Client, phone or section';
+    await waitFor(() => {
+      if (!screen.queryByRole('combobox', { name })) fireEvent.keyDown(document, { key: 'л', code: 'KeyK', ctrlKey: true });
+      expect(screen.getByRole('combobox', { name })).toBeInTheDocument();
+    });
+    const field = screen.getByRole('combobox', { name });
     expect(field).toHaveFocus();
 
     fireEvent.change(field, { target: { value: 'Fixture' } });
