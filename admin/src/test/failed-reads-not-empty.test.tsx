@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
 import { PAYMENTS_ARTIST_STORAGE_KEY } from '../pages/PaymentsPage';
@@ -8,7 +8,7 @@ beforeEach(() => {
   window.localStorage.clear();
   window.localStorage.setItem(PAYMENTS_ARTIST_STORAGE_KEY, VLADIMIR_ARTIST_ID);
 });
-afterEach(() => window.localStorage.clear());
+afterEach(() => { window.localStorage.clear(); vi.useRealTimers(); });
 
 const unread = 'Could not be read. This does not mean there is nothing here.';
 const open = (options: Record<string, unknown>) =>
@@ -100,6 +100,29 @@ describe('payments: a failed read is not an empty list', () => {
     expect(save()).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Add payment link', hidden: true })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Save settings', hidden: true })).toBeDisabled();
+  });
+
+  it('leaves no dead retry buttons or open sheet behind a failed re-read', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-08-01T09:00:00Z'));
+    let fail = false;
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    renderWithSession(<App />, {
+      role: 'owner', path: '/payments',
+      rpcBarrier: { configure_project_deposit_policy: barrier },
+      rpcHandlers: { list_monzo_reconciliation_candidates: () => (fail
+        ? { data: null, error: { code: 'PGRST000', message: 'boom' } } : { data: [], error: null }) },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Save deposit policy', hidden: true }));
+    fireEvent.click((await screen.findAllByRole('button', { name: /^\+ Create/ }))[0]);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    fail = true;
+    release();
+    expect(await screen.findByText(/Changes are paused/)).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Try again', hidden: true })).toHaveLength(1);
+    vi.useRealTimers();
   });
 
   it('offers no policy form over a policy it could not read', async () => {

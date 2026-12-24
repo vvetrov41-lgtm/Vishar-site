@@ -132,3 +132,9 @@ export function initials(name: string | null | undefined): string {
   if (!name) return '?';
   return name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase() ?? '').join('') || '?';
 }
+
+/** "6 ч", "6,5 h": one unit and the reader's decimal mark everywhere. */
+export function formatHoursShort(hours: number, language: 'en' | 'ru'): string {
+  const value = new Intl.NumberFormat(language === 'ru' ? 'ru-RU' : 'en-GB', { maximumFractionDigits: 2 }).format(hours);
+  return `${value} ${language === 'ru' ? 'ч' : 'h'}`;
+}
