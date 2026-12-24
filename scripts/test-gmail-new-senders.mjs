@@ -2,6 +2,9 @@
 // operator, without exposing bulk mail, known clients or another artist's box.
 import assert from 'node:assert/strict';
 import { handleGmailNewSendersRequest } from '../workers/gmail-new-senders-api.js';
+import { handleGmailOperatorRequest } from '../workers/gmail-operator-api.js';
+import { handleCachedGmailDiscoveryRequest } from '../workers/gmail-metadata-snapshot.js';
+import { handleCompleteGmailDiscoveryRequest } from '../workers/gmail-complete-discovery-api.js';
 import { __testing as gmailCrypto } from '../workers/lib/google-gmail.js';
 
 const artist = 'a1111111-1111-4111-8111-111111111111';
@@ -192,5 +195,29 @@ for (const value of ['false', undefined]) {
   assert.equal(calls.some((url) => url.pathname.startsWith('/gmail/')), false);
 }
 assert.equal((await ask(artist, { query: '?q=x' })).response.status, 400);
+
+// Every Gmail CRM API answers the operator CRM on app. and the older crm. host, and nobody else.
+for (const [handler, path] of [
+  [handleGmailNewSendersRequest, 'new-senders'],
+  [handleGmailOperatorRequest, 'inbox'],
+  [handleCachedGmailDiscoveryRequest, 'inbox'],
+  [handleCompleteGmailDiscoveryRequest, 'inbox'],
+]) {
+  const preflight = (origin) => handler(new Request(
+    `https://gmail.vishartattoo.com/v1/operator/artists/${artist}/gmail/${path}`,
+    { method: 'OPTIONS', headers: { origin } },
+  ), {}, () => { throw new Error('a preflight never calls downstream'); });
+  for (const origin of ['https://app.vishartattoo.com', 'https://crm.vishartattoo.com']) {
+    const response = await preflight(origin);
+    assert.equal(response.status, 204, `${handler.name} ${origin}`);
+    assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  }
+  for (const origin of ['https://evil.example', 'https://app.vishartattoo.com.evil.example',
+    'https://preview.vishar-crm-internal.pages.dev', 'http://app.vishartattoo.com']) {
+    const response = await preflight(origin);
+    assert.equal(response.status, 403, `${handler.name} ${origin}`);
+    assert.equal(response.headers.get('access-control-allow-origin'), null);
+  }
+}
 
 console.log('gmail new senders: ok');

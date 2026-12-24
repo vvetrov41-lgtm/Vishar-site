@@ -2,9 +2,9 @@ import { refreshAccessToken, getProfile, mailboxAddresses } from './lib/google-g
 import { captureKnownGmailReplies } from './gmail-client-ai-background.js';
 import { pollReviewEmailReplies } from './lib/review-email-reply.js';
 import { runScheduledGmailInboundCapture } from './lib/gmail-inbound-store.js';
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 
 const GMAIL_API_ORIGIN = 'https://gmail.googleapis.com';
-const CRM_ORIGIN = 'https://crm.vishartattoo.com';
 const GMAIL_PUBLIC_HOST = 'gmail.vishartattoo.com';
 const METADATA_CONCURRENCY = 5;
 const PROVIDER_TIMEOUT_MS = 5000;
@@ -63,8 +63,9 @@ function bearer(request) {
 }
 
 function corsHeaders(request) {
-  return request.headers.get('origin') === CRM_ORIGIN
-    ? { 'access-control-allow-origin': CRM_ORIGIN, vary: 'Origin' }
+  const origin = request.headers.get('origin');
+  return CRM_ORIGINS.has(origin)
+    ? { 'access-control-allow-origin': origin, vary: 'Origin' }
     : {};
 }
 
@@ -671,11 +672,11 @@ export async function handleCachedGmailDiscoveryRequest(request, env, fetchImpl 
   const match = /^\/v1\/operator\/artists\/([0-9a-f-]{36})\/gmail\/inbox\/?$/i.exec(url.pathname);
   if (!match) return null;
   const origin = request.headers.get('origin');
-  if (origin && origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+  if (origin && !CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
   if (request.method === 'OPTIONS') {
-    if (origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+    if (!CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
     return new Response(null, { status: 204, headers: {
-      'access-control-allow-origin': CRM_ORIGIN,
+      'access-control-allow-origin': origin,
       'access-control-allow-methods': 'GET, OPTIONS',
       'access-control-allow-headers': 'authorization, content-type',
       'access-control-max-age': '600',

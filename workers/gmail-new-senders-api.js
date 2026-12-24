@@ -12,11 +12,11 @@
 // exists only after the operator creates it through normal manual intake.
 import { getProfile, mailboxAddresses, refreshAccessToken } from './lib/google-gmail.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 
 const GMAIL_API_ORIGIN = 'https://gmail.googleapis.com';
 const PRODUCTION_SUPABASE_ORIGIN = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const HOST = 'gmail.vishartattoo.com';
-const CRM_ORIGIN = 'https://crm.vishartattoo.com';
 const CAPABILITY = 'manage_communications';
 const PAGE_SIZE = 25; // keeps one request inside the Worker subrequest limit
 const CONCURRENCY = 5;
@@ -40,8 +40,8 @@ function json(request, status, body) {
       'cache-control': 'no-store',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      ...(request.headers.get('origin') === CRM_ORIGIN
-        ? { 'access-control-allow-origin': CRM_ORIGIN, vary: 'Origin' } : {}),
+      ...(CRM_ORIGINS.has(request.headers.get('origin'))
+        ? { 'access-control-allow-origin': request.headers.get('origin'), vary: 'Origin' } : {}),
     },
   });
 }
@@ -228,11 +228,11 @@ export async function handleGmailNewSendersRequest(request, env, fetchImpl = fet
   const match = url.hostname === HOST ? PATH.exec(url.pathname) : null;
   if (!match) return null;
   const origin = request.headers.get('origin');
-  if (origin && origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+  if (origin && !CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
   if (request.method === 'OPTIONS') {
-    if (origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+    if (!CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
     return new Response(null, { status: 204, headers: {
-      'access-control-allow-origin': CRM_ORIGIN,
+      'access-control-allow-origin': origin,
       'access-control-allow-methods': 'GET, OPTIONS',
       'access-control-allow-headers': 'authorization, content-type',
       'access-control-max-age': '600',
