@@ -412,6 +412,8 @@ expectIncludes(hostSplit, 'SPLIT_CRM_HOSTS', 'CRM host split');
 // The one door outside canonical lineage keeps its own tests and stays wired.
 await import('./test-crm-frontend-backport.mjs');
 expectIncludes(hostSplit, 'node scripts/check-crm-frontend-backport.mjs', 'CRM host split');
+expectIncludes(hostSplit, 'git write-tree --prefix=admin/', 'CRM host split');
+expectIncludes(hostSplit, 'permissions:\n  contents: read\n\nconcurrency:', 'CRM host split');
 expectIncludes(hostSplit, 'git merge-base --is-ancestor "$release_sha" "$canonical_sha"', 'CRM host split');
 expectIncludes(hostSplit, 'CRM_PRODUCTION_DEPLOY_ENABLED', 'CRM host split');
 expectIncludes(hostSplit, "VITE_CRM_SURFACE: ${{ inputs.stage == 'deploy-internal' && 'internal' || 'public' }}", 'CRM host split');

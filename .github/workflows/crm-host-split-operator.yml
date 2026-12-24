@@ -48,14 +48,13 @@ on:
         default: ''
       backport_sha:
         description: >-
-          deploy-internal only. A frontend-only commit on top of what app serves;
-          approved_sha must then be the canonical head that runs this gate
+          deploy-internal only. The single admitted CRM build named in
+          scripts/check-crm-frontend-backport.mjs; approved_sha stays canonical HEAD
         required: false
         default: ''
 
 permissions:
   contents: read
-  actions: read
 
 concurrency:
   group: crm-host-split-operator
@@ -232,10 +231,10 @@ jobs:
         with:
           node-version: 22
 
-      # A presentation change that the canonical head cannot carry to production
-      # yet. The gate above already passed for the canonical commit that holds
-      # these rules; only then may it hand the build a narrower side commit.
-      - name: Admit a frontend-only backport
+      # One reviewed build the canonical head cannot carry to production yet.
+      # The gate above already passed for the canonical commit holding this rule.
+      # Canonical keeps the release scripts and tooling; only admin/ is replaced.
+      - name: Admit the pinned CRM backport
         if: ${{ inputs.backport_sha != '' }}
         shell: bash
         env:
@@ -245,11 +244,12 @@ jobs:
           set -euo pipefail
           CANONICAL_SHA="$(git ls-remote origin "refs/heads/$CANONICAL_BRANCH" | awk 'NR == 1 {print $1}')"
           export CANONICAL_SHA
-          git fetch --no-tags origin "$BACKPORT_SHA"
           node scripts/check-crm-frontend-backport.mjs
-          git checkout --detach "$BACKPORT_SHA"
-          [ "$(git rev-parse HEAD)" = "$BACKPORT_SHA" ]
-          [ -z "$(git status --short)" ]
+          git fetch --no-tags origin "$BACKPORT_SHA"
+          git rm -r -q admin
+          git checkout "$BACKPORT_SHA" -- admin
+          [ "$(git write-tree --prefix=admin/)" = "$(git rev-parse "$BACKPORT_SHA:admin")" ]
+          [ -z "$(git ls-files --others --exclude-standard admin)" ]
           echo "RELEASE_SHA=$BACKPORT_SHA" >> "$GITHUB_ENV"
 
       - name: Run the requested stage

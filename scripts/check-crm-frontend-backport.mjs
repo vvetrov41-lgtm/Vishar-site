@@ -1,65 +1,70 @@
-// Admission for releasing a frontend-only backport to the operator host.
+// One-time admission of a single reviewed CRM frontend build to the operator
+// host, outside canonical lineage.
 //
-// The host split releases commits from the canonical lineage. When the canonical
-// branch carries work that production cannot take yet (unapplied migrations,
-// undeployed Workers), a presentation change cannot reach production that way.
-// This is the one other door, and it is narrower: it is run by the workflow as
-// it stands on the canonical head, and it admits a commit only if it sits
-// directly on what production serves now, touches nothing but presentation, and
-// has passed CI on that exact SHA.
+// The canonical branch carries work production cannot take yet (unapplied
+// migrations, undeployed Workers), so the approved design cannot reach
+// production through it. This is not a general backport path: it names one
+// commit and the one production commit it may replace. Once it is deployed the
+// served commit changes and the same run is refused. Release scripts and tooling
+// stay canonical; only admin/ is taken from the pinned commit.
 
-import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
-export const REQUIRED_CHECKS = [
-  'CRM and booking validation',
-  'CRM WebKit layout validation',
-  'Static Validation',
-  'Vishar skills integrity',
-];
+export const ADMISSION = Object.freeze({
+  // #1703: the approved design (#1694) on the served build, plus the dependency
+  // fixes canonical already carries (#1648, #1661, #1667, #1678).
+  commit: '8162a5090d362716e9ed13d49161f18158419c53',
+  base: 'eaa94d71c8e6a71aaf2feb4a5ca39e93affb7366',
+  jobs: Object.freeze({
+    'crm-booking-validation.yml': Object.freeze([
+      'Supabase migrations and pgTAP', 'Public site and Worker', 'Private CRM tests and typecheck',
+      'Private CRM build and layout', 'Offline Meta booking browser compatibility', 'Private CRM',
+    ]),
+    'crm-webkit-layout.yml': Object.freeze(['Offline private CRM WebKit layout']),
+    'static-validation.yml': Object.freeze(['static-validation']),
+    'vishar-skills-integrity.yml': Object.freeze(['skills-integrity']),
+  }),
+});
 
-const ALLOWED = [
-  /^admin\/src\//,
-  /^admin\/ux-preview\//,
-  /^admin\/public\/fonts\//,
-  /^specs\//,
-];
-// The layers that decide what is read, written and permitted, and the entry
-// points that choose configuration. A change there is not a presentation change.
-const DENIED = [
-  /^admin\/src\/lib\/([a-z-]+-)?api\.tsx?$/,
-  /^admin\/src\/lib\/(supabase|session|inbox-session|permissions|surface|artist-scope|control-plane-access|product-analytics)\.tsx?$/,
-  /^admin\/src\/lib\/(meta-|monzo-connector)/,
-  /^admin\/src\/main\.tsx$/,
-];
-const DATA_ACCESS = /\.rpc\(|\bsupabase\b|\bfetch\(|import\.meta\.env|XMLHttpRequest|sendBeacon|new WebSocket/;
-
-export function disallowedPaths(paths) {
-  return paths.filter((path) => !ALLOWED.some((rule) => rule.test(path)) || DENIED.some((rule) => rule.test(path)));
-}
-
-/** Added lines of shipped source that reach for data or configuration. */
-export function addedDataAccess(diff) {
-  let file = '';
-  const found = [];
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('+++ ')) { file = line.slice(6); continue; }
-    if (!line.startsWith('+') || !file.startsWith('admin/src/') || file.startsWith('admin/src/test/')) continue;
-    if (DATA_ACCESS.test(line)) found.push(`${file}: ${line.slice(1).trim()}`);
+export async function admit(env, getJson) {
+  const need = (name) => {
+    if (!env[name]) throw new Error(`${name} is required.`);
+    return env[name];
+  };
+  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.STAGE !== 'deploy-internal') {
+    throw new Error('A backport is released only by a manual deploy-internal run.');
   }
-  return found;
-}
+  if (need('BACKPORT_SHA') !== ADMISSION.commit) throw new Error(`Only ${ADMISSION.commit} is admitted.`);
+  if (need('GITHUB_SHA') !== need('CANONICAL_SHA')) throw new Error('The gate must run from the exact canonical CRM head.');
 
-export function missingChecks(runs, sha) {
-  return REQUIRED_CHECKS.filter((name) => !runs.some((run) => run.name === name
-    && run.head_sha === sha && run.status === 'completed' && run.conclusion === 'success'));
-}
+  const project = await getJson(
+    `https://api.cloudflare.com/client/v4/accounts/${need('CLOUDFLARE_ACCOUNT_ID')}/pages/projects/${need('INTERNAL_PAGES_PROJECT')}`,
+    need('CLOUDFLARE_API_TOKEN'),
+  );
+  const served = project?.result?.canonical_deployment?.deployment_trigger?.metadata?.commit_hash;
+  if (served !== ADMISSION.base) throw new Error(`Production serves ${served ?? 'an unreadable commit'}, not ${ADMISSION.base}.`);
 
-/** The commit of the project's canonical (served) production deployment. */
-export function servedCommit(project) {
-  const commit = project?.canonical_deployment?.deployment_trigger?.metadata?.commit_hash ?? '';
-  if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('The served production commit could not be read.');
-  return commit;
+  const repository = need('GITHUB_REPOSITORY');
+  const api = `https://api.github.com/repos/${repository}/actions`;
+  for (const [workflow, jobs] of Object.entries(ADMISSION.jobs)) {
+    const listed = await getJson(`${api}/workflows/${workflow}/runs?head_sha=${ADMISSION.commit}&per_page=100`, need('GH_TOKEN'));
+    // The newest run decides, so a later failure withdraws an earlier success.
+    const run = (listed.workflow_runs ?? [])
+      .filter((entry) => entry.head_sha === ADMISSION.commit
+        && entry.head_repository?.full_name === repository
+        && ['pull_request', 'workflow_dispatch'].includes(entry.event))
+      .sort((left, right) => right.id - left.id)[0];
+    if (run?.status !== 'completed' || run.conclusion !== 'success') {
+      throw new Error(`${workflow} has not succeeded on ${ADMISSION.commit}.`);
+    }
+    const detail = await getJson(`${api}/runs/${run.id}/jobs?filter=latest&per_page=100`, env.GH_TOKEN);
+    for (const name of jobs) {
+      const found = (detail.jobs ?? []).filter((job) => job.name === name);
+      if (found.length !== 1 || found[0].conclusion !== 'success') {
+        throw new Error(`${workflow}: job "${name}" did not run successfully.`);
+      }
+    }
+  }
 }
 
 async function getJson(url, token) {
@@ -68,48 +73,8 @@ async function getJson(url, token) {
   return response.json();
 }
 
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-const isAncestor = (left, right) => {
-  try { git('merge-base', '--is-ancestor', left, right); return true; } catch { return false; }
-};
-
-async function main(env) {
-  const need = (name) => {
-    if (!env[name]) throw new Error(`${name} is required.`);
-    return env[name];
-  };
-  const sha = need('BACKPORT_SHA');
-  const canonical = need('CANONICAL_SHA');
-  if (env.GITHUB_EVENT_NAME !== 'workflow_dispatch' || env.STAGE !== 'deploy-internal') {
-    throw new Error('A backport is released only by a manual deploy-internal run.');
-  }
-  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error('backport_sha must be a full commit SHA.');
-  if (need('GITHUB_SHA') !== canonical) throw new Error('The gate must run from the exact canonical CRM head.');
-
-  const project = await getJson(
-    `https://api.cloudflare.com/client/v4/accounts/${need('CLOUDFLARE_ACCOUNT_ID')}/pages/projects/${need('INTERNAL_PAGES_PROJECT')}`,
-    need('CLOUDFLARE_API_TOKEN'),
-  );
-  const base = servedCommit(project.result);
-  if (!isAncestor(base, canonical)) throw new Error('The served commit is not in canonical lineage.');
-  if (base === sha || !isAncestor(base, sha)) throw new Error(`The backport does not sit on the served commit ${base}.`);
-
-  const paths = git('diff', '--no-renames', '--name-only', base, sha).split('\n').filter(Boolean);
-  const outside = disallowedPaths(paths);
-  if (outside.length) throw new Error(`Not a frontend-only backport: ${outside.join(', ')}`);
-  const access = addedDataAccess(git('diff', '--no-renames', '--unified=0', base, sha, '--', 'admin/src'));
-  if (access.length) throw new Error(`Adds data or configuration access: ${access.join(' | ')}`);
-
-  const runs = await getJson(
-    `https://api.github.com/repos/${need('GITHUB_REPOSITORY')}/actions/runs?head_sha=${sha}&per_page=100`,
-    need('GH_TOKEN'),
-  );
-  const missing = missingChecks(runs.workflow_runs ?? [], sha);
-  if (missing.length) throw new Error(`No successful run on ${sha} for: ${missing.join(', ')}`);
-
-  console.log(`Backport admitted: ${paths.length} files on top of ${base}.`);
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  main(process.env).catch((error) => { console.error(error.message); process.exit(1); });
+  admit(process.env, getJson)
+    .then(() => console.log(`Admitted ${ADMISSION.commit} over ${ADMISSION.base}.`))
+    .catch((error) => { console.error(error.message); process.exit(1); });
 }
