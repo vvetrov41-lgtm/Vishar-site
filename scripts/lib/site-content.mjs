@@ -195,7 +195,7 @@ ${links.map((l) => `          <a href="${l.href}" onclick="toggleMenu()"${cls(l.
 
   return `<nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
     <div class="site-bar-row h-14 flex items-center">
-      <a href="/" class="site-name">Vladimir Vishar</a>
+      <a href="/" class="site-name" aria-label="Vladimir Vishar — Home"><img src="/assets/brand/vishar-wordmark.webp" width="282" height="200" alt="Vladimir Vishar"></a>
       <div class="site-links hidden lg:flex items-center">
 ${desktopLinks}
       </div>
