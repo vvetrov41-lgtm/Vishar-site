@@ -63,4 +63,19 @@ describe('suggested price across switches, failures and saves', () => {
     await settle(() => projectReads[2].resolve({ hourly_rate: 150, currency: 'GBP' }));
     expect(price()).toBe(1050);
   });
+
+  it('keeps the newer read when an invalidated one fails late', async () => {
+    const reads: ReturnType<typeof deferred<unknown>>[] = [];
+    api.getArtistSessionPricing.mockReset().mockImplementation(() => (reads[reads.length] = deferred()).promise);
+    api.getProjectFinance.mockReset();
+    const open = () => renderHook(() => useSessionPriceSuggestion({
+      artistId: 'a', projectHourlyRate: 100, durationMinutes: 420, enabled: true,
+    }));
+
+    open();
+    await act(async () => { clearSessionPricingCache(); });
+    await act(async () => { reads[0].reject(new Error('offline')); });
+    open();
+    expect(reads).toHaveLength(2);
+  });
 });

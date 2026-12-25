@@ -35,12 +35,8 @@ export function clearSessionPricingCache(artistId?: string) {
   listeners.forEach((listener) => listener());
 }
 
-export function useArtistSessionPricing(artistId: string | null | undefined, enabled: boolean) {
-  return useArtistPricingRead(artistId, enabled)?.value ?? null;
-}
-
 // null means unread (pending or failed); `value` is what the read returned.
-function useArtistPricingRead(artistId: string | null | undefined, enabled: boolean) {
+export function useArtistPricingRead(artistId: string | null | undefined, enabled: boolean) {
   const api = useApi();
   const version = useCacheGeneration();
   const [pricing, setPricing] = useState<{ artistId: string; version: number; value: ArtistSessionPricing } | null>(null);
@@ -54,10 +50,12 @@ function useArtistPricingRead(artistId: string | null | undefined, enabled: bool
     let request = pricingCache.get(artistId);
     if (!request) {
       // A failed read is not cached: the next visit asks again.
-      request = api.getArtistSessionPricing(artistId).catch(() => {
-        pricingCache.delete(artistId);
+      const attempt = api.getArtistSessionPricing(artistId).catch(() => {
+        // Only this attempt: a newer read may hold the key by now.
+        if (pricingCache.get(artistId) === attempt) pricingCache.delete(artistId);
         return null;
       });
+      request = attempt;
       pricingCache.set(artistId, request);
     }
     void request.then((value) => {
@@ -83,15 +81,16 @@ function useProjectHourlyRate(projectId: string | null | undefined, enabled: boo
     let cancelled = false;
     let request = projectRateCache.get(projectId);
     if (!request) {
-      request = api.getProjectFinance(projectId)
+      const attempt: Promise<ProjectRate | null> = api.getProjectFinance(projectId)
         .then((finance) => ({
           rate: finance?.hourly_rate != null ? Number(finance.hourly_rate) : null,
           currency: finance?.currency ?? null,
         }))
         .catch(() => {
-          projectRateCache.delete(projectId);
+          if (projectRateCache.get(projectId) === attempt) projectRateCache.delete(projectId);
           return null;
         });
+      request = attempt;
       projectRateCache.set(projectId, request);
     }
     void request.then((result) => {
