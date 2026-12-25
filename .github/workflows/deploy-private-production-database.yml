@@ -201,8 +201,22 @@ jobs:
         with:
           version: 2.110.0
 
+      # The local ports (54320-54324) sit inside Linux's ephemeral range, so an
+      # outbound connection, such as an image pull, can be holding one when its
+      # container binds. Reserve them and retry from a stopped stack.
       - name: Start clean local Supabase stack
-        run: supabase start
+        shell: bash
+        run: |
+          set -uo pipefail
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54324
+          for attempt in 1 2 3; do
+            echo "Starting the local Supabase stack (attempt $attempt)"
+            if supabase start; then exit 0; fi
+            ss -Htanp '( sport >= :54320 and sport <= :54324 )' || true
+            supabase stop --no-backup || true
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Reset local database without development seed
         run: supabase db reset --local --no-seed

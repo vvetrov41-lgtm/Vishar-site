@@ -522,6 +522,35 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
   expectIncludes(privateRelease, "'!release/private-crm-rc*-backend-auth-*'", 'Caption dry-run ref starts no private release');
 }
 
+// The dry run of 25 December died on a busy local database port. Run the real
+// start step with stand-ins: it must reserve the ports, retry from a stopped
+// stack and still fail when the stack never starts.
+{
+  const script = database.split('- name: Start clean local Supabase stack')[1]
+    ?.split('- name: Reset local database')[0].split('        run: |\n')[1]
+    ?.split('\n').map((line) => line.slice(10)).join('\n');
+  if (!script) throw new Error('Local stack start script not found');
+  const start = (succeedsOn) => {
+    const stubs = `n=0
+sudo() { echo "sudo $*"; }
+sleep() { :; }
+ss() { :; }
+supabase() { echo "supabase $*"; [ "$1" = start ] || return 0; n=$((n+1)); [ "$n" -ge ${succeedsOn} ]; }
+`;
+    const run = spawnSync('bash', ['-c', stubs + script], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+    return { status: run.status, calls: run.stdout.split('\n').filter((line) => /^(sudo|supabase) /.test(line)).join(';') };
+  };
+  const reserve = 'sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54324';
+  const retried = start(2);
+  if (retried.status !== 0 || retried.calls !== `${reserve};supabase start;supabase stop --no-backup;supabase start`) {
+    throw new Error(`Local stack start must retry after a failure: ${retried.status} ${retried.calls}`);
+  }
+  const never = start(9);
+  if (never.status === 0 || never.calls.split('supabase start').length !== 4) {
+    throw new Error('Local stack start must give up after three attempts');
+  }
+}
+
 console.log('CRM host split gate boundaries: passed');
 
 // Automated Instagram Worker releases must be as strongly gated as the
