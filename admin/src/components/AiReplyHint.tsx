@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { ClientAiState } from '../lib/ai-intake-api';
+import type { ConversationAttention } from '../lib/communications-api';
 
 /** Off unless a build turns it on. */
 export function aiReplyHintEnabled(): boolean {
@@ -34,8 +35,8 @@ const COPY = {
     review: 'AI view of this client: please check it yourself.',
     unrated: 'AI has not assessed the latest messages yet.',
     note: 'A suggestion only. It changes no status and no reminder.',
-    message_reply_required: 'The latest message here: it needs a reply.',
-    message_no_reply_needed: 'The latest message here: no reply needed.',
+    message_reply_required: 'AI opinion on the latest message here, from the recent client context: it needs a reply.',
+    message_no_reply_needed: 'AI opinion on the latest message here, from the recent client context: no reply needed.',
   },
   ru: {
     no_reply: 'Мнение AI по клиенту: отвечать не нужно.',
@@ -43,12 +44,26 @@ const COPY = {
     review: 'Мнение AI по клиенту: проверьте сами.',
     unrated: 'AI ещё не оценил последние сообщения.',
     note: 'Только подсказка: статус и напоминания она не меняет.',
-    message_reply_required: 'Последнее сообщение здесь: нужен ответ.',
-    message_no_reply_needed: 'Последнее сообщение здесь: ответ не нужен.',
+    message_reply_required: 'Мнение AI по последнему сообщению с учётом переписки: нужен ответ.',
+    message_no_reply_needed: 'Мнение AI по последнему сообщению с учётом переписки: ответ не нужен.',
   },
 } as const;
 
-type MessageVerdict = 'reply_required' | 'no_reply_needed' | null;
+type MessageEvidence = Pick<ConversationAttention, 'ai_reply_state' | 'ai_reply_message_id' | 'ai_reply_message_body'>;
+
+type ShownMessage = { id: string; direction: string; message_type: string; body: string | null };
+
+/** These ask nothing of the studio, so they are never "the latest client message". */
+const NOT_ACTIONABLE = ['reaction', 'unsupported', 'edit', 'revoke'];
+
+/** The server's verdict, only if it is about the message the screen shows last. */
+export function messageVerdict(evidence: MessageEvidence | null, messages: ReadonlyArray<ShownMessage>) {
+  const latest = [...messages].reverse()
+    .find((message) => message.direction === 'inbound' && !NOT_ACTIONABLE.includes(message.message_type));
+  return evidence && latest && evidence.ai_reply_message_id === latest.id
+    && evidence.ai_reply_message_body === latest.body
+    ? evidence.ai_reply_state ?? null : null;
+}
 
 export function AiReplyHint({
   conversationId,
@@ -63,18 +78,18 @@ export function AiReplyHint({
   artistId: string;
   clientId: string;
   /** The messages on screen: a new or edited one drops the old answer at once. */
-  messages: ReadonlyArray<{ id: string; direction: string; body: string | null }>;
+  messages: ReadonlyArray<ShownMessage>;
   /** The screen's own refresh tick: asks again, so other channels are seen too. */
   pulse: number;
   api: {
     getClientAiState(artistId: string, clientId: string): Promise<ClientAiState>;
-    getConversationAttention(conversationId: string): Promise<{ ai_reply_state?: MessageVerdict } | null>;
+    getConversationAttention(conversationId: string): Promise<MessageEvidence | null>;
   };
   language: 'en' | 'ru';
 }) {
   const key = JSON.stringify([conversationId, artistId, clientId, messages.map(({ id, direction, body }) => [id, direction, body])]);
   const [loaded, setLoaded] = useState<
-    { key: string; state: ClientAiState; message: MessageVerdict; at: number } | null
+    { key: string; state: ClientAiState; evidence: MessageEvidence | null; at: number } | null
   >(null);
 
   // Other messages, client or artist: forget the answer for good, so returning
@@ -89,7 +104,7 @@ export function AiReplyHint({
     let live = true;
     Promise.all([api.getClientAiState(artistId, clientId), api.getConversationAttention(conversationId)])
       .then(([state, attention]) => {
-        if (live) setLoaded({ key, state, message: attention?.ai_reply_state ?? null, at: Date.now() });
+        if (live) setLoaded({ key, state, evidence: attention, at: Date.now() });
       })
       // Unavailable means no hint; the CRM's own answer stays on screen.
       .catch(() => { if (live) setLoaded(null); });
@@ -102,9 +117,10 @@ export function AiReplyHint({
   const hint = fresh ? aiReplyVerdict(loaded.state) : null;
   if (!hint) return null;
   const copy = COPY[language];
+  const message = messageVerdict(loaded!.evidence, messages);
   return (
     <div className="notice ai-reply-hint" data-verdict={hint.verdict}>
-      {loaded?.message ? <p data-message-verdict={loaded.message}>{copy[`message_${loaded.message}`]}</p> : null}
+      {message ? <p data-message-verdict={message}>{copy[`message_${message}`]}</p> : null}
       <p>{copy[hint.verdict]}</p>
       {hint.reason ? <p>{hint.reason}</p> : null}
       <p><small>{copy.note}</small></p>

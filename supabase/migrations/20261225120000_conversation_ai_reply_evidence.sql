@@ -59,25 +59,40 @@ begin
     return jsonb_build_object('status', 'no_inbound');
   end if;
 
-  -- Bind the verdict to a conversation only when the client's latest inbound
-  -- is exactly one chat message. An email, a form or two messages with the same
-  -- time leave no per-conversation evidence.
-  insert into crm_private.conversation_reply_evidence
+  -- Bind the verdict to a message only when the model provably read all of it
+  -- and nothing else arrived at that instant; otherwise leave no evidence.
+  --  * The worker always keeps the three newest timeline items, each cut at no
+  --    less than 300 UTF-16 units (projectClientStateInput), so the message must
+  --    be one of those three and fit in that cut.
+  --  * Exactly one chat message, email, Gmail item or enquiry may carry that time.
+  -- The first result for one message in one context stands: a replayed job
+  -- cannot contradict it, while a changed context may replace it.
+  insert into crm_private.conversation_reply_evidence as e
     (conversation_id, artist_id, client_id, message_id, context_watermark, reply_state)
-  select (array_agg(m.conversation_id))[1], v_job.artist_id, v_job.client_id,
-         (array_agg(m.id))[1], v_job.snapshot_hash, p_reply_state
+  select m.conversation_id, v_job.artist_id, v_job.client_id, m.id, v_job.snapshot_hash, p_reply_state
   from public.communication_messages m
   join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
   where c.client_id = v_job.client_id
     and m.artist_id = v_job.artist_id
     and m.direction = 'inbound'
-    and crm_private.communication_event_is_actionable(m.message_type)
+    and m.message_type = 'text'
+    and btrim(coalesce(m.body, '')) <> ''
+    and char_length(m.body) + regexp_count(m.body, '[^\u0001-\uFFFF]') <= 300
     and coalesce(m.provider_timestamp, m.created_at) = v_inbound
-  having count(*) = 1
+    and m.id in (
+      select t.source_id from crm_private.client_timeline_items(v_job.artist_id, v_job.client_id) t
+      order by t.occurred_at desc, t.source_id desc
+      limit 3)
+    and (
+      select count(*) from crm_private.client_timeline_items(v_job.artist_id, v_job.client_id) t
+      where t.occurred_at = v_inbound
+        and t.source in ('communication', 'email', 'gmail', 'gmail_thread', 'enquiry')) = 1
   on conflict (conversation_id) do update
     set artist_id = excluded.artist_id, client_id = excluded.client_id,
         message_id = excluded.message_id, context_watermark = excluded.context_watermark,
-        reply_state = excluded.reply_state, recorded_at = clock_timestamp();
+        reply_state = excluded.reply_state, recorded_at = clock_timestamp()
+    where (e.message_id, e.context_watermark)
+      is distinct from (excluded.message_id, excluded.context_watermark);
 
   -- One classifier mark per message: a retried call records nothing new.
   if exists (
@@ -106,6 +121,9 @@ declare
   v_since timestamptz;
   v_ack public.attention_acknowledgements%rowtype;
   v_ai_reply_state text;
+  v_ai_message_id uuid;
+  v_ai_message_body text;
+  v_ai_revision text;
 begin
   if p_conversation_id is null then
     raise exception 'a conversation id is required' using errcode = '22023';
@@ -124,13 +142,16 @@ begin
 
   -- Shown only while nothing the model read has changed (new or edited message
   -- in any channel, booking, link) and the operator has not marked the message.
-  select e.reply_state into v_ai_reply_state
+  -- "Handled outside CRM" at or after the message answers it as well.
+  select e.reply_state, m.id, m.body, e.context_watermark
+    into v_ai_reply_state, v_ai_message_id, v_ai_message_body, v_ai_revision
   from crm_private.conversation_reply_evidence e
   join public.communication_messages m on m.id = e.message_id and m.conversation_id = e.conversation_id
   where e.conversation_id = v_conversation.id
     and e.artist_id = v_conversation.artist_id
     and e.client_id = v_conversation.client_id
     and e.context_watermark = crm_private.client_ai_watermark(e.artist_id, e.client_id)
+    and not coalesce(v_ack.observed_at >= coalesce(m.provider_timestamp, m.created_at), false)
     and not exists (
       select 1 from crm_private.client_reply_marks r
       where r.artist_id = e.artist_id and r.client_id = e.client_id and r.source = 'operator'
@@ -138,6 +159,10 @@ begin
 
   return jsonb_build_object(
     'ai_reply_state', v_ai_reply_state,
+    -- The screen shows the verdict only beside this exact message and text.
+    'ai_reply_message_id', v_ai_message_id,
+    'ai_reply_message_body', v_ai_message_body,
+    'ai_reply_revision', v_ai_revision,
     'conversation_id', v_conversation.id,
     'artist_id', v_conversation.artist_id,
     'awaiting_reply_since', v_since,

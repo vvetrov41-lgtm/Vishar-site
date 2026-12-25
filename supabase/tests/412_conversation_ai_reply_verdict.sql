@@ -57,6 +57,15 @@ select is(pg_temp.verdict(), null, 'no verdict before the classifier answers');
 select is(public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111111', 'no_reply_needed') ->> 'status',
   'recorded', 'the classifier result is recorded');
 select is(pg_temp.verdict(), 'no_reply_needed', 'the conversation reads the verdict for its message');
+select is(public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111111', 'reply_required') ->> 'status',
+  'already_recorded', 'a contradicting replay records nothing');
+select is(pg_temp.verdict(), 'no_reply_needed', 'the first answer for that context stands');
+
+insert into public.attention_acknowledgements (artist_id, item_kind, entity_id, observed_at, acknowledged_by)
+values ('a1111111-1111-4111-8111-111111111111', 'conversation_reply', 'f4061111-1111-4111-8111-111111111111',
+  now(), 'f4091111-1111-4111-8111-111111111111');
+select is(pg_temp.verdict(), null, '"handled outside CRM" hides the verdict');
+delete from public.attention_acknowledgements where entity_id = 'f4061111-1111-4111-8111-111111111111';
 
 update public.communication_messages set body = 'Thanks! Can we move it?'
   where id = 'f4071111-1111-4111-8111-111111111111';
@@ -75,6 +84,44 @@ insert into public.communication_messages (
   'a1111111-1111-4111-8111-111111111111', 'instagram', 'inbound', 'contact', 'received',
   'What time was it again?', now() - interval '1 minute');
 select is(pg_temp.verdict(), null, 'a newer message in another channel drops the verdict');
+
+-- One more message at a time, each classified by its own job.
+create function pg_temp.classify(p_job uuid) returns text language sql as $$
+  insert into public.crm_agent_jobs (
+    id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts)
+  select p_job, a.id, a.workspace_id, 'f4011111-1111-4111-8111-111111111111', 'refresh_client_ai_state',
+    'verdict-412:' || p_job, crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1
+  from public.artists a where a.id = 'a1111111-1111-4111-8111-111111111111';
+  select public.service_record_client_reply_state(p_job, 'no_reply_needed') ->> 'status';
+$$;
+create function pg_temp.say(p_id uuid, p_body text, p_at timestamptz) returns void language sql as $$
+  insert into public.communication_messages (
+    id, conversation_id, artist_id, channel, direction, origin, status, body, provider_timestamp)
+  values (p_id, 'f4061111-1111-4111-8111-111111111111', 'a1111111-1111-4111-8111-111111111111',
+    'whatsapp', 'inbound', 'contact', 'received', p_body, p_at);
+$$;
+
+select pg_temp.say('f4071111-1111-4111-8111-111111111113', 'Great, thank you', now() - interval '30 seconds');
+select pg_temp.classify('f4081111-1111-4111-8111-111111111113');
+select is(pg_temp.verdict(), 'no_reply_needed', 'a changed context gets its own verdict');
+
+select pg_temp.say('f4071111-1111-4111-8111-111111111114', repeat('a', 301), now() - interval '20 seconds');
+select pg_temp.classify('f4081111-1111-4111-8111-111111111114');
+select is(pg_temp.verdict(), null, 'a message longer than the model is sure to read gets none');
+
+select pg_temp.say('f4071111-1111-4111-8111-111111111115', 'See you', now() - interval '10 seconds');
+update public.enquiries set created_at = now() - interval '10 seconds', status = 'new'
+  where id = 'f4021111-1111-4111-8111-111111111111';
+select pg_temp.classify('f4081111-1111-4111-8111-111111111115');
+select is(pg_temp.verdict(), null, 'a form at the same instant is ambiguous');
+
+select pg_temp.say('f4071111-1111-4111-8111-111111111116', 'Bye', now() - interval '9 seconds');
+insert into public.internal_notes (client_id, enquiry_id, author_profile_id, body, created_at)
+select 'f4011111-1111-4111-8111-111111111111', 'f4021111-1111-4111-8111-111111111111', 'f4091111-1111-4111-8111-111111111111', 'synthetic ' || n,
+       now() - make_interval(secs => n)
+from generate_series(1, 3) n;
+select pg_temp.classify('f4081111-1111-4111-8111-111111111116');
+select is(pg_temp.verdict(), null, 'a message outside the three newest items gets none');
 
 select ok(not has_table_privilege('authenticated', 'crm_private.conversation_reply_evidence', 'select')
   and not has_table_privilege('service_role', 'crm_private.conversation_reply_evidence', 'insert'),

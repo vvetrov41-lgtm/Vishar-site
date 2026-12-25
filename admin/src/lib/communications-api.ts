@@ -58,6 +58,10 @@ export interface ConversationAttention {
    * nothing it read has changed. Display only. Absent before the migration.
    */
   ai_reply_state?: 'reply_required' | 'no_reply_needed' | null;
+  /** The message the verdict is about, its text, and the context revision. */
+  ai_reply_message_id?: string | null;
+  ai_reply_message_body?: string | null;
+  ai_reply_revision?: string | null;
 }
 
 export interface ConversationDetail {
