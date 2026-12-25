@@ -402,6 +402,7 @@ function ConversationView({ conversationId }: { conversationId: string }) {
   // Read here, where `conversation` is already narrowed, so the reply handler
   // closes over a plain channel value rather than the whole record.
   const replyChannel = conversation.channel;
+  const { client_id: hintClientId, artist_id: hintArtistId } = conversation;
   const canSend = mayReply && !archived;
   const linked = conversation.client_id !== null || conversation.enquiry_id !== null;
   // Not offered in personal chats or while the attention read is unknown. The
@@ -595,16 +596,18 @@ function ConversationView({ conversationId }: { conversationId: string }) {
         onChange={reloadAttention}
         language={language}
         revision={`${messages.at(-1)?.id}:${messages.at(-1)?.status}`}
-        hint={aiReplyHintEnabled() && conversation.client_id ? (
+        hint={aiReplyHintEnabled() && hintClientId ? (handledOutsideCrm) => (
           <AiReplyHint
-            artistId={conversation.artist_id}
-            clientId={conversation.client_id}
+            conversationId={conversationId}
+            artistId={hintArtistId}
+            clientId={hintClientId}
             messages={messages}
             pulse={history.pulse}
             api={api}
             language={language}
+            handledOutsideCrm={handledOutsideCrm}
           />
-        ) : null}
+        ) : undefined}
       />
 
       {conversation.link_state === 'unmatched' && mayReply ? (

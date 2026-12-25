@@ -3,7 +3,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
-import { AiReplyHint, aiReplyHintEnabled, aiReplyVerdict } from '../components/AiReplyHint';
+import { AiReplyHint, aiReplyHintEnabled, aiReplyVerdict, messageVerdict } from '../components/AiReplyHint';
 import { createAiIntakeApi, type ClientAiState } from '../lib/ai-intake-api';
 
 function ready(action_type: string | null, overrides: Partial<Extract<ClientAiState, { status: 'ready' }>> = {}): ClientAiState {
@@ -43,6 +43,17 @@ describe('AI reply hint', () => {
     expect(aiReplyVerdict(ready('no_action', { enabled: false }))).toBeNull();
   });
 
+  it('puts a message verdict only beside that exact latest client message', () => {
+    const evidence = { ai_reply_state: 'no_reply_needed' as const, ai_reply_message_id: 'm1', ai_reply_message_body: 'Thanks!' };
+    const m = (id: string, body: string, message_type = 'text', direction = 'inbound') => ({ id, body, message_type, direction });
+    expect(messageVerdict(evidence, [m('m1', 'Thanks!')])).toBe('no_reply_needed');
+    expect(messageVerdict(evidence, [m('m1', 'Thanks!'), m('r', 'x', 'reaction')])).toBe('no_reply_needed');
+    for (const shown of [[], [m('m0', 'Thanks!')], [m('m1', 'Thanks! Can we move it?')], [m('m1', 'Thanks!'), m('m2', 'And?')]]) {
+      expect(messageVerdict(evidence, shown)).toBeNull();
+    }
+    expect(messageVerdict({ ai_reply_state: 'no_reply_needed' }, [m('m1', 'Thanks!')])).toBeNull();
+  });
+
   it('never keeps an answer the screen can no longer vouch for', async () => {
     const NO_REPLY = 'Мнение AI по клиенту: отвечать не нужно.';
     const now = vi.spyOn(Date, 'now').mockReturnValue(0);
@@ -59,12 +70,16 @@ describe('AI reply hint', () => {
       .mockImplementationOnce(hang)
       .mockResolvedValueOnce(ready('no_action'))
       .mockImplementation(hang) };
+    const withVerdict = { ...api, getConversationAttention: vi.fn().mockResolvedValue({
+      ai_reply_state: 'no_reply_needed', ai_reply_message_id: 'm1', ai_reply_message_body: 'Спасибо!',
+    }) };
     const view = (pulse: number, body = 'Спасибо!') => (
-      <AiReplyHint artistId="a" clientId="c" pulse={pulse} api={api} language="ru"
-        messages={[{ id: 'm1', direction: 'inbound', body }]} />
+      <AiReplyHint conversationId="v" artistId="a" clientId="c" pulse={pulse} api={withVerdict} language="ru"
+        messages={[{ id: 'm1', direction: 'inbound', message_type: 'text', body }]} />
     );
     const { rerender } = render(view(0));
     expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    expect(screen.getByText('Мнение AI по последнему сообщению с учётом переписки: ответ не нужен.')).toBeTruthy();
     rerender(view(1));
     expect(await screen.findByText('AI ещё не оценил последние сообщения.')).toBeTruthy();
     rerender(view(2));
@@ -86,6 +101,30 @@ describe('AI reply hint', () => {
     rerender(view(6));
     expect(screen.queryByText(NO_REPLY)).toBeNull();
     now.mockRestore();
+  });
+
+  it('drops the message line for a stale assessment or an acknowledgement on screen', async () => {
+    const LINE = /AI opinion on the latest message here/;
+    const api = {
+      getClientAiState: vi.fn().mockResolvedValueOnce(ready('no_action'))
+        .mockResolvedValue(ready('no_action', { is_stale: true })),
+      // Read just before the other channel moved.
+      getConversationAttention: vi.fn().mockResolvedValue({
+        ai_reply_state: 'no_reply_needed', ai_reply_message_id: 'm1', ai_reply_message_body: 'Thanks!',
+      }),
+    };
+    const view = (pulse: number, handledOutsideCrm = false) => (
+      <AiReplyHint conversationId="v" artistId="a" clientId="c" pulse={pulse} api={api} language="en"
+        handledOutsideCrm={handledOutsideCrm}
+        messages={[{ id: 'm1', direction: 'inbound', message_type: 'text', body: 'Thanks!' }]} />
+    );
+    const { rerender } = render(view(0));
+    expect(await screen.findByText(LINE)).toBeTruthy();
+    rerender(view(0, true));
+    expect(screen.queryByText(LINE)).toBeNull();
+    rerender(view(1));
+    expect(await screen.findByText('AI has not assessed the latest messages yet.')).toBeTruthy();
+    expect(screen.queryByText(LINE)).toBeNull();
   });
 
   it('reads the recommendation from the existing state call and ignores a malformed one', async () => {
