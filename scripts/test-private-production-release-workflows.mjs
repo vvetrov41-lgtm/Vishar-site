@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const read = (path) => fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const expectIncludes = (text, needle, label) => {
@@ -466,6 +467,137 @@ expectIncludes(hostSplitScript, 'await verifyInternal(zone);', 'CRM host split s
 // never printed, and neither is a raw policy body.
 expectExcludes(hostSplitScript, 'app.aud', 'CRM host split script');
 expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script');
+
+// #1665 image dry run. Run the real gate script of the database workflow with
+// synthetic event values; no network, secrets or Supabase.
+{
+  const step = database.split('- name: Verify exact release branch and explicit production gate')[1]
+    ?.split('- name: Verify production Supabase target')[0];
+  const script = step?.split('        run: |\n')[1]?.split('\n').map((line) => line.slice(10)).join('\n');
+  if (!script) throw new Error('Database release gate script not found');
+  const sha = 'a'.repeat(40);
+  const dry = 'release/private-crm-rc1636-backend-auth-image-dry-run';
+  const auto = 'release/private-crm-rc1636-backend-auth-today-database-only';
+  const base = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_NAME: dry, GITHUB_SHA: sha, APPROVED_SHA: sha,
+    GITHUB_ACTOR: 'owner', GITHUB_REPOSITORY_OWNER: 'owner', DEPLOY_REQUESTED: 'false',
+    DEPLOY_ENABLED: 'true', APPROVAL_PHRASE: '', IMAGE_SNAPSHOT_ONLY: 'true',
+  };
+  // Every answer must hold without errexit too: bash 3.2 does not stop on a failed [[ ]].
+  if (!script.includes('set -euo pipefail')) throw new Error('Database release gate must keep strict mode');
+  const variants = { errexit: script, 'no errexit': script.replace('set -euo pipefail', 'set -uo pipefail') };
+  const admitted = (body, change) => spawnSync('bash', ['-c', body], { env: { PATH: process.env.PATH, ...base, ...change } }).status === 0;
+  const phrase = 'DEPLOY_PRIVATE_CRM_DATABASE';
+  const cases = [
+    ['dry run from the dry-run ref', {}, true],
+    ['push of the dry-run ref', { GITHUB_EVENT_NAME: 'push' }, false],
+    ['push that claims deploy', { GITHUB_EVENT_NAME: 'push', DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, false],
+    ['deploy=true', { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, false],
+    ['deploy=true without the snapshot', { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, IMAGE_SNAPSHOT_ONLY: 'false' }, false],
+    ['dry run without the snapshot', { IMAGE_SNAPSHOT_ONLY: 'false' }, false],
+    ['empty deploy value', { DEPLOY_REQUESTED: '' }, false],
+    ['wrong actor', { GITHUB_ACTOR: 'someone' }, false],
+    ['wrong SHA', { APPROVED_SHA: 'b'.repeat(40) }, false],
+    ['canonical ref', { GITHUB_REF_NAME: 'agent/platform-telegram-self-service' }, false],
+    ['foreign release ref', { GITHUB_REF_NAME: 'release/private-crm-rc1636-inventory-image-dry-run' }, false],
+    ['suffixed dry-run ref', { GITHUB_REF_NAME: `${dry}-2` }, false],
+    ['other image dry-run ref', { GITHUB_REF_NAME: 'release/private-crm-rc1636-other-image-dry-run' }, false],
+    ['suffixed database-only ref', { GITHUB_REF_NAME: `${auto}-2` }, false],
+    ['push from a foreign ref', { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'release/private-crm-rc7-x', DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, IMAGE_SNAPSHOT_ONLY: '' }, false],
+  ];
+  // The snapshot flag opens nothing on an ordinary ref.
+  const ordinary = { GITHUB_REF_NAME: auto, IMAGE_SNAPSHOT_ONLY: 'false' };
+  const go = { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase };
+  const push = { ...ordinary, ...go, GITHUB_EVENT_NAME: 'push', IMAGE_SNAPSHOT_ONLY: '' };
+  cases.push(
+    ['ordinary dry run', ordinary, true],
+    ['ordinary deploy', { ...ordinary, ...go }, true],
+    ['ordinary automatic push', push, true],
+    ['wrong actor on the automatic push', { ...push, GITHUB_ACTOR: 'someone' }, false],
+    ['ordinary dispatch dry run', { ...ordinary, GITHUB_REF_NAME: 'release/private-crm-rc7-x' }, true],
+    ['ordinary deploy without phrase', { ...ordinary, DEPLOY_REQUESTED: 'true' }, false],
+    ['image snapshot dry run on the ordinary ref', { GITHUB_REF_NAME: auto }, false],
+    ['image snapshot deploy on the ordinary ref', { GITHUB_REF_NAME: auto, ...go }, false],
+    ['image dry run from another release', { GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-image-dry-run' }, false],
+  );
+  // Image apply is disabled and the caption refs are retired, whatever is asked.
+  const apply = 'release/private-crm-rc1636-backend-auth-image-apply';
+  for (const ref of [apply, 'release/private-crm-rc1665-backend-auth-caption-apply',
+    'release/private-crm-rc1665-backend-auth-caption-dry-run']) {
+    for (const IMAGE_SNAPSHOT_ONLY of ['true', 'false']) {
+      cases.push(
+        [`dry run of ${ref}, snapshot ${IMAGE_SNAPSHOT_ONLY}`, { GITHUB_REF_NAME: ref, IMAGE_SNAPSHOT_ONLY }, false],
+        [`deploy of ${ref}, snapshot ${IMAGE_SNAPSHOT_ONLY}`, { GITHUB_REF_NAME: ref, IMAGE_SNAPSHOT_ONLY, ...go }, false],
+      );
+    }
+  }
+  // Creating the apply ref starts no release: of every branch-filtered push
+  // trigger only this validation workflow matches it.
+  const matches = (ref, pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*')}$`).test(ref);
+  const started = fs.readdirSync(new URL('../.github/workflows', import.meta.url)).filter((file) => {
+    const push = read(`.github/workflows/${file}`).split(/^on:.*$/m)[1]?.split(/^[a-z]/m)[0]
+      ?.split(/^ {2}push:.*$/m)[1]?.split(/^ {2}[a-z_]+:/m)[0];
+    const branches = push?.match(/branches:\s*(\[[^\]]*\]|(?:\n\s*(?:-.*|#.*))+)/)?.[1];
+    if (!branches) return false;
+    const patterns = branches.startsWith('[') ? branches.slice(1, -1).split(',')
+      : branches.split('\n').filter((line) => line.trim().startsWith('-')).map((line) => line.trim().slice(1));
+    return patterns.map((item) => item.trim().replace(/^['"]|['"]$/g, '')).reduce((hit, pattern) => (
+      pattern.startsWith('!') ? hit && !matches(apply, pattern.slice(1)) : hit || matches(apply, pattern)), false);
+  });
+  if (started.join() !== 'whatsapp-production-onboarding-validation.yml') {
+    throw new Error(`Image apply ref must start no release, matched: ${started.join()}`);
+  }
+  for (const [name, change, expected] of cases) {
+    for (const [mode, body] of Object.entries(variants)) {
+      if (admitted(body, change) !== expected) throw new Error(`Database release gate (${mode}): ${name} must be ${expected ? 'admitted' : 'refused'}`);
+    }
+  }
+  // Creating the dry-run ref must not start the database or the full release.
+  expectExcludes(database.split('workflow_dispatch:')[0], 'image-dry-run', 'Database push trigger');
+  expectIncludes(privateRelease, "'!release/private-crm-rc*-backend-auth-*'", 'Image dry-run ref starts no private release');
+}
+
+// The dry run of 25 December died on a busy local database port. Run the real
+// start step with stand-ins: it must reserve the ports, retry from a stopped
+// stack and still fail when the stack never starts.
+{
+  const script = database.split('- name: Start clean local Supabase stack')[1]
+    ?.split('- name: Reset local database')[0].split('        run: |\n')[1]
+    ?.split('\n').map((line) => line.slice(10)).join('\n');
+  if (!script) throw new Error('Local stack start script not found');
+  const start = (succeedsOn, { reserved = '', sysctlFails = '' } = {}) => {
+    const stubs = `n=0
+sysctl() { [ "${sysctlFails}" != read ] || return 1; echo "${reserved}"; }
+sudo() { echo "sudo $*"; [ "${sysctlFails}" != write ]; }
+sleep() { :; }
+ss() { :; }
+supabase() { echo "supabase $*"; [ "$1" = start ] || return 0; n=$((n+1)); [ "$n" -ge ${succeedsOn} ]; }
+`;
+    const run = spawnSync('bash', ['-c', stubs + script], { env: { PATH: process.env.PATH }, encoding: 'utf8' });
+    return { status: run.status, calls: run.stdout.split('\n').filter((line) => /^(sudo|supabase) /.test(line)).join(';') };
+  };
+  const reserve = 'sudo sysctl -w net.ipv4.ip_local_reserved_ports=54320-54324';
+  const retried = start(2);
+  if (retried.status !== 0 || retried.calls !== `${reserve};supabase start;supabase stop --no-backup;supabase start`) {
+    throw new Error(`Local stack start must retry after a failure: ${retried.status} ${retried.calls}`);
+  }
+  const merged = start(1, { reserved: '8080,9000-9001' });
+  if (merged.status !== 0 || !merged.calls.startsWith(
+    'sudo sysctl -w net.ipv4.ip_local_reserved_ports=8080,9000-9001,54320-54324;supabase start')) {
+    throw new Error(`Existing port reservations must be kept: ${merged.calls}`);
+  }
+  for (const sysctlFails of ['read', 'write']) {
+    const refused = start(1, { sysctlFails });
+    if (refused.status === 0 || refused.calls.includes('supabase')) {
+      throw new Error(`Local stack must not start when the reservation ${sysctlFails} fails`);
+    }
+  }
+  const never = start(9);
+  if (never.status === 0 || never.calls.split('supabase start').length !== 4) {
+    throw new Error('Local stack start must give up after three attempts');
+  }
+}
 
 console.log('CRM host split gate boundaries: passed');
 

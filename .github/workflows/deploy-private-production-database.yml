@@ -15,8 +15,8 @@ on:
         required: true
         default: false
         type: boolean
-      caption_snapshot_only:
-        description: Explicit owner-only pinned #1665 snapshot (default off)
+      image_snapshot_only:
+        description: Explicit owner-only pinned #1636 snapshot (default off)
         required: false
         default: false
         type: boolean
@@ -54,13 +54,39 @@ jobs:
           DEPLOY_REQUESTED: ${{ github.event_name == 'push' && 'true' || inputs.deploy }}
           APPROVAL_PHRASE: ${{ github.event_name == 'push' && 'DEPLOY_PRIVATE_CRM_DATABASE' || inputs.approval_phrase }}
           DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DB_DEPLOY_ENABLED }}
-          CAPTION_SNAPSHOT_ONLY: ${{ inputs.caption_snapshot_only }}
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
         run: |
           set -euo pipefail
 
-          if [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$CAPTION_SNAPSHOT_ONLY" = 'true' ]; then
-            [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]
-            [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          # The caption release (#1665) is applied; its refs are retired.
+          if [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
+            echo 'The caption release refs are retired.' >&2
+            exit 1
+          # Applying the private image migration (#1636) awaits an owner decision.
+          elif [[ "$GITHUB_REF_NAME" == *-image-apply* ]]; then
+            echo 'The private image apply is disabled.' >&2
+            exit 1
+          # Image dry run: a ref whose push starts no release. From it only the
+          # owner's dispatch with the snapshot and deploy=false passes.
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1636-backend-auth-image-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'The image dry-run ref admits only the owner dispatch with image_snapshot_only=true and deploy=false.' >&2
+              exit 1
+            fi
+          elif [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            echo 'image_snapshot_only is admitted only from the image dry-run ref.' >&2
+            exit 1
+          elif [ "$GITHUB_EVENT_NAME" = 'push' ]; then
+            # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
+            if ! [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]; then
+              echo 'This route requires the database-only release ref.' >&2
+              exit 1
+            fi
+            if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'This route may be run only by the repository owner.' >&2
+              exit 1
+            fi
           fi
 
           case "$GITHUB_REF_NAME" in
@@ -131,7 +157,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.caption_snapshot_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -186,8 +212,27 @@ jobs:
         with:
           version: 2.110.0
 
+      # The local ports (54320-54324) sit inside Linux's ephemeral range, so an
+      # outbound connection, such as an image pull, can be holding one when its
+      # container binds. Reserve them and retry from a stopped stack.
       - name: Start clean local Supabase stack
-        run: supabase start
+        shell: bash
+        run: |
+          set -uo pipefail
+          # -w replaces the whole list, so keep what the runner already reserves.
+          key=net.ipv4.ip_local_reserved_ports
+          if ! { reserved="$(sysctl -n "$key")" && sudo sysctl -w "$key=${reserved:+$reserved,}54320-54324"; }; then
+            echo 'Could not reserve the local Supabase ports; not starting the stack.' >&2
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            echo "Starting the local Supabase stack (attempt $attempt)"
+            if supabase start; then exit 0; fi
+            ss -Htanp '( sport >= :54320 and sport <= :54324 )' || true
+            supabase stop --no-backup || true
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Reset local database without development seed
         run: supabase db reset --local --no-seed
@@ -217,17 +262,15 @@ jobs:
             -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
           test -s "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
 
-      - name: Verify clean caption-only database matches immutable snapshot manifest
-        if: inputs.caption_snapshot_only
+      - name: Verify clean image-only database matches immutable snapshot manifest
+        if: inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor 33cd0a22707022156c63cfaa1af2d5eba0d31d23 HEAD
-          git show 33cd0a22707022156c63cfaa1af2d5eba0d31d23:supabase/function-manifest.tsv > "$RUNNER_TEMP/caption-expected-local.tsv"
-          echo "cdce34aea2b3f5ffcc6f3734260a8ad09273d9a07406cd14d51a296355b750dd  $RUNNER_TEMP/caption-expected-local.tsv" | sha256sum --check
-          supabase db reset --local --no-seed --version 20261221083000
-          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/caption-actual-local.tsv"
-          cmp "$RUNNER_TEMP/caption-expected-local.tsv" "$RUNNER_TEMP/caption-actual-local.tsv"
+          node scripts/stage-private-image-snapshot.mjs --expected-manifest "$RUNNER_TEMP/image-expected-local.tsv"
+          supabase db reset --local --no-seed --version 20261223084100
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/image-actual-local.tsv"
+          cmp "$RUNNER_TEMP/image-expected-local.tsv" "$RUNNER_TEMP/image-actual-local.tsv"
 
       - name: Stop local Supabase stack
         if: always()
@@ -257,14 +300,14 @@ jobs:
       # Legacy releases admit one pending migration (including reviewed
       # runner-local deferrals). The lineage gate also accepts the exact
       # checksum-pinned #1629 pair; no deferral is needed for that pair.
-      - name: Materialize explicitly approved caption-only snapshot
-        if: inputs.caption_snapshot_only
+      - name: Materialize explicitly approved image-only snapshot
+        if: inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/stage-caption-snapshot.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/caption-snapshot"
+          node scripts/stage-private-image-snapshot.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/image-snapshot"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.caption_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
@@ -273,7 +316,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: github.event_name == 'push' || inputs.deploy || inputs.caption_snapshot_only
+        if: github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
@@ -315,9 +358,9 @@ jobs:
           set -euo pipefail
           node scripts/stage-today-db-release.mjs --restore "$RUNNER_TEMP/today-deferred"
 
-      - name: Restore full canonical source after caption snapshot
-        if: always() && inputs.caption_snapshot_only
-        run: node scripts/stage-caption-snapshot.mjs --restore "$RUNNER_TEMP/caption-snapshot"
+      - name: Restore full canonical source after image snapshot
+        if: always() && inputs.image_snapshot_only
+        run: node scripts/stage-private-image-snapshot.mjs --restore "$RUNNER_TEMP/image-snapshot"
 
       - name: Verify complete migration ledger after restoring the source
         if: success() && (github.event_name == 'push' || inputs.deploy)
@@ -334,12 +377,12 @@ jobs:
         if: success() && (github.event_name == 'push' || inputs.deploy)
         shell: bash
         env:
-          CAPTION_SNAPSHOT_ONLY: ${{ inputs.caption_snapshot_only }}
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
         run: |
           set -euo pipefail
-          if [ "$CAPTION_SNAPSHOT_ONLY" = "true" ]; then
-            node scripts/stage-caption-snapshot.mjs --verify-manifest "$RUNNER_TEMP/caption-snapshot"
-            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/caption-snapshot/expected-manifest.tsv"
+          if [ "$IMAGE_SNAPSHOT_ONLY" = "true" ]; then
+            node scripts/stage-private-image-snapshot.mjs --verify-manifest "$RUNNER_TEMP/image-snapshot"
+            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/image-snapshot/expected-manifest.tsv"
           elif [ "${LEAD_MAGNET_FOUNDATION_ONLY:-}" = 'true' ]; then
             node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
           else

@@ -35,7 +35,7 @@ describe('appointment notification deep links', () => {
       path: `/appointments/${SESSION_ID}`,
     });
 
-    expect(await screen.findByRole('heading', { level: 2, name: 'Appointment from notification' }))
+    expect(await screen.findByRole('heading', { level: 2, name: 'Appointment' }))
       .toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'All appointments' }))
       .toHaveAttribute('href', '#/appointments');
