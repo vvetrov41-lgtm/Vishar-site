@@ -26,6 +26,10 @@ export const ALLOWED_RPCS = new Set([
   'record_telegram_outbox_result',
   'claim_calendar_outbox',
   'record_calendar_outbox_result',
+  // Issue #1596: attempt receipt and the bounded requeue after a reconnect.
+  'service_record_calendar_attempt',
+  'service_run_calendar_oauth_recovery',
+  'service_claim_calendar_recovery_outbox',
   'claim_google_contact_outbox',
   'record_google_contact_outbox_result',
   'claim_calendar_availability_outbox',
