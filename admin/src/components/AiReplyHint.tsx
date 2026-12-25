@@ -73,6 +73,7 @@ export function AiReplyHint({
   pulse,
   api,
   language,
+  handledOutsideCrm = false,
 }: {
   conversationId: string;
   artistId: string;
@@ -86,6 +87,8 @@ export function AiReplyHint({
     getConversationAttention(conversationId: string): Promise<MessageEvidence | null>;
   };
   language: 'en' | 'ru';
+  /** The screen already shows the latest message as handled. */
+  handledOutsideCrm?: boolean;
 }) {
   const key = JSON.stringify([conversationId, artistId, clientId, messages.map(({ id, direction, body }) => [id, direction, body])]);
   const [loaded, setLoaded] = useState<
@@ -117,7 +120,10 @@ export function AiReplyHint({
   const hint = fresh ? aiReplyVerdict(loaded.state) : null;
   if (!hint) return null;
   const copy = COPY[language];
-  const message = messageVerdict(loaded!.evidence, messages);
+  // The two reads are not one snapshot: a stale or missing assessment, or an
+  // acknowledgement already on screen, outranks an earlier message verdict.
+  const message = handledOutsideCrm || hint.verdict === 'unrated'
+    ? null : messageVerdict(loaded!.evidence, messages);
   return (
     <div className="notice ai-reply-hint" data-verdict={hint.verdict}>
       {message ? <p data-message-verdict={message}>{copy[`message_${message}`]}</p> : null}

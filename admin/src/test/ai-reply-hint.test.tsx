@@ -103,6 +103,30 @@ describe('AI reply hint', () => {
     now.mockRestore();
   });
 
+  it('drops the message line for a stale assessment or an acknowledgement on screen', async () => {
+    const LINE = /AI opinion on the latest message here/;
+    const api = {
+      getClientAiState: vi.fn().mockResolvedValueOnce(ready('no_action'))
+        .mockResolvedValue(ready('no_action', { is_stale: true })),
+      // Read just before the other channel moved.
+      getConversationAttention: vi.fn().mockResolvedValue({
+        ai_reply_state: 'no_reply_needed', ai_reply_message_id: 'm1', ai_reply_message_body: 'Thanks!',
+      }),
+    };
+    const view = (pulse: number, handledOutsideCrm = false) => (
+      <AiReplyHint conversationId="v" artistId="a" clientId="c" pulse={pulse} api={api} language="en"
+        handledOutsideCrm={handledOutsideCrm}
+        messages={[{ id: 'm1', direction: 'inbound', message_type: 'text', body: 'Thanks!' }]} />
+    );
+    const { rerender } = render(view(0));
+    expect(await screen.findByText(LINE)).toBeTruthy();
+    rerender(view(0, true));
+    expect(screen.queryByText(LINE)).toBeNull();
+    rerender(view(1));
+    expect(await screen.findByText('AI has not assessed the latest messages yet.')).toBeTruthy();
+    expect(screen.queryByText(LINE)).toBeNull();
+  });
+
   it('reads the recommendation from the existing state call and ignores a malformed one', async () => {
     const row = { status: 'ready', enabled: true, summary: 'S', is_stale: false };
     const rpc = vi.fn()
