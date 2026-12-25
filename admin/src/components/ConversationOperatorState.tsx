@@ -58,8 +58,8 @@ export function ConversationOperatorState({
   api: StateApi;
   language: 'en' | 'ru';
   onChange?: () => void;
-  /** Read-only extra line under the CRM's own answer. */
-  hint?: ReactNode;
+  /** Read-only extra line under the CRM's own answer, told what that answer is. */
+  hint?: (handledOutsideCrm: boolean) => ReactNode;
   /** Changes when the newest message does: the CRM's answer is read again. */
   revision?: string;
 }) {
@@ -105,7 +105,7 @@ export function ConversationOperatorState({
     <section className="card conversation-operator-state">
       <h3>{copy.title}</h3>
       <p className="notice">{summary}</p>
-      {notCrmApplies ? null : hint}
+      {notCrmApplies ? null : hint?.(Boolean(current.handled_outside_crm_at))}
       {mayAct ? (
         <div className="actions">
           {current.handled_outside_crm_at ? (

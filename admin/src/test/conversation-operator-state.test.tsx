@@ -31,12 +31,16 @@ describe('ConversationOperatorState', () => {
       setNotCrm: vi.fn(),
       setHandledOutsideCrm: vi.fn().mockResolvedValue({}),
     };
-    render(<ConversationOperatorState conversationId={CONVERSATION} linked={false} mayAct api={api} language="ru" />);
+    const hint = vi.fn((handled: boolean) => <p>{handled ? 'hint: handled' : 'hint: open'}</p>);
+    render(<ConversationOperatorState conversationId={CONVERSATION} linked={false} mayAct api={api} language="ru" hint={hint} />);
+    expect(await screen.findByText('hint: open')).toBeTruthy();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Обработано вне CRM' }));
     await waitFor(() => expect(api.setHandledOutsideCrm).toHaveBeenCalledWith(waiting, true));
     expect(await screen.findByRole('button', { name: 'Отменить «обработано»' })).toBeTruthy();
     expect(screen.getByText(/Новое сообщение вернёт диалог в работу/)).toBeTruthy();
+    // The hint is told at once, without waiting for its own next read.
+    expect(screen.getByText('hint: handled')).toBeTruthy();
   });
 
   it('reads its answer again when a newer message arrives', async () => {

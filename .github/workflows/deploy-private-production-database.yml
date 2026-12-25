@@ -66,6 +66,14 @@ jobs:
               echo 'The caption dry-run ref admits only the owner dispatch with caption_snapshot_only=true and deploy=false.' >&2
               exit 1
             fi
+          elif [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc1665-backend-auth-caption-apply$ ]]; then
+            # The one caption apply (#1665). No push trigger names this ref; the
+            # phrase, enable switch and canonical CI checks below still apply.
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$CAPTION_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'The caption apply ref admits only the owner dispatch with caption_snapshot_only=true and deploy=true.' >&2
+              exit 1
+            fi
           elif [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$CAPTION_SNAPSHOT_ONLY" = 'true' ]; then
             # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
             if ! [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]; then
