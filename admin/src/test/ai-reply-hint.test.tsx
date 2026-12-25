@@ -43,21 +43,42 @@ describe('AI reply hint', () => {
     expect(aiReplyVerdict(ready('no_action', { enabled: false }))).toBeNull();
   });
 
-  it('drops the previous answer as soon as the messages on screen change', async () => {
-    let answer: (state: ClientAiState) => void = () => {};
+  it('never keeps an answer the screen can no longer vouch for', async () => {
+    const NO_REPLY = 'Мнение AI по клиенту: отвечать не нужно.';
+    const now = vi.spyOn(Date, 'now').mockReturnValue(0);
+    const hang = () => new Promise<ClientAiState>(() => {});
     const api = { getClientAiState: vi.fn()
       .mockResolvedValueOnce(ready('no_action'))
-      .mockImplementationOnce(() => new Promise<ClientAiState>((resolve) => { answer = resolve; })) };
-    const view = (revision: string) => (
-      <AiReplyHint artistId="a" clientId="c" revision={revision} api={api} language="ru" />
+      // Same messages on screen, but another channel moved: the server says stale.
+      .mockResolvedValueOnce(ready('no_action', { is_stale: true }))
+      .mockResolvedValueOnce(ready('no_action'))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(ready('no_action'))
+      .mockImplementation(hang) };
+    const view = (pulse: number, body = 'Спасибо!') => (
+      <AiReplyHint artistId="a" clientId="c" pulse={pulse} api={api} language="ru"
+        messages={[{ id: 'm1', direction: 'inbound', body }]} />
     );
-    const { rerender } = render(view('m1'));
-    expect(await screen.findByText('Мнение AI по клиенту: отвечать не нужно.')).toBeTruthy();
-    rerender(view('m1,m2'));
-    expect(screen.queryByText('Мнение AI по клиенту: отвечать не нужно.')).toBeNull();
-    answer(ready('no_action', { is_stale: true }));
+    const { rerender } = render(view(0));
+    expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    rerender(view(1));
     expect(await screen.findByText('AI ещё не оценил последние сообщения.')).toBeTruthy();
-    await waitFor(() => expect(api.getClientAiState).toHaveBeenCalledTimes(2));
+    rerender(view(2));
+    expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    rerender(view(3));
+    await waitFor(() => expect(screen.queryByText(NO_REPLY)).toBeNull());
+    rerender(view(4));
+    expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    // The same message, edited: hidden before the server has answered.
+    rerender(view(4, 'Спасибо! А можно перенести?'));
+    expect(screen.queryByText(NO_REPLY)).toBeNull();
+    // A re-check that never returns does not keep the old answer alive.
+    rerender(view(4));
+    expect(screen.getByText(NO_REPLY)).toBeTruthy();
+    now.mockReturnValue(31_000);
+    rerender(view(5));
+    expect(screen.queryByText(NO_REPLY)).toBeNull();
+    now.mockRestore();
   });
 
   it('reads the recommendation from the existing state call and ignores a malformed one', async () => {

@@ -24,6 +24,9 @@ export function aiReplyVerdict(state: ClientAiState): { verdict: AiReplyVerdict;
   return { verdict: action === 'artist_review' ? 'review' : 'attention', reason };
 }
 
+/** Two polls of the conversation screen plus a margin. */
+const MAX_AGE_MS = 30_000;
+
 const COPY = {
   en: {
     no_reply: 'AI view of this client: no reply needed.',
@@ -44,30 +47,36 @@ const COPY = {
 export function AiReplyHint({
   artistId,
   clientId,
-  revision,
+  messages,
+  pulse,
   api,
   language,
 }: {
   artistId: string;
   clientId: string;
-  revision: string;
+  /** The messages on screen: a new or edited one drops the old answer at once. */
+  messages: ReadonlyArray<{ id: string; direction: string; body: string | null }>;
+  /** The screen's own refresh tick: asks again, so other channels are seen too. */
+  pulse: number;
   api: { getClientAiState(artistId: string, clientId: string): Promise<ClientAiState> };
   language: 'en' | 'ru';
 }) {
-  const key = `${artistId}:${clientId}:${revision}`;
-  const [loaded, setLoaded] = useState<{ key: string; state: ClientAiState } | null>(null);
+  const key = JSON.stringify([artistId, clientId, messages.map(({ id, direction, body }) => [id, direction, body])]);
+  const [loaded, setLoaded] = useState<{ key: string; state: ClientAiState; at: number } | null>(null);
 
   useEffect(() => {
     let live = true;
     api.getClientAiState(artistId, clientId)
-      .then((state) => { if (live) setLoaded({ key, state }); })
+      .then((state) => { if (live) setLoaded({ key, state, at: Date.now() }); })
       // Unavailable means no hint; the CRM's own answer stays on screen.
       .catch(() => { if (live) setLoaded(null); });
     return () => { live = false; };
-  }, [api, artistId, clientId, key]);
+  }, [api, artistId, clientId, key, pulse]);
 
-  // An answer fetched for an earlier set of messages is not shown.
-  const hint = loaded?.key === key ? aiReplyVerdict(loaded.state) : null;
+  // Not shown: an answer fetched for other messages, or one that could not be
+  // re-checked lately (a hanging read, a tab coming back from the background).
+  const fresh = loaded?.key === key && Date.now() - loaded.at <= MAX_AGE_MS;
+  const hint = fresh ? aiReplyVerdict(loaded.state) : null;
   if (!hint) return null;
   const copy = COPY[language];
   return (
