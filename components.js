@@ -703,6 +703,8 @@ attach: function (surface, img, options) {
   function reset() {
     scale = 1; x = 0; y = 0;
     pointers.clear(); gesture = null; pinch = null;
+    // Without the custom gestures, leave the browser's own pinch zoom alone.
+    surface.style.touchAction = enabled() ? 'none' : '';
     apply(false);
   }
   const onButton = function (target) { return Boolean(target && target.closest('button')); };
@@ -727,7 +729,6 @@ attach: function (surface, img, options) {
     };
   }
 
-  surface.style.touchAction = 'none';
   img.draggable = false;
 
   surface.addEventListener('pointerdown', function (event) {
@@ -761,12 +762,13 @@ attach: function (surface, img, options) {
     const point = pointers.get(event.pointerId);
     if (!point) return;
     pointers.delete(event.pointerId);
-    if (pointers.size === 1) { startDrag(pointers.values().next().value); return; }
+    // The finger left after a pinch pans the photo, even if it started on a button.
+    if (pointers.size === 1) { startDrag(pointers.values().next().value); gesture.target = img; return; }
     if (pointers.size > 1) { startPinch(); return; }
     if (multi && scale < 1.05) reset();
     if (event.type !== 'pointerup' || multi || onButton(gesture.target)) return;
     // Toggle here rather than on click: browsers may drop the click that follows a quick swipe.
-    if (!moved) { if (gesture.target === img) toggle(event); return; }
+    if (!moved) { if (gesture.target === img && img.complete) toggle(event); return; }
     if (scale > 1 || event.pointerType === 'mouse') return;
     const dx = event.clientX - gesture.sx, dy = event.clientY - gesture.sy;
     if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) options.swipe(dx < 0 ? 1 : -1);
@@ -820,11 +822,12 @@ if (!status) {
   lb.appendChild(status);
 }
 status.textContent = 'Loading…';
-img.style.visibility = 'hidden';
+// Transparent rather than hidden, so a tap on the loading photo does not fall through and close the viewer.
+img.style.opacity = '0';
 let retry = fallback;
 img.onload = function () {
   status.textContent = '';
-  img.style.visibility = '';
+  img.style.opacity = '';
 };
 img.onerror = function () {
   if (retry) { const next = retry; retry = null; img.src = next; return; }

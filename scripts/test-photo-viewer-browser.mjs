@@ -144,6 +144,25 @@ try {
 
   // Homepage: WebP first, the original JPEG if it fails, a message if both fail.
   const home = pages[0];
+  // A tap on a photo that is still loading keeps the viewer open and unzoomed.
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  await phone.page.route('**/assets/portfolio/02.*', async (route) => { await held; await route.continue(); });
+  await open(phone.page, home);
+  const spot = (await state(phone.page, home)).centre;
+  await phone.page.evaluate(() => window.navLb(1));
+  await phone.page.touchscreen.tap(spot.x, spot.y);
+  assert.equal(await phone.page.locator(home.overlay).getAttribute('aria-hidden'), 'false', 'tap while loading keeps the viewer open');
+  release();
+  await ready(phone.page, home);
+  assert.equal((await state(phone.page, home)).scale, 1, 'photo loaded after a tap is unzoomed');
+  await phone.page.unroute('**/assets/portfolio/02.*');
+
+  // Healed previews have no custom zoom, so native pinch must stay available.
+  await phone.page.goto(base + '/healed-tattoos/', { waitUntil: 'load' });
+  await phone.page.locator('a[data-speciality-lightbox]').first().evaluate((element) => element.click());
+  assert.equal(await phone.page.evaluate(() => getComputedStyle(document.querySelector('[aria-hidden="false"]')).touchAction), 'auto', 'healed preview keeps native gestures');
+
   await open(phone.page, home);
   assert.match((await state(phone.page, home)).src, /01\.webp$/);
   await phone.page.route('**/assets/portfolio/01.webp', (route) => route.abort());
