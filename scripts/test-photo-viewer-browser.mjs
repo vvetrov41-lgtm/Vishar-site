@@ -23,6 +23,8 @@ await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const base = 'http://127.0.0.1:' + server.address().port;
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_EXECUTABLE || undefined });
 
+// Touch points scale with the screen so gestures start inside it at any phone width.
+const WIDTH = Number(process.env.PHONE_WIDTH || 390);
 const pages = [
   { path: '/', open: '[data-portfolio-index="0"]', image: '#lightbox-img', overlay: '#lightbox', close: '#lightbox .lb-close' },
   { path: '/colour-realism-tattoo-london/', open: '#colour-gallery-grid [data-slot="0"]', image: '#lightbox-img', overlay: '#lightbox', close: '#lightbox .lb-close' },
@@ -57,10 +59,14 @@ const state = (page, spec) => page.evaluate((selector) => {
   return { src: image.getAttribute('src'), alt: image.alt, scale: new DOMMatrix(getComputedStyle(image).transform).a, x: box.x, y: box.y, width: box.width, centre: { x: box.x + box.width / 2, y: box.y + box.height / 2 } };
 }, spec.image);
 
-const settle = (page) => page.waitForTimeout(350);
+// Let the zoom transition finish, even on a loaded machine.
+const settle = async (page) => {
+  await page.waitForTimeout(350);
+  await page.waitForFunction(() => document.getAnimations().every((a) => !a.transitionProperty || a.transitionProperty !== 'transform' || a.playState !== 'running'));
+};
 
 try {
-  const phone = await session({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const phone = await session({ viewport: { width: WIDTH, height: 844 }, isMobile: true, hasTouch: true });
   const cdp = await phone.context.newCDPSession(phone.page);
   const touch = async (frames) => {
     const points = (list) => list.map(([x, y], id) => ({ x, y, id }));
@@ -93,7 +99,7 @@ try {
     assert.equal(panned.scale, 2, spec.path + ' drag keeps zoom');
     assert.ok(panned.x < zoomed.x - 50, spec.path + ' drag moves the photo');
 
-    for (let i = 0; i < 5; i += 1) await touch([[[90, y]], [[340, y]]]);
+    for (let i = 0; i < 5; i += 1) await touch([[[WIDTH * 0.23, y]], [[WIDTH * 0.87, y]]]);
     const edge = await state(page, spec);
     assert.ok(edge.x <= 1, spec.path + ' cannot be dragged past its edge: ' + edge.x);
     assert.equal(edge.src, first.src, spec.path + ' edge drag keeps the photo');
@@ -109,7 +115,22 @@ try {
     await touch([[[x - 100, y], [x + 100, y]], [[x - 10, y], [x + 10, y]]]);
     assert.equal((await state(page, spec)).scale, 1, spec.path + ' pinch out returns to fit');
 
-    await touch([[[320, y]], [[80, y]]]);
+    // Either finger may land on an arrow: that is still a pinch, not a page turn.
+    const arrow = await page.locator(spec.overlay + (spec.overlay === '#lightbox' ? ' .lb-nav--prev' : ' [data-gallery-prev]')).boundingBox();
+    const onArrow = [arrow.x + arrow.width / 2, arrow.y + arrow.height / 2];
+    for (const order of [[onArrow, [x + 20, y]], [[x + 20, y], onArrow]]) {
+      const spread = order.map(([px, py]) => (px === onArrow[0] ? [px, py] : [WIDTH - 10, py]));
+      await touch([order, spread]);
+      const state_ = await state(page, spec);
+      assert.ok(state_.scale > 1, spec.path + ' pinch starting on an arrow zooms: ' + state_.scale);
+      assert.equal(state_.src, first.src, spec.path + ' pinch on an arrow keeps the photo');
+      await page.waitForTimeout(400);
+      await page.touchscreen.tap(x, y);
+      await settle(page);
+      assert.equal((await state(page, spec)).scale, 1);
+    }
+
+    await touch([[[WIDTH * 0.75, y]], [[WIDTH * 0.2, y]]]);
     await ready(page, spec);
     const next = await state(page, spec);
     assert.notEqual(next.src, first.src, spec.path + ' swipe at fit goes to the next photo');

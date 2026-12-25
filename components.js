@@ -705,6 +705,7 @@ attach: function (surface, img, options) {
     pointers.clear(); gesture = null; pinch = null;
     apply(false);
   }
+  const onButton = function (target) { return Boolean(target && target.closest('button')); };
   function startDrag(point) { gesture = { sx: point.x, sy: point.y, x: x, y: y, target: point.target }; }
   function toggle(event) {
     if (scale > 1) { scale = 1; }
@@ -730,7 +731,8 @@ attach: function (surface, img, options) {
   img.draggable = false;
 
   surface.addEventListener('pointerdown', function (event) {
-    if (!enabled() || event.button > 0 || event.target.closest('button')) return;
+    // A finger on an arrow still counts: it may be one half of a pinch.
+    if (!enabled() || event.button > 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, target: event.target });
     if (pointers.size === 1) { moved = false; multi = false; startDrag(pointers.get(event.pointerId)); }
     else if (pointers.size === 2) { multi = true; moved = true; startPinch(); }
@@ -750,6 +752,7 @@ attach: function (surface, img, options) {
       apply(false);
       return;
     }
+    if (onButton(gesture.target)) return; // a single finger on a button stays a button press
     const dx = point.x - gesture.sx, dy = point.y - gesture.sy;
     if (Math.hypot(dx, dy) > SLOP) moved = true;
     if (scale > 1 && moved) { x = gesture.x + dx; y = gesture.y + dy; apply(false); }
@@ -761,7 +764,7 @@ attach: function (surface, img, options) {
     if (pointers.size === 1) { startDrag(pointers.values().next().value); return; }
     if (pointers.size > 1) { startPinch(); return; }
     if (multi && scale < 1.05) reset();
-    if (event.type !== 'pointerup' || multi) return;
+    if (event.type !== 'pointerup' || multi || onButton(gesture.target)) return;
     // Toggle here rather than on click: browsers may drop the click that follows a quick swipe.
     if (!moved) { if (gesture.target === img) toggle(event); return; }
     if (scale > 1 || event.pointerType === 'mouse') return;
@@ -774,8 +777,10 @@ attach: function (surface, img, options) {
 
   // A tap, drag or pinch must not also reach the backdrop and close the viewer.
   surface.addEventListener('click', function (event) {
-    if (event.target.closest('button') || !enabled()) return;
-    if (!moved && event.target !== img) return;
+    if (!enabled()) return;
+    // Buttons keep their click, except one produced by lifting a pinch finger (keyboard clicks have detail 0).
+    if (onButton(event.target)) { if (!multi || event.detail === 0) return; }
+    else if (!moved && event.target !== img) return;
     moved = false;
     event.preventDefault();
     event.stopImmediatePropagation();
