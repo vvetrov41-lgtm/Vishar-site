@@ -32,7 +32,7 @@ export function ProjectInvoicesPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const { data, loading, reload } = useAsync<InvoiceSummary[]>(
+  const { data, loading, error: unread, reload } = useAsync<InvoiceSummary[]>(
     () => api.listInvoices({ projectId }),
     [api, projectId, refreshKey]
   );
@@ -57,7 +57,14 @@ export function ProjectInvoicesPanel({
     <>
       {error ? <p className="notice warn" role="alert">{error}</p> : null}
       {loading ? <p className="meta">{copy.loading}</p> : null}
-      {!loading && invoices.length === 0 ? <EmptyState compact title={copy.none} /> : null}
+      {/* An unread list is not an empty one: a second invoice could be raised for the same money. */}
+      {!loading && unread ? (
+        <div className="notice warn" role="alert">
+          <p>{copy.unread}</p>
+          <button type="button" onClick={reload}>{copy.retry}</button>
+        </div>
+      ) : null}
+      {!loading && !unread && invoices.length === 0 ? <EmptyState compact title={copy.none} /> : null}
       {invoices.length > 0 ? (
         <div className="invoice-list">
           {invoices.map((invoice) => (
@@ -68,7 +75,7 @@ export function ProjectInvoicesPanel({
 
       {mayManage ? (
         <div className="actions">
-          <button type="button" disabled={busy} onClick={() => { void create(); }}>
+          <button type="button" disabled={busy || loading || Boolean(unread)} onClick={() => { void create(); }}>
             {busy ? copy.creating : copy.create}
           </button>
           <span className="meta">{copy.currencyNote.replace('{currency}', currency)}</span>
@@ -82,6 +89,8 @@ const COPY: Record<Language, Record<string, string>> = {
   en: {
     loading: 'Loading invoices…',
     none: 'No invoices on this project',
+    unread: 'The invoices of this project could not be read. Read them before raising another.',
+    retry: 'Try again',
     create: 'New invoice',
     creating: 'Creating…',
     createFailed: 'Could not create that invoice.',
@@ -94,6 +103,8 @@ const COPY: Record<Language, Record<string, string>> = {
   ru: {
     loading: 'Загрузка счетов…',
     none: 'По этому проекту счетов нет',
+    unread: 'Не удалось прочитать счета проекта. Прочитайте их, прежде чем создавать новый.',
+    retry: 'Повторить',
     create: 'Новый счёт',
     creating: 'Создаём…',
     createFailed: 'Не удалось создать счёт.',

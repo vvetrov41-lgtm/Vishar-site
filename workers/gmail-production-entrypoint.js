@@ -7,6 +7,7 @@ import {
   refreshGmailMetadataSnapshots,
 } from './gmail-metadata-snapshot.js';
 import { handleGmailOperatorRequest } from './gmail-operator-api.js';
+import { handleGmailNewSendersRequest } from './gmail-new-senders-api.js';
 
 function safeCount(value) {
   return Number.isInteger(value) && value >= 0 && value <= 20 ? value : 0;
@@ -34,6 +35,8 @@ function summarizeDrain(result) {
 
 export default class GmailProductionEntrypoint extends WorkerEntrypoint {
   async fetch(request) {
+    const newSendersResponse = await handleGmailNewSendersRequest(request, this.env);
+    if (newSendersResponse) return newSendersResponse;
     // The operator discovery route is now snapshot-only. Keep the legacy live
     // handler behind it during rollout so other Gmail routes retain their exact
     // behavior while the browser stops scanning the provider on page load.

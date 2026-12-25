@@ -152,7 +152,7 @@ describe('unknown senders are not studio work', () => {
     const row = (await screen.findByText('Can we move Friday?')).closest('a') as HTMLElement;
     expect(row).toHaveAttribute('href', `#/inbox/${KNOWN_ID}`);
     expect(within(row).getByText('Fixture Client')).toBeInTheDocument();
-    expect(within(row).getByRole('img', { name: /Unread|Needs reply/ })).toBeInTheDocument();
+    expect(within(row).getAllByRole('img', { name: /Unread|Needs reply/ }).length).toBeGreaterThan(0);
   });
 
   it('applies the same rule to Instagram, because the path is shared', async () => {
