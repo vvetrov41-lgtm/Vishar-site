@@ -578,7 +578,7 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
   // Creating the dry-run ref must not start the database or the full release.
   expectExcludes(database.split('workflow_dispatch:')[0], 'image-dry-run', 'Database push trigger');
   expectIncludes(privateRelease, "'!release/private-crm-rc*-backend-auth-*'", 'Image dry-run ref starts no private release');
-  expectIncludes(database, 'if: always() && env.IMAGE_PUSH_ATTEMPTED', 'Image readback runs after a failed push');
+  expectIncludes(database, 'if: always() && inputs.image_snapshot_only && inputs.deploy', 'Image readback runs after a failed push');
   for (const step of ['--evidence', '--preflight', '--readback']) {
     expectIncludes(database, `node scripts/private-image-apply-gate.mjs ${step}`, `Image apply ${step}`);
   }

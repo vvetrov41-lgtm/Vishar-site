@@ -76,30 +76,56 @@ The run is refused unless all of these hold:
 - the five required workflows green on that SHA, which is canonical head;
 - dry run 51820832154 (`168e788c`) still reads as a successful owner dry run,
   and migrations, manifest and release checks are unchanged since that SHA;
-- production before the push: 468 applied, neither function exists, and the
-  push preview names this one file.
+- a `COMPLETED` production backup (or PITR point) from the last 36 hours, read
+  from the Management API; no paid plan change is implied, so without one the
+  apply is refused;
+- production before the push: 468 applied, neither function exists, the push
+  preview names this one file, existing `gpt_*` functions belong to `postgres`,
+  no API role inherits `postgres`, and no default privilege of `postgres` would
+  give `EXECUTE` to a role the migration does not revoke.
 
-Readback, also after a failed push: 469 applied with head `20261223084100`,
-both functions present, no role but the owner holds `EXECUTE`. The function
-manifest and ledger checks follow.
+Readback runs after every apply attempt, also a failed or cancelled one, and
+prints `absent`, `committed` or `inconsistent`. Success needs 469 applied with
+head `20261223084100`, both functions, no non-owner grant and no effective
+`EXECUTE` for `anon`, `authenticated`, `service_role` or `authenticator`.
+
+### Transaction
+
+The pinned CLI 2.110.0 sends `BEGIN`, the file's statements, the history row and
+`COMMIT`, and `ROLLBACK` on an error. Observed with that binary against a
+disposable PostgreSQL 16: a failing statement left no function and no history
+row. Do not add `BEGIN`/`COMMIT` to the file; a manual commit could split SQL
+from history. A connection lost during `COMMIT` can still report failure after
+success, so the readback decides.
 
 ### Owner checklist
 
 1. Record the decision with the exact canonical SHA.
-2. Confirm in the Supabase dashboard that a recent backup exists. The migration
-   touches no data, so this guards against operator error only.
-3. Set the variable, create the ref at that SHA, dispatch once.
-4. After the run, whatever its result, delete the variable and the ref.
+2. Set the variable, create the ref at that SHA, dispatch once.
+3. After the run, whatever its result, delete the variable and the ref.
 
-### If something goes wrong
+### Recovery
 
-- Failed before the push: nothing changed. Fix, then a new decision.
-- Push failed: read the readback. The file has no explicit transaction, so do
-  not assume the CLI left nothing. If a function exists, do not repair history
-  or re-run; a reviewed forward change decides.
-- Applied and unwanted: no role can call the functions. Removal is a new
-  forward migration; it sorts after the two deferred files and needs its own
-  snapshot route.
+Freeze first: delete `CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA` and the apply
+ref. Never re-run, `migration repair`, or delete history. The two deferred files
+stay deferred.
+
+If the job's readback did not run, classify by hand: print the query with
+`node scripts/private-image-apply-gate.mjs --query` and run it inside
+`begin transaction read only; ... rollback;`.
+
+| Outcome | Meaning | Action |
+|---|---|---|
+| `absent` | nothing committed | fix the cause; a new decision and SHA |
+| `committed`, job red | applied, a later step failed | no database action; fix the check |
+| `inconsistent`, API role can execute | exposed | emergency revoke below |
+| `inconsistent`, other | unknown state | keep frozen; reviewed forward change |
+
+`emergency-revoke.sql` removes every non-owner `EXECUTE` on the two functions and
+nothing else, so the ledger and the manifest stay consistent. It is break-glass:
+`AGENTS.md` allows production DDL only through the release workflows, so running
+it by hand needs the owner's explicit exception for that incident. It is not a
+migration and no workflow runs it. Removing the functions is a forward migration.
 
 If the dry-run record expires or any pinned input changes, run a new dry run and
 change the pin in a reviewed commit.

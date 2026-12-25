@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { DRY_RUN, UNCHANGED, STATE_QUERY, verifyDryRunEvidence, verifyUnchanged, verifyState }
+import { DRY_RUN, UNCHANGED, STATE_QUERY, verifyDryRunEvidence, verifyUnchanged, verifyState,
+  classify, verifyRecentBackup }
   from './private-image-apply-gate.mjs';
 
 // Synthetic run metadata; no network, git history or Supabase.
@@ -22,15 +23,34 @@ verifyUnchanged((...args) => calls.push(args));
 assert.deepEqual(calls[1], ['diff', '--quiet', DRY_RUN.sha, 'HEAD', '--', ...UNCHANGED]);
 assert.ok(UNCHANGED.includes('supabase/migrations') && UNCHANGED.includes('supabase/function-manifest.tsv'));
 
-const before = { applied: 468, head: '20261221083000', functions: 0, grantees: [] };
-const after = { applied: 469, head: '20261223084100', functions: 2, grantees: [] };
+const clean = { grantees: [], effective: [], default_grantees: [], members: [], gpt_owners: ['postgres'] };
+const before = { applied: 468, head: '20261221083000', recorded: false, functions: 0, ...clean };
+const after = { applied: 469, head: '20261223084100', recorded: true, functions: 2, ...clean };
 verifyState('preflight', [before]);
 verifyState('readback', [after]);
 assert.throws(() => verifyState('preflight', [after]), /applied/);
-assert.throws(() => verifyState('preflight', [{ ...before, functions: 1 }]), /functions/);
-assert.throws(() => verifyState('readback', [{ ...after, applied: 470 }]), /applied/);
-assert.throws(() => verifyState('readback', [{ ...after, grantees: ['PUBLIC'] }]), /grantees/);
-assert.throws(() => verifyState('readback', [{ ...after, grantees: ['authenticated'] }]), /grantees/);
 assert.throws(() => verifyState('readback', []), /Unexpected/);
-assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\b/i);
+for (const [phase, row, change] of [
+  ['preflight', before, { functions: 1 }], ['preflight', before, { recorded: true }],
+  ['preflight', before, { default_grantees: ['dashboard_user'] }], ['preflight', before, { members: ['authenticator'] }],
+  ['preflight', before, { gpt_owners: ['supabase_admin'] }], ['readback', after, { applied: 470 }],
+  ['readback', after, { grantees: ['PUBLIC'] }], ['readback', after, { effective: ['authenticated'] }],
+]) assert.throws(() => verifyState(phase, [{ ...row, ...change }]), new RegExp(Object.keys(change)[0]));
+
+assert.equal(classify([before]), 'absent');
+assert.equal(classify([after]), 'committed');
+for (const row of [{ ...before, functions: 2 }, { ...after, recorded: false }, { ...after, functions: 0 },
+  { ...after, effective: ['anon'] }]) assert.equal(classify([row]), 'inconsistent');
+
+const now = Date.parse('2026-01-10T12:00:00Z');
+const backup = (status, inserted_at) => ({ pitr_enabled: false, backups: [{ status, inserted_at }] });
+verifyRecentBackup(backup('COMPLETED', '2026-01-10T01:00:00Z'), now);
+verifyRecentBackup({ pitr_enabled: true, backups: [],
+  physical_backup_data: { latest_physical_backup_date_unix: now / 1000 - 3600 } }, now);
+for (const body of [backup('FAILED', '2026-01-10T01:00:00Z'), backup('COMPLETED', '2026-01-08T01:00:00Z'),
+  backup('COMPLETED', '2026-01-11T01:00:00Z'), { backups: [] }, {},
+  { pitr_enabled: false, physical_backup_data: { latest_physical_backup_date_unix: now / 1000 } }]) {
+  assert.throws(() => verifyRecentBackup(body, now), /backup/);
+}
+assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
 console.log('Private image apply gate checks passed');

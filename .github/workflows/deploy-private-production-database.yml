@@ -373,13 +373,12 @@ jobs:
             supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/image-before-push.txt"
             [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/image-before-push.txt" | sort -u)" \
               = '20261223084100_mcp_private_image_read.sql' ]
-            echo 'IMAGE_PUSH_ATTEMPTED=true' >> "$GITHUB_ENV"
           fi
           supabase db push
 
-      # Runs after a failed push too: a partly installed function must be seen.
+      # Runs after a failed or cancelled push too, and names the outcome.
       - name: Read back the image apply
-        if: always() && env.IMAGE_PUSH_ATTEMPTED == 'true'
+        if: always() && inputs.image_snapshot_only && inputs.deploy
         run: node scripts/private-image-apply-gate.mjs --readback
 
       - name: Show migration state after production deploy
