@@ -29,6 +29,7 @@ import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api'
 import { ClientContextStrip } from '../components/ClientContextStrip';
 import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
+import { AiReplyHint, aiReplyHintEnabled } from '../components/AiReplyHint';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
 import {
@@ -593,6 +594,17 @@ function ConversationView({ conversationId }: { conversationId: string }) {
         api={api}
         onChange={reloadAttention}
         language={language}
+        revision={`${messages.at(-1)?.id}:${messages.at(-1)?.status}`}
+        hint={aiReplyHintEnabled() && conversation.client_id ? (
+          <AiReplyHint
+            artistId={conversation.artist_id}
+            clientId={conversation.client_id}
+            messages={messages}
+            pulse={history.pulse}
+            api={api}
+            language={language}
+          />
+        ) : null}
       />
 
       {conversation.link_state === 'unmatched' && mayReply ? (
@@ -823,6 +835,8 @@ function useMessageHistory(conversationId: string) {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   // Tells the stream how to place the viewport after a change.
   const [scrollKey, setScrollKey] = useState<ScrollIntent>({ kind: 'initial', n: 0 });
+  // Counts the refresh ticks, whether or not the message read succeeds.
+  const [pulse, setPulse] = useState(0);
   const current = useRef(conversationId);
   current.current = conversationId;
   const loaded = useRef(messages);
@@ -868,7 +882,11 @@ function useMessageHistory(conversationId: string) {
   }, [api, conversationId]);
 
   useEffect(() => {
-    const tick = () => { if (document.visibilityState === 'visible') refreshLatest(); };
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      setPulse((n) => n + 1);
+      refreshLatest();
+    };
     const timer = window.setInterval(tick, POLL_MS);
     document.addEventListener('visibilitychange', tick);
     return () => {
@@ -894,7 +912,7 @@ function useMessageHistory(conversationId: string) {
     }
   }, [api, conversationId, loadingEarlier, messages]);
 
-  return { messages, loading, hasEarlier, loadingEarlier, loadEarlier, refreshLatest, scrollKey };
+  return { messages, loading, hasEarlier, loadingEarlier, loadEarlier, refreshLatest, scrollKey, pulse };
 }
 
 type ScrollIntent = { kind: 'initial' | 'latest' | 'bottom' | 'prepend'; n: number };
