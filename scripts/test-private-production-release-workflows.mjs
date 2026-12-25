@@ -503,29 +503,34 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
     ['suffixed dry-run ref', { GITHUB_REF_NAME: `${dry}-2` }, false],
     ['other image dry-run ref', { GITHUB_REF_NAME: 'release/private-crm-rc1636-other-image-dry-run' }, false],
     ['suffixed database-only ref', { GITHUB_REF_NAME: `${auto}-2` }, false],
-    ['wrong actor on the database-only ref', { GITHUB_REF_NAME: auto, GITHUB_ACTOR: 'someone' }, false],
     ['push from a foreign ref', { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'release/private-crm-rc7-x', DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, IMAGE_SNAPSHOT_ONLY: '' }, false],
-    // Ordinary routes keep their old answers.
-    ['existing dry run', { GITHUB_REF_NAME: auto }, true],
-    ['existing deploy', { GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, true],
-    ['existing automatic push', { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, IMAGE_SNAPSHOT_ONLY: '' }, true],
-    ['existing dispatch dry run', { GITHUB_REF_NAME: 'release/private-crm-rc7-x', IMAGE_SNAPSHOT_ONLY: 'false' }, true],
-    ['existing deploy without phrase', { GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true' }, false],
   ];
-  const apply = 'release/private-crm-rc1636-backend-auth-image-apply';
-  const go = { GITHUB_REF_NAME: apply, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase };
+  // The snapshot flag opens nothing on an ordinary ref.
+  const ordinary = { GITHUB_REF_NAME: auto, IMAGE_SNAPSHOT_ONLY: 'false' };
+  const go = { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase };
+  const push = { ...ordinary, ...go, GITHUB_EVENT_NAME: 'push', IMAGE_SNAPSHOT_ONLY: '' };
   cases.push(
-    ['image apply by the owner', go, true],
-    ['image apply by push', { ...go, GITHUB_EVENT_NAME: 'push' }, false],
-    ['image apply ref as a dry run', { GITHUB_REF_NAME: apply }, false],
-    ['image apply without the snapshot', { ...go, IMAGE_SNAPSHOT_ONLY: 'false' }, false],
-    ['image apply by another actor', { ...go, GITHUB_ACTOR: 'someone' }, false],
-    ['image apply of another SHA', { ...go, APPROVED_SHA: 'b'.repeat(40) }, false],
-    ['image apply without the phrase', { ...go, APPROVAL_PHRASE: '' }, false],
-    ['image apply with releases disabled', { ...go, DEPLOY_ENABLED: 'false' }, false],
-    ['suffixed image apply ref', { ...go, GITHUB_REF_NAME: `${apply}-2` }, false],
-    ['image apply of another release', { ...go, GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-caption-apply' }, false],
+    ['ordinary dry run', ordinary, true],
+    ['ordinary deploy', { ...ordinary, ...go }, true],
+    ['ordinary automatic push', push, true],
+    ['wrong actor on the automatic push', { ...push, GITHUB_ACTOR: 'someone' }, false],
+    ['ordinary dispatch dry run', { ...ordinary, GITHUB_REF_NAME: 'release/private-crm-rc7-x' }, true],
+    ['ordinary deploy without phrase', { ...ordinary, DEPLOY_REQUESTED: 'true' }, false],
+    ['image snapshot dry run on the ordinary ref', { GITHUB_REF_NAME: auto }, false],
+    ['image snapshot deploy on the ordinary ref', { GITHUB_REF_NAME: auto, ...go }, false],
+    ['image dry run from another release', { GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-image-dry-run' }, false],
   );
+  // Image apply is disabled and the caption refs are retired, whatever is asked.
+  const apply = 'release/private-crm-rc1636-backend-auth-image-apply';
+  for (const ref of [apply, 'release/private-crm-rc1665-backend-auth-caption-apply',
+    'release/private-crm-rc1665-backend-auth-caption-dry-run']) {
+    for (const IMAGE_SNAPSHOT_ONLY of ['true', 'false']) {
+      cases.push(
+        [`dry run of ${ref}, snapshot ${IMAGE_SNAPSHOT_ONLY}`, { GITHUB_REF_NAME: ref, IMAGE_SNAPSHOT_ONLY }, false],
+        [`deploy of ${ref}, snapshot ${IMAGE_SNAPSHOT_ONLY}`, { GITHUB_REF_NAME: ref, IMAGE_SNAPSHOT_ONLY, ...go }, false],
+      );
+    }
+  }
   // Creating the apply ref starts no release: of every branch-filtered push
   // trigger only this validation workflow matches it.
   const matches = (ref, pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')

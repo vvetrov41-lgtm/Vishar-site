@@ -58,23 +58,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Image dry run: a ref whose push starts no release (#1636). From it
-          # only the owner's dispatch with the snapshot and deploy=false passes.
-          if [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-image-dry-run$ ]]; then
+          # The caption release (#1665) is applied; its refs are retired.
+          if [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
+            echo 'The caption release refs are retired.' >&2
+            exit 1
+          # Applying the private image migration (#1636) awaits an owner decision.
+          elif [[ "$GITHUB_REF_NAME" == *-image-apply* ]]; then
+            echo 'The private image apply is disabled.' >&2
+            exit 1
+          # Image dry run: a ref whose push starts no release. From it only the
+          # owner's dispatch with the snapshot and deploy=false passes.
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1636-backend-auth-image-dry-run' ]]; then
             if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
               || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
               echo 'The image dry-run ref admits only the owner dispatch with image_snapshot_only=true and deploy=false.' >&2
               exit 1
             fi
-          elif [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc1636-backend-auth-image-apply$ ]]; then
-            # The one private image apply (#1636). No push trigger names this ref; the
-            # phrase, enable switch and canonical CI checks below still apply.
-            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
-              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
-              echo 'The image apply ref admits only the owner dispatch with image_snapshot_only=true and deploy=true.' >&2
-              exit 1
-            fi
-          elif [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+          elif [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            echo 'image_snapshot_only is admitted only from the image dry-run ref.' >&2
+            exit 1
+          elif [ "$GITHUB_EVENT_NAME" = 'push' ]; then
             # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
             if ! [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]; then
               echo 'This route requires the database-only release ref.' >&2

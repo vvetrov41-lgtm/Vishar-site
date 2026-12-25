@@ -48,6 +48,7 @@ after the two deferred files, so it needs its own reviewed snapshot route.
 
 ## Apply
 
-Not part of this change. It needs the owner's decision, a reviewed dry run and
-the `release/private-crm-rc1636-backend-auth-image-apply` dispatch with
-`deploy=true` and the approval phrase.
+Disabled. The database workflow refuses every `-image-apply` ref, and
+`image_snapshot_only` is admitted only from the dry-run ref with
+`deploy=false`. Enabling an apply needs the owner's decision and a separate
+reviewed change. The retired caption refs are refused too.
