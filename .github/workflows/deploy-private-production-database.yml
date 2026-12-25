@@ -267,9 +267,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor 7cd897aadb101affe693a7b22343cc4c0cc78381 HEAD
-          git show 7cd897aadb101affe693a7b22343cc4c0cc78381:supabase/function-manifest.tsv > "$RUNNER_TEMP/image-expected-local.tsv"
-          echo "a8170211b57f5cbec450e03929feea01d06dc87dbee227c835d43aa3d1a526f0  $RUNNER_TEMP/image-expected-local.tsv" | sha256sum --check
+          node scripts/stage-private-image-snapshot.mjs --expected-manifest "$RUNNER_TEMP/image-expected-local.tsv"
           supabase db reset --local --no-seed --version 20261223084100
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/image-actual-local.tsv"
           cmp "$RUNNER_TEMP/image-expected-local.tsv" "$RUNNER_TEMP/image-actual-local.tsv"

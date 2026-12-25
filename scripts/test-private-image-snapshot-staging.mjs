@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { readdirSync } from "node:fs";
-import { validateFullImageLedger } from "./stage-private-image-snapshot.mjs";
+import { readdirSync, readFileSync } from "node:fs";
+import { validateFullImageLedger, expectedImageManifest, IMAGE_HASH } from "./stage-private-image-snapshot.mjs";
 import { verifyTodayReleaseLineage, deferredTodayMigration, CAPTION_HISTORY } from "./verify-today-db-release.mjs";
 
 const PENDING = "20261223084100";
@@ -44,5 +44,17 @@ for (const invalid of [
 ]) assert.throws(() => verifyTodayReleaseLineage(invalid, pinned), invalid.slice(-80));
 // The ordinary route, which would push all three, stays closed.
 assert.throws(() => deferredTodayMigration(ledger(versions,468)));
+
+// The pin follows the reviewed file, and the file grants EXECUTE to no role.
+const sql = readFileSync("supabase/migrations/20261223084100_mcp_private_image_read.sql");
+assert.equal(createHash("sha256").update(sql).digest("hex"), IMAGE_HASH);
+assert.doesNotMatch(sql.toString(), /^\s*grant\s/im);
+
+const lines = (list, images) => ["public.a()\t1", "public.gpt_list_conversation_images(x)\t" + list,
+  "public.gpt_resolve_private_image(y)\t" + images, "public.z()\t9"].join("\n");
+assert.equal(expectedImageManifest(lines("old", "old"), lines("new", "newer") + "\npublic.later()\t2"),
+  lines("new", "newer"));
+assert.throws(() => expectedImageManifest(lines("old", "old"), "public.a()\t1"), /missing or repeated/);
+assert.throws(() => expectedImageManifest("public.a()\t1", lines("new", "new")), /lacks the image functions/);
 
 console.log("Private image snapshot: exact 468 history, one pending, later migrations deferred PASS");
