@@ -4,21 +4,36 @@ This adds the release route. It applies nothing and enables nothing.
 
 ## What the migration changes
 
-Two `stable security definer` functions with execute for `authenticated` only:
-`gpt_resolve_private_image` and `gpt_list_conversation_images`. No table, data,
-policy, bucket or grant on an existing object changes.
+Two `stable security definer` functions, `gpt_resolve_private_image` and
+`gpt_list_conversation_images`, installed dormant: `EXECUTE` is revoked from
+`public`, `anon`, `authenticated` and `service_role`, so no API caller can run
+them. No table, data, policy, bucket or grant on an existing object changes.
+Turning image reading on takes a later migration that grants `EXECUTE`, then
+`MCP_PRIVATE_IMAGE_READ_ENABLED`; both need the owner's decision.
 
-After an apply, a registered GPT/MCP OAuth client acting for an active CRM user
-can call both RPCs directly, for the artist that user manages.
-`MCP_PRIVATE_IMAGE_READ_ENABLED` gates the MCP tool, not the RPCs. The resolver
-returns object metadata (bucket, path, type, size), not file bytes; Storage
-policies still decide the download. Browser sessions are refused (no
-`client_id` claim). Decide on this before any apply.
+The resolver also requires an image MIME type and, for messages,
+`message_type = 'image'`. Existing constraints and the single media writer
+already hold both; these are a second barrier.
+
+## Condition before any apply
+
+This file was edited in place because production has never applied it. That is
+not proven for other environments. Before an apply, someone with access must
+confirm from each environment's migration list that `20261223084100` was never
+applied there. Where it was, that history stays as it is: do not repair or
+reapply it, and handle that environment with its own reviewed forward change.
 
 ## Order
 
 1. `20261223084100` private image read: this route.
-2. `20261223102841` dormant check-in cancellation: deferred, needs its own transition.
+2. `20261223102841` dormant check-in cancellation: deferred and **not to be
+   applied**. The file says `do not apply this to production`; that stays until
+   the marker's source is resolved and reviewed.
+   Source: the line was written in the rollback-only prototype
+   `supabase/tests/1589_lifecycle_manual_cancel_candidate.sql` and carried into
+   the migration. #1590 left first deployment and production out of its scope,
+   and no decision to release it is recorded. `20261225120000` follows it in the
+   ledger, so the AI reply evidence cannot ship while this stands.
 3. `20261225120000` AI reply evidence: deferred, needs its own transition.
 
 ## Dry run (`deploy=false`), after merge
@@ -42,9 +57,9 @@ only with `deploy=true`.
 
 ## Rollback
 
-A dry run changes nothing. After an apply there is no data to restore and the
-flag stays off. Removing the functions takes a new forward migration. It sorts
-after the two deferred files, so it needs its own reviewed snapshot route.
+A dry run changes nothing. After an apply there is no data to restore and no
+role can call the functions. Removing them takes a new forward migration. It
+sorts after the two deferred files, so it needs its own reviewed snapshot route.
 
 ## Apply
 
