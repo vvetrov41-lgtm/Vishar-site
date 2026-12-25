@@ -314,6 +314,7 @@ await test('S01 recent unanswered artist follow-up is suppressed even when SQL a
   for (const [sla_state, sla_reason, shouldDraft] of [
     ['ok','waiting_on_client',false],
     ['due','client_follow_up_due',true],
+    ['cold','client_silent',true],
   ]) {
     const db = recorder(), tasks = [];
     const candidate = answer({
