@@ -12,6 +12,10 @@ const api = {
   createAppointmentInternalNote: vi.fn().mockRejectedValue(new Error('Could not save that note.')),
 };
 
+vi.mock('../components/SessionPriceSuggestion', () => ({
+  useSessionPriceSuggestion: () => null,
+  SessionPriceSuggestion: () => null,
+}));
 vi.mock('../lib/session', () => ({ useApi: () => api }));
 vi.mock('../lib/i18n', () => ({ useLanguage: () => ({ language: 'en' }) }));
 
@@ -39,7 +43,31 @@ describe('ProjectAppointmentEditor feedback', () => {
     fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-10-05T09:00' } });
     fireEvent.change(screen.getByLabelText('End'), { target: { value: '2026-10-05T10:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('The new time is saved. The rest was not: Could not save that note.')).toBeTruthy();
+    expect(await screen.findByText('Saved: new time. Could not confirm: internal note. Could not save that note.')).toBeTruthy();
     await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ['price only', false, 'Saved: session price. Could not confirm: internal note. Could not save that note.'],
+    ['time and price', true, 'Saved: new time, session price. Could not confirm: internal note. Could not save that note.'],
+  ])('reports and reloads an acknowledged %s save before the note fails', async (_name, move, message) => {
+    // Price only still calls reschedule (the timestamps are written differently);
+    // the server answers changed: false, so no new time is claimed.
+    api.rescheduleAppointment.mockReset().mockResolvedValue({ changed: move });
+    api.setAppointmentPrice.mockReset().mockResolvedValue({ changed: true });
+    const onSaved = vi.fn();
+    render(<ProjectAppointmentEditor appointment={appointment} sessionPrice={100} projectHourlyRate={null}
+      canManagePrice disabled={false} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit appointment' }));
+    fireEvent.change(screen.getByLabelText('Session price (GBP)'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('Add internal note'), { target: { value: 'Synthetic note' } });
+    if (move) {
+      fireEvent.change(screen.getByLabelText('Start'), { target: { value: '2026-10-05T09:00' } });
+      fireEvent.change(screen.getByLabelText('End'), { target: { value: '2026-10-05T10:00' } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(onSaved).toHaveBeenCalledTimes(1);
+    expect(api.setAppointmentPrice).toHaveBeenCalledWith('ap-1', 150);
   });
 });

@@ -109,7 +109,9 @@ export function ProjectAppointmentEditor({
     if (!startIso || !endIso || !timeValid || !priceInputValid || !hasChange) return;
     setSaving(true);
     setError(null);
+    // Only what the server acknowledged counts as saved.
     let timeSaved = false;
+    let priceSaved = false;
     try {
       if (timeChanged) {
         const result = await api.rescheduleAppointment({
@@ -118,10 +120,12 @@ export function ProjectAppointmentEditor({
           endAt: endIso,
         });
         // The same window written differently is not a move (changed: false).
-        timeSaved = result.changed !== false;
+        timeSaved = result.changed === true;
       }
       if (priceChanged && parsedPrice !== null) {
-        await api.setAppointmentPrice(appointment.id, parsedPrice);
+        const result = await api.setAppointmentPrice(appointment.id, parsedPrice);
+        // changed: false means the server already holds this price.
+        priceSaved = typeof result.changed === 'boolean';
       }
       if (hasNote) {
         await api.createAppointmentInternalNote(appointment.id, note.trim());
@@ -131,9 +135,15 @@ export function ProjectAppointmentEditor({
       onSaved();
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : copy.failed;
-      setError(timeSaved ? copy.timeSavedOnly(reason) : reason);
-      // The appointment has moved even though a later step failed.
-      if (timeSaved) onSaved();
+      const saved = [timeSaved && copy.savedTime, priceSaved && copy.savedPrice].filter(Boolean);
+      // A lost response does not prove that nothing was written.
+      const unconfirmed = [
+        priceChanged && !priceSaved && copy.savedPrice,
+        hasNote && copy.savedNote,
+      ].filter(Boolean);
+      setError(saved.length ? copy.partlySaved(saved.join(', '), unconfirmed.join(', '), reason) : reason);
+      // A later failure does not undo what is already stored.
+      if (saved.length) onSaved();
     } finally {
       setSaving(false);
     }
@@ -308,7 +318,10 @@ const COPY = {
     checking: 'Checking the artist schedule…',
     conflicts: (count: number, date: string) => `Conflicting active appointments: ${count}. The first starts ${date}. The server refuses an overlap your scheduling rules do not allow.`,
     conflictsUnread: 'Could not check the schedule for overlaps.',
-    timeSavedOnly: (reason: string) => `The new time is saved. The rest was not: ${reason}`,
+    savedTime: 'new time',
+    savedPrice: 'session price',
+    savedNote: 'internal note',
+    partlySaved: (saved: string, rest: string, reason: string) => `Saved: ${saved}. Could not confirm: ${rest}. ${reason}`,
     invalidTime: 'Choose a valid start and a later end time.',
     save: 'Save changes',
     saving: 'Saving…',
@@ -332,7 +345,10 @@ const COPY = {
     checking: 'Проверяем расписание мастера…',
     conflicts: (count: number, date: string) => `Пересекающихся активных записей: ${count}. Первая начинается ${date}. Пересечение, не разрешённое правилами расписания, сервер не сохранит.`,
     conflictsUnread: 'Не удалось проверить расписание на пересечения.',
-    timeSavedOnly: (reason: string) => `Новое время сохранено. Остальное — нет: ${reason}`,
+    savedTime: 'новое время',
+    savedPrice: 'стоимость сеанса',
+    savedNote: 'внутренняя заметка',
+    partlySaved: (saved: string, rest: string, reason: string) => `Сохранено: ${saved}. Не подтверждено: ${rest}. ${reason}`,
     invalidTime: 'Выбери корректное начало и более позднее окончание.',
     save: 'Сохранить изменения',
     saving: 'Сохраняем…',
