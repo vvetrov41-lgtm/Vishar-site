@@ -64,6 +64,14 @@ export function AiReplyHint({
   const key = JSON.stringify([artistId, clientId, messages.map(({ id, direction, body }) => [id, direction, body])]);
   const [loaded, setLoaded] = useState<{ key: string; state: ClientAiState; at: number } | null>(null);
 
+  // Other messages, client or artist: forget the answer for good, so returning
+  // to an earlier text cannot bring it back without a new read.
+  const [cachedKey, setCachedKey] = useState(key);
+  if (cachedKey !== key) {
+    setCachedKey(key);
+    setLoaded(null);
+  }
+
   useEffect(() => {
     let live = true;
     api.getClientAiState(artistId, clientId)
