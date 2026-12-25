@@ -54,6 +54,10 @@ describe('AI reply hint', () => {
       .mockResolvedValueOnce(ready('no_action'))
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(ready('no_action'))
+      // The edited text, then the original again: neither read has returned.
+      .mockImplementationOnce(hang)
+      .mockImplementationOnce(hang)
+      .mockResolvedValueOnce(ready('no_action'))
       .mockImplementation(hang) };
     const withVerdict = { ...api, getConversationAttention: vi.fn().mockResolvedValue({ ai_reply_state: 'no_reply_needed' }) };
     const view = (pulse: number, body = 'Спасибо!') => (
@@ -74,11 +78,14 @@ describe('AI reply hint', () => {
     // The same message, edited: hidden before the server has answered.
     rerender(view(4, 'Спасибо! А можно перенести?'));
     expect(screen.queryByText(NO_REPLY)).toBeNull();
-    // A re-check that never returns does not keep the old answer alive.
+    // Back to the earlier text: still hidden until a new read succeeds.
     rerender(view(4));
-    expect(screen.getByText(NO_REPLY)).toBeTruthy();
-    now.mockReturnValue(31_000);
+    expect(screen.queryByText(NO_REPLY)).toBeNull();
     rerender(view(5));
+    expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    // A re-check that never returns does not keep the old answer alive.
+    now.mockReturnValue(31_000);
+    rerender(view(6));
     expect(screen.queryByText(NO_REPLY)).toBeNull();
     now.mockRestore();
   });

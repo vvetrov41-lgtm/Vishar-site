@@ -77,6 +77,14 @@ export function AiReplyHint({
     { key: string; state: ClientAiState; message: MessageVerdict; at: number } | null
   >(null);
 
+  // Other messages, client or artist: forget the answer for good, so returning
+  // to an earlier text cannot bring it back without a new read.
+  const [cachedKey, setCachedKey] = useState(key);
+  if (cachedKey !== key) {
+    setCachedKey(key);
+    setLoaded(null);
+  }
+
   useEffect(() => {
     let live = true;
     Promise.all([api.getClientAiState(artistId, clientId), api.getConversationAttention(conversationId)])
