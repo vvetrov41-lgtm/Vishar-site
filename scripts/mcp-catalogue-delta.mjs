@@ -87,6 +87,55 @@ export function verifyCatalogueDelta(id, before, after) {
   return changed;
 }
 
+// Candidate-only additive contract. It is deliberately NOT registered in
+// DELTAS and cannot be selected by a production release manifest until a
+// connector-tested byte cap and guarded activation/rollback are reviewed.
+const PRIVATE_IMAGE_ADDITIONS = [
+  {
+    name: 'crm_view_original_image',
+    description: 'View one authorized original image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns the original image, not an AI description. If an image is unavailable or too large, explain that you could not view it. Does not support Gmail attachments or external URLs.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', enum: ['enquiry', 'project', 'message'] },
+        parent_id: { type: 'string', format: 'uuid' },
+        image_id: { type: 'string', format: 'uuid' },
+      },
+      required: ['source', 'parent_id', 'image_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+    securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
+  },
+  {
+    name: 'crm_list_conversation_images',
+    description: 'List up to 20 recent image messages in one authorized WhatsApp or Instagram conversation. Returns only message IDs, timestamps and stored/pending/not_ingested/unavailable states. Stored is not proof that bytes are readable: use crm_view_original_image with source message, parent_id equal to the conversation ID and image_id equal to the message ID. has_more means older image messages exist; do not claim the list is exhaustive. Gmail attachments are not supported.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        conversation_id: { type: 'string', format: 'uuid' },
+        limit: { type: 'integer', minimum: 1, maximum: 20 },
+      },
+      required: ['conversation_id'],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+    securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
+  },
+];
+
+export function verifyPrivateImageCatalogueCandidate(before, after) {
+  for (const list of [before, after]) {
+    assert.ok(Array.isArray(list) && list.length > 100, 'catalogue must be the broad Plugin surface');
+    assert.ok(list.every(t => t && typeof t.name === 'string' && t.name.length > 0), 'invalid tool definition');
+    assert.equal(new Set(list.map(t => t.name)).size, list.length, 'duplicate tool names');
+  }
+  assert.equal(after.length, before.length + PRIVATE_IMAGE_ADDITIONS.length, 'only two additions allowed');
+  assert.deepEqual(after.slice(0, before.length), before, 'existing catalogue changed or reordered');
+  assert.deepEqual(after.slice(before.length), PRIVATE_IMAGE_ADDITIONS, 'image definitions differ from the exact candidate contract');
+  return PRIVATE_IMAGE_ADDITIONS.map(t => t.name);
+}
+
 export function readManifest(root = '.') {
   const manifest = JSON.parse(readFileSync(resolve(root, MANIFEST), 'utf8'));
   assert.deepEqual(Object.keys(manifest).sort(), ['delta', 'previous_source', 'previous_version', 'worker']);

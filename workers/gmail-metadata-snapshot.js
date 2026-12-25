@@ -2,14 +2,16 @@ import { refreshAccessToken, getProfile, mailboxAddresses } from './lib/google-g
 import { captureKnownGmailReplies } from './gmail-client-ai-background.js';
 import { pollReviewEmailReplies } from './lib/review-email-reply.js';
 import { runScheduledGmailInboundCapture } from './lib/gmail-inbound-store.js';
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 
 const GMAIL_API_ORIGIN = 'https://gmail.googleapis.com';
-const CRM_ORIGIN = 'https://crm.vishartattoo.com';
 const GMAIL_PUBLIC_HOST = 'gmail.vishartattoo.com';
 const METADATA_CONCURRENCY = 5;
 const PROVIDER_TIMEOUT_MS = 5000;
 const SNAPSHOT_WINDOW_DAYS = 30;
-const HISTORY_CLIENTS_PER_RUN = 3;
+// Keep a second candidate so a failed mailbox read cannot monopolize the run.
+const HISTORY_CLIENTS_PER_RUN = 2;
+const HISTORY_INBOUND_LOOKUPS_PER_RUN = 1;
 const HISTORY_MESSAGES_PER_CLIENT = 2;
 const REPLY_ENQUIRIES_PER_RUN = 3;
 const REPLY_LOOKUP_MAX_RESULTS = 500;
@@ -21,7 +23,8 @@ const OUTBOUND_EVIDENCE_PER_RUN = 50;
 // fixed budget: the newest messages, then either a few client history
 // lookups or a few enquiry first-reply lookups, alternating run by run.
 const SUBREQUEST_BUDGET = 45;
-const METADATA_MESSAGES_PER_RUN = 20;
+// Reserve one subrequest for old-schema compatibility during rollout.
+const METADATA_MESSAGES_PER_RUN = 19;
 const RUN_INTERVAL_MS = 5 * 60 * 1000;
 
 function budgetedFetch(fetchImpl, limit = SUBREQUEST_BUDGET) {
@@ -60,8 +63,9 @@ function bearer(request) {
 }
 
 function corsHeaders(request) {
-  return request.headers.get('origin') === CRM_ORIGIN
-    ? { 'access-control-allow-origin': CRM_ORIGIN, vary: 'Origin' }
+  const origin = request.headers.get('origin');
+  return CRM_ORIGINS.has(origin)
+    ? { 'access-control-allow-origin': origin, vary: 'Origin' }
     : {};
 }
 
@@ -107,6 +111,9 @@ async function supabaseJson(url, init, fetchImpl = fetch) {
       ? 'gmail_snapshot_forbidden'
       : 'gmail_snapshot_backend_failed');
     error.status = response.status;
+    // Only the exact old-schema missing-column response allows a legacy retry.
+    error.missingInboundColumn = response.status === 400 && body?.code === 'PGRST204'
+      && typeof body?.message === 'string' && body.message.includes("'last_inbound_at'");
     throw error;
   }
   return body;
@@ -255,12 +262,18 @@ function latestKnownRows(artistId, metadata, matched, refreshedAt) {
     .filter((row) => uuid(row?.client_id) && safeEmail(row?.client_email))
     .map((row) => [safeEmail(row.client_email), row]));
   const latest = new Map();
+  const latestInbound = new Map();
   for (const item of metadata) {
     const client = byEmail.get(safeEmail(item?.email));
     if (!client) continue;
     const current = latest.get(client.client_id);
     const at = item.timestamp ? Date.parse(item.timestamp) : Number.NaN;
     const currentAt = current?.last_message_at ? Date.parse(current.last_message_at) : Number.NaN;
+    const previousInbound = latestInbound.get(client.client_id);
+    if (item.direction === 'inbound' && Number.isFinite(at)
+        && (!previousInbound || at > Date.parse(previousInbound))) {
+      latestInbound.set(client.client_id, item.timestamp);
+    }
     if (!current || (Number.isFinite(at) && (!Number.isFinite(currentAt) || at > currentAt))) {
       latest.set(client.client_id, {
         artist_id: artistId,
@@ -272,7 +285,10 @@ function latestKnownRows(artistId, metadata, matched, refreshedAt) {
       });
     }
   }
-  return [...latest.values()];
+  return [...latest.values()].map(row => ({
+    ...row,
+    last_inbound_at: latestInbound.get(row.client_id) ?? null,
+  }));
 }
 
 /**
@@ -312,11 +328,19 @@ async function persistSnapshot(env, artistId, rows, refreshedAt, fetchImpl = fet
   if (rows.length) {
     const upsert = new URL('/rest/v1/gmail_client_metadata_snapshots', origin);
     upsert.searchParams.set('on_conflict', 'artist_id,client_id');
-    await supabaseJson(upsert, {
+    const write = (items) => supabaseJson(upsert, {
       method: 'POST',
       headers: { ...headers, prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(rows),
+      body: JSON.stringify(items),
     }, fetchImpl);
+    try {
+      await write(rows);
+    } catch (error) {
+      if (error?.missingInboundColumn !== true) throw error;
+      // An older DB rejects the whole request before writing. Keep existing
+      // raw snapshots working until the migration/schema cache is ready.
+      await write(rows.map(({ last_inbound_at: _unused, ...row }) => row));
+    }
   }
   // Incremental: each run upserts the newest messages and only forgets clients
   // whose last message left the 30-day window.
@@ -356,11 +380,11 @@ function historyEvidence(message, mailboxEmail, clientEmail) {
   return { direction, last_message_at: new Date(internal).toISOString() };
 }
 
-async function newestClientMessage(accessToken, mailboxEmail, clientEmail, fetchImpl = fetch) {
+async function newestClientMessage(accessToken, mailboxEmail, clientEmail, fetchImpl = fetch, inboundOnly = false) {
   const address = gmailQueryAddress(clientEmail);
   const params = new URLSearchParams({
     maxResults: String(HISTORY_MESSAGES_PER_CLIENT),
-    q: `{from:${address} to:${address}} -in:drafts -in:chats -in:spam -in:trash`,
+    q: `${inboundOnly ? `from:${address}` : `{from:${address} to:${address}}`} -in:drafts -in:chats -in:spam -in:trash`,
   });
   const listing = await gmailJson(`/gmail/v1/users/me/messages?${params}`, accessToken, fetchImpl);
   const ids = (Array.isArray(listing.messages) ? listing.messages : [])
@@ -375,7 +399,8 @@ async function newestClientMessage(accessToken, mailboxEmail, clientEmail, fetch
       fetchImpl,
     );
     const evidence = historyEvidence(message, mailboxEmail, clientEmail);
-    if (evidence && (!newest || evidence.last_message_at > newest.last_message_at)) newest = evidence;
+    if (evidence && (!inboundOnly || evidence.direction === 'inbound')
+        && (!newest || evidence.last_message_at > newest.last_message_at)) newest = evidence;
   }
   return newest;
 }
@@ -496,12 +521,28 @@ async function backfillClientHistory(env, artistId, accessToken, mailboxEmail, f
     p_limit: HISTORY_CLIENTS_PER_RUN,
   }, fetchImpl);
   let checked = 0;
-  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+  let inboundLookups = 0;
+  for (const candidate of (Array.isArray(candidates) ? candidates : []).slice(0, HISTORY_CLIENTS_PER_RUN)) {
     const clientId = uuid(candidate?.client_id);
     const clientEmail = safeEmail(candidate?.client_email);
     if (!clientId || !clientEmail) continue;
     try {
       const newest = await newestClientMessage(accessToken, mailboxEmail, clientEmail, fetchImpl);
+      // A recent outgoing broadcast must not hide a genuine older incoming
+      // message. Search incoming history independently, with the same cap.
+      if (newest?.direction === 'outbound') {
+        // Leave further outbound-only candidates unchecked; they can use
+        // the independent lookup on the next bounded history run.
+        if (inboundLookups >= HISTORY_INBOUND_LOOKUPS_PER_RUN) continue;
+        inboundLookups += 1;
+        const inbound = await newestClientMessage(accessToken, mailboxEmail, clientEmail, fetchImpl, true);
+        if (inbound) await serviceRpc(env, 'service_record_gmail_client_history', {
+          p_artist_id: artistId,
+          p_client_id: clientId,
+          p_last_message_at: inbound.last_message_at,
+          p_direction: 'inbound',
+        }, fetchImpl);
+      }
       await serviceRpc(env, 'service_record_gmail_client_history', {
         p_artist_id: artistId,
         p_client_id: clientId,
@@ -631,11 +672,11 @@ export async function handleCachedGmailDiscoveryRequest(request, env, fetchImpl 
   const match = /^\/v1\/operator\/artists\/([0-9a-f-]{36})\/gmail\/inbox\/?$/i.exec(url.pathname);
   if (!match) return null;
   const origin = request.headers.get('origin');
-  if (origin && origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+  if (origin && !CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
   if (request.method === 'OPTIONS') {
-    if (origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+    if (!CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
     return new Response(null, { status: 204, headers: {
-      'access-control-allow-origin': CRM_ORIGIN,
+      'access-control-allow-origin': origin,
       'access-control-allow-methods': 'GET, OPTIONS',
       'access-control-allow-headers': 'authorization, content-type',
       'access-control-max-age': '600',
@@ -687,6 +728,7 @@ export const __testing = Object.freeze({
   PROVIDER_TIMEOUT_MS,
   SNAPSHOT_WINDOW_DAYS,
   HISTORY_CLIENTS_PER_RUN,
+  HISTORY_INBOUND_LOOKUPS_PER_RUN,
   HISTORY_MESSAGES_PER_CLIENT,
   REPLY_ENQUIRIES_PER_RUN,
   REPLY_LOOKUP_MAX_RESULTS,

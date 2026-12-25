@@ -16,6 +16,8 @@ import { useArtistScope } from '../lib/artist-scope';
 import { useControlPlaneAccess } from '../lib/control-plane-access';
 import { isPathAvailableOnSurface, useSurface } from '../lib/surface';
 import { ACCOUNT_PATH } from '../lib/account-api';
+import { useSheetDrag } from '../lib/use-sheet-drag';
+import { QuickSwitcher, type QuickDestination } from './QuickSwitcher';
 
 // Every navigation destination, so a label can never fall through to its
 // English NavItem.label. Communications and Payments had no entry here and
@@ -132,6 +134,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreTriggerRef = useRef<HTMLButtonElement | null>(null);
   const moreSheetRef = useRef<HTMLElement | null>(null);
+  const moreDrag = useSheetDrag(moreSheetRef, () => setMoreOpen(false));
   const currentPathRef = useRef(path);
   currentPathRef.current = path;
 
@@ -159,6 +162,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     : profile ? label('role', profile.role) : '';
   const moreLabel = language === 'ru' ? 'Ещё' : 'More';
   const pageScope = pageScopeFor(path);
+  const itemLabel = (item: NavItem) => (item.path === '/automations'
+    ? (language === 'ru' ? 'Автоматические сообщения' : 'Automatic messages')
+    : t(NAV_KEYS[item.path] ?? item.label));
+  // Exactly the screens the sidebar offers this person, in the same order.
+  const destinations: QuickDestination[] = sidebarGroups
+    .flatMap((group) => group.items)
+    .map((item) => ({ path: item.path, label: itemLabel(item) }));
 
   useEffect(() => {
     setMoreOpen(false);
@@ -266,9 +276,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     key={item.path}
                     item={item}
                     path={path}
-                    label={item.path === '/automations'
-                      ? (language === 'ru' ? 'Автоматические сообщения' : 'Automatic messages')
-                      : t(NAV_KEYS[item.path] ?? item.label)}
+                    label={itemLabel(item)}
                   />
                 ))}
               </div>
@@ -289,14 +297,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="topbar-main">
             <div className="topbar-identity">
               <h1>
-                <span className="topbar-brand">Vishar CRM</span>
-                <span className="topbar-page-title">
-                  {hubTitle ?? (activeItem
-                    ? activeItem.path === '/automations'
-                      ? (language === 'ru' ? 'Автоматические сообщения' : 'Automatic messages')
-                      : t(NAV_KEYS[activeItem.path] ?? activeItem.label)
-                    : 'Vishar CRM')}
-                </span>
+                {/* The page, not the product: on a phone this line said
+                    "Vishar CRM" on every screen. */}
+                {hubTitle ?? (activeItem ? itemLabel(activeItem) : 'Vishar CRM')}
               </h1>
             </div>
             <ProfileMenu
@@ -322,6 +325,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             allAssignedLabel={t('artistScope.allAssigned')}
             onChange={setSelectedArtistId}
           />
+          <QuickSwitcher destinations={destinations} />
         </header>
 
         <main className="container" id="main">{children}</main>
@@ -333,9 +337,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             key={item.path}
             item={item}
             path={path}
-            label={item.path === '/automations'
-              ? (language === 'ru' ? 'Автоматические сообщения' : 'Automatic messages')
-              : t(NAV_KEYS[item.path] ?? item.label)}
+            label={itemLabel(item)}
             mobile
           />
         ))}
@@ -372,8 +374,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             aria-label={t('nav.sections')}
             tabIndex={-1}
           >
-            <div className="nav-sheet-handle" aria-hidden="true" />
-            <h2>{t('nav.sections')}</h2>
+            <div className="nav-sheet-head" {...moreDrag}>
+              <div className="nav-sheet-handle" aria-hidden="true" />
+              <h2>{t('nav.sections')}</h2>
+            </div>
             <nav className="nav-sheet-groups" aria-label={t('nav.sections')}>
               {overflowGroups.map((group) => {
                 const headingId = `mobile-more-${group.id}`;
@@ -391,9 +395,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                           key={item.path}
                           item={item}
                           path={path}
-                          label={item.path === '/automations'
-                            ? (language === 'ru' ? 'Автоматические сообщения' : 'Automatic messages')
-                            : t(NAV_KEYS[item.path] ?? item.label)}
+                          label={itemLabel(item)}
                           sheet
                         />
                       ))}
@@ -434,9 +436,9 @@ function ArtistScopeControl({
   if (scope !== 'artist') {
     const copy = scopeContextCopy(scope, language);
     return (
-      <div className="artist-scope-control">
-        <div className="notice" role="status">
-          <strong style={{ display: 'block', color: 'var(--text)' }}>{copy.title}</strong>
+      <div className="artist-scope-control is-note">
+        <div className="scope-note" role="status">
+          <strong>{copy.title}</strong>
           <span>{copy.hint}</span>
         </div>
       </div>
@@ -446,7 +448,7 @@ function ArtistScopeControl({
   if (error) {
     const copy = artistScopeErrorCopy(language);
     return (
-      <div className="artist-scope-control">
+      <div className="artist-scope-control is-note">
         <div className="notice warn" role="alert">
           <strong style={{ display: 'block' }}>{copy.title}</strong>
           <span>{copy.hint}</span>
@@ -717,6 +719,8 @@ function pageScopeFor(path: string): PageScope {
     // filtered by artist" notice above a list that was being filtered by
     // artist, and hid the control that decides it.
     || path === '/inbox'
+    // A conversation sits beside that same list on a wide screen.
+    || path.startsWith('/inbox/')
     // Payments is artist-owned: deposit settings, the destination catalogue,
     // the deposit policy and every reconciliation candidate belong to exactly
     // one artist, and PaymentsPage cannot render without one. Classifying it
@@ -774,7 +778,7 @@ function initials(value: string): string {
   return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
 }
 
-function NavIcon({ path }: { path: string }) {
+export function NavIcon({ path }: { path: string }) {
   const common = {
     width: 22,
     height: 22,
@@ -821,6 +825,16 @@ function NavIcon({ path }: { path: string }) {
       return <svg {...common}><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>;
     case '/statistics':
       return <svg {...common}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>;
+    case '/invoices':
+      return <svg {...common}><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 13h7M9 17h5" /></svg>;
+    case '/payments':
+      return <svg {...common}><rect x="3" y="6" width="18" height="13" rx="2" /><path d="M3 10.5h18M7 15.5h4" /></svg>;
+    case '/integrations':
+      return <svg {...common}><path d="M9 3v5M15 3v5" /><path d="M6 8h12v3a6 6 0 0 1-12 0z" /><path d="M12 17v4" /></svg>;
+    case '/notifications':
+      return <svg {...common}><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z" /><path d="M10 21h4" /></svg>;
+    case '/workspaces':
+      return <svg {...common}><path d="M4 21V5l8-2v18M12 9h8v12M2 21h20" /><path d="M8 8v.01M8 12v.01M8 16v.01M16 13v.01M16 17v.01" /></svg>;
     default:
       return <svg {...common}><circle cx="5" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="12" cy="12" r="1" fill="currentColor" stroke="none" /><circle cx="19" cy="12" r="1" fill="currentColor" stroke="none" /></svg>;
   }

@@ -47,7 +47,7 @@ export function ClientProjectCreatePanel({
   }
 
   return (
-    <section className="card" aria-label={ru ? 'Новый проект клиента' : 'New client project'}>
+    <section className={open ? 'card' : 'card is-bare'} aria-label={ru ? 'Новый проект клиента' : 'New client project'}>
       <button type="button" onClick={() => setOpen((value) => !value)} disabled={busy}>
         {ru ? 'Новый проект' : 'New project'}
       </button>

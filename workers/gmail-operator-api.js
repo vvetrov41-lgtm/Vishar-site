@@ -6,8 +6,10 @@ import {
   refreshAccessToken,
   searchThreads,
 } from './lib/google-gmail.js';
+import { listClientImages, readClientImage } from './lib/gmail-attachments.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
 import { enqueueGmailEnquiryAnalysis } from './lib/gmail-enquiry-ai.js';
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 
 const PRODUCTION_SUPABASE_ORIGIN = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const GMAIL_PUBLIC_HOST = 'gmail.vishartattoo.com';
@@ -36,8 +38,9 @@ function bearer(request) {
 }
 
 function corsHeaders(request) {
-  return request.headers.get('origin') === CRM_ORIGIN
-    ? { 'access-control-allow-origin': CRM_ORIGIN, vary: 'Origin' }
+  const origin = request.headers.get('origin');
+  return CRM_ORIGINS.has(origin)
+    ? { 'access-control-allow-origin': origin, vary: 'Origin' }
     : {};
 }
 
@@ -230,6 +233,9 @@ function errorResponse(request, error) {
   if (reason === 'gmail_refresh_token_missing' || reason === 'gmail_refresh_token_revoked') {
     return json(request, 409, { error: 'gmail_reconnect_required' });
   }
+  if (reason === 'gmail_image_unavailable') return json(request, 404, { error: reason });
+  if (reason === 'gmail_image_too_large') return json(request, 413, { error: reason });
+  if (reason === 'gmail_image_type_invalid') return json(request, 415, { error: reason });
   return json(request, 502, { error: 'gmail_provider_unavailable' });
 }
 
@@ -238,13 +244,13 @@ export async function handleGmailOperatorRequest(request, env, fetchImpl = fetch
   if (url.hostname !== GMAIL_PUBLIC_HOST || !operatorPath(url.pathname)) return null;
 
   const origin = request.headers.get('origin');
-  if (origin && origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+  if (origin && !CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
   if (request.method === 'OPTIONS') {
-    if (origin !== CRM_ORIGIN) return json(request, 403, { error: 'origin_denied' });
+    if (!CRM_ORIGINS.has(origin)) return json(request, 403, { error: 'origin_denied' });
     return new Response(null, {
       status: 204,
       headers: {
-        'access-control-allow-origin': CRM_ORIGIN,
+        'access-control-allow-origin': origin,
         'access-control-allow-methods': 'GET, OPTIONS',
         'access-control-allow-headers': 'authorization, content-type',
         'access-control-max-age': '600',
@@ -386,6 +392,41 @@ export async function handleGmailOperatorRequest(request, env, fetchImpl = fetch
           untrusted_content: true,
         })),
         untrusted_content: true,
+      });
+    } catch (error) {
+      return errorResponse(request, error);
+    }
+  }
+
+  // Photos from the client's letters, off until the Worker is told otherwise.
+  const images = /^\/v1\/operator\/enquiries\/([0-9a-f-]{36})\/gmail\/images(?:\/([0-9a-f]{32}))?\/?$/i.exec(url.pathname);
+  if (images && env.GMAIL_ATTACHMENT_IMPORT_ENABLED === 'true') {
+    if (request.method !== 'GET') return methodNotAllowed(request, 'GET, OPTIONS');
+    const token = bearer(request);
+    if (!token) return json(request, 401, { error: 'authentication_required' });
+    const enquiryId = uuid(images[1]);
+    if (!enquiryId) return json(request, 400, { error: 'invalid_enquiry_id' });
+    if ([...url.searchParams.keys()].length) return json(request, 400, { error: 'unexpected_query' });
+    try {
+      const db = createGmailSupabase(env, fetchImpl);
+      const auth = await authorizeOperator(db, token, enquiryId);
+      const target = await resolveTarget(db, auth);
+      const accessToken = await accessForTarget(env, db, target, fetchImpl);
+      if (!images[2]) {
+        return json(request, 200, {
+          enquiry_id: enquiryId,
+          images: await listClientImages(accessToken, target, fetchImpl),
+          untrusted_content: true,
+        });
+      }
+      const image = await readClientImage(accessToken, target, images[2].toLowerCase(), fetchImpl);
+      return new Response(image.bytes, {
+        headers: {
+          ...JSON_HEADERS,
+          'content-type': image.mimeType,
+          'content-disposition': 'attachment',
+          ...corsHeaders(request),
+        },
       });
     } catch (error) {
       return errorResponse(request, error);

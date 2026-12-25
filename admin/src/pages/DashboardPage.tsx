@@ -9,8 +9,11 @@
 // Every row names a person and opens the place the work is done. Nothing above
 // the schedule is a counter, a form or an instruction.
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { RecordRow } from '../components/RecordRow';
+import { TodayNextUp } from '../components/TodayNextUp';
+import { compactMoment, countTodayGroups, TODAY_GROUPS, clientGroupTitle, gatherByClient, groupByClient, todayShort, todayGroupFor, todayVerb, type TodayGroup } from '../lib/today-groups';
+import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
 import { useTodayResource } from '../lib/today-resource';
@@ -23,24 +26,28 @@ import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
 import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
-import { summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
+import { integrationAttentionItems, summariseToday, WAITING_ON_CLIENT_KINDS, type GmailAwaitingReply, type TodayItem } from '../lib/today-workspace';
 import { WaitingOnClients } from '../components/WaitingOnClients';
 import { HealingReviews } from '../components/HealingReviews';
+import { TodayScheduledCheckins } from '../components/TodayScheduledCheckins';
 import { VisitOutcomeCard } from '../components/VisitOutcomeCard';
 import { pulseToTodayItems, type TodayPulse } from '../lib/today-pulse';
 import { typeLabel } from './AppointmentsPage';
+import { calendarSyncItems } from '../lib/today-calendar';
 import { daysAgoIso } from '../lib/appointment-api';
 import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
-import type { ActivityEntry, Enquiry, FollowUp, Project } from '../lib/types';
+import type { Enquiry, FollowUp, Project } from '../lib/types';
 import type { AttentionAcknowledgement, AttentionItemRef } from '../lib/attention-api';
-import { operationalLabel } from '../lib/operational-labels';
+import { integrationHealth, type IntegrationStatus } from '../lib/integration-health';
+import { visibleIntegrationArtistIds } from '../lib/integration-visibility';
 import { enquiryTargetsForToday } from '../lib/today-navigation';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 interface TodayData {
   appointments: Appointment[];
+  integrationStatuses: IntegrationStatus[] | null;
   enquiries: Enquiry[];
   projects: Project[];
   followUps: FollowUp[];
@@ -48,7 +55,6 @@ interface TodayData {
   emailThreads: EmailThread[];
   candidates: MonzoReconciliationCandidate[];
   failedJobCount: number;
-  activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
   clientNames: Map<string, string>;
   /** The server pulse, when it answered. Rendered only while it is enabled. */
@@ -60,43 +66,52 @@ interface TodayCoreData {
   conversations: ConversationSummary[];
   emailThreads: EmailThread[];
   clientNames: Map<string, string>;
+  emailUnavailable?: boolean;
 }
 
 interface TodaySupplementalData {
+  /** Null when the status could not be read, which must not look like health. */
+  integrationStatuses: IntegrationStatus[] | null;
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
+  candidatesUnavailable?: boolean;
   failedJobCount: number;
-  activity: ActivityEntry[];
   acknowledgements: AttentionAcknowledgement[];
   clientNames: Map<string, string>;
 }
 
 const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
+  integrationStatuses: [],
   projects: [],
   followUps: [],
   candidates: [],
   failedJobCount: 0,
-  activity: [],
   acknowledgements: [],
   clientNames: new Map(),
 };
 
+/** A pulse that could not be read; a switched-off one still answers. */
+const PULSE_FAILED: TodayPulse = { generated_at: '', enabled: false, items: [], artists: [] };
+
 export function DashboardPage() {
   const api = useApi();
-  const { profile, memberships } = useSession();
+  const { profile, memberships, checkinHost, checkinDue } = useSession();
   const { t, label, language } = useLanguage();
   const role = profile?.role;
-  const { selectedArtistId, artists, loading: scopeLoading } = useArtistScope();
+  const { selectedArtistId, artists, loading: scopeLoading, error: scopeError } = useArtistScope();
   // Healing and review suggestions ask per artist; "all artists" asks each one.
   const healingArtistIds = selectedArtistId ? [selectedArtistId] : artists.map((artist) => artist.id);
   const mayManageReviews = can(role, 'manageFollowUps');
   const mayManageFinance = canAccess(role, 'manageFinance', memberships);
+  const mayManageIntegrations = canAccess(role, 'manageIntegrations', memberships);
   const mayDismissAttention = can(role, 'manageNotifications');
   const mayViewEnquiries = can(role, 'viewEnquiries');
+  const [showAll, setShowAll] = useState(false);
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedVisits, setSavedVisits] = useState<string[]>([]);
+  const [group, setGroup] = useState<TodayGroup | null>(null);
 
   // Every cache key includes the authenticated profile, capabilities, artist
   // and calendar day. Customer data stays in memory, never browser storage.
@@ -114,7 +129,7 @@ export function DashboardPage() {
   // Pulse already contains client names. It must not wait for navigation,
   // email grouping, the schedule, or a second name-resolution request.
   const pulseState = useTodayResource<TodayPulse | null>(api, readyKey, 'pulse', () =>
-    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => null), 1000);
+    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => PULSE_FAILED), 1000);
   const scheduleState = useTodayResource<{ appointments: Appointment[]; clientNames: Map<string, string> }>(
     api, readyKey, 'schedule', async () => {
       const appointments = can(role, 'viewSessions')
@@ -130,10 +145,10 @@ export function DashboardPage() {
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? todayRequest('enquiries', () => api.listEnquiries({ artistId })) : Promise.resolve([]),
       mayViewEnquiries ? todayRequest('conversations', () => api.listConversations({ limit: 50 })) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => []) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => null) : Promise.resolve([]),
     ]);
 
-    const emailThreads = groupEmailThreads(emailMessages);
+    const emailThreads = groupEmailThreads(emailMessages ?? []);
 
     // Resolve only names needed by the critical path. Project/follow-up-only
     // clients are resolved in the supplemental lane and merged later.
@@ -146,6 +161,7 @@ export function DashboardPage() {
       enquiries,
       conversations,
       emailThreads,
+      emailUnavailable: emailMessages === null,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
   });
@@ -153,22 +169,32 @@ export function DashboardPage() {
   const supplementalState = useTodayResource<TodaySupplementalData>(api, readyKey, 'supplemental', async () => {
     const artistId = selectedArtistId ?? undefined;
 
+    let candidatesUnavailable = false;
     const candidatesPromise: Promise<MonzoReconciliationCandidate[]> = mayManageFinance
       ? (async () => {
         const artistIds = selectedArtistId
           ? [selectedArtistId]
           : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
+        // The database refuses artists whose finance this person cannot see;
+        // asking for them would make an expected refusal look like a failure.
+        const readable = role === 'owner' ? artistIds : artistIds.filter((id) => memberships.some(
+          (membership) => membership.artist_id === id && membership.is_active
+            && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
-          artistIds.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => [])),
+          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => {
+            candidatesUnavailable = true;
+            return [];
+          })),
         )).flat();
       })()
       : Promise.resolve([]);
 
-    const [projects, followUps, failedJobs, activity, acknowledgements, candidates] = await Promise.all([
+    const [integrationStatuses, projects, followUps, failedJobs, acknowledgements, candidates] = await Promise.all([
+      // The same people, and below the same rows, as the Integrations page.
+      mayManageIntegrations ? api.listIntegrationStatus().catch(() => null) : Promise.resolve([]),
       can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
       can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
-      can(role, 'viewActivity') ? api.listActivity({ artistId }) : Promise.resolve([]),
       can(role, 'viewNotifications')
         ? api.listAttentionAcknowledgements(artistId).catch(() => [])
         : Promise.resolve([]),
@@ -181,23 +207,25 @@ export function DashboardPage() {
     ]);
 
     return {
+      integrationStatuses,
       projects,
       followUps,
       candidates,
+      candidatesUnavailable,
       failedJobCount: failedJobs.length,
-      activity,
       acknowledgements,
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
     };
   });
 
-  const gmailState = useTodayResource<GmailAwaitingReply[]>(api, readyKey, 'gmail', async () => {
-    if (!mayViewEnquiries) return [];
+  // `failed` is part of the cached value, so the warning survives a revalidation.
+  const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, readyKey, 'gmail', async () => {
+    if (!mayViewEnquiries) return { items: [], failed: false };
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
-      .then((snapshots) => snapshots.map((entry) => ({
+      .then((snapshots) => ({ failed: false, items: snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      }))).catch(() => []);
+      })) })).catch(() => ({ items: [], failed: true }));
   });
 
   const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
@@ -239,8 +267,13 @@ export function DashboardPage() {
   const conversations = data.conversations.filter(
     (conversation) => !selectedArtistId || conversation.artist_id === selectedArtistId,
   );
-  const gmailAwaitingReply = gmailState.data ?? [];
+  const gmailAwaitingReply = gmailState.data?.items ?? [];
 
+  const visibleIntegrationArtists = visibleIntegrationArtistIds(profile, artists, memberships);
+  const integrationStatuses = (data.integrationStatuses ?? []).filter(
+    (status) => status.owner_kind !== 'artist' || visibleIntegrationArtists.has(status.owner_id));
+  const integrationStatusUnavailable = mayManageIntegrations
+    && (data.integrationStatuses === null || Boolean(supplementalState.error));
   const snapshot = summariseToday({
     now,
     appointments: data.appointments,
@@ -255,12 +288,18 @@ export function DashboardPage() {
     acknowledgements: data.acknowledgements,
     reconciliationCandidates: data.candidates,
     failedJobCount: data.failedJobCount,
+    integrationStatuses,
+    artistId: selectedArtistId ?? null,
     clientName: (clientId) => data.clientNames.get(clientId) ?? null,
   });
   // One engine for Today and Telegram once the server pulse is switched on.
   // The schedule below still comes from the appointments read here.
   const triage = enquiryTargetsForToday(
-    serverPulse ? pulseToTodayItems(serverPulse) : fallbackReady ? snapshot.needsYou : [],
+    serverPulse
+      // Authorised integration status is added beside the server rows, never merged into them:
+      // the server's integration_failure counts failed jobs, integration_attention means a grant needs action.
+      ? [...pulseToTodayItems(serverPulse), ...integrationAttentionItems(integrationStatuses, selectedArtistId ?? null)]
+      : fallbackReady ? snapshot.needsYou : [],
     data.enquiries,
     conversations,
     data.emailThreads,
@@ -270,8 +309,83 @@ export function DashboardPage() {
   // Visit outcomes are their own block of interactive cards, never mixed into
   // the urgent list: a missing outcome is ordinary work, not a CRM fault.
   const visitOutcomes = triage.filter((item) => item.kind === 'visit_outcome');
-  const needsYou = triage.filter((item) => !WAITING_ON_CLIENT_KINDS.includes(item.kind) && item.kind !== 'visit_outcome');
+  // Calendar rows come from the schedule, not from either triage engine.
+  const needsYou = [
+    ...triage.filter((item) => !WAITING_ON_CLIENT_KINDS.includes(item.kind) && item.kind !== 'visit_outcome'),
+    ...calendarSyncItems(data.appointments, { now, language, clientName: (clientId) => data.clientNames.get(clientId) ?? null }),
+  ];
+  // Everything is shown until the operator narrows it, and the filter lets go
+  // by itself once its last row is dealt with, so no row can stay hidden.
+  const groupCounts = countTodayGroups(needsYou);
+  const showGroups = needsYou.length > 4 && TODAY_GROUPS.filter((value) => groupCounts[value] > 0).length > 1;
+  const activeGroup = showGroups && group && groupCounts[group] > 0 ? group : null;
+  const shownNeedsYou = gatherByClient(activeGroup ? needsYou.filter((item) => todayGroupFor(item.kind) === activeGroup) : needsYou);
   const waitingOnClients = triage.filter((item) => WAITING_ON_CLIENT_KINDS.includes(item.kind));
+
+  // Saying nothing needs attention is a claim about every source this person
+  // may read, so it waits for all of them and is withheld if any failed.
+  // Old or missing Gmail data is a gap only while the mailbox is in use: enabled,
+  // or waiting for someone to reconnect it. One switched off on purpose is not a
+  // source. A stale snapshot with no status to explain it stays a gap, and so does
+  // anything behind a status read this person lacks or that failed.
+  const gmailSources = (serverPulse?.artists ?? []).flatMap((artist) => {
+    const source = artist.sources?.gmail_snapshot;
+    if (!mayManageIntegrations || data.integrationStatuses === null) return [{ source, gap: source !== 'fresh' }];
+    const mailboxes = data.integrationStatuses.filter((status) => status.integration_type === 'email'
+      && status.owner_kind === 'artist' && status.owner_id === artist.artist_id);
+    const inUse = mailboxes.some((status) => status.is_enabled || integrationHealth(status) === 'needs_attention');
+    if (mailboxes.length > 0 && !inUse) return [];
+    return [{ source, gap: source === 'stale' || (source === 'unavailable' && inUse) }];
+  });
+  const pulseGmailGap = !gmailSources.some((entry) => entry.gap) ? null
+    : gmailSources.some((entry) => entry.source === 'unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
+  const attentionPending = scopeLoading
+    || (!scheduleState.data && !scheduleState.error)
+    || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error
+      : !fallbackReady || (!gmailState.data && !gmailState.error));
+  const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
+    || (serverPulse
+      ? pulseGmailGap !== null
+      : Boolean(pulseState.data === PULSE_FAILED || coreState.error || supplementalState.error
+        || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
+        || gmailState.data?.failed || gmailState.error));
+
+  const scheduleRows = (rows: Appointment[]) => (
+    <div className="list">
+      {rows.map((appointment) => (
+        <RecordRow
+          key={appointment.id}
+          plain
+          lead={compactMoment(appointment.start_at, now, language)}
+          leadLabel={formatDateTime(appointment.start_at, language)}
+          to={`/appointments/${appointment.id}`}
+          title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
+          summary={<>
+            <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' · '}
+            <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
+          </>}
+          context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty bare />}
+        />
+      ))}
+    </div>
+  );
+  const needsGroups = groupByClient(shownNeedsYou);
+  const visibleGroups = showAll ? needsGroups : needsGroups.slice(0, FIRST_CLIENTS);
+  const foldedMatters = needsGroups.slice(visibleGroups.length).reduce((sum, rows) => sum + rows.length, 0);
+  const renderRow = (item: TodayItem, options: RowOptions) => (
+    <NeedsYouRow
+      key={item.key}
+      item={item}
+      groupTitle={options.groupTitle}
+      continued={options.continued}
+      lead={options.lead}
+      now={now}
+      navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
+      canDismiss={mayDismissAttention && options.dismissable !== false}
+      dismissing={dismissing === item.key}
+      onDismiss={(target) => { void dismissAttention(target, item.key); }}
+    />
+  );
 
   async function dismissAttention(item: AttentionItemRef, key: string) {
     setDismissing(key);
@@ -296,6 +410,16 @@ export function DashboardPage() {
         {formatDate(now.toISOString(), language)} · {sessionCountLabel(language, snapshot.today.length)}
       </p>
 
+      {scheduleState.data ? (
+        <TodayNextUp
+          today={snapshot.today}
+          ahead={snapshot.ahead}
+          clientName={(clientId) => data.clientNames.get(clientId) ?? t('today.noSubject')}
+        />
+      ) : null}
+
+      <div className="today-grid">
+      <div>
       {visitOutcomes.length > 0 || savedVisits.length > 0 ? (
         <Section title={`${t('today.visitOutcomes')}${visitOutcomes.length ? ` · ${visitOutcomes.length}` : ''}`}>
           {savedVisits.map((name, index) => (
@@ -328,58 +452,90 @@ export function DashboardPage() {
 
       <Section title={t('today.needsYou')}>
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
-        {serverPulse ? <PulseSummary pulse={serverPulse} /> : null}
+        {serverPulse ? <PulseSummary pulse={serverPulse} gmailNotice={pulseGmailGap} /> : null}
         {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {/* The server pulse carries its own Gmail notice. */}
+        {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
+          ? <p className="notice warn" role="alert">{t('today.messagesUnknown')}</p> : null}
+        {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
         {!serverPulse && !fallbackReady ? (
           coreState.error || supplementalState.error || pulseState.error ?
             <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :
             <LoadingState label={t('today.loading')} />
         ) : needsYou.length === 0 ? (
-          <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
+          attentionPending ? <LoadingState label={t('today.loading')} />
+            : attentionIncomplete ? (
+              <>
+                <p className="notice warn" role="status">{t('today.incomplete')}</p>
+                <button type="button" className="button" onClick={reload}>{t('common.tryAgain')}</button>
+              </>
+            ) : <EmptyState compact title={t('today.allClear')} hint={t('today.allClearHint')} />
         ) : (
-          <div className="list">
-            {needsYou.map((item) => (
-              <NeedsYouRow
-                key={item.key}
-                item={item}
-                now={now}
-                navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
-                canDismiss={mayDismissAttention}
-                dismissing={dismissing === item.key}
-                onDismiss={(target) => { void dismissAttention(target, item.key); }}
+          <>
+          {showGroups ? (
+            <div className="today-filter" role="group" aria-label={language === 'ru' ? 'Показать' : 'Show'}>
+              {([null, ...TODAY_GROUPS] as (TodayGroup | null)[])
+                .filter((value) => value === null || groupCounts[value] > 0)
+                .map((value) => (
+                  <button key={value ?? 'all'} type="button" aria-pressed={activeGroup === value} onClick={() => { setGroup(value); setShowAll(false); }}>
+                    {GROUP_LABELS[language][value ?? 'all']}
+                    <span className="today-filter-count">{value ? groupCounts[value] : needsYou.length}</span>
+                  </button>
+                ))}
+            </div>
+          ) : null}
+          <div className="list today-needs">
+            {visibleGroups.map((rows, index) => (
+              <NeedsYouGroup
+                key={rows[0]!.clientId ? `client-${rows[0]!.clientId}` : rows[0]!.key}
+                rows={rows}
+                title={clientGroupTitle(rows, data.clientNames.get(rows[0]!.clientId ?? '') ?? null) ?? t('today.noSubject')}
+                first={index === 0}
+                render={renderRow}
               />
             ))}
           </div>
+          {foldedMatters > 0 || (showAll && needsGroups.length > FIRST_CLIENTS) ? (
+            <button type="button" className="today-more" aria-expanded={showAll} onClick={() => setShowAll((value) => !value)}>
+              {showAll ? (language === 'ru' ? 'Свернуть' : 'Show less')
+                : language === 'ru' ? `Показать ещё: ${foldedMatters}` : `Show ${foldedMatters} more`}
+            </button>
+          ) : null}
+          </>
         )}
       </Section>
+      </div>
 
-      <Section
+      <div>
+
+      {/* One block through loading, empty and ready, so nothing jumps. */}
+      <ScheduleFold
         title={t('today.schedule')}
-        action={<Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>}
+        fixed={!scheduleState.data || snapshot.today.length === 0}
+        hint={scheduleState.data && snapshot.today.length > 0
+          ? confirmedLabel(language, snapshot.today.filter((row) => appointmentAttendanceState(row, now.getTime()) === 'client_confirmed').length, snapshot.today.length)
+          : ''}
       >
         {!scheduleState.data ? (
-          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} /> :
-            <LoadingState label={t('today.loading')} />
-        ) : snapshot.today.length === 0 ? (
-          <EmptyState compact title={t('today.noSchedule')} hint={t('today.noScheduleHint')} />
+          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} />
+            : <LoadingState label={t('today.loading')} />
         ) : (
-          <div className="list">
-            {snapshot.today.map((appointment) => (
-              <RecordRow
-                key={appointment.id}
-                to={`/appointments/${appointment.id}`}
-                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                summary={<>
-                  {formatDateTime(appointment.start_at, language)}{' · '}
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
-                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
-                </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
-              />
-            ))}
-          </div>
+          <>
+            {snapshot.today.length === 0
+              ? <EmptyState compact title={t('today.noSchedule')} hint={t('today.noScheduleHint')} />
+              : scheduleRows(snapshot.today)}
+            <Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>
+          </>
         )}
-      </Section>
+      </ScheduleFold>
+
+      {import.meta.env.VITE_SCHEDULED_CHECKIN_CANCELLATION_ENABLED==='true' && !scopeLoading && profile?.id && checkinHost && checkinDue ? (
+        <TodayScheduledCheckins actorId={profile.id} artists={artists.filter(artist=>!selectedArtistId||artist.id===selectedArtistId)}
+          reader={checkinDue} factory={checkinHost} language={language}
+          clientNamesBySession={new Map(data.appointments.flatMap(appointment=>{
+            const name=data.clientNames.get(appointment.client_id);return name?[[appointment.id,name] as const]:[];
+          }))}/>
+      ):null}
 
       <WaitingOnClients
         // A new artist scope is a new list: no undo carried over from another artist.
@@ -401,56 +557,78 @@ export function DashboardPage() {
         />
       ) : null}
 
-      <Section title={t('today.ahead')}>
-        {!scheduleState.data ? (
-          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} /> :
-            <LoadingState label={t('today.loading')} />
-        ) : snapshot.ahead.length === 0 ? (
-          <EmptyState compact title={t('today.noAhead')} />
-        ) : (
-          <div className="list">
-            {snapshot.ahead.map((appointment) => (
-              <RecordRow
-                key={appointment.id}
-                to={`/appointments/${appointment.id}`}
-                title={data.clientNames.get(appointment.client_id) ?? t('today.noSubject')}
-                summary={<>
-                  {formatDateTime(appointment.start_at, language)}{' · '}
-                  <span className="badge">{typeLabel(appointment.appointment_type, language)}</span>{' '}
-                  <ScheduleAttendance appointment={appointment} language={language} now={now.getTime()} lifecycleLabel={label('sessionStatus', appointment.status)} />
-                </>}
-                context={<ArtistRelationship artistIds={[appointment.artist_id]} showEmpty />}
-              />
-            ))}
-          </div>
-        )}
-      </Section>
-
-      {can(role, 'viewActivity') ? (
-        <Section title={t('dashboard.recentActivity')}>
-          {supplementalState.loading && !supplementalState.data ? (
-            <LoadingState label={t('today.loading')} />
-          ) : supplementalState.error ? (
-            <ErrorState message={supplementalState.error} onRetry={supplementalState.reload} />
-          ) : data.activity.length === 0 ? (
-            <EmptyState compact title={t('dashboard.noActivity')} />
-          ) : (
-            <ul className="timeline">
-              {data.activity.slice(0, 8).map((entry) => (
-                <li key={entry.id}>
-                  <div title={entry.event_type}>
-                    {operationalLabel(language, 'event', entry.event_type)}
-                  </div>
-                  <div className="when">
-                    {formatDateTime(entry.occurred_at, language)} · {label('actor', entry.actor_kind)}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Section>
-      ) : null}
+      {!scheduleState.data ? null : snapshot.ahead.length === 0 ? (
+        <Section title={t('today.ahead')}><EmptyState compact title={t('today.noAhead')} /></Section>
+      ) : (
+        <ScheduleFold
+          title={t('today.ahead')}
+          hint={`${snapshot.ahead.length} · ${compactMoment(snapshot.ahead[0]!.start_at, now, language)}, ${data.clientNames.get(snapshot.ahead[0]!.client_id) ?? t('today.noSubject')}`}
+        >
+          {scheduleRows(snapshot.ahead)}
+          <Link to="/appointments" className="badge today-link">{t('today.openCalendar')}</Link>
+        </ScheduleFold>
+      )}
+      </div>
+      </div>
     </>
+  );
+}
+
+const GROUP_LABELS: Record<Language, Record<TodayGroup | 'all', string>> = {
+  en: { all: 'All', clients: 'Clients', bookings: 'Bookings', money: 'Money', system: 'System' },
+  ru: { all: 'Все', clients: 'Клиенты', bookings: 'Записи', money: 'Деньги', system: 'Система' },
+};
+
+/** A day's or a week's bookings in one line until they are asked for. */
+function ScheduleFold({ title, hint, fixed = false, children }: {
+  title: string;
+  hint: string;
+  /** Loading, a failed read or an empty day is shown, not folded away. */
+  fixed?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <section className="card today-fold">
+      <details open={fixed || undefined}>
+        <summary><h2>{title}</h2><span className="today-fold-hint">{hint}</span></summary>
+        {children}
+      </details>
+    </section>
+  );
+}
+
+function confirmedLabel(language: Language, confirmed: number, total: number): string {
+  return language === 'ru' ? `подтвердили ${confirmed} из ${total}` : `${confirmed} of ${total} confirmed`;
+}
+
+/** Everything wanted by one client: the most urgent in view, the rest one tap away. */
+interface RowOptions { groupTitle?: string; continued?: boolean; lead?: boolean; dismissable?: boolean }
+
+const FIRST_CLIENTS = 5;
+
+function NeedsYouGroup({ rows, title, first, render }: {
+  rows: TodayItem[];
+  /** Who the block is about. A single row keeps its own title. */
+  title: string;
+  first: boolean;
+  render: (item: TodayItem, options: RowOptions) => ReactNode;
+}) {
+  const { language } = useLanguage();
+  const [open, setOpen] = useState(false);
+  const [top, ...rest] = rows;
+  if (rest.length === 0) return <>{render(top!, { lead: first })}</>;
+  const words = [...new Set(rest.map((item) => todayShort(item.kind, language)))].join(', ');
+  return (
+    <div className="today-group">
+      {/* Dismissing belongs to the opened client, so a closed row stays calm. */}
+      {render(top!, { groupTitle: title, lead: first, dismissable: open })}
+      {open ? rest.map((item) => render(item, { groupTitle: title, continued: true })) : null}
+      <button type="button" className="today-rest" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+        <span className="visually-hidden">{title}. </span>
+        {open ? (language === 'ru' ? 'Свернуть' : 'Show less')
+          : language === 'ru' ? `Ещё ${rest.length}: ${words}` : `${rest.length} more: ${words}`}
+      </button>
+    </div>
   );
 }
 
@@ -476,6 +654,9 @@ function ScheduleAttendance({ appointment, language, lifecycleLabel, now }: {
  */
 function NeedsYouRow({
   item,
+  groupTitle,
+  continued = false,
+  lead = false,
   now,
   canDismiss,
   navigationPending,
@@ -483,6 +664,12 @@ function NeedsYouRow({
   onDismiss,
 }: {
   item: TodayItem;
+  /** Set inside a client's block: the person, while the row keeps its own subject below. */
+  groupTitle?: string;
+  /** The row above is about the same client, so the name is not shown twice. */
+  continued?: boolean;
+  /** The most urgent row on the screen: the one filled button. */
+  lead?: boolean;
   now: Date;
   canDismiss: boolean;
   navigationPending?: boolean;
@@ -496,12 +683,13 @@ function NeedsYouRow({
   // A row about a person is titled with the person. A row about the system - a
   // batch of failed integration jobs - has no person to name, so it is titled
   // with what happened rather than with an apology for a missing name.
-  const title = item.subject ?? kindLabel;
+  const title = groupTitle ?? item.subject ?? kindLabel;
+  const ownSubject = groupTitle && item.subject !== groupTitle ? item.subject : null;
 
   const when = item.kind === 'overdue_follow_up' && item.at
     ? relativeDue(item.at, now, language).label
     : item.at
-      ? formatDateTime(item.at, language)
+      ? compactMoment(item.at, now, language)
       : null;
 
   const detail = item.kind === 'deposit_outstanding' && item.detail
@@ -525,13 +713,14 @@ function NeedsYouRow({
 
   const content = (
     <>
-      <div className="title">{title}</div>
+      <div className={continued ? 'title visually-hidden' : 'title'}>{title}</div>
       <div className="meta">
-        {item.subject ? (
+        {groupTitle || item.subject ? (
           <><span className={kindBadgeClass}>{kindLabel}</span>{' '}</>
         ) : null}
+        {ownSubject ? <><span className="badge">{ownSubject}</span>{' '}</> : null}
         {detail ? <><span className="badge">{detail}</span>{' '}</> : null}
-        {when}
+        {when ? <span className="today-when" title={item.at ? formatDateTime(item.at, language) : undefined}>{when}</span> : null}
       </div>
       {suggestion ? <div className="meta today-ai-suggestion">{suggestion}</div> : null}
     </>
@@ -540,18 +729,23 @@ function NeedsYouRow({
   if (!item.href || navigationPending) return <div className="row" aria-busy={navigationPending}>{content}</div>;
 
   return (
-    <div className="row today-attention-row">
-      <Link to={item.href} className="today-attention-main">{content}</Link>
+    <div className={['row today-attention-row', item.urgent ? 'is-urgent' : '', continued ? 'is-continued' : '', lead ? 'is-lead' : ''].filter(Boolean).join(' ')}>
+      <Link to={item.href} className="today-attention-main has-verb">
+        <div>{content}</div>
+        <span className="today-verb">{todayVerb(item.kind, language)}</span>
+      </Link>
       {canDismiss && item.acknowledgement ? (
         <button
           type="button"
           className="badge today-dismiss"
+          aria-label={t('today.dismiss')}
+          title={t('today.dismiss')}
           disabled={dismissing}
           onClick={() => onDismiss(item.acknowledgement!)}
         >
-          {t('today.dismiss')}
+          ×
         </button>
-      ) : null}
+      ) : <span className="today-no-dismiss" aria-hidden="true" />}
     </div>
   );
 }
@@ -561,7 +755,10 @@ function NeedsYouRow({
  * pulse. A source that could not be read is said out loud rather than shown
  * as nothing having happened.
  */
-function PulseSummary({ pulse }: { pulse: TodayPulse }) {
+function PulseSummary({ pulse, gmailNotice }: {
+  pulse: TodayPulse;
+  gmailNotice: 'today.gmailStale' | 'today.gmailUnavailable' | null;
+}) {
   const { t } = useLanguage();
   if (pulse.artists.length === 0) return null;
   const sum = (pick: (a: TodayPulse['artists'][number]) => number) =>
@@ -569,9 +766,6 @@ function PulseSummary({ pulse }: { pulse: TodayPulse }) {
   const medians = pulse.artists
     .map((artist) => artist.median_first_reply_hours)
     .filter((value): value is number => typeof value === 'number');
-  const gmailSnapshots = pulse.artists.map((artist) => artist.sources?.gmail_snapshot);
-  const gmailNotice = gmailSnapshots.includes('unavailable') ? 'today.gmailUnavailable'
-    : gmailSnapshots.includes('stale') ? 'today.gmailStale' : null;
   return (
     <div className="today-pulse-summary">
       <p className="meta">

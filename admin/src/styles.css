@@ -1,21 +1,38 @@
 /* Mobile-first CRM styling. Hand-written and small: a design-system dependency
    would be more code to audit than the whole application. */
 
+/* Inter, self-hosted: the CRM policy allows fonts from its own origin only.
+   Licence: public/fonts/Inter-LICENSE.txt (OFL). */
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/inter-cyrillic-400-normal.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('/fonts/inter-latin-400-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/inter-cyrillic-500-normal.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 500; font-display: swap; src: url('/fonts/inter-latin-500-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/inter-cyrillic-600-normal.woff2') format('woff2'); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: 'Inter'; font-style: normal; font-weight: 600; font-display: swap; src: url('/fonts/inter-latin-600-normal.woff2') format('woff2'); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
 :root {
   color-scheme: dark;
-  --bg: #0b0b0c;
-  --surface: #161617;
-  --surface-raised: #1e1e20;
-  --surface-overlay: #242426;
-  --border: rgba(255, 255, 255, 0.12);
-  --border-strong: rgba(255, 255, 255, 0.2);
-  --text: #f5f5f7;
-  --muted: rgba(245, 245, 247, 0.58);
-  --faint: rgba(245, 245, 247, 0.38);
-  --accent: #4c8dff;
-  --danger: #ff6b6b;
-  --warn: #ffcc66;
-  --ok: #5ddba0;
+  /* The palette of vishartattoo.com: black ground, paper text, steel accent.
+     Text colours are solid so their contrast is the same on every surface:
+     on --surface-raised, --muted reads at 8:1 and --faint at 4.9:1. */
+  --bg: #000;
+  --surface: #0e0f10;
+  --surface-raised: #191b1c;
+  --surface-overlay: #202324;
+  --border: rgb(255 255 255 / 13%);
+  --border-strong: rgb(255 255 255 / 26%);
+  --text: #f6f4ef;
+  --muted: #b2b0ac;
+  --faint: #8d8b87;
+  --accent: #9dbdd0;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-line: color-mix(in srgb, var(--accent) 42%, transparent);
+  --on-accent: #06090b;
+  --danger: #ff8a80;
+  --warn: #f0c274;
+  --ok: #82d3a6;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --topbar-height: 60px;
   --radius: 14px;
   --tap: 44px;
   --mobile-nav-height: 68px;
@@ -31,8 +48,9 @@ body {
   min-width: 0;
   background: var(--bg);
   color: var(--text);
-  font: 16px/1.5 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font: 16px/1.5 Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
+  font-synthesis: none;
 }
 
 a { color: inherit; }
@@ -50,56 +68,67 @@ a { color: inherit; }
 /* Persistent navigation is reserved for tablet/desktop widths. */
 .sidebar { display: none; }
 
+/* One row on every width: where you are, whose work it is, search, account.
+   The identity and account sit in .topbar-main, so on a phone that wrapper
+   dissolves and the four parts order themselves in a single line. */
 .topbar {
   position: sticky;
   top: 0;
   z-index: 12;
-  display: grid;
-  gap: 12px;
-  padding: 12px 16px;
-  padding-top: calc(12px + env(safe-area-inset-top));
-  background: rgba(11, 11, 12, 0.94);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: calc(var(--topbar-height) + env(safe-area-inset-top));
+  padding: 6px 16px;
+  padding-top: calc(6px + env(safe-area-inset-top));
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border);
 }
-.topbar-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-width: 0;
-}
-.topbar-identity { min-width: 0; }
+.topbar-main { display: contents; }
+/* The page name gives way last; the selected artist shortens before it. */
+.topbar-identity { order: 1; flex: 1 1 auto; min-width: 0; }
 .topbar h1 {
   margin: 0;
-  font-size: 1.15rem;
-  line-height: 1.2;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  overflow: hidden;
+  font-size: 1.3rem;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.topbar-page-title { display: none; }
-
-.artist-scope-control {
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-}
-.artist-scope-control label {
-  margin: 0 0 5px;
-  font-size: 0.7rem;
-  line-height: 1.2;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
+.artist-scope-control { order: 2; flex: 0 1000 auto; min-width: 72px; margin: 0; }
 .artist-scope-control select {
   width: 100%;
-  max-width: none;
+  max-width: 42vw;
+  text-overflow: ellipsis;
   min-height: var(--tap);
-  font-weight: 550;
+  padding: 8px 4px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
   text-overflow: ellipsis;
 }
+.artist-scope-control select:hover { color: var(--text); }
+.artist-scope-control option { background: var(--surface-overlay); color: var(--text); }
+.quick-trigger { order: 3; }
+/* A page that ignores the artist filter says so where the filter would be.
+   The explanation needs room, so a phone keeps it for screen readers. */
+.scope-note { margin: 0; color: var(--muted); font-size: 0.78rem; line-height: 1.35; }
+.scope-note strong { color: var(--muted); font-size: 0.85rem; font-weight: 400; }
+@media (max-width: 899px) {
+  .scope-note > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topbar:has(.is-note .notice) { flex-wrap: wrap; }
+  .artist-scope-control.is-note:has(.notice) { order: 5; flex: 1 0 100%; }
+}
+
 
 .profile-menu {
+  order: 4;
   position: relative;
   flex: 0 0 auto;
 }
@@ -132,7 +161,7 @@ a { color: inherit; }
   background: var(--surface-raised);
   color: var(--text);
   font-size: 0.76rem;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.02em;
 }
 .profile-trigger-copy {
@@ -184,7 +213,7 @@ a { color: inherit; }
   margin-top: 6px;
   color: var(--accent);
   font-size: 0.78rem;
-  font-weight: 550;
+  font-weight: 500;
 }
 .profile-panel-user { display: block; padding: 0; }
 .profile-panel-user strong,
@@ -210,7 +239,7 @@ a { color: inherit; }
 .account-field > small { display: block; margin-top: 6px; color: var(--muted); font-size: 0.78rem; }
 .account-value { display: block; overflow-wrap: anywhere; }
 .account-note { align-self: center; color: var(--ok); font-size: 0.82rem; }
-.account-danger { border-color: rgba(255, 107, 107, 0.4); }
+.account-danger { border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .account-danger h3 { color: var(--danger); }
 .account-danger p { margin: 0 0 10px; color: var(--muted); font-size: 0.85rem; }
 
@@ -236,7 +265,7 @@ a { color: inherit; }
   grid-template-columns: repeat(5, minmax(0, 1fr));
   min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
-  background: rgba(11, 11, 12, 0.97);
+  background: color-mix(in srgb, var(--bg) 96%, transparent);
   backdrop-filter: blur(16px);
   border-top: 1px solid var(--border);
 }
@@ -253,7 +282,7 @@ a { color: inherit; }
   border-radius: 0;
   background: transparent;
   color: var(--muted);
-  font-size: 0.67rem;
+  font-size: 0.72rem;
   line-height: 1.1;
   font-weight: 500;
   text-align: center;
@@ -269,8 +298,8 @@ a { color: inherit; }
 }
 .tabbar-item[aria-current='page'] {
   color: var(--text);
-  box-shadow: inset 0 2px 0 var(--accent);
 }
+.tabbar-item[aria-current='page'] svg { color: var(--accent); }
 .tabbar-item:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -4px;
@@ -329,8 +358,8 @@ a { color: inherit; }
 }
 .nav-sheet-link svg { flex: 0 0 auto; }
 .nav-sheet-link[aria-current='page'] {
-  border-color: rgba(76, 141, 255, 0.38);
-  background: rgba(76, 141, 255, 0.1);
+  border-color: transparent;
+  background: var(--surface-raised);
   color: var(--text);
 }
 
@@ -338,13 +367,14 @@ a { color: inherit; }
   min-width: 0;
   max-width: 100%;
   background: var(--surface);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   border-radius: var(--radius);
-  padding: 16px;
+  padding: 18px 16px;
   margin-bottom: 12px;
 }
 .card > * { min-width: 0; }
-.card h2, .card h3 { margin: 0 0 8px; font-size: 0.95rem; font-weight: 600; }
+.card h2, .card h3 { margin: 0 0 10px; font-size: 1.12rem; line-height: 1.3; font-weight: 500; letter-spacing: -0.02em; }
+.card h3 { font-size: 1rem; }
 
 .list { display: flex; flex-direction: column; gap: 10px; }
 .row {
@@ -360,20 +390,36 @@ a { color: inherit; }
   min-height: var(--tap);
 }
 .row > * { min-width: 0; }
+/* Records in one list are one surface with hairlines between them. A bordered
+   card per record, inside a bordered card, gave every row the same weight as
+   the section around it and cost a phone about a third of its rows. */
+.list > .row {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  padding: 12px 0;
+}
+.list:has(> .row) { gap: 0; }
+.list > .row:first-child { border-top-color: transparent; }
+.list > a.row, .list > .row:has(> a) { transition: background-color .18s var(--ease); }
+@media (hover: hover) {
+  .list > a.row:hover, .list > .row:has(> a):hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+}
 .row:focus-visible, a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.row .title { font-weight: 600; }
+.row .title { font-weight: 500; letter-spacing: -0.01em; }
 .row .meta { color: var(--muted); font-size: 0.82rem; margin-top: 4px; }
 
 .badge {
   display: inline-block;
   max-width: 100%;
   overflow-wrap: anywhere;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   border: 1px solid var(--border);
   color: var(--muted);
 }
@@ -410,12 +456,14 @@ a.badge:hover, button.badge:hover {
   min-height: 32px;
 }
 
-.badge.ok { color: var(--ok); border-color: rgba(93, 219, 160, 0.4); }
-.badge.warn { color: var(--warn); border-color: rgba(255, 204, 102, 0.4); }
-.badge.danger { color: var(--danger); border-color: rgba(255, 107, 107, 0.4); }
+.tone-ok { color: var(--ok); }
+.tone-warn { color: var(--warn); }
+.badge.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.badge.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 
 .stat { display: flex; align-items: baseline; gap: 8px; }
-.stat .value { font-size: 1.6rem; font-weight: 650; }
+.stat .value { font-size: 1.6rem; font-weight: 600; }
 .stat .label { color: var(--muted); font-size: 0.82rem; }
 .dashboard-metrics {
   display: grid;
@@ -430,7 +478,7 @@ a.badge:hover, button.badge:hover {
 }
 .dashboard-metric .label { line-height: 1.25; overflow-wrap: anywhere; }
 
-label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; }
+label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
 input, select, textarea {
   width: 100%;
   min-height: var(--tap);
@@ -448,13 +496,16 @@ button {
   padding: 10px 16px;
   border-radius: 999px;
   border: 1px solid var(--border);
-  background: var(--surface-raised);
+  background: transparent;
   color: var(--text);
   font: inherit;
-  font-weight: 550;
+  font-weight: 500;
   cursor: pointer;
+  transition: background-color .18s var(--ease), border-color .18s var(--ease);
 }
-button.primary { background: var(--text); color: #000; border-color: transparent; }
+@media (hover: hover) { button:not(:disabled):hover { border-color: var(--border-strong); } }
+button.primary, button.primary:not(:disabled):hover { background: var(--text); color: #000; border-color: transparent; }
+button.primary:not(:disabled):hover { background: #dedbd6; }
 button.danger { color: var(--danger); }
 button:disabled { opacity: 0.5; cursor: not-allowed; }
 
@@ -574,12 +625,23 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   border: 1px solid var(--border);
   background: var(--surface-raised);
   color: var(--text);
-  font-weight: 550;
+  font-weight: 500;
   font-size: 0.9rem;
   text-decoration: none;
   overflow-wrap: anywhere;
 }
 .action-link.primary { background: var(--text); color: #000; border-color: transparent; }
+
+.back-line a { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); color: var(--muted); text-decoration: none; }
+.back-line a:hover { color: var(--text); }
+
+/* The search over a list: a field, not a card with a field in it. */
+.list-search { margin: 0 0 14px; }
+.list-search input { min-height: 48px; border-radius: 12px; }
+.list-filter { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.list-filter button { min-height: var(--tap); padding: 0 15px; color: var(--muted); font-size: 0.88rem; }
+.list-filter button[aria-pressed='true'] { border-color: transparent; background: var(--text); color: #000; }
+.list-filter span { margin-left: 5px; font-variant-numeric: tabular-nums; }
 
 /* Today ------------------------------------------------------------------ */
 
@@ -608,9 +670,9 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   text-decoration: none;
 }
 .badge.today-new-enquiry {
-  color: #8ab6ff;
-  border-color: rgba(76, 141, 255, 0.55);
-  background: rgba(76, 141, 255, 0.14);
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 .today-dismiss {
   white-space: nowrap;
@@ -641,7 +703,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .client-workspace-header .client-workspace-name {
   margin: 0;
   font-size: 1.25rem;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .client-workspace-contact {
@@ -666,9 +728,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .client-workspace-state dt {
   margin: 0;
   color: var(--muted);
-  font-size: 0.72rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-size: 0.8rem;
 }
 .client-workspace-state dd { margin: 2px 0 0; min-width: 0; }
 .client-workspace-fact {
@@ -707,8 +767,8 @@ a.client-workspace-fact { min-height: var(--tap); }
 }
 
 .notice { border: 1px solid var(--border); border-radius: var(--radius); padding: 12px; font-size: 0.85rem; color: var(--muted); }
-.notice.warn { border-color: rgba(255, 204, 102, 0.4); color: var(--warn); }
-.notice.ok { border-color: rgba(93, 219, 160, 0.4); color: var(--ok); }
+.notice.warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); color: var(--warn); }
+.notice.ok { border-color: color-mix(in srgb, var(--ok) 40%, transparent); color: var(--ok); }
 .notice a { color: inherit; }
 
 /* One acknowledgement control, shared by every booking form. */
@@ -732,12 +792,12 @@ a.client-workspace-fact { min-height: var(--tap); }
   display: block;
   margin: 0 0 4px;
   padding-inline: 12px;
-  color: var(--muted);
-  font-size: 0.68rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  color: var(--faint);
+  font-size: 0.75rem;
+  font-weight: 500;
 }
+.sidebar-group-hub { padding-block: 4px; border-radius: 6px; text-decoration: none; }
+.sidebar-group-hub:hover, .sidebar-group-hub[aria-current='page'] { color: var(--text); }
 
 /* Payments setup, collapsed out of the daily surface. */
 .payments-setup > summary {
@@ -833,7 +893,7 @@ a.client-workspace-fact { min-height: var(--tap); }
     flex-direction: column;
     gap: 18px;
     padding: 20px 14px;
-    background: #101011;
+    background: var(--bg);
     border-right: 1px solid var(--border);
   }
   .sidebar-brand {
@@ -848,26 +908,34 @@ a.client-workspace-fact { min-height: var(--tap); }
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    border-radius: 11px;
+    border-radius: 50%;
     background: var(--text);
-    color: #050505;
-    font-weight: 800;
+    color: #000;
+    font-weight: 600;
   }
   .sidebar-brand strong,
   .sidebar-brand small { display: block; line-height: 1.1; }
   .sidebar-brand small { margin-top: 3px; color: var(--muted); font-size: 0.72rem; letter-spacing: 0.08em; }
-  .sidebar-nav { display: flex; flex-direction: column; gap: 4px; }
+  /* Scrolls on its own: on a short window the last entries were cut off. */
+  .sidebar-nav { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
   .sidebar-link {
-    min-height: 46px;
+    position: relative;
+    min-height: 38px;
     display: flex;
     align-items: center;
     gap: 11px;
-    padding: 9px 10px;
-    border-radius: 11px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 0.92rem;
+    line-height: 1.25;
+    transition: color .18s var(--ease), background-color .18s var(--ease);
     color: var(--muted);
     text-decoration: none;
   }
-  .sidebar-link svg { flex: 0 0 auto; width: 20px; height: 20px; }
+  .sidebar-link svg { flex: 0 0 auto; width: 18px; height: 18px; }
+  .sidebar-link:hover { color: var(--text); background: var(--surface); }
+  .sidebar-link:focus-visible, .sidebar-group-hub:focus-visible { outline-offset: -2px; }
+  .sidebar-link[aria-current='page'] svg { color: var(--accent); }
   .sidebar-link[aria-current='page'] {
     background: var(--surface-raised);
     color: var(--text);
@@ -898,27 +966,23 @@ a.client-workspace-fact { min-height: var(--tap); }
   .sidebar-user-copy small { margin-top: 3px; color: var(--muted); font-size: 0.68rem; }
 
   .app-workspace { min-height: 100dvh; }
-  .topbar {
-    grid-template-columns: minmax(180px, 1fr) minmax(260px, 360px);
-    align-items: end;
-    gap: 24px;
-    padding: 15px 24px;
-  }
-  .topbar-main { order: 1; }
-  .artist-scope-control { order: 2; }
-  .topbar-brand { display: none; }
-  .topbar-page-title { display: inline; }
-  .topbar h1 { font-size: 1.25rem; }
+  :root { --topbar-height: 72px; }
+  .topbar { flex-wrap: nowrap; gap: 16px; padding: 10px 32px; }
+  .artist-scope-control select { max-width: 240px; padding-inline: 10px; }
+  .artist-scope-control.is-note { flex: 0 1 auto; }
+  .scope-note { text-align: right; }
+  .scope-note strong { margin-right: 6px; color: var(--text); font-size: inherit; }
+  .topbar h1 { font-size: 1.9rem; }
   .profile-trigger-copy { display: block; }
   .profile-chevron { display: inline; }
-  .container { max-width: 1120px; padding: 24px; }
+  .container { max-width: 1240px; padding: 24px 32px 64px; }
   .tabbar, .nav-sheet, .nav-sheet-backdrop { display: none; }
 }
 
 @media (max-width: 380px) {
   .topbar { padding-left: 12px; padding-right: 12px; }
   .container { padding-left: 12px; padding-right: 12px; }
-  .tabbar-item { font-size: 0.62rem; }
+  .tabbar-item { font-size: 0.68rem; }
   .card { padding: 14px; }
 }
 
@@ -1176,7 +1240,7 @@ button.booking-slot .title { font-variant-numeric: tabular-nums; }
 .enquiry-board-column-header h2 {
   margin: 0;
   font-size: 0.9rem;
-  font-weight: 650;
+  font-weight: 600;
 }
 .enquiry-board-stack { display: flex; flex-direction: column; gap: 8px; }
 .enquiry-board-empty {
@@ -1204,7 +1268,7 @@ button.booking-slot .title { font-variant-numeric: tabular-nums; }
 }
 .enquiry-board-card-title {
   font-size: 0.92rem;
-  font-weight: 650;
+  font-weight: 600;
   overflow-wrap: anywhere;
 }
 .enquiry-board-card-status { margin-top: 6px; }
@@ -1423,3 +1487,91 @@ section.card[id] { scroll-margin-top: 56px; }
 .healing-channel-choice { display: grid; gap: .4rem; min-width: 0; }
 .healing-channel-choice select { width: 100%; min-width: 0; max-width: 100%; font-size: 16px; }
 .healing-channel-choice .meta { margin: 0; }
+
+/* Second pass: shared feel ------------------------------------------------ */
+
+button:not(:disabled):active, .action-link:active { transform: scale(.97); }
+button { transition: background-color .18s var(--ease), border-color .18s var(--ease), transform .18s var(--ease); }
+.card { border-radius: 22px; }
+.nav-sheet { border-radius: 28px; transition: transform .28s var(--ease); }
+.nav-sheet-head { margin: -8px -14px 0; padding: 10px 14px 0; touch-action: none; }
+.card select, .calendar-type select {
+  appearance: none;
+  padding-right: 34px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%);
+  background-position: calc(100% - 19px) 55%, calc(100% - 14px) 55%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+/* A client's page opens with the person, then what is true about them now. */
+.card.client-workspace-header { padding: 8px 0 0; background: none; }
+/* A project carries its client's name the same way, over its own controls. */
+.card.record-hero { padding: 8px 0 12px; background: none; }
+.card h2.record-headline { margin: 0 0 6px; }
+.card h2.record-headline,
+.client-workspace-header .client-workspace-name { font-size: clamp(2.5rem, 1.7rem + 3.4vw, 4.6rem); line-height: 1; font-weight: 600; letter-spacing: -.055em; }
+.client-workspace-contact { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.client-workspace-contact a { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; border: 1px solid var(--border); border-radius: 999px; color: var(--text); font-size: .92rem; text-decoration: none; }
+.client-workspace-state { margin-top: 20px; padding-top: 0; border-top: 0; gap: 0; }
+.client-workspace-state > div { padding: 10px 0; border-top: 1px solid var(--border); }
+.client-workspace-state dt { font-size: .84rem; }
+.client-workspace-fact { font-size: 1rem; }
+.client-next-action h2 { margin-bottom: 4px; }
+@media (hover: hover) { .client-workspace-contact a:hover { border-color: var(--border-strong); } }
+@media (min-width: 640px) { .client-workspace-state { gap: 0 28px; } }
+@media (min-width: 1100px) { .client-workspace-state { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.card.is-bare { padding: 0; background: none; }
+/* A project's own controls sit on one line under its name on a wide screen. */
+.record-hero select { max-width: 280px; }
+.record-hero h2 + p { font-size: 1.1rem !important; color: var(--text) !important; }
+@media (min-width: 900px) {
+  .client-next-action { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 24px; }
+  .client-next-action > h2, .client-next-action > .client-next-action-why { grid-column: 1; }
+  .client-next-action > .actions { grid-area: 1 / 2 / span 2; margin: 0; }
+}
+.record-hero { display: flex; flex-wrap: wrap; align-items: end; gap: 0 10px; }
+.record-hero > * { flex: 1 1 100%; }
+.record-hero > div:has(> button), .record-hero > .actions, .record-hero > div:has(> select) { flex: 0 0 auto; }
+.record-hero > .actions .badge { display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 16px; font-size: .92rem; }
+@media (min-width: 900px) { .record-hero > div:has(> select) { min-width: 220px; margin-left: auto; } }
+.client-next-action-when { margin: 0 0 2px; font-weight: 500; }
+@media (max-width: 640px) {
+  .enquiry-toolbar .enquiry-view-toggle button { padding-inline: 10px; }
+  .enquiry-toolbar .toolbar-status { flex-basis: 110px; }
+  .enquiry-toolbar-card { padding: 0; background: none; }
+  details.card.enquiry-manual { padding-block: 8px; }
+}
+.project-session-tools { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.project-session-tools > * { margin: 0; }
+.project-session-tools > :has(input, select, textarea) { flex-basis: 100%; }
+@media (max-width: 640px) {
+  /* Short facts sit two to a row, so the work starts a screen sooner. */
+  .client-workspace-state { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
+  .client-workspace-state > .client-email-fact { grid-column: 1 / -1; }
+}
+/* The checkout carries its own top spacing for the places where it stands alone. */
+.project-session-tools > .session-checkout { margin-top: 0 !important; }
+
+/* The deposit state is the fact a project row exists to show: it wraps rather than being cut. */
+@media (max-width: 899px) {
+  .is-columns .crm-record-row-content > .meta { overflow: visible; white-space: normal; }
+}
+@media (max-width: 640px) {
+  /* Three figures on one line. */
+  .payments-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: start; }
+  .payments-overview .payments-stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-width: 0; }
+  .payments-overview .payments-stat strong { order: -1; }
+  /* Who and when get the full width; the amount button sits under them. */
+  .payments-session-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+  .payments-session-row .payments-session-action { align-self: flex-start; }
+  /* One answer is the usual one; the two others share the next line. */
+  .payments-list .button-row > .primary-button { flex: 1 1 100%; }
+  .payments-list .button-row > .secondary-button { flex: 1 1 0; min-width: 0; padding-inline: 10px; }
+}
+
+/* A long screen name takes two short lines rather than losing its end. */
+@media (max-width: 640px) {
+  .topbar h1 { font-size: 1.08rem; line-height: 1.15; white-space: normal; }
+}
+.card-list { list-style: none; margin: 0; padding: 0; }

@@ -18,6 +18,7 @@ import { conversationNeedsReply, type ConversationSummary } from './communicatio
 import { clientEmailThreadKey, emailThreadRouteKey, threadNeedsOperator, type EmailThread } from './email-threads';
 import { isActionableConversation } from './inbox-items';
 import type { MonzoReconciliationCandidate } from './payment-api';
+import { integrationHealth, type IntegrationStatus } from './integration-health';
 import { enquiryHeadline } from './enquiry-summary';
 import type { Enquiry, FollowUp, Project } from './types';
 
@@ -32,6 +33,9 @@ export type TodayItemKind =
   | 'new_enquiry'
   | 'overdue_follow_up'
   | 'integration_failure'
+  | 'integration_attention'
+  // A booking Google Calendar does not show as the CRM has it.
+  | 'calendar_sync'
   // Only the server pulse produces these (Phase 4): they need the
   // deterministic attention layer, which the browser cannot compute.
   | 'conflict'
@@ -63,6 +67,7 @@ const KIND_ORDER: TodayItemKind[] = [
   'new_enquiry',
   'overdue_follow_up',
   'integration_failure',
+  'integration_attention',
 ];
 
 export interface TodayItem {
@@ -145,6 +150,15 @@ export interface TodayInput {
   acknowledgements: AttentionAcknowledgement[];
   reconciliationCandidates: MonzoReconciliationCandidate[];
   failedJobCount: number;
+  /**
+   * Server-authorised integration status (list_integration_status). Only rows
+   * that integrationHealth() classes as needs_attention become Today items, so
+   * a revoked grant stays visible whatever the cached last success says, and an
+   * intentionally disabled integration stays silent.
+   */
+  integrationStatuses?: IntegrationStatus[];
+  /** When set, only that artist's own integrations, plus workspace-owned ones, appear. */
+  artistId?: string | null;
   /** Resolves a client id to a name, so no row is identified by a uuid. */
   clientName: (clientId: string) => string | null;
 }
@@ -159,6 +173,40 @@ function time(value: string | null | undefined): number {
 
 function startOfDay(date: Date, dayOffset = 0): number {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate() + dayOffset).getTime();
+}
+
+/**
+ * Today rows for integrations that need the operator to act. Shared by the
+ * browser fallback and the server-pulse path, so both show a revoked grant the
+ * same way and neither merges it into the failed-delivery row.
+ */
+export function integrationAttentionItems(
+  statuses: IntegrationStatus[],
+  artistId?: string | null,
+): TodayItem[] {
+  const items: TodayItem[] = [];
+  const seen = new Set<string>();
+  for (const status of statuses) {
+    if (seen.has(status.integration_id)) continue;
+    seen.add(status.integration_id);
+    if (artistId && status.owner_kind === 'artist' && status.owner_id !== artistId) continue;
+    // A workspace connection that names its artists concerns only them.
+    if (artistId && status.owner_kind !== 'artist' && status.assigned_artist_ids.length
+      && !status.assigned_artist_ids.includes(artistId)) continue;
+    if (integrationHealth(status) !== 'needs_attention') continue;
+    items.push({
+      key: `integration-attention-${status.integration_id}`,
+      kind: 'integration_attention',
+      // Telegram has its own page; the Integrations list leaves it out.
+      href: status.integration_type === 'telegram' ? '/integrations/telegram' : '/integrations',
+      subject: status.display_label ?? status.provider,
+      at: status.last_error_at,
+      detail: null,
+      urgent: false,
+      acknowledgement: null,
+    });
+  }
+  return items;
 }
 
 export function summariseToday(input: TodayInput): TodaySnapshot {
@@ -198,6 +246,7 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       key: `reschedule-${appointment.id}`,
       kind: 'reschedule_requested',
       href: `/appointments/${appointment.id}`,
+      clientId: appointment.client_id,
       subject: input.clientName(appointment.client_id),
       at: appointment.start_at,
       detail: null,
@@ -309,6 +358,7 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       key: `unconfirmed-${appointment.id}`,
       kind: 'unconfirmed_appointment',
       href: `/appointments/${appointment.id}`,
+      clientId: appointment.client_id,
       subject: input.clientName(appointment.client_id),
       at: appointment.start_at,
       detail: null,
@@ -341,6 +391,7 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       key: `deposit-${project.id}`,
       kind: 'deposit_outstanding',
       href: `/projects/${project.id}`,
+      clientId: project.client_id,
       subject: input.clientName(project.client_id),
       at: appointment.start_at,
       detail: project.deposit_status,
@@ -361,6 +412,7 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       key: `enquiry-${enquiry.id}`,
       kind: 'new_enquiry',
       href: `/enquiries/${enquiry.id}`,
+      clientId: enquiry.client_id,
       subject: input.clientName(enquiry.client_id),
       at: enquiry.created_at,
       detail: enquiryHeadline(enquiry),
@@ -403,6 +455,8 @@ export function summariseToday(input: TodayInput): TodaySnapshot {
       acknowledgement: null,
     });
   }
+
+  items.push(...integrationAttentionItems(input.integrationStatuses ?? [], input.artistId));
 
   items.sort((left, right) => {
     const kindDelta = KIND_ORDER.indexOf(left.kind) - KIND_ORDER.indexOf(right.kind);
