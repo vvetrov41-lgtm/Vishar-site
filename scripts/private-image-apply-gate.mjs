@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks for the one private image apply (#1636, 20261223084100). Read-only:
 // GitHub run metadata, git blobs, the backup list and a read_only query.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
@@ -83,13 +83,18 @@ export const STATE_QUERY = `select
   (select coalesce(json_agg(distinct pg_get_userbyid(p.proowner)), '[]'::json) from pg_proc p
      where p.pronamespace = 'public'::regnamespace and p.proname like 'gpt\\_%'
        and p.oid <> all(select to_regprocedure(f.name)::oid from unnest(${LIST}) f(name)
-         where to_regprocedure(f.name) is not null)) as gpt_owners`;
+         where to_regprocedure(f.name) is not null)) as gpt_owners,
+  (select coalesce(json_agg(distinct pg_get_userbyid(p.proowner)), '[]'::json)
+     from unnest(${LIST}) f(name)
+     join pg_proc p on p.oid = to_regprocedure(f.name)) as image_owners`;
 
 const COMMON = { grantees: [], effective: [], members: [], gpt_owners: [MIGRATOR] };
+const PRIOR = { applied: 468, head: '20261221083000', recorded: false, functions: 0, image_owners: [] };
 const EXPECTED = {
-  preflight: { applied: 468, head: '20261221083000', recorded: false, functions: 0, default_grantees: [], ...COMMON },
-  readback: { applied: 469, head: VERSION, recorded: true, functions: 2, ...COMMON },
+  preflight: { ...PRIOR, default_grantees: [], ...COMMON },
+  readback: { applied: 469, head: VERSION, recorded: true, functions: 2, image_owners: [MIGRATOR], ...COMMON },
 };
+const matches = (row, want) => Object.keys(want).every(key => JSON.stringify(row?.[key]) === JSON.stringify(want[key]));
 function oneRow(rows) {
   requireThat(Array.isArray(rows) && rows.length === 1, 'Unexpected production state answer');
   return rows[0];
@@ -103,13 +108,33 @@ export function verifyState(phase, rows) {
       `Image ${phase} failed: ${key} is ${JSON.stringify(row[key])}, expected ${JSON.stringify(want[key])}`);
   }
 }
-// What the push left behind, whatever the job reported.
+// What the push left behind, whatever the job reported. Anything missing,
+// malformed or unexpected is inconsistent.
 export function classify(rows) {
-  const row = oneRow(rows);
-  if (row.applied === 468 && row.recorded === false && row.functions === 0) return 'absent';
-  if (row.applied === 469 && row.head === VERSION && row.recorded === true && row.functions === 2
-      && row.grantees?.length === 0 && row.effective?.length === 0) return 'committed';
+  const row = Array.isArray(rows) && rows.length === 1 ? rows[0] : null;
+  if (matches(row, PRIOR)) return 'absent';
+  if (matches(row, EXPECTED.readback)) return 'committed';
   return 'inconsistent';
+}
+
+// The default ACL checks describe MIGRATOR, so the push must log in as it. The
+// pinned CLI connects directly as `postgres`, or through the pooler with the
+// username from supabase/.temp/pooler-url or, without that file, from the
+// pooler configuration API. Never print a connection string.
+export function verifyMigratorLogin(connectionString, ref) {
+  let user = '';
+  try {
+    user = decodeURIComponent(new URL(connectionString.trim().replace('[YOUR-PASSWORD]', 'x')).username);
+  } catch { /* reported below, without the value */ }
+  requireThat(user === MIGRATOR || user === `${MIGRATOR}.${ref}`,
+    `Pooler login is not the ${MIGRATOR} role of this project; refusing to apply`);
+}
+export function verifyMigratorPaths(linkedUrl, poolers, ref) {
+  requireThat(Array.isArray(poolers), 'Unexpected pooler configuration answer');
+  const primary = poolers.filter(entry => entry?.database_type === 'PRIMARY');
+  requireThat(primary.length > 0, 'No primary pooler configuration to verify');
+  for (const entry of primary) verifyMigratorLogin(String(entry.connection_string ?? ''), ref);
+  if (linkedUrl !== null) verifyMigratorLogin(linkedUrl, ref);
 }
 
 export function verifyRecentBackup(body, now = Date.now()) {
@@ -120,11 +145,11 @@ export function verifyRecentBackup(body, now = Date.now()) {
     'No completed production backup in the last 36 hours; refusing to apply');
 }
 
-async function management(path, init) {
+async function management(path, init, area = 'database') {
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   const ref = process.env.PROJECT_REF;
   requireThat(token && /^[a-z0-9]{20}$/.test(ref || ''), 'SUPABASE_ACCESS_TOKEN and PROJECT_REF are required');
-  const response = await fetch(`https://api.supabase.com/v1/projects/${ref}/database/${path}`, {
+  const response = await fetch(`https://api.supabase.com/v1/projects/${ref}/${area}/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     redirect: 'error',
@@ -144,6 +169,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     console.log('Pinned dry run verified; SQL, manifest and release checks unchanged since it');
   } else if (mode === '--preflight') {
     verifyRecentBackup(await management('backups', { method: 'GET' }));
+    const linked = 'supabase/.temp/pooler-url';
+    verifyMigratorPaths(existsSync(linked) ? readFileSync(linked, 'utf8') : null,
+      await management('pooler', { method: 'GET' }, 'config/database'), process.env.PROJECT_REF);
     verifyState('preflight', await readState());
     console.log('Image preflight verified');
   } else if (mode === '--readback') {

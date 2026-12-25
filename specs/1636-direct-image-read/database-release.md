@@ -80,14 +80,19 @@ The run is refused unless all of these hold:
   from the Management API; no paid plan change is implied, so without one the
   apply is refused;
 - production before the push: 468 applied, neither function exists, the push
-  preview names this one file, existing `gpt_*` functions belong to `postgres`,
+  preview names this one file, the pooler login (linked URL and pooler
+  configuration) is `postgres` or `postgres.<project ref>`, existing `gpt_*`
+  functions belong to `postgres`,
   no API role inherits `postgres`, and no default privilege of `postgres` would
   give `EXECUTE` to a role the migration does not revoke.
 
 Readback runs after every apply attempt, also a failed or cancelled one, and
 prints `absent`, `committed` or `inconsistent`. Success needs 469 applied with
-head `20261223084100`, both functions, no non-owner grant and no effective
-`EXECUTE` for `anon`, `authenticated`, `service_role` or `authenticator`.
+head `20261223084100`, both functions owned by `postgres`, no non-owner grant,
+no API role inheriting `postgres` and no effective `EXECUTE` for `anon`,
+`authenticated`, `service_role` or `authenticator`. `absent` needs 468 applied
+with head exactly `20261221083000`. Anything missing or unexpected is
+`inconsistent`.
 
 ### Transaction
 
@@ -117,12 +122,15 @@ If the job's readback did not run, classify by hand: print the query with
 | Outcome | Meaning | Action |
 |---|---|---|
 | `absent` | nothing committed | fix the cause; a new decision and SHA |
-| `committed`, job red | applied, a later step failed | no database action; fix the check |
+| `committed`, job red | applied, a later step failed | not safe yet: run the ledger and function manifest checks in full; only when both pass is there no database action |
 | `inconsistent`, API role can execute | exposed | emergency revoke below |
 | `inconsistent`, other | unknown state | keep frozen; reviewed forward change |
 
 `emergency-revoke.sql` removes every non-owner `EXECUTE` on the two functions and
-nothing else, so the ledger and the manifest stay consistent. It is break-glass:
+nothing else, so the ledger and the manifest stay consistent. It cannot remove
+access that comes from membership in the owner role. Run the readback query
+after it, always; if `effective` or `members` is not empty, or anything else
+differs from `committed`, stay frozen and take it to review. It is break-glass:
 `AGENTS.md` allows production DDL only through the release workflows, so running
 it by hand needs the owner's explicit exception for that incident. It is not a
 migration and no workflow runs it. Removing the functions is a forward migration.
