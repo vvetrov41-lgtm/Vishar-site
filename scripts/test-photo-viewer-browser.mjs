@@ -158,11 +158,6 @@ try {
   assert.equal((await state(phone.page, home)).scale, 1, 'photo loaded after a tap is unzoomed');
   await phone.page.unroute('**/assets/portfolio/02.*');
 
-  // Healed previews have no custom zoom, so native pinch must stay available.
-  await phone.page.goto(base + '/healed-tattoos/', { waitUntil: 'load' });
-  await phone.page.locator('a[data-speciality-lightbox]').first().evaluate((element) => element.click());
-  assert.equal(await phone.page.evaluate(() => getComputedStyle(document.querySelector('[aria-hidden="false"]')).touchAction), 'auto', 'healed preview keeps native gestures');
-
   await open(phone.page, home);
   assert.match((await state(phone.page, home)).src, /01\.webp$/);
   await phone.page.route('**/assets/portfolio/01.webp', (route) => route.abort());

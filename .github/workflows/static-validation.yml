@@ -57,6 +57,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/machine-qa" --no-audit --no-fund playwright@1.58.2
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-machine-browser.mjs
           PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-photo-viewer-browser.mjs
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-compare-viewer-browser.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -41,7 +41,7 @@
     let viewer = null;
     function resetZoom() {
       if (viewer) viewer.reset();
-      if (image && !galleryItems.length) image.style.cursor = '';
+      if (image && !galleryItems.length && !overlay.__healedPair) image.style.cursor = '';
     }
     function updateNavigation() {
       const show = galleryItems.length > 1;
@@ -95,6 +95,7 @@
       }
       if (status) status.textContent = 'Loading…';
       galleryItems = [];
+      overlay.__healedPair = null;
       resetZoom();
       updateNavigation();
       if (previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
@@ -111,6 +112,7 @@
       overlay.setAttribute('aria-hidden', 'false');
 
       galleryItems = [];
+      overlay.__healedPair = null;
       updateNavigation();
       showImage(source, alt);
       if (closeButton) closeButton.focus();
@@ -136,10 +138,16 @@
     if (nextButton) nextButton.addEventListener('click', function () { moveGallery(1); });
     if (image && window.VisharViewer) {
       viewer = window.VisharViewer.attach(overlay, image, {
-        enabled: function () { return galleryItems.length > 0; },
-        swipe: moveGallery
+        enabled: function () { return galleryItems.length > 0 || Boolean(overlay.__healedPair); },
+        touchOnly: function () { return Boolean(overlay.__healedPair); },
+        // Fresh/healed pairs have no gallery: a swipe at fit switches the comparison instead.
+        swipe: function (step) {
+          if (overlay.__healedPair) overlay.showPairState(step > 0 ? 'healed' : 'fresh');
+          else moveGallery(step);
+        }
       });
     }
+    overlay.resetZoom = resetZoom;
     if (closeButton) closeButton.addEventListener('click', closePreview);
     overlay.addEventListener('click', function (event) {
       if (event.target === overlay) closePreview();

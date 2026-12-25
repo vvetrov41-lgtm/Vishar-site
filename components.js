@@ -683,6 +683,9 @@ attach: function (surface, img, options) {
   const pointers = new Map();
   let scale = 1, x = 0, y = 0;
   let gesture = null, pinch = null, moved = false, multi = false;
+  // Comparisons keep their own mouse click; for them the gestures are touch and pen only.
+  const touchOnly = options.touchOnly || function () { return false; };
+  let skipped = false;
 
   const clamp = function (value, low, high) { return Math.min(high, Math.max(low, value)); };
   function centre() {
@@ -697,7 +700,7 @@ attach: function (surface, img, options) {
     y = scale > 1 ? clamp(y, -maxY, maxY) : 0;
     img.style.transition = animate && !(reduced && reduced.matches) ? 'transform .2s ease' : 'none';
     img.style.transform = scale > 1 ? 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' : '';
-    if (enabled()) img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
+    if (enabled() && !touchOnly()) img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
     img.dataset.zoomed = scale > 1 ? 'true' : 'false';
   }
   function reset() {
@@ -733,7 +736,8 @@ attach: function (surface, img, options) {
 
   surface.addEventListener('pointerdown', function (event) {
     // A finger on an arrow still counts: it may be one half of a pinch.
-    if (!enabled() || event.button > 0) return;
+    skipped = event.pointerType === 'mouse' && touchOnly();
+    if (!enabled() || skipped || event.button > 0) return;
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, target: event.target });
     if (pointers.size === 1) { moved = false; multi = false; startDrag(pointers.get(event.pointerId)); }
     else if (pointers.size === 2) { multi = true; moved = true; startPinch(); }
@@ -779,7 +783,7 @@ attach: function (surface, img, options) {
 
   // A tap, drag or pinch must not also reach the backdrop and close the viewer.
   surface.addEventListener('click', function (event) {
-    if (!enabled()) return;
+    if (!enabled() || skipped) return;
     // Buttons keep their click, except one produced by lifting a pinch finger (keyboard clicks have detail 0).
     if (onButton(event.target)) { if (!multi || event.detail === 0) return; }
     else if (!moved && event.target !== img) return;

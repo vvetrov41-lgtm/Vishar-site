@@ -4,10 +4,6 @@
   const SECTION_SELECTOR = '[data-speciality-gallery="healed"]';
   const LINK_SELECTOR = 'a[data-speciality-lightbox]';
   const DESKTOP_POINTER = '(hover: hover) and (pointer: fine)';
-  const SWIPE_THRESHOLD = 45;
-
-  let touchStartX = 0;
-  let touchStartY = 0;
 
   function linkData(link) {
     return {
@@ -64,6 +60,7 @@
 
     const item = pair[state];
     overlay.__healedPairState = state;
+    if (overlay.resetZoom) overlay.resetZoom();
     if (badge) badge.textContent = state === 'fresh' ? 'Fresh' : 'Healed';
 
     if (status) {
@@ -114,11 +111,12 @@
     overlay.dataset.pairCompareBound = 'true';
 
     const image = overlay.querySelector('[data-lightbox-image]');
-    const stage = image ? image.parentElement : null;
-    if (!image || !stage) return;
+    if (!image) return;
 
     image.style.cursor = 'pointer';
-    stage.style.touchAction = 'pan-y';
+
+    // Touch zoom and the compare swipe come from the shared viewer.
+    overlay.showPairState = function (state) { setPairState(overlay, state); };
 
     image.addEventListener('click', function (event) {
       if (!window.matchMedia || !window.matchMedia(DESKTOP_POINTER).matches) return;
@@ -126,22 +124,6 @@
       event.stopPropagation();
       togglePairState(overlay);
     });
-
-    stage.addEventListener('touchstart', function (event) {
-      if (!event.touches || event.touches.length !== 1) return;
-      touchStartX = event.touches[0].clientX;
-      touchStartY = event.touches[0].clientY;
-    }, { passive: true });
-
-    stage.addEventListener('touchend', function (event) {
-      if (!event.changedTouches || event.changedTouches.length !== 1) return;
-      const dx = event.changedTouches[0].clientX - touchStartX;
-      const dy = event.changedTouches[0].clientY - touchStartY;
-      if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) <= Math.abs(dy)) return;
-
-      if (dx < 0) setPairState(overlay, 'healed');
-      else setPairState(overlay, 'fresh');
-    }, { passive: true });
 
     document.addEventListener('keydown', function (event) {
       if (overlay.getAttribute('aria-hidden') === 'true' || !overlay.__healedPair) return;

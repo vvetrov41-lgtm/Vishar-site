@@ -4,7 +4,6 @@
   const PAIR_COUNT = 17;
   const BASE = '/assets/cover-ups/';
   const DESKTOP_POINTER = '(hover: hover) and (pointer: fine)';
-  const SWIPE_THRESHOLD = 45;
 
   function altText(state, index) {
     if (index === 17) return state === 'before' ? 'Two old dreamcatcher tattoos on upper arm before cover-up, comparison 17 by Vladimir Vishar' : 'Completed black and grey warrior portrait with winged helmet upper arm cover-up tattoo, comparison 17 by Vladimir Vishar';
@@ -58,7 +57,7 @@
     overlay.innerHTML = `
       <div data-coverup-state-badge aria-live="polite" style="position:absolute;top:max(16px,env(safe-area-inset-top));left:16px;z-index:2;padding:9px 14px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(0,0,0,.48);backdrop-filter:blur(12px);color:#fff;font:600 12px/1 system-ui,-apple-system,sans-serif;letter-spacing:.12em;text-transform:uppercase;pointer-events:none;">Before</div>
       <button type="button" data-coverup-close aria-label="Close image preview" style="position:absolute;top:max(16px,env(safe-area-inset-top));right:16px;z-index:2;width:46px;height:46px;border:1px solid rgba(255,255,255,.18);border-radius:999px;background:rgba(255,255,255,.08);color:#fff;font-size:28px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;">×</button>
-      <div data-coverup-stage style="width:100%;height:100%;max-width:1100px;display:flex;align-items:center;justify-content:center;position:relative;touch-action:pan-y;">
+      <div data-coverup-stage style="width:100%;height:100%;max-width:1100px;display:flex;align-items:center;justify-content:center;position:relative;">
         <p data-coverup-status style="margin:0;color:rgba(255,255,255,.7);font:14px/1.4 system-ui,-apple-system,sans-serif;">Loading...</p>
         <img data-coverup-image alt="" style="display:none;max-width:100%;max-height:calc(100vh - 40px);width:auto;height:auto;object-fit:contain;cursor:pointer;transition:opacity .18s ease;">
       </div>
@@ -67,11 +66,9 @@
     document.body.appendChild(overlay);
 
     const image = overlay.querySelector('[data-coverup-image]');
-    const stage = overlay.querySelector('[data-coverup-stage]');
     const closeButton = overlay.querySelector('[data-coverup-close]');
     const hint = overlay.querySelector('[data-coverup-hint]');
-    let touchStartX = 0;
-    let touchStartY = 0;
+    let viewer = null;
 
     if (hint) {
       hint.textContent = window.matchMedia && window.matchMedia(DESKTOP_POINTER).matches
@@ -94,6 +91,7 @@
       overlay.__previousFocus = null;
       overlay.__pair = null;
       overlay.__state = null;
+      if (viewer) viewer.reset();
     }
 
     function setState(state) {
@@ -103,6 +101,7 @@
       if (!pair || !image || !pair[state] || overlay.__state === state) return;
 
       overlay.__state = state;
+      if (viewer) viewer.reset();
       const item = pair[state];
       if (badge) badge.textContent = state === 'before' ? (item.label || 'Before') : 'After';
       if (status) {
@@ -161,21 +160,12 @@
       });
     }
 
-    if (stage) {
-      stage.addEventListener('touchstart', function (event) {
-        if (!event.touches || event.touches.length !== 1) return;
-        touchStartX = event.touches[0].clientX;
-        touchStartY = event.touches[0].clientY;
-      }, { passive: true });
-
-      stage.addEventListener('touchend', function (event) {
-        if (!event.changedTouches || event.changedTouches.length !== 1) return;
-        const dx = event.changedTouches[0].clientX - touchStartX;
-        const dy = event.changedTouches[0].clientY - touchStartY;
-        if (Math.abs(dx) < SWIPE_THRESHOLD || Math.abs(dx) <= Math.abs(dy)) return;
-        if (dx < 0) setState('after');
-        else setState('before');
-      }, { passive: true });
+    // Touch zoom and the compare swipe come from the shared viewer.
+    if (image && window.VisharViewer) {
+      viewer = window.VisharViewer.attach(overlay, image, {
+        touchOnly: function () { return true; },
+        swipe: function (step) { setState(step > 0 ? 'after' : 'before'); }
+      });
     }
 
     document.addEventListener('keydown', function (event) {
