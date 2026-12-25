@@ -27,6 +27,9 @@ begin
           'get_gpt_action_consent_summary'
         )
       )
+      -- #1636 installs these dormant: no migration grants them, so there is
+      -- nothing to restore.
+      and p.proname not in ('gpt_resolve_private_image', 'gpt_list_conversation_images')
   loop
     execute format('grant execute on function %s to authenticated', r.signature);
   end loop;
