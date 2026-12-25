@@ -36,6 +36,7 @@ export function ProjectAppointmentEditor({
   const [price, setPrice] = useState(() => moneyInput(sessionPrice));
   const [note, setNote] = useState('');
   const [conflicts, setConflicts] = useState<AppointmentConflict[]>([]);
+  const [conflictsUnread, setConflictsUnread] = useState(false);
   const [checkingConflicts, setCheckingConflicts] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +48,7 @@ export function ProjectAppointmentEditor({
     setPrice(moneyInput(sessionPrice));
     setNote('');
     setConflicts([]);
+    setConflictsUnread(false);
     setError(null);
   }, [appointment.start_at, appointment.end_at, open, sessionPrice]);
 
@@ -63,6 +65,7 @@ export function ProjectAppointmentEditor({
     }
 
     setCheckingConflicts(true);
+    setConflictsUnread(false);
     api.listAppointmentConflicts({
       artistId: appointment.artist_id,
       startAt: startIso,
@@ -70,7 +73,8 @@ export function ProjectAppointmentEditor({
       excludeAppointmentId: appointment.id,
     })
       .then((rows) => { if (!cancelled) setConflicts(rows); })
-      .catch(() => { if (!cancelled) setConflicts([]); })
+      // An unread schedule is not a free one.
+      .catch(() => { if (!cancelled) { setConflicts([]); setConflictsUnread(true); } })
       .finally(() => { if (!cancelled) setCheckingConflicts(false); });
 
     return () => { cancelled = true; };
@@ -105,13 +109,16 @@ export function ProjectAppointmentEditor({
     if (!startIso || !endIso || !timeValid || !priceInputValid || !hasChange) return;
     setSaving(true);
     setError(null);
+    let timeSaved = false;
     try {
       if (timeChanged) {
-        await api.rescheduleAppointment({
+        const result = await api.rescheduleAppointment({
           appointmentId: appointment.id,
           startAt: startIso,
           endAt: endIso,
         });
+        // The same window written differently is not a move (changed: false).
+        timeSaved = result.changed !== false;
       }
       if (priceChanged && parsedPrice !== null) {
         await api.setAppointmentPrice(appointment.id, parsedPrice);
@@ -123,7 +130,10 @@ export function ProjectAppointmentEditor({
       setNote('');
       onSaved();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : copy.failed);
+      const reason = cause instanceof Error ? cause.message : copy.failed;
+      setError(timeSaved ? copy.timeSavedOnly(reason) : reason);
+      // The appointment has moved even though a later step failed.
+      if (timeSaved) onSaved();
     } finally {
       setSaving(false);
     }
@@ -228,6 +238,7 @@ export function ProjectAppointmentEditor({
           ) : null}
 
           {checkingConflicts ? <p className="notice">{copy.checking}</p> : null}
+          {conflictsUnread ? <p className="notice warn" role="status">{copy.conflictsUnread}</p> : null}
           {conflicts.length > 0 ? (
             <p className="notice warn" role="status">
               {copy.conflicts(conflicts.length, formatDateTime(conflicts[0].start_at, language))}
@@ -295,7 +306,9 @@ const COPY = {
     noteHint: 'The note stays in CRM. It is not copied to Google Calendar.',
     existingNote: 'Existing appointment note',
     checking: 'Checking the artist schedule…',
-    conflicts: (count: number, date: string) => `Conflicting active appointments: ${count}. The first starts ${date}. You can still save if the overlap is intentional.`,
+    conflicts: (count: number, date: string) => `Conflicting active appointments: ${count}. The first starts ${date}. The server refuses an overlap your scheduling rules do not allow.`,
+    conflictsUnread: 'Could not check the schedule for overlaps.',
+    timeSavedOnly: (reason: string) => `The new time is saved. The rest was not: ${reason}`,
     invalidTime: 'Choose a valid start and a later end time.',
     save: 'Save changes',
     saving: 'Saving…',
@@ -317,7 +330,9 @@ const COPY = {
     noteHint: 'Заметка останется только в CRM и не попадёт в Google Calendar.',
     existingNote: 'Текущая заметка записи',
     checking: 'Проверяем расписание мастера…',
-    conflicts: (count: number, date: string) => `Пересекающихся активных записей: ${count}. Первая начинается ${date}. Если пересечение намеренное, изменения всё равно можно сохранить.`,
+    conflicts: (count: number, date: string) => `Пересекающихся активных записей: ${count}. Первая начинается ${date}. Пересечение, не разрешённое правилами расписания, сервер не сохранит.`,
+    conflictsUnread: 'Не удалось проверить расписание на пересечения.',
+    timeSavedOnly: (reason: string) => `Новое время сохранено. Остальное — нет: ${reason}`,
     invalidTime: 'Выбери корректное начало и более позднее окончание.',
     save: 'Сохранить изменения',
     saving: 'Сохраняем…',
