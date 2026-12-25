@@ -71,3 +71,20 @@ await gmail.backendRpc('service_record_gmail_client_message', { p_message_id: 't
 assert.ok(capturedSignal instanceof AbortSignal, 'Gmail client-message enrichment must carry an abort signal');
 
 console.log('CRM AI review regression tests passed');
+
+// The database ties an AI verdict to a message only if the model read it: the
+// three newest timeline items must survive every trim with 300 characters.
+{
+  const long = 'x'.repeat(1000);
+  const projected = JSON.parse(projectClientStateInput({
+    client: {}, artist: {},
+    enquiries: Array.from({ length: 5 }, () => ({ idea: long.repeat(3) })),
+    timeline: Array.from({ length: 20 }, (_, n) => ({ source: 'communication', direction: 'inbound', text: `${n}${long}` })),
+    reference_images: Array.from({ length: 6 }, () => ({ summary: long, analysis: { a: long.repeat(3) } })),
+    previous_brief: { summary: long.repeat(5) },
+    crm_facts: { note: long },
+  })).untrusted_crm_data.timeline;
+  assert.ok(projected.length >= 3);
+  projected.slice(0, 3).forEach((item, n) => assert.ok(item.text.startsWith(`${n}x`) && item.text.length >= 300));
+  console.log('newest three timeline items survive trimming: ok');
+}

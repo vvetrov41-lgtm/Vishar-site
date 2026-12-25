@@ -512,6 +512,37 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
     ['existing dispatch dry run', { GITHUB_REF_NAME: 'release/private-crm-rc7-x', CAPTION_SNAPSHOT_ONLY: 'false' }, true],
     ['existing deploy without phrase', { GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true' }, false],
   ];
+  const apply = 'release/private-crm-rc1665-backend-auth-caption-apply';
+  const go = { GITHUB_REF_NAME: apply, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase };
+  cases.push(
+    ['caption apply by the owner', go, true],
+    ['caption apply by push', { ...go, GITHUB_EVENT_NAME: 'push' }, false],
+    ['caption apply ref as a dry run', { GITHUB_REF_NAME: apply }, false],
+    ['caption apply without the snapshot', { ...go, CAPTION_SNAPSHOT_ONLY: 'false' }, false],
+    ['caption apply by another actor', { ...go, GITHUB_ACTOR: 'someone' }, false],
+    ['caption apply of another SHA', { ...go, APPROVED_SHA: 'b'.repeat(40) }, false],
+    ['caption apply without the phrase', { ...go, APPROVAL_PHRASE: '' }, false],
+    ['caption apply with releases disabled', { ...go, DEPLOY_ENABLED: 'false' }, false],
+    ['suffixed caption apply ref', { ...go, GITHUB_REF_NAME: `${apply}-2` }, false],
+    ['caption apply of another release', { ...go, GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-caption-apply' }, false],
+  );
+  // Creating the apply ref starts no release: of every branch-filtered push
+  // trigger only this validation workflow matches it.
+  const matches = (ref, pattern) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+    .replace(/\*\*/g, '\u0000').replace(/\*/g, '[^/]*').replace(/\u0000/g, '.*')}$`).test(ref);
+  const started = fs.readdirSync(new URL('../.github/workflows', import.meta.url)).filter((file) => {
+    const push = read(`.github/workflows/${file}`).split(/^on:.*$/m)[1]?.split(/^[a-z]/m)[0]
+      ?.split(/^ {2}push:.*$/m)[1]?.split(/^ {2}[a-z_]+:/m)[0];
+    const branches = push?.match(/branches:\s*(\[[^\]]*\]|(?:\n\s*(?:-.*|#.*))+)/)?.[1];
+    if (!branches) return false;
+    const patterns = branches.startsWith('[') ? branches.slice(1, -1).split(',')
+      : branches.split('\n').filter((line) => line.trim().startsWith('-')).map((line) => line.trim().slice(1));
+    return patterns.map((item) => item.trim().replace(/^['"]|['"]$/g, '')).reduce((hit, pattern) => (
+      pattern.startsWith('!') ? hit && !matches(apply, pattern.slice(1)) : hit || matches(apply, pattern)), false);
+  });
+  if (started.join() !== 'whatsapp-production-onboarding-validation.yml') {
+    throw new Error(`Caption apply ref must start no release, matched: ${started.join()}`);
+  }
   for (const [name, change, expected] of cases) {
     for (const [mode, body] of Object.entries(variants)) {
       if (admitted(body, change) !== expected) throw new Error(`Database release gate (${mode}): ${name} must be ${expected ? 'admitted' : 'refused'}`);
