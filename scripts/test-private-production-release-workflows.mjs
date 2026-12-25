@@ -561,9 +561,10 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
     ?.split('- name: Reset local database')[0].split('        run: |\n')[1]
     ?.split('\n').map((line) => line.slice(10)).join('\n');
   if (!script) throw new Error('Local stack start script not found');
-  const start = (succeedsOn) => {
+  const start = (succeedsOn, { reserved = '', sysctlFails = '' } = {}) => {
     const stubs = `n=0
-sudo() { echo "sudo $*"; }
+sysctl() { [ "${sysctlFails}" != read ] || return 1; echo "${reserved}"; }
+sudo() { echo "sudo $*"; [ "${sysctlFails}" != write ]; }
 sleep() { :; }
 ss() { :; }
 supabase() { echo "supabase $*"; [ "$1" = start ] || return 0; n=$((n+1)); [ "$n" -ge ${succeedsOn} ]; }
@@ -575,6 +576,17 @@ supabase() { echo "supabase $*"; [ "$1" = start ] || return 0; n=$((n+1)); [ "$n
   const retried = start(2);
   if (retried.status !== 0 || retried.calls !== `${reserve};supabase start;supabase stop --no-backup;supabase start`) {
     throw new Error(`Local stack start must retry after a failure: ${retried.status} ${retried.calls}`);
+  }
+  const merged = start(1, { reserved: '8080,9000-9001' });
+  if (merged.status !== 0 || !merged.calls.startsWith(
+    'sudo sysctl -w net.ipv4.ip_local_reserved_ports=8080,9000-9001,54320-54324;supabase start')) {
+    throw new Error(`Existing port reservations must be kept: ${merged.calls}`);
+  }
+  for (const sysctlFails of ['read', 'write']) {
+    const refused = start(1, { sysctlFails });
+    if (refused.status === 0 || refused.calls.includes('supabase')) {
+      throw new Error(`Local stack must not start when the reservation ${sysctlFails} fails`);
+    }
   }
   const never = start(9);
   if (never.status === 0 || never.calls.split('supabase start').length !== 4) {
