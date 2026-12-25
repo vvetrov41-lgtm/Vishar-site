@@ -596,6 +596,7 @@ function ConversationView({ conversationId }: { conversationId: string }) {
         language={language}
         hint={aiReplyHintEnabled() && conversation.client_id ? (
           <AiReplyHint
+            conversationId={conversationId}
             artistId={conversation.artist_id}
             clientId={conversation.client_id}
             messages={messages}

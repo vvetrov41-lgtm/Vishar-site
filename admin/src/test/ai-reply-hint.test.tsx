@@ -55,12 +55,14 @@ describe('AI reply hint', () => {
       .mockRejectedValueOnce(new Error('offline'))
       .mockResolvedValueOnce(ready('no_action'))
       .mockImplementation(hang) };
+    const withVerdict = { ...api, getConversationAttention: vi.fn().mockResolvedValue({ ai_reply_state: 'no_reply_needed' }) };
     const view = (pulse: number, body = 'Спасибо!') => (
-      <AiReplyHint artistId="a" clientId="c" pulse={pulse} api={api} language="ru"
+      <AiReplyHint conversationId="v" artistId="a" clientId="c" pulse={pulse} api={withVerdict} language="ru"
         messages={[{ id: 'm1', direction: 'inbound', body }]} />
     );
     const { rerender } = render(view(0));
     expect(await screen.findByText(NO_REPLY)).toBeTruthy();
+    expect(screen.getByText('Последнее сообщение здесь: ответ не нужен.')).toBeTruthy();
     rerender(view(1));
     expect(await screen.findByText('AI ещё не оценил последние сообщения.')).toBeTruthy();
     rerender(view(2));
