@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { ConversationAttention } from '../lib/communications-api';
 import { formatDateTime } from '../lib/format';
 
@@ -49,6 +49,7 @@ export function ConversationOperatorState({
   api,
   language,
   onChange,
+  hint,
 }: {
   conversationId: string;
   linked: boolean;
@@ -56,6 +57,8 @@ export function ConversationOperatorState({
   api: StateApi;
   language: 'en' | 'ru';
   onChange?: () => void;
+  /** Read-only extra line under the CRM's own answer. */
+  hint?: ReactNode;
 }) {
   const copy = COPY[language];
   const [state, setState] = useState<ConversationAttention | null>(null);
@@ -99,6 +102,7 @@ export function ConversationOperatorState({
     <section className="card conversation-operator-state">
       <h3>{copy.title}</h3>
       <p className="notice">{summary}</p>
+      {notCrmApplies ? null : hint}
       {mayAct ? (
         <div className="actions">
           {current.handled_outside_crm_at ? (

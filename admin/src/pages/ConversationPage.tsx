@@ -29,6 +29,7 @@ import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api'
 import { ClientContextStrip } from '../components/ClientContextStrip';
 import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
+import { AiReplyHint, aiReplyHintEnabled } from '../components/AiReplyHint';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
 import {
@@ -593,6 +594,16 @@ function ConversationView({ conversationId }: { conversationId: string }) {
         api={api}
         onChange={reloadAttention}
         language={language}
+        hint={aiReplyHintEnabled() && conversation.client_id ? (
+          <AiReplyHint
+            artistId={conversation.artist_id}
+            clientId={conversation.client_id}
+            // A new message on screen drops the old answer and asks again.
+            revision={messages.map((message) => message.id).join()}
+            api={api}
+            language={language}
+          />
+        ) : null}
       />
 
       {conversation.link_state === 'unmatched' && mayReply ? (
