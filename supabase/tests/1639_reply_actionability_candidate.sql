@@ -547,11 +547,14 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
    when x.kind in ('consultation_card','paid_cash_card') and x.message_type='text' and x.attachments='[]'::jsonb
      and x.body !~ '[?¿؟]' and x.norm !~ '\m((can|could|would|will|do|did|may) you|please|need|want|cancel|change|move|reschedule|refund|address|cost|price|deposit|payment|problem)\M'
      and x.norm~'\m(thank|thanks|appreciate|look forward|looking forward|excellent|now sending)\M'
+     and not exists(select 1 from regexp_split_to_table(replace(lower(x.body),'’',''''),'[.!,;\n]+|[[:space:]]+and[[:space:]]+') as part(raw)
+       cross join lateral (select btrim(regexp_replace(part.raw,'[[:space:]👍🏻🏼🏽🏾🏿🙏😊🙂]+',' ','g')) as clause) c
+       where c.clause<>'' and c.clause!~'^(thanks?( you)?( (so|very) much)?( mate)?|cheers( mate)?|appreciate (it|that)|((that''s|that is) )?(excellent|great|perfect|brilliant|amazing|lovely)|((i''m|i am) )?now sending( it)?( now)?|(i )?(really )?(look|looking) forward( to (it|this|that|seeing you))?|see you (soon|then|there)|ok(ay)?|no worries|will do)$')
      and crm_private.inbound_message_handled_by_booking(x.id) is not null then true
    when x.kind='post_session_checkin' and x.message_type='text' and x.attachments='[]'::jsonb
      and x.body !~ '[?¿؟]' and x.norm !~ '\m((can|could|would|will|do|did|may) you|please|need|want|cancel|change|move|reschedule|refund|address|cost|price|deposit|payment|problem)\M'
      and lower(x.human_body)~'\mwhen (would you like|do you want) to start\M'
-     and x.norm~'\mas soon as\M.*\m(design|concept)\M' then true
+     and x.norm~'\mas soon as\M.*\m(design|concept)\M' and x.norm~'^(hi (mate )?)?(as soon as (we|you|i) (get|have|finalise|finalize|sort) the (design|concept)( (right|sorted|ready|done))?|as soon as the (design|concept) is (right|sorted|ready|done))( mate)?( (thanks|thank you|cheers))?$' then true
    else false end as resolved
  from prior_turns x
 ), resolved as (
@@ -1351,6 +1354,34 @@ update public.communication_messages m set body='Thank you and see you soon. Can
 select ok(not crm_private.reply_automation_no_reply_v1(conversation_id,event_id),
  'new question in consultation acknowledgement stays actionable') from typed_consult_case;
 update public.communication_messages m set body='Thank you and see you soon 👍🏽' from typed_consult_case x where m.id=x.event_id;
+-- #1640: an earlier turn is closed only if every clause is a closing phrase.
+create temp table consult_bodies(n serial,body text,closes boolean);
+insert into consult_bodies(body,closes) values
+ ($q$Thanks, I can't make it on that day$q$,false),
+ ($q$Thank you, I am running late$q$,false),
+ ($q$Thanks. Tell me where to park$q$,false),
+ ($q$Great thanks, my skin has a nasty rash$q$,false),
+ ($q$Thanks, I have to postpone$q$,false),
+ ($q$Excellent. Send me the design before Tuesday$q$,false),
+ ($q$Thank you, the time doesn't work for me$q$,false),
+ ($q$Thank you so much, see you soon$q$,true),
+ ($q$Excellent, now sending it$q$,true),
+ ($q$That's great, thanks. Looking forward to it 🙏$q$,true),
+ ($q$Perfect and thank you mate$q$,true);
+insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,created_at)
+select 'c1639590-0000-4000-8000-000000000001',conversation_id,artist_id,'whatsapp','inbound','contact','received','text','x',now()-interval '30 minutes',now()-interval '30 minutes' from typed_consult_case;
+create function pg_temp.check_consult_turns() returns setof text language plpgsql as $p$
+declare r record; x record;
+begin
+  select * into x from typed_consult_case;
+  for r in select * from consult_bodies order by n loop
+    update public.communication_messages set body=r.body where id='c1639590-0000-4000-8000-000000000001';
+    return next is(crm_private.reply_automation_no_reply_v1(x.conversation_id,x.event_id), r.closes,
+      'earlier consultation turn: '||r.body);
+  end loop;
+end $p$;
+select pg_temp.check_consult_turns();
+delete from public.communication_messages where id='c1639590-0000-4000-8000-000000000001';
 insert into crm_private.client_reply_marks(artist_id,client_id,message_at,reply_state,source)
 select artist_id,client_id,now()+interval '2 minutes','reply_required','operator' from typed_consult_case;
 select ok(not crm_private.reply_automation_no_reply_v1(conversation_id,event_id),
@@ -1367,7 +1398,7 @@ insert into public.automation_rules(id,artist_id,name,trigger_event_type,action_
  schedule_anchor,anchor_offset_minutes,condition_appointment_type,message_purpose,message_channel,message_locale,is_enabled)
 values ('c1639540-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
  'Synthetic reply regression','appointment.scheduled','send_client_message','Synthetic checkin','normal',
- 'session_end',1440,'tattoo_session','post_session_checkin','whatsapp','en',true);
+ 'session_end',1440,'tattoo_session','post_session_checkin','email','en',true);
 insert into public.automation_events(id,activity_id,artist_id,event_type,entity_kind,entity_id,occurred_at)
 values ('c1639550-0000-4000-8000-000000000002','c1639551-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
  'appointment.scheduled','session','c1639520-0000-4000-8000-000000000002',now()-interval '4 days');
@@ -1376,7 +1407,7 @@ insert into public.automation_jobs(id,rule_id,rule_version,event_id,artist_id,ac
  message_purpose,message_channel,message_locale,session_id)
 select 'c1639560-0000-4000-8000-000000000002',r.id,r.version,'c1639550-0000-4000-8000-000000000002',r.artist_id,
  'send_client_message','Synthetic checkin','normal',now()-interval '5 hours','completed',1,now()-interval '5 hours',
- 'session_end',1440,'tattoo_session','post_session_checkin','whatsapp','en','c1639520-0000-4000-8000-000000000002'
+ 'session_end',1440,'tattoo_session','post_session_checkin','email','en','c1639520-0000-4000-8000-000000000002'
 from public.automation_rules r where r.id='c1639540-0000-4000-8000-000000000002';
 insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_message_id,provider_timestamp,sent_at,delivered_at,created_at)
 values ('c1639570-0000-4000-8000-000000000002','c1639510-0000-4000-8000-000000000002','a1111111-1111-4111-8111-111111111111',
@@ -1398,6 +1429,24 @@ select is(crm_private.unanswered_waiting_since('conversation','a1111111-1111-411
 select ok(not exists(select 1 from jsonb_array_elements(crm_private.pulse_items('a1111111-1111-4111-8111-111111111111',false,false,now()+interval '8 hours')) j
  where j->>'key'='reply-c1639510-0000-4000-8000-000000000002'),
  'check-in acknowledgement omitted from Today');
+create temp table checkin_bodies(body text);
+insert into checkin_bodies values
+ ($q$As soon as we get the design right. My arm is swollen$q$),
+ ($q$As soon as the design is ready. I can't do mornings$q$),
+ ($q$As soon as we get the design right, send it over tonight$q$);
+create function pg_temp.check_checkin_turns() returns setof text language plpgsql as $p$
+declare r record; v uuid; old text;
+begin
+  select id,body into v,old from public.communication_messages
+    where conversation_id='c1639510-0000-4000-8000-000000000002' and body like 'As soon as%';
+  for r in select * from checkin_bodies loop
+    update public.communication_messages set body=r.body where id=v;
+    return next ok(not crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
+      'request appended to an earlier check-in turn stays actionable: '||r.body);
+  end loop;
+  update public.communication_messages set body=old where id=v;
+end $p$;
+select pg_temp.check_checkin_turns();
 update public.communication_messages set body='Fine thanks, but I have swelling and need help.' where id='c1639580-0000-4000-8000-000000000002';
 select ok(not crm_private.reply_automation_no_reply_v1('c1639510-0000-4000-8000-000000000002','c1639580-0000-4000-8000-000000000002'),
  'medical concern without question mark is never treated as positive check-in closure');

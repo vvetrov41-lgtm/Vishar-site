@@ -103,11 +103,14 @@ with input as (select 'candidate'::text as label,p_conversation_id as conversati
    when x.kind in ('consultation_card','paid_cash_card') and x.message_type='text' and x.attachments='[]'::jsonb
      and x.body !~ '[?¿؟]' and x.norm !~ '\m((can|could|would|will|do|did|may) you|please|need|want|cancel|change|move|reschedule|refund|address|cost|price|deposit|payment|problem)\M'
      and x.norm~'\m(thank|thanks|appreciate|look forward|looking forward|excellent|now sending)\M'
+     and not exists(select 1 from regexp_split_to_table(replace(lower(x.body),'’',''''),'[.!,;\n]+|[[:space:]]+and[[:space:]]+') as part(raw)
+       cross join lateral (select btrim(regexp_replace(part.raw,'[[:space:]👍🏻🏼🏽🏾🏿🙏😊🙂]+',' ','g')) as clause) c
+       where c.clause<>'' and c.clause!~'^(thanks?( you)?( (so|very) much)?( mate)?|cheers( mate)?|appreciate (it|that)|((that''s|that is) )?(excellent|great|perfect|brilliant|amazing|lovely)|((i''m|i am) )?now sending( it)?( now)?|(i )?(really )?(look|looking) forward( to (it|this|that|seeing you))?|see you (soon|then|there)|ok(ay)?|no worries|will do)$')
      and crm_private.inbound_message_handled_by_booking(x.id) is not null then true
    when x.kind='post_session_checkin' and x.message_type='text' and x.attachments='[]'::jsonb
      and x.body !~ '[?¿؟]' and x.norm !~ '\m((can|could|would|will|do|did|may) you|please|need|want|cancel|change|move|reschedule|refund|address|cost|price|deposit|payment|problem)\M'
      and lower(x.human_body)~'\mwhen (would you like|do you want) to start\M'
-     and x.norm~'\mas soon as\M.*\m(design|concept)\M' then true
+     and x.norm~'\mas soon as\M.*\m(design|concept)\M' and x.norm~'^(hi (mate )?)?(as soon as (we|you|i) (get|have|finalise|finalize|sort) the (design|concept)( (right|sorted|ready|done))?|as soon as the (design|concept) is (right|sorted|ready|done))( mate)?( (thanks|thank you|cheers))?$' then true
    else false end as resolved
  from prior_turns x
 ), resolved as (
