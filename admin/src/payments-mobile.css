@@ -2,38 +2,46 @@
    The page is used from an iPhone while talking to clients, so exceptions and
    next actions stay visible while history and setup use progressive disclosure. */
 
-.payments-page {
-  gap: 12px;
-}
-
-.payments-overview {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-.payments-stat {
+/* The page was written against class names the CRM never defined, so its
+   panels, buttons and fields rendered as bare markup. */
+.payments-page { display: grid; gap: 16px; }
+.payments-page .panel {
   min-width: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
+  padding: 18px;
+  border-radius: 16px;
   background: var(--surface);
 }
-
-.payments-stat-label {
-  display: block;
-  color: var(--muted);
-  font-size: 0.76rem;
-  line-height: 1.25;
+.payments-page .panel .panel { padding: 16px 0; border-top: 1px solid var(--border); border-radius: 0; }
+.payments-page .panel h2 { margin: 0; font-size: 1.2rem; line-height: 1.3; font-weight: 500; letter-spacing: -0.02em; }
+.payments-page .panel h3 { margin: 0; font-size: 1rem; font-weight: 500; }
+.payments-page .panel-heading p,
+.payments-page .muted { margin: 4px 0 0; color: var(--muted); font-size: 0.88rem; line-height: 1.5; }
+.panel > .button-row,
+.payments-page .button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.payments-page .primary-button { border-color: transparent; background: var(--text); color: #000; }
+.payments-page .primary-button:hover:not(:disabled) { background: #fff; }
+.payments-page .form-grid { display: grid; gap: 14px; margin-top: 12px; }
+.payments-page .field { display: grid; gap: 6px; min-width: 0; margin: 0; }
+.payments-page .checkbox-field { display: flex; align-items: center; gap: 10px; min-height: var(--tap); }
+.payments-page .list-stack { display: grid; margin-top: 8px; }
+.payments-page .list-row { min-width: 0; padding: 16px 0; border-top: 1px solid var(--border); }
+.payments-page .list-row:first-child { border-top: 0; }
+.payments-page label.list-row { display: flex; align-items: flex-start; gap: 12px; margin: 0; }
+.payments-page .notice { margin: 0; }
+.payments-page .notice .secondary-button { margin-left: 8px; }
+@media (min-width: 700px) {
+  .payments-page .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .payments-page .field-wide { grid-column: 1 / -1; }
 }
 
-.payments-stat strong {
-  display: block;
-  margin-top: 2px;
-  font-size: 1.55rem;
-  line-height: 1.05;
-  letter-spacing: -0.03em;
-}
+.payment-amount { display: block; font-size: 1.5rem; line-height: 1.2; font-weight: 500; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.payment-state { font-size: 0.88rem; font-weight: 500; }
+.payment-row-compact .payment-amount { font-size: 1.05rem; color: var(--muted); }
+
+.payments-overview { display: flex; flex-wrap: wrap; gap: 6px 28px; }
+.payments-stat { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.payments-stat-label { order: 2; color: var(--muted); font-size: 0.88rem; }
+.payments-stat strong { font-size: 1.6rem; line-height: 1.2; font-weight: 500; letter-spacing: -0.03em; }
 
 .payments-stat.is-action strong {
   color: var(--warn);
@@ -105,7 +113,7 @@
 }
 
 .payment-row-compact .muted {
-  font-size: 0.76rem;
+  font-size: 0.82rem;
 }
 
 .payment-status-pill {
@@ -117,7 +125,7 @@
   border: 1px solid var(--border);
   border-radius: 999px;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: 0.8rem;
   line-height: 1.2;
 }
 
@@ -132,10 +140,7 @@
 }
 
 .payments-session-list {
-  overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--surface);
+  margin-top: 8px;
 }
 
 .payments-session-row {
@@ -144,7 +149,7 @@
   justify-content: space-between;
   gap: 12px;
   min-width: 0;
-  padding: 11px 12px;
+  padding: 14px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -166,14 +171,13 @@
 .payments-session-meta {
   margin-top: 2px;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.82rem;
   line-height: 1.35;
 }
 
 .payments-session-action {
   flex: 0 0 auto;
-  min-height: 40px;
-  padding: 7px 11px;
+  padding: 7px 14px;
   white-space: nowrap;
 }
 
@@ -200,7 +204,7 @@
 .payments-summary-copy small {
   margin-top: 2px;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.82rem;
   font-weight: 400;
 }
 
@@ -278,17 +282,27 @@
   cursor: pointer;
 }
 
-@media (min-width: 700px) {
-  .payments-overview {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .payments-session-row {
-    padding: 12px 14px;
-  }
-}
 
 /* Whose payments are on screen when the CRM is on "All artists". */
 .payments-artist-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
 .payments-artist-switch .button-row { margin: 0; }
-.payments-artist-switch button[aria-pressed='true'] { border-color: var(--accent); background: rgba(76, 141, 255, 0.16); }
+.payments-artist-switch button[aria-pressed='true'] { border-color: var(--accent); background: var(--accent-soft); }
+
+/* Disables every write below it without becoming a layout box. */
+.payments-writes { display: contents; }
+
+/* What came in and what to ask for next, side by side when there is room. */
+@media (min-width: 1240px) {
+  .payments-page .panel { padding: 22px; }
+  .payments-writes:has(> .payments-work-panel + .payments-work-panel) {
+    display: grid;
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+  .payments-writes > :not(.payments-work-panel) { grid-column: 1 / -1; }
+}

@@ -8,8 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
-import {
+import { PROFILES,
   CLIENT_ID,
+  VLADIMIR_ARTIST_ID,
   CONVERSATION_ID,
   PROJECT_ID,
   SESSION_ID,
@@ -30,6 +31,9 @@ afterEach(() => {
 });
 
 describe('today workspace', () => {
+  const ownerName = PROFILES.owner.display_name;
+  afterEach(() => { PROFILES.owner.display_name = ownerName; });
+
   it('leads with work rather than counters', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/' });
 
@@ -99,6 +103,7 @@ describe('today workspace', () => {
     const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
       .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    for (const more of within(needsYou).queryAllByRole('button', { name: /more:/ })) fireEvent.click(more);
 
     expect(within(needsYou).getByText('Booking not confirmed yet').closest('a'))
       .toHaveAttribute('href', `#/appointments/${SESSION_ID}`);
@@ -106,6 +111,221 @@ describe('today workspace', () => {
       .toHaveAttribute('href', `#/projects/${PROJECT_ID}`);
     expect(within(needsYou).getByText('Follow-up overdue').closest('a'))
       .toHaveAttribute('href', expect.stringContaining('#/enquiries/'));
+  });
+
+  it('puts a revoked integration grant in Needs you even when its last sync was recent', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: '/',
+      integrationStatuses: [{
+        integration_id: 'r1111111-1111-4111-8111-111111111111',
+        owner_kind: 'artist',
+        owner_id: VLADIMIR_ARTIST_ID,
+        owner_label: 'Vladimir Vishar',
+        integration_type: 'email',
+        provider: 'google',
+        display_label: 'studio@example.test',
+        is_enabled: false,
+        connected_at: '2026-08-01T09:00:00Z',
+        last_success_at: '2026-08-31T23:00:00Z',
+        last_error_at: '2026-08-31T23:30:00Z',
+        last_error_category: 'permission_revoked',
+        assigned_artist_ids: [],
+        is_selected_route: true,
+      }],
+    });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+
+    const row = within(needsYou).getByText('Integration needs attention').closest('a');
+    expect(row).toHaveAttribute('href', '#/integrations');
+  });
+
+  it('keeps a deliberately disabled integration out of Needs you', async () => {
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: '/',
+      integrationStatuses: [{
+        integration_id: 'd1111111-1111-4111-8111-111111111111',
+        owner_kind: 'artist',
+        owner_id: VLADIMIR_ARTIST_ID,
+        owner_label: 'Vladimir Vishar',
+        integration_type: 'telegram',
+        provider: 'telegram',
+        display_label: 'off-on-purpose',
+        is_enabled: false,
+        connected_at: null,
+        last_success_at: null,
+        last_error_at: null,
+        last_error_category: 'none',
+        assigned_artist_ids: [],
+        is_selected_route: false,
+      }],
+    });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    expect(within(needsYou).queryByText('Integration needs attention')).not.toBeInTheDocument();
+  });
+
+  it('keeps a revoked grant visible while the server pulse is on, separate from failed jobs', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    const pulse = {
+      generated_at: '2026-09-01T08:00:00Z',
+      enabled: true,
+      items: [{
+        key: 'integration-failures', kind: 'integration_failure', section: 'waiting_for_you',
+        reason: 'integration_failure', artist_id: VLADIMIR_ARTIST_ID, client_id: null,
+        subject: null, href: '/integrations', at: null, detail: '3', sla_state: null,
+        ai_suggestion: null, acknowledgement: null, urgent: false,
+      }],
+      artists: [],
+    };
+    renderWithSession(<App />, {
+      role: 'owner',
+      path: '/',
+      todayPulse: pulse,
+      integrationStatuses: [{
+        integration_id: 'p1111111-1111-4111-8111-111111111111',
+        owner_kind: 'artist',
+        owner_id: VLADIMIR_ARTIST_ID,
+        owner_label: 'Vladimir Vishar',
+        integration_type: 'email',
+        provider: 'google',
+        display_label: 'studio@example.test',
+        is_enabled: false,
+        connected_at: '2026-08-01T09:00:00Z',
+        last_success_at: '2026-08-31T23:00:00Z',
+        last_error_at: '2026-08-31T23:30:00Z',
+        last_error_category: 'permission_revoked',
+        assigned_artist_ids: [],
+        is_selected_route: true,
+      }],
+    });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+
+    const revoked = within(needsYou).getByText('Integration needs attention').closest('a');
+    expect(revoked).toHaveAttribute('href', '#/integrations');
+    // The server's failed-job row is still there and keeps its own label.
+    expect(within(needsYou).getByText('Integration jobs failed')).toBeInTheDocument();
+  });
+
+  it('does not ask for integration status when the role cannot see integration jobs', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, { role: 'read_only', path: '/', rpcCalls });
+
+    const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+      .closest('section') as HTMLElement;
+    await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
+    expect(rpcCalls.map((call) => call.name)).not.toContain('list_integration_status');
+  });
+
+  const revokedMail = (ownerId: string, label: string) => ({
+    integration_id: `p-${ownerId}`, owner_kind: 'artist' as const, owner_id: ownerId, owner_label: null,
+    integration_type: 'email' as const, provider: 'google', display_label: label, is_enabled: false,
+    connected_at: '2026-08-01T09:00:00Z', last_success_at: null, last_error_at: '2026-08-31T23:30:00Z',
+    last_error_category: 'permission_revoked' as const, assigned_artist_ids: [], is_selected_route: true,
+  });
+
+  it('shows a revoked mailbox only where the Integrations page would', async () => {
+    // Artist integrations are shown only to the owner whose profile names that artist.
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    const statuses = [
+      revokedMail(VLADIMIR_ARTIST_ID, 'mine@example.test'),
+      revokedMail('a2222222-2222-4222-8222-222222222222', 'colleague@example.test'),
+    ];
+    renderWithSession(<App />, { role: 'owner', path: '/', integrationStatuses: statuses });
+    expect(await screen.findByText('mine@example.test')).toBeInTheDocument();
+    expect(screen.queryByText('colleague@example.test')).not.toBeInTheDocument();
+  });
+
+  it.each(['gmail_client_metadata_snapshots', 'email_messages'])('warns when %s cannot be read', async (table) => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failTable: table });
+    expect(await screen.findByText(/Email could not be read/)).toBeInTheDocument();
+  });
+
+  it('says the status is unknown instead of looking healthy when the read fails', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', failRpc: 'list_integration_status' });
+    expect(await screen.findByText(/Integration status could not be read/)).toBeInTheDocument();
+  });
+
+  const quietPulse = (gmail: 'fresh' | 'stale' | 'unavailable' = 'fresh') => ({
+    enabled: true, generated_at: '2026-09-01T08:00:00Z', items: [],
+    artists: [{ artist_id: VLADIMIR_ARTIST_ID, changes: { new_enquiries: 0, inbound_messages: 0, sessions_booked: 0, payments_received: 0 },
+      median_first_reply_hours: null, sources: { gmail_snapshot: gmail, gmail_refreshed_at: null } }],
+  });
+  const allClear = 'Nothing needs you right now';
+
+  it('says all clear once every source is read', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [] });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+  });
+
+  it.each([
+    ['integration status', { failRpc: 'list_integration_status' }],
+    ['a current Gmail snapshot', { todayPulse: quietPulse('stale') }],
+  ])('does not say all clear without %s', async (_name, options) => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [], ...options });
+    expect(await screen.findByText(/Nothing found in what could be read/)).toBeInTheDocument();
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
+  it('is not held back by a studio that never connected Gmail', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse('unavailable'), integrationStatuses: [] });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+  });
+
+  const mailbox = (enabled: boolean, category: 'none' | 'permission_revoked' = 'none') => [{
+    integration_id: 'e1111111-1111-4111-8111-111111111111', owner_kind: 'artist' as const,
+    owner_id: VLADIMIR_ARTIST_ID, owner_label: 'Vladimir Vishar', integration_type: 'email' as const,
+    provider: 'google', display_label: 'studio@example.test', is_enabled: enabled,
+    connected_at: '2026-08-01T09:00:00Z', last_success_at: '2026-08-20T09:00:00Z', last_error_at: null,
+    last_error_category: category, assigned_artist_ids: [], is_selected_route: true,
+  }];
+
+  it.each(['stale', 'unavailable'] as const)('is not held back by a %s snapshot of a mailbox switched off', async (gmail) => {
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(gmail), integrationStatuses: mailbox(false) });
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
+    expect(screen.queryByText(/Gmail/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['an enabled mailbox', mailbox(true)],
+    ['a mailbox waiting to be reconnected', mailbox(false, 'permission_revoked')],
+  ])('keeps a stale snapshot of %s as a gap', async (_name, integrationStatuses) => {
+    PROFILES.owner.display_name = 'Vladimir Vishar';
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse('stale'), integrationStatuses });
+    expect(await screen.findByText(/Gmail has not refreshed for over a day/)).toBeInTheDocument();
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
+  it('does not say all clear when the server pulse cannot be read', async () => {
+    renderWithSession(<App />, { role: 'owner', path: '/', integrationStatuses: [], failRpc: 'get_today_pulse' });
+    await screen.findByRole('heading', { level: 2, name: 'Needs you now' });
+    await waitFor(() => expect(screen.queryByText('Loading today…')).not.toBeInTheDocument());
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+  });
+
+  it('does not say all clear while integration status is still loading', async () => {
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: quietPulse(), integrationStatuses: [],
+      rpcBarrier: { list_integration_status: barrier } });
+    await waitFor(() => expect(document.querySelector('.today-context')?.textContent).toContain('1 session'));
+    await screen.findByText(/since yesterday/i);
+    expect(screen.queryByText(allClear)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(allClear)).toBeInTheDocument();
   });
 
   it("names the client on today's schedule and links to the appointment", async () => {
@@ -159,7 +379,7 @@ describe('today workspace', () => {
   });
 
   describe('server pulse', () => {
-    const pulse = (enabled: boolean) => ({
+    const pulse = (enabled: boolean, gmailSnapshot: 'fresh' | 'stale' | 'unavailable' = 'stale') => ({
       generated_at: '2026-09-01T08:00:00Z',
       enabled,
       items: [
@@ -194,9 +414,16 @@ describe('today workspace', () => {
         artist_id: 'a1', artist_name: 'Vladimir',
         changes: { new_enquiries: 3, inbound_messages: 7, sessions_booked: 1, payments_received: 2 },
         median_first_reply_hours: 4.5, enquiries_without_reply_30d: 1,
-        sources: { gmail_snapshot: 'stale', gmail_refreshed_at: '2026-08-30T08:00:00Z' },
+        sources: { gmail_snapshot: gmailSnapshot, gmail_refreshed_at: gmailSnapshot === 'unavailable' ? null : '2026-08-30T08:00:00Z' },
       }],
     });
+
+    // The enquiry and the server row are one client under two labels, so the
+    // second is one tap away inside that client's block.
+    const openPulseClient = async (needsYou: HTMLElement) => {
+      fireEvent.click(await within(needsYou).findByRole('button', { name: /1 more: other/ }));
+      return within(needsYou).getByText('Server Pulse Client');
+    };
 
     it('keeps the browser list while the pulse is switched off', async () => {
       renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: pulse(false) });
@@ -212,7 +439,7 @@ describe('today workspace', () => {
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
-      await within(needsYou).findByText('Server Pulse Client');
+      await openPulseClient(needsYou);
       expect(within(needsYou).getByText('New enquiry')).toHaveClass('today-new-enquiry');
       expect(within(needsYou).getByText('Deposit paid, no session booked')).toBeInTheDocument();
       expect(within(needsYou).getByText('AI suggestion: offer dates')).toBeInTheDocument();
@@ -223,6 +450,27 @@ describe('today workspace', () => {
       expect(within(needsYou).getByText(/Gmail has not refreshed for over a day/)).toBeInTheDocument();
       // The browser list is replaced, not merged.
       expect(within(needsYou).queryByText('Waiting for your reply')).not.toBeInTheDocument();
+    });
+
+    it('reports one unavailable Gmail snapshot without hiding CRM work or claiming disconnection', async () => {
+      const unavailable = pulse(true, 'unavailable');
+      const stale = pulse(true, 'stale');
+      unavailable.artists.push({ ...stale.artists[0], artist_id: 'a2', artist_name: 'Second Artist' });
+      renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: unavailable });
+      const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+        .closest('section') as HTMLElement;
+      await openPulseClient(needsYou);
+      expect(within(needsYou).getAllByText('Today has no Gmail snapshot, so email replies may be missing here.'))
+        .toHaveLength(1);
+      expect(within(needsYou).queryByText(/Gmail has not refreshed for over a day/)).not.toBeInTheDocument();
+    });
+
+    it('does not warn when the server reports a fresh Gmail snapshot', async () => {
+      renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: pulse(true, 'fresh') });
+      const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
+        .closest('section') as HTMLElement;
+      await openPulseClient(needsYou);
+      expect(within(needsYou).queryByText(/Today has no Gmail snapshot|Gmail has not refreshed/)).not.toBeInTheDocument();
     });
 
     describe('clients waiting on a reply', () => {
@@ -250,7 +498,7 @@ describe('today workspace', () => {
         renderWithSession(<App />, { role: 'owner', path: '/', todayPulse: withSilent() });
         const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
           .closest('section') as HTMLElement;
-        await within(needsYou).findByText('Server Pulse Client');
+        await openPulseClient(needsYou);
         expect(within(needsYou).queryByText('Quiet Client')).not.toBeInTheDocument();
 
         const section = await waitingSection();
@@ -334,7 +582,7 @@ describe('today workspace', () => {
       const needsYou = (await screen.findByRole('heading', { level: 2, name: 'Needs you now' }))
         .closest('section') as HTMLElement;
     await waitFor(() => expect(within(needsYou).queryByText('Loading today…')).not.toBeInTheDocument());
-      expect(await within(needsYou).findByText('Server Pulse Client')).toBeInTheDocument();
+      expect(await openPulseClient(needsYou)).toBeInTheDocument();
       expect(within(needsYou).getByText('Deposit paid, no session booked')).toBeInTheDocument();
     });
   });

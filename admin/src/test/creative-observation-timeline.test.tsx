@@ -28,8 +28,25 @@ describe('creative observation report contract', () => {
       expect(parseCreativeObservationReport({...fixture,observations:[{...fixture.observations[0],...patch}]},scope)).toBeNull();
     }
   });
+  it('rejects repeated wire identities without collapsing distinct same-time changes', () => {
+    const event = fixture.observations[0];
+    for (const repeat of [event, {...event,last_observed_at:'2026-12-02T00:00:01.000Z'}]) {
+      expect(parseCreativeObservationReport({...fixture,observations:[event,repeat]}, scope)).toBeNull();
+    }
+    const distinct = {...fixture,observations:[event,{...event,new_creative_id:'303'}]};
+    expect(parseCreativeObservationReport(distinct, scope)).toEqual(distinct);
+  });
 });
 describe('creative observation timeline', () => {
+  it('does not render repeated identities as separate observations', async () => {
+    const event = fixture.observations[0];
+    const load = vi.fn().mockResolvedValue({...fixture,observations:[event,{...event}]});
+    render(<CreativeObservationTimeline {...props} load={load} />);
+    open();
+    const region = screen.getByRole('region',{name:'Creative history 201'});
+    expect(await within(region).findByText('Creative history is unavailable for this ad.')).toBeInTheDocument();
+    expect(within(region).queryAllByRole('listitem')).toHaveLength(0);
+  });
   it('loads only on demand and labels observed evidence without assigning spend', async () => {
     const load=vi.fn().mockResolvedValue(fixture);
     render(<CreativeObservationTimeline {...props} load={load} />);

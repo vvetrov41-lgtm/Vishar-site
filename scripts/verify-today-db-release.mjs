@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
 // A deliberately single-migration automatic path; other releases use dispatch.
@@ -210,6 +211,37 @@ export function verifyTodayLineage(source) {
     ['20261206141000', '20261206142000'],
     // PR #1529: atomically introduce explicit grouped receipts and per-date confirmations after the live reply reference context migration.
     ['20261206142000', '20261206152000'],
+    // PR #1541: artist-scoped consultation directions after grouped receipts are live.
+    ['20261206152000', '20261206190000'],
+    // PR #1511: reviewed scoped first-reply read after consultation directions are live.
+    ['20261206190000', '20261206190040'],
+    // PR #1573: first dormant inbound queue migration, with no later inbound or Worker-first SQL.
+    ['20261206190040', '20261206230935'],
+    // PR #1610: bounded WhatsApp inbound text, database before webhook Worker.
+    ['20261206230935', '20261212212806'],
+    // PR #1573: recovery inventory and provisional review only, no enrollment or capture.
+    ['20261212212806', '20261212213006'],
+    // PR #1573: private delivery and Gmail enrollment schema, no accounts enrolled or activated.
+    ['20261212213006', '20261212213008'],
+    // PR #1573: channel-scoped review pagination, retain the legacy snapshot.
+    ['20261212213008', '20261212213009'],
+    // PR #1573: project stored suggestions without activating classification.
+    ['20261212213009', '20261212213011'],
+    // PR #1588: protected DB-only step after verified TattooAI rollout, legacy replay off.
+    ['20261212213011', '20261212213013'],
+    // PR #1595: durable Google Contacts recovery schema only; processing stays disabled.
+    ['20261212213013', '20261212213014'],
+    // PR #1539: M08 Muse receipt transaction schema only; MUSE_M08_RECEIVE_ENABLED stays false.
+    ['20261212213014', '20261212213016'],
+    // PR #1573: Muse inbound history continuation schema only; no enrollment or flag change.
+    ['20261212213016', '20261212213017'],
+    // PR #1606: personal availability local-only schema; studio projection suppression needs the matching Calendar Worker.
+    ['20261212213017', '20261212213019'],
+    // PR #1646: trusted lifecycle channel evidence, after both manual-confirmation migrations.
+    ['20261214090117', '20261214235153'],
+    // PR #1665: service-only WhatsApp media caption RPC. 20261221055936 is already
+    // applied history; verifyTodayReleaseLineage also pins the whole prefix.
+    ['20261221055936', '20261221083000'],
     // Manual-deposit booking cards: only after the Resend delivery event migration is live.
     ['20261202235900', '20261203003023'],
     // PR #1460: reviewed read-only ad-grain spend report, exactly one migration.
@@ -222,6 +254,81 @@ export function verifyTodayLineage(source) {
   if (pending.length !== 1 || pending[0] !== expectedPending) throw new Error('Expected exactly the approved ordered single migration');
   if (pending[0] <= remote.at(-1)) throw new Error('Out-of-order production migration');
   return pending[0];
+}
+
+// #1629: one narrowly admitted two-migration database-only release.
+// Keep the legacy single-migration registry and its decision unchanged.
+// This exception binds the full already-applied version prefix, both exact
+// reviewed SQL blobs and only the ordered remaining suffix (including a
+// reconciled first-migration-only outcome). It never authorizes an extra file.
+const MANUAL_CONFIRMATION_PAIR = [
+  ['20261214021117', 'manual_tattoo_booking_confirmation', 'eec4cf73ba450cda7cf89b8de8da7628495b2b72552fbeb21e0d2e36fcc1c4d2'],
+  ['20261214090117', 'project_session_manual_confirmation', '55c65aba00b9e43a07c294d7ce85ec5aafcf1185b75fe6667bc140362500c4b4'],
+];
+const MANUAL_CONFIRMATION_PREFIX = '4e76e3a66d188b7ad50bf51974126ec9230d729b872d1383ba0e1615dc5f50de';
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+// PR #1665 caption release. Production already holds 20261221055936, applied
+// outside this repository. It is history: the source must carry it under that
+// exact version with the privately supplied bytes, and it must never be pending.
+// The pin is the exact UTF-8 bytes of the single stored migration statement
+// (728 bytes, no appended newline); not a claim of original file byte identity.
+export const CAPTION_HISTORY = Object.freeze({
+  version: '20261221055936',
+  file: '20261221055936_widget_enquiries_open_view.sql',
+  sha256: "c16290718d29e6062d0e52a2befa8e6703f7b09122b55329ff7fdab9f8f82024",
+});
+const CAPTION_VERSION = '20261221083000';
+const CAPTION_APPLIED_COUNT = 467;
+// sha256 of the 467 applied versions, ascending, joined by commas.
+const CAPTION_APPLIED_SHA256 = '9a0c75c12a1b1e2b31ab89c5b198c8e5e3287ce2f63a426aa8fa7372d41f6ea8';
+
+function verifyCaptionRelease(rows, local, remote, history) {
+  if (!remote.includes(history.version)) {
+    throw new Error('Caption release expects ' + history.version + ' as already applied history, never as a pending change');
+  }
+  if (rows.length !== CAPTION_APPLIED_COUNT + 1 || local.length !== CAPTION_APPLIED_COUNT + 1
+      || remote.length !== CAPTION_APPLIED_COUNT
+      || local.some((v,i) => i && v <= local[i-1])
+      || local.at(-2) !== history.version || local.at(-1) !== CAPTION_VERSION
+      || rows.some((row,i) => row[1] !== local[i] || row[2] !== (i < CAPTION_APPLIED_COUNT ? local[i] : ''))
+      || sha256(remote.join(',')) !== CAPTION_APPLIED_SHA256) {
+    throw new Error('Caption release does not match the confirmed production history');
+  }
+  if (!/^[0-9a-f]{64}$/.test(history.sha256 ?? '')) {
+    throw new Error('Caption release blocked: exact SQL of ' + history.version + ' has not been supplied and pinned');
+  }
+  const bytes = history.read ? history.read()
+    : readFileSync(new URL('../supabase/migrations/' + history.file, import.meta.url));
+  if (sha256(bytes) !== history.sha256) {
+    throw new Error('Historical migration ' + history.version + ' differs from the pinned SQL');
+  }
+  return [CAPTION_VERSION];
+}
+
+export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
+  const rows = source.replaceAll(String.fromCharCode(96), '').split(/\r?\n/)
+    .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
+  const local = rows.map(row => row[1]).filter(Boolean);
+  const remote = rows.map(row => row[2]).filter(Boolean);
+  const [first, second] = MANUAL_CONFIRMATION_PAIR.map(row => row[0]);
+  if (local.includes(CAPTION_VERSION) && !remote.includes(CAPTION_VERSION)) {
+    return verifyCaptionRelease(rows, local, remote, history);
+  }
+  if (['20261212213019', first].includes(remote.at(-1)) && local.includes(second)) {
+    if (rows.length !== 465 || local.length !== 465
+        || ![463, 464].includes(remote.length)
+        || local.at(-3) !== '20261212213019' || local.at(-2) !== first || local.at(-1) !== second
+        || new Set(local).size !== local.length || local.some((v,i) => i && v <= local[i-1])
+        || sha256(local.slice(0,463).join('\n')) !== MANUAL_CONFIRMATION_PREFIX
+        || rows.some((row,i) => row[1] !== local[i] || row[2] !== (i < remote.length ? local[i] : ''))
+        || MANUAL_CONFIRMATION_PAIR.some(([version, name, hash]) =>
+          sha256(readFileSync(new URL('../supabase/migrations/' + version + '_' + name + '.sql', import.meta.url))) !== hash)) {
+      throw new Error('Manual confirmation release is not the exact reviewed ordered migration pair');
+    }
+    return local.slice(remote.length);
+  }
+  return [verifyTodayLineage(source)];
 }
 
 /**
@@ -265,11 +372,11 @@ export function deferredTodayMigration(source) {
       && local.slice(0,remote.length).every((v,i) => v === remote[i])) {
     return '20261127200100_lead_magnet_reporting.sql';
   }
-  // All other states must pass the existing strict one-pending release gate.
-  verifyTodayLineage(source);
+  // Other states must pass the strict one-pending gate or exact pinned #1629 pair.
+  verifyTodayReleaseLineage(source);
   return null;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  console.log(`Validated production head and sole pending migration: ${verifyTodayLineage(readFileSync(process.argv[2], 'utf8'))}`);
+  console.log('Validated production head and approved ordered pending migrations: ' + verifyTodayReleaseLineage(readFileSync(process.argv[2], 'utf8')).join(', '));
 }

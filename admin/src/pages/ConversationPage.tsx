@@ -11,6 +11,8 @@
 // the server. Every action names the conversation and lets the database
 // resolve the rest.
 
+import { InboxSplit } from '../components/InboxSplit';
+import { InboxList } from './InboxPage';
 import { useBlockingLoad } from '../lib/detail-loading';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
@@ -25,6 +27,7 @@ import { useApi, useSession } from '../lib/session';
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
 import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api';
 import { ClientContextStrip } from '../components/ClientContextStrip';
+import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
@@ -81,7 +84,7 @@ const COPY = {
     createEnquiry: 'Create an enquiry',
     submitEnquiry: 'Create the enquiry',
     createEnquiryHint:
-      'This uses the normal enquiry intake, so an email address is required. The enquiry keeps this conversation as its source.',
+      'Creates an enquiry linked to this conversation. Email is optional when phone, Instagram, or the linked client provides a contact route.',
     projectType: 'Project type',
     idea: 'Idea',
     privacy: 'The client acknowledged the current privacy notice',
@@ -100,6 +103,7 @@ const COPY = {
     reviewWarnings: 'AI found items worth checking. Edit the text or send manually if you are sure.',
     reviewUnavailable: 'AI check is unavailable. Check the details yourself before sending.',
     sendAnyway: 'Send anyway',
+    earlierFailed: 'The earlier attempt reached the queue but was not delivered. Check the thread, then send again if you still want to.',
     suggestReply: 'Suggest reply',
     suggesting: 'Writing a draft…',
     draftNotice: 'Draft from your past replies. Read and edit it before sending: nothing is sent until you press Send.',
@@ -180,7 +184,7 @@ const COPY = {
     createEnquiry: 'Создать заявку',
     submitEnquiry: 'Создать заявку сейчас',
     createEnquiryHint:
-      'Используется обычный приём заявок, поэтому email обязателен. Заявка сохранит этот диалог как источник.',
+      'Создаёт заявку, привязанную к этому диалогу. Email необязателен, если есть телефон, Instagram или привязанный клиент.',
     projectType: 'Тип работы',
     idea: 'Идея',
     privacy: 'Клиент подтвердил текущую политику конфиденциальности',
@@ -199,6 +203,7 @@ const COPY = {
     reviewWarnings: 'AI нашёл спорные моменты. Исправь текст или отправь вручную, если всё верно.',
     reviewUnavailable: 'Проверка AI недоступна. Проверь детали самостоятельно перед отправкой.',
     sendAnyway: 'Всё равно отправить',
+    earlierFailed: 'Предыдущая попытка попала в очередь, но не доставлена. Проверь переписку и отправь ещё раз, если нужно.',
     suggestReply: 'Предложить ответ',
     suggesting: 'Пишем черновик…',
     draftNotice: 'Черновик по твоим прошлым ответам. Прочитай и поправь его: ничего не уйдёт, пока ты не нажмёшь «Отправить».',
@@ -256,7 +261,11 @@ const COPY = {
 
 type Panel = 'none' | 'link' | 'client' | 'enquiry';
 
-export function ConversationPage({ conversationId }: { conversationId: string }) {
+export function ConversationPage(props: { conversationId: string }) {
+  return <InboxSplit list={<InboxList />}><ConversationView {...props} /></InboxSplit>;
+}
+
+function ConversationView({ conversationId }: { conversationId: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();
@@ -268,6 +277,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [body, setBody] = useState('');
+  // Request ids of replies the server has not answered, by their exact text.
+  // It replays a repeated id instead of queueing a second copy, so a retry of
+  // the same words must carry the same one. Edited words are a new reply.
+  const unanswered = useRef(new Map<string, string>());
   // What the composer holds now, for answers that arrive after an edit.
   const liveComposer = useRef({ body, conversationId });
   liveComposer.current = { body, conversationId };
@@ -467,8 +480,22 @@ export function ConversationPage({ conversationId }: { conversationId: string })
     }
     setBusy(true);
     setActionError(null);
+    const requestId = unanswered.current.get(text) ?? crypto.randomUUID();
+    unanswered.current.set(text, requestId);
     try {
-      await api.sendReply(conversationId, text, crypto.randomUUID());
+      const result = await api.sendReply(conversationId, text, requestId) as
+        { replayed?: boolean; status?: string } | null;
+      // The earlier attempt was queued and then failed: sending these words
+      // again is the operator's call, and it needs a request of its own.
+      if (result?.replayed && result.status === 'failed') {
+        unanswered.current.delete(text);
+        setActionError(copy.earlierFailed);
+        // The thread only, so the composer keeps the words to send again.
+        history.refreshLatest({ stickToBottom: true });
+        return;
+      }
+      // Only these words are answered. Another reply may still be waiting.
+      unanswered.current.delete(text);
       // Channel and outcome only. The reply text, the conversation id and the
       // recipient are never analytics data.
       captureEvent('crm_conversation_reply_outcome', {
@@ -487,6 +514,9 @@ export function ConversationPage({ conversationId }: { conversationId: string })
         outcome: 'failed',
       });
       setActionError(cause instanceof Error ? cause.message : 'That did not work.');
+      // It may be queued all the same: show the thread as the server has it.
+      // Only the thread; a failed page reload would take the composer away.
+      history.refreshLatest({ stickToBottom: true });
     } finally {
       setBusy(false);
     }
@@ -631,6 +661,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
             <CreateEnquiryPanel
               copy={copy}
               busy={busy}
+              channel={conversation.channel}
               defaultName={label === copy.unknownSender ? '' : label}
               defaultInstagram={
                 conversation.channel === 'instagram' && conversation.external_username
@@ -667,6 +698,10 @@ export function ConversationPage({ conversationId }: { conversationId: string })
           language={language}
           conversationId={conversationId}
           translationAvailable={translationAvailable === true}
+          referenceTarget={chatPhotoReferencesEnabled() && can(profile?.role, 'manageEnquiryFiles')
+            && conversation.enquiry_id && conversation.client_id
+            ? { enquiryId: conversation.enquiry_id, artistId: conversation.artist_id, clientId: conversation.client_id }
+            : null}
           scrollKey={history.scrollKey}
           onLatestSeen={markSeen}
         />
@@ -873,7 +908,7 @@ function mergeMessages(first: ConversationMessage[], second: ConversationMessage
 }
 
 function MessageStream({
-  messages, firstUnreadId, copy, language, conversationId, translationAvailable, scrollKey, onLatestSeen,
+  messages, firstUnreadId, copy, language, conversationId, translationAvailable, referenceTarget, scrollKey, onLatestSeen,
 }: {
   messages: ConversationMessage[];
   firstUnreadId: string | null;
@@ -881,6 +916,7 @@ function MessageStream({
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
   scrollKey: ScrollIntent;
   onLatestSeen?: () => void;
 }) {
@@ -991,6 +1027,7 @@ function MessageStream({
                 language={language}
                 conversationId={conversationId}
                 translationAvailable={translationAvailable}
+                referenceTarget={referenceTarget}
               />
             </Fragment>
           );
@@ -1012,13 +1049,14 @@ function MessageStream({
 }
 
 function MessageBubble({
-  message, copy, language, conversationId, translationAvailable,
+  message, copy, language, conversationId, translationAvailable, referenceTarget,
 }: {
   message: ConversationMessage;
   copy: Copy;
   language: Language;
   conversationId: string;
   translationAvailable: boolean;
+  referenceTarget: ReferenceTarget | null;
 }) {
   const api = useApi();
   const [translation, setTranslation] = useState<string | null>(null);
@@ -1084,6 +1122,15 @@ function MessageBubble({
         </div>
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
+      {!outbound && photoPath && referenceTarget ? (
+        <ChatPhotoReference
+          key={`${referenceTarget.enquiryId}:${message.id}`}
+          messageId={message.id}
+          path={photoPath}
+          target={referenceTarget}
+          language={language}
+        />
+      ) : null}
       {!outbound && message.body && translationAvailable ? (
         <div className="chat-bubble-actions">
           {translation ? (
@@ -1207,10 +1254,11 @@ function CreateClientPanel({
 }
 
 function CreateEnquiryPanel({
-  copy, busy, defaultName, defaultInstagram, onCreate,
+  copy, busy, channel, defaultName, defaultInstagram, onCreate,
 }: {
   copy: Copy;
   busy: boolean;
+  channel: string;
   defaultName: string;
   defaultInstagram: string;
   onCreate: (payload: {
@@ -1226,10 +1274,14 @@ function CreateEnquiryPanel({
   const [instagram, setInstagram] = useState(defaultInstagram);
   const [projectType, setProjectType] = useState('');
   const [idea, setIdea] = useState('');
-  const [privacy, setPrivacy] = useState(false);
   // A stable key means a double submit replays the same intake instead of
   // creating a second enquiry.
   const [idempotencyKey] = useState(() => crypto.randomUUID());
+  const preferredContact = channel === 'whatsapp'
+    ? 'WhatsApp'
+    : channel === 'instagram'
+      ? 'Instagram'
+      : null;
 
   return (
     <form
@@ -1240,13 +1292,13 @@ function CreateEnquiryPanel({
           idempotencyKey,
           client: {
             full_name: fullName,
-            email,
+            email: email.trim() || null,
             phone: phone || null,
             instagram: instagram || null,
-            preferred_contact: 'Instagram',
+            preferred_contact: preferredContact,
           },
           enquiry: { project_type: projectType || null, idea: idea || null },
-          privacyAcknowledged: privacy,
+          privacyAcknowledged: false,
         });
       }}
     >
@@ -1258,7 +1310,7 @@ function CreateEnquiryPanel({
         </label>
         <label>
           <span>{copy.email}</span>
-          <input type="email" value={email} maxLength={320} required onChange={(event) => setEmail(event.target.value)} />
+          <input type="email" value={email} maxLength={320} onChange={(event) => setEmail(event.target.value)} />
         </label>
         <label>
           <span>{copy.phone}</span>
@@ -1277,15 +1329,11 @@ function CreateEnquiryPanel({
         <span>{copy.idea}</span>
         <textarea value={idea} maxLength={4000} onChange={(event) => setIdea(event.target.value)} />
       </label>
-      <label className="field-row">
-        <input type="checkbox" checked={privacy} onChange={(event) => setPrivacy(event.target.checked)} />
-        <span>{copy.privacy}</span>
-      </label>
       <div className="actions">
         <button
           type="submit"
           className="primary"
-          disabled={busy || !fullName.trim() || !email.trim() || !privacy}
+          disabled={busy || !fullName.trim()}
         >
           {copy.submitEnquiry}
         </button>

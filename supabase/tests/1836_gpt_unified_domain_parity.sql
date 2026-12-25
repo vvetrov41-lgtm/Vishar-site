@@ -263,6 +263,91 @@ select throws_ok(
   'a request_id cannot be reused for a different booking'
 );
 
+
+-- #1629: project-session GPT routes share the manual-confirmation rules.
+-- Reuse the authenticated operator and project above; verify side effects
+-- rather than repeating generic request-id/permission coverage.
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+update public.projects set hourly_rate=140,currency='GBP'
+ where id=(select (result->>'project_id')::uuid from parity_project);
+update public.artist_integrations set is_enabled=true,
+ external_account_label=coalesce(external_account_label,'fixture@example.test')
+ where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='email';
+insert into public.artist_integrations(artist_id,integration_type,provider,integration_key,external_account_label,configuration,is_enabled)
+select 'a1111111-1111-4111-8111-111111111111','email','google','google_gmail_vladimir','fixture@example.test','{}',true
+where not exists(select 1 from public.artist_integrations where artist_id='a1111111-1111-4111-8111-111111111111' and integration_type='email' and provider='google');
+update crm_private.booking_card_artist_settings set email_enabled=true,appointment_start_from=null,manual_confirmation_enabled_from=null
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+select public.service_record_gmail_client_history('a1111111-1111-4111-8111-111111111111',
+ (select (result->>'client_id')::uuid from parity_vladimir),now()-interval '1 hour','inbound');
+create temporary table manual_gpt_cases(label text primary key,result jsonb);
+grant insert,select on manual_gpt_cases to authenticated;
+set local role authenticated;
+select pg_temp.claims('{"sub":"dc011111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-unified-parity"}');
+insert into manual_gpt_cases
+select 'off_direct', public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000001',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '40 days 11 hours',
+ date_trunc('day',now())+interval '40 days 18 hours','confirmed',null);
+insert into manual_gpt_cases
+select 'off_promote', public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000002',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '41 days 11 hours',
+ date_trunc('day',now())+interval '41 days 18 hours','proposed',null);
+
+select public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='off_promote'),'confirmed');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is((select count(*)::int from crm_private.manual_tattoo_booking_confirmations m join manual_gpt_cases c on m.session_id=(c.result->>'session_id')::uuid),0,'GPT OFF creates no authority');
+select is((select count(*)::int from crm_private.booking_cards b join manual_gpt_cases c on b.session_id=(c.result->>'session_id')::uuid),0,'GPT OFF creates no card');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=clock_timestamp()
+ where artist_id='a1111111-1111-4111-8111-111111111111';
+set local role authenticated;
+select pg_temp.claims('{"sub":"dc011111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-unified-parity"}');
+-- Replays after activation must not retroactively authorize old sessions.
+select is(public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000001',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '40 days 11 hours',
+ date_trunc('day',now())+interval '40 days 18 hours','confirmed',null)->>'idempotent_replay','true','OFF create replays after ON');
+select is(public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='off_promote'),'confirmed')->>'changed','false','OFF status no-op after ON');
+insert into manual_gpt_cases
+select 'on_direct', public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000003',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '42 days 11 hours',
+ date_trunc('day',now())+interval '42 days 18 hours','confirmed',null);
+insert into manual_gpt_cases
+select 'on_promote', public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000004',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '43 days 11 hours',
+ date_trunc('day',now())+interval '43 days 18 hours','proposed',null);
+insert into manual_gpt_cases
+select 'on_proposed', public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000005',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '44 days 11 hours',
+ date_trunc('day',now())+interval '44 days 18 hours','proposed',null);
+
+select public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='on_promote'),'confirmed');
+select is(public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000003',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '42 days 11 hours',
+ date_trunc('day',now())+interval '42 days 18 hours','confirmed',null)->>'idempotent_replay','true','ON create replay');
+select is(public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='on_promote'),'confirmed')->>'changed','false','ON status replay');
+-- Active artist is different even though the human owner can switch context.
+select public.gpt_artist_context('a2222222-2222-4222-8222-222222222222');
+select throws_ok($$select public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000006',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '45 days 11 hours',
+ date_trunc('day',now())+interval '45 days 18 hours','confirmed',null)$$,'42501',null,'foreign confirmed create denied with target flag ON');
+select throws_ok($$select public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='on_proposed'),'confirmed')$$,'42501',null,'foreign status denied with target flag ON');
+reset role;
+select set_config('request.jwt.claims','{"role":"service_role"}',true);
+select is((select count(*)::int from crm_private.manual_tattoo_booking_confirmations m join manual_gpt_cases c on m.session_id=(c.result->>'session_id')::uuid),2,'only two genuinely new confirmed ON sessions have authority');
+select is((select count(*)::int from crm_private.booking_cards b join manual_gpt_cases c on b.session_id=(c.result->>'session_id')::uuid where c.label in ('on_direct','on_promote') and b.superseded_at is null and b.card_kind='tattoo_manual_confirmed' and b.session_price=980 and b.deposit_paid=0 and b.remaining_balance=980),2,'two truthful current manual cards after price applied and replays');
+select is((select count(*)::int from crm_private.booking_cards b join manual_gpt_cases c on b.session_id=(c.result->>'session_id')::uuid join public.integration_outbox o on o.dedupe_key='email:booking_card:'||b.id::text),2,'exactly two email jobs; no duplicate or foreign side effects');
+select is((select count(*)::int from crm_private.booking_cards b join manual_gpt_cases c on b.session_id=(c.result->>'session_id')::uuid where c.label in ('off_direct','off_promote','on_proposed')),0,'OFF and proposed history remain cardless');
+select is((select count(*)::int from public.payment_transactions t join public.payment_requests p on p.id=t.payment_request_id join manual_gpt_cases c on p.session_id=(c.result->>'session_id')::uuid),0,'no fabricated payment');
+update crm_private.booking_card_artist_settings set manual_confirmation_enabled_from=null where artist_id='a1111111-1111-4111-8111-111111111111';
+set local role authenticated;
+select pg_temp.claims('{"sub":"dc011111-1111-4111-8111-111111111111","role":"authenticated","client_id":"oauth-unified-parity"}');
+select throws_ok($$select public.gpt_schedule_project_session('dc043333-3333-4333-8333-000000000007',
+ (select (result->>'project_id')::uuid from parity_project),date_trunc('day',now())+interval '46 days 11 hours',
+ date_trunc('day',now())+interval '46 days 18 hours','confirmed',null)$$,'42501',null,'foreign confirmed create denied with target flag OFF');
+select throws_ok($$select public.gpt_set_project_session_status((select (result->>'session_id')::uuid from manual_gpt_cases where label='on_proposed'),'confirmed')$$,'42501',null,'foreign status denied with target flag OFF');
+select public.gpt_artist_context('a1111111-1111-4111-8111-111111111111');
+
 -- Finance ceiling is off for this client: the money setting is refused.
 select throws_ok(
   $$select public.gpt_set_session_pricing(150, 900, 7, 100, 'GBP')$$,

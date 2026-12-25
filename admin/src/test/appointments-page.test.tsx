@@ -31,7 +31,7 @@ describe('appointments queue', () => {
     });
 
     expect(await screen.findByRole('heading', { level: 2, name: 'Calendar' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Project: Raven sleeve' }))
+    expect(await screen.findByRole('link', { name: 'Project: Raven sleeve' }))
       .toHaveAttribute('href', `#/projects/${PROJECT_ID}`);
 
     fireEvent.click(screen.getByRole('button', { name: /^Confirm:/ }));

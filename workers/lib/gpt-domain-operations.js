@@ -141,6 +141,14 @@ export const DOMAIN_OPERATIONS = Object.freeze([
 
   // ---------------------------------------------------------------- Projects
   op({
+    id: 'getEnquiryReplyState', domain: 'Projects', method: 'GET', path: '/v1/enquiries/{enquiry_id}/reply-state',
+    rpc: 'gpt_get_enquiry_reply_state', params: [p.path('enquiry_id', 'p_enquiry_id')],
+    summary: "Read first reply evidence for one enquiry",
+    description: "Read the selected artist's first-reply evidence for one enquiry. An outside-CRM attestation may mean answered without a known first-reply time. This does not decide whether a later inbound needs a reply. Failed or denied reads are unknown, not unanswered. No messages are sent and no attestations are written.",
+    responseKind: 'strict-first-reply',
+    responseSchema: {"type":"object","additionalProperties":false,"required":["enquiry_id","answered","first_reply_at","first_reply_source","attestation_source","outside_crm_channel","outside_crm_recorded_at"],"properties":{"enquiry_id":{"type":"string","format":"uuid"},"answered":{"type":"boolean"},"first_reply_at":{"type":["string","null"],"format":"date-time"},"first_reply_source":{"type":["string","null"]},"attestation_source":{"type":["string","null"]},"outside_crm_channel":{"type":["string","null"]},"outside_crm_recorded_at":{"type":["string","null"],"format":"date-time"}}},
+  }),
+  op({
     id: 'listFilteredActivity', domain: 'Projects', method: 'GET', path: '/v1/activity/filtered',
     rpc: 'gpt_list_activity_filtered',
     summary: "Read filtered artist-scoped CRM activity",

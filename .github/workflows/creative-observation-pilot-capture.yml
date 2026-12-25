@@ -1,0 +1,167 @@
+name: Creative observation protected pilot capture
+
+on:
+  pull_request:
+    branches: [agent/platform-telegram-self-service]
+    paths:
+      - '.github/workflows/creative-observation-pilot-capture.yml'
+      - 'scripts/test-creative-observation-pilot-capture-workflow.mjs'
+      - 'scripts/observe-creative-pilot.mjs'
+      - 'scripts/observe-backend-auth.mjs'
+      - 'scripts/verify-creative-observation-readonly-auth.mjs'
+      - 'workers/lib/creative-observation-pilot-evidence.mjs'
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Reviewed current canonical SHA
+        required: true
+        type: string
+      deployed_source_sha:
+        description: Verified actual scheduler source SHA
+        required: true
+        type: string
+      expected_token_id:
+        description: Current verified read-only user token ID (not token value)
+        required: true
+        type: string
+      slot:
+        description: Exact armed canonical UTC epoch milliseconds
+        required: true
+        type: string
+      scheduler_version:
+        description: Exact armed scheduler version UUID
+        required: true
+        type: string
+      producer_version:
+        description: Exact active Meta producer version UUID
+        required: true
+        type: string
+      receiver_version:
+        description: Exact active CRM receiver version UUID
+        required: true
+        type: string
+      scope_verified:
+        description: Private two-ad provenance, zero before counts and guarded arming independently verified
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Offline boundary tests without credentials
+        run: |
+          node scripts/test-creative-observation-pilot-capture-workflow.mjs
+          node scripts/test-creative-observation-readonly-auth.mjs
+          node scripts/test-observe-creative-pilot.mjs
+          node scripts/test-creative-observation-pilot-acceptance.mjs
+
+  capture:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'vvetrov41-lgtm/Vishar-site' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.ref == 'refs/heads/agent/platform-telegram-self-service' && github.sha == inputs.approved_sha && github.run_attempt == 1 && inputs.scope_verified == true
+    needs: offline
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: creative-observation-readonly
+    concurrency:
+      group: creative-observation-protected-pilot-capture
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install locked tooling without credentials
+        run: npm ci --ignore-scripts
+      - name: Establish isolated log sink and exact protected source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          DEPLOYED_SOURCE_SHA: ${{ inputs.deployed_source_sha }}
+          EXPECTED_TOKEN_ID: ${{ inputs.expected_token_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$APPROVED_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$DEPLOYED_SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$EXPECTED_TOKEN_ID" =~ ^[a-f0-9]{32}$ ]]
+          test "$GITHUB_SHA" = "$APPROVED_SHA"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          test -z "$(git status --porcelain)"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/agent/platform-telegram-self-service" --jq '.object.sha')"
+          test "$current" = "$APPROVED_SHA"
+          registration_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          [[ "$registration_sha" =~ ^[a-f0-9]{40}$ ]]
+          path=.github/workflows/creative-observation-pilot-capture.yml
+          registered="$(gh api "repos/$GITHUB_REPOSITORY/contents/$path?ref=$registration_sha" --jq '.sha')"
+          test "$registered" = "$(git rev-parse "HEAD:$path")"
+          git merge-base --is-ancestor "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA"
+          node scripts/verify-worker-import-closure.mjs "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" workers/telegram-production-scheduler.js
+          git diff --quiet "$DEPLOYED_SOURCE_SHA" "$APPROVED_SHA" -- package.json package-lock.json wrangler.telegram-drain.production.toml scripts/generate-telegram-production-deploy-config.mjs scripts/preflight-telegram-production.mjs
+          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation'; do
+            gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&per_page=100" --jq '.workflow_runs[] | {name,head_sha,status,conclusion,event}' | jq -s . > "$RUNNER_TEMP/pilot-ci.json"
+            jq -e --arg name "$workflow" --arg sha "$APPROVED_SHA" 'any(.[]; .name == $name and .head_sha == $sha and .event == "push" and .status == "completed" and .conclusion == "success")' "$RUNNER_TEMP/pilot-ci.json" >/dev/null
+          done
+          session="$(mktemp -d "$RUNNER_TEMP/creative-pilot.XXXXXXXX")"
+          ln -s /dev/null "$session/discard.log"
+          printf 'CREATIVE_OBSERVATION_SESSION_HOME=%s\nWRANGLER_LOG_PATH=%s/discard.log\n' "$session" "$session" >> "$GITHUB_ENV"
+          test ! -e "$RUNNER_TEMP/creative-pilot-evidence.json"
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/agent/platform-telegram-self-service" --jq '.object.sha')"
+          test "$current" = "$APPROVED_SHA"
+      - name: Verify isolated identity and capture exact armed slot
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          DEPLOYED_SOURCE_SHA: ${{ inputs.deployed_source_sha }}
+          EXPECTED_TOKEN_ID: ${{ inputs.expected_token_id }}
+          CREATIVE_OBSERVATION_EVIDENCE_SLOT: ${{ inputs.slot }}
+          CREATIVE_OBSERVATION_EVIDENCE_VERSION: ${{ inputs.scheduler_version }}
+          CREATIVE_OBSERVATION_EVIDENCE_PRODUCER_VERSION: ${{ inputs.producer_version }}
+          CREATIVE_OBSERVATION_EVIDENCE_RECEIVER_VERSION: ${{ inputs.receiver_version }}
+          CREATIVE_OBSERVATION_READ_ACCOUNT_ID: '787a19ac4890ba7a114d44cabf085588'
+          CREATIVE_OBSERVATION_READ_TOKEN: ${{ secrets.CREATIVE_OBSERVATION_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          node --input-type=module <<'NODE'
+          import { verifyContext, verifyAuthorization } from './scripts/verify-creative-observation-readonly-auth.mjs';
+          import { createCreativePilotSession, runCreativePilotSession } from './scripts/observe-creative-pilot.mjs';
+          import { creativePilotCaptureWindow } from './scripts/observe-backend-auth.mjs';
+          try {
+            verifyContext(process.env);
+            const plan = createCreativePilotSession(process.env);
+            if (!creativePilotCaptureWindow(plan.slot, Date.now())) throw Error('pilot_window');
+            await verifyAuthorization({ token: process.env.CREATIVE_OBSERVATION_READ_TOKEN, expectedId: process.env.EXPECTED_TOKEN_ID });
+            const evidence = await runCreativePilotSession(process.env, process.env.RUNNER_TEMP + '/creative-pilot-evidence.json');
+            console.log(JSON.stringify({capture_complete:evidence.capture_complete,outcome:evidence.outcome}));
+            if (!evidence.capture_complete || evidence.outcome !== 'accepted') process.exitCode=1;
+          } catch {
+            console.error('protected_pilot_capture_failed');
+            process.exitCode=1;
+          }
+          NODE
+      - name: Upload sanitized evidence only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: creative-pilot-evidence
+          path: ${{ runner.temp }}/creative-pilot-evidence.json
+          if-no-files-found: ignore
+          retention-days: 7

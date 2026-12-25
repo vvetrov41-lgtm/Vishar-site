@@ -36,3 +36,6 @@ workers/lib/generated/
 
 # Cloudflare Pages build output (scripts/build-public.mjs)
 dist/
+
+# Applied in production, private; placed on the release runner from a secret.
+supabase/migrations/20261221055936_*.sql

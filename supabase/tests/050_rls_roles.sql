@@ -995,6 +995,42 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Inbound history queue: only the verified Gmail backend can lease,
+  -- commit a page or record a gap. Browser roles must never execute these.
+  ('public.service_claim_muse_gmail_page(uuid,text,text)', false, false, true),
+  ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
+  ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
+  ('public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', false, false, true),
+
+  -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
+  ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('public.get_muse_inbound_review_snapshot(uuid,text,text)', false, true, false),
+  ('crm_private.muse_inbound_review_snapshot(uuid)', false, true, false),
+  ('crm_private.muse_inbound_review_snapshot(uuid,text,text)', false, true, false),
+  ('public.service_capture_muse_meta_refs(uuid,text,integer)', false, false, true),
+
+  -- Dormant Google Contacts generation, recovery and durable send RPCs.
+  -- No browser access. Private implementation helpers remain uncallable.
+  ('public.claim_google_contacts_recovery_checks(integer)', false, false, true),
+  ('public.complete_google_contact_send(uuid,text,text,text,uuid,timestamp with time zone,uuid,text)', false, false, true),
+  ('public.connect_google_contacts_oauth_generation(uuid,text,text,uuid,timestamp with time zone,uuid,uuid)', false, false, true),
+  ('public.fail_google_contact_send(uuid,text,text,text,uuid,timestamp with time zone,text)', false, false, true),
+  ('public.finish_google_contact_send(uuid,text,text,text,uuid,timestamp with time zone,uuid,text)', false, false, true),
+  ('public.inspect_google_contacts_oauth_connection(uuid,text)', false, false, true),
+  ('public.prepare_google_contact_send(uuid,text,text,text,uuid,timestamp with time zone,boolean)', false, false, true),
+  ('public.read_google_contacts_oauth_binding(uuid,text,text,uuid)', false, false, true),
+  ('public.record_google_contacts_recovery_check_failure(uuid,uuid,text)', false, false, true),
+  ('public.recover_google_contacts_after_oauth(uuid,text,text,uuid,timestamp with time zone,timestamp with time zone)', false, false, true),
+  ('public.register_google_contacts_oauth_generation(uuid,text,text,timestamp with time zone,uuid,uuid)', false, false, true),
+
+  -- M08 Muse admission and read-only reconciliation are CRM Worker only.
+  ('crm_private.muse_m08_transaction(text,text,jsonb,jsonb,jsonb)', false, false, true),
+  ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
+  ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
+
+  -- Browser check-in cancellation is authenticated-only and server-default-off.
+  ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, true, false),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),

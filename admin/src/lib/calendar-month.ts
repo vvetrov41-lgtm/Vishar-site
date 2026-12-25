@@ -16,19 +16,26 @@ function localDateParts(instant: number) {
   const date = new Date(instant);
   return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
 }
+// The grid's local-midnight keys represent civil dates, not booking instants.
+// Project a real instant into the selected diary zone before choosing a key.
+export function monthCivilDay(value: Date | number, timeZone?: string): number {
+  if (!timeZone) return startOfLocalDay(value);
+  const parts = zonedParts(value instanceof Date ? value.getTime() : value, timeZone);
+  return new Date(parts.year, parts.month - 1, parts.day).getTime();
+}
 function civilDateKey(parts: { year: number; month: number; day: number }): number {
   return parts.year * 10000 + parts.month * 100 + parts.day;
 }
 
-// The month includes both operator-local timed entries and artist-local
-// all-day blocks. Read the union so a block at either edge is not missed.
-export function monthTimeOffReadWindow(window: DayWindow, artistTimeZone: string): DayWindow {
+// Read the union of browser-local, diary-zone and artist-zone boundaries so
+// neither timed entries nor artist-civil all-day blocks are missed at an edge.
+export function monthTimeOffReadWindow(window: DayWindow, artistTimeZone: string, diaryTimeZone = artistTimeZone): DayWindow {
   return {
-    start: Math.min(window.start, zonedTimestamp(localDateParts(window.start), artistTimeZone)),
-    end: Math.max(window.end, zonedTimestamp(localDateParts(window.end), artistTimeZone)),
+    start: Math.min(window.start, zonedTimestamp(localDateParts(window.start), artistTimeZone), zonedTimestamp(localDateParts(window.start), diaryTimeZone)),
+    end: Math.max(window.end, zonedTimestamp(localDateParts(window.end), artistTimeZone), zonedTimestamp(localDateParts(window.end), diaryTimeZone)),
   };
 }
-export function buildMonthCalendar(input: { month: Date | number; now: Date; appointments: Appointment[]; timeOff: AvailabilityBlock[]; artistTimeZones?: ReadonlyMap<string, string>; }): MonthCalendar { const monthStart = startOfLocalMonth(input.month); const monthDate = new Date(monthStart); const currentMonth = monthDate.getMonth(); const currentYear = monthDate.getFullYear(); const today = startOfLocalDay(input.now); const window = calendarMonthWindow(monthStart); const days: MonthCalendarDay[] = []; for (let offset = 0; offset < 42; offset += 1) { const date = addLocalDays(window.start, offset); const local = new Date(date); days.push({ date, isCurrentMonth: local.getMonth() === currentMonth && local.getFullYear() === currentYear, isToday: date === today, entries: [] }); } const byDate = new Map(days.map((day) => [day.date, day])); for (const appointment of input.appointments) { const at = parsedTime(appointment.start_at); if (Number.isNaN(at) || at < window.start || at >= window.end) continue; const day = byDate.get(startOfLocalDay(at)); day?.entries.push({ kind: 'appointment', key: `appointment-${appointment.id}`, at, appointment }); } for (const block of input.timeOff) { if (block.cancelled_at !== null) continue; const from = parsedTime(block.start_at); const to = parsedTime(block.end_at); if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue;
+export function buildMonthCalendar(input: { month: Date | number; now: Date; appointments: Appointment[]; timeOff: AvailabilityBlock[]; artistTimeZones?: ReadonlyMap<string, string>; timeZone?: string; }): MonthCalendar { const monthStart = startOfLocalMonth(input.month); const monthDate = new Date(monthStart); const currentMonth = monthDate.getMonth(); const currentYear = monthDate.getFullYear(); const today = monthCivilDay(input.now, input.timeZone); const window = calendarMonthWindow(monthStart); const days: MonthCalendarDay[] = []; for (let offset = 0; offset < 42; offset += 1) { const date = addLocalDays(window.start, offset); const local = new Date(date); days.push({ date, isCurrentMonth: local.getMonth() === currentMonth && local.getFullYear() === currentYear, isToday: date === today, entries: [] }); } const byDate = new Map(days.map((day) => [day.date, day])); for (const appointment of input.appointments) { const at = parsedTime(appointment.start_at); if (Number.isNaN(at)) continue; const day = byDate.get(monthCivilDay(at, input.timeZone)); day?.entries.push({ kind: 'appointment', key: `appointment-${appointment.id}`, at, appointment }); } for (const block of input.timeOff) { if (block.cancelled_at !== null) continue; const from = parsedTime(block.start_at); const to = parsedTime(block.end_at); if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) continue;
     const artistZone = block.is_all_day ? input.artistTimeZones?.get(block.artist_id) : undefined;
     if (artistZone) {
       // The API stores all-day blocks as inclusive artist-local dates with an
@@ -38,8 +45,8 @@ export function buildMonthCalendar(input: { month: Date | number; now: Date; app
       for (const day of days) {
         const date = civilDateKey(localDateParts(day.date));
         if (date < first || date > last) continue;
-        day.entries.push({ kind: 'time_off', key: `time-off-${block.block_id}-${day.date}`, at: day.date, block });
+        day.entries.push({ kind: 'time_off', key: `time-off-${block.block_id}-${day.date}`, at: input.timeZone ? zonedTimestamp(localDateParts(day.date), input.timeZone) : day.date, block });
       }
       continue;
     }
-    for (const day of days) { const dayEnd = addLocalDays(day.date, 1); if (to <= day.date || from >= dayEnd) continue; day.entries.push({ kind: 'time_off', key: `time-off-${block.block_id}-${day.date}`, at: Math.max(from, day.date), block }); } } for (const day of days) { day.entries.sort((left, right) => { if (left.at !== right.at) return left.at - right.at; if (left.kind !== right.kind) return left.kind === 'time_off' ? -1 : 1; return 0; }); } return { ...window, days }; }
+    for (const day of days) { const nextDay = addLocalDays(day.date, 1); const dayStart = input.timeZone ? zonedTimestamp(localDateParts(day.date), input.timeZone) : day.date; const dayEnd = input.timeZone ? zonedTimestamp(localDateParts(nextDay), input.timeZone) : nextDay; if (to <= dayStart || from >= dayEnd) continue; day.entries.push({ kind: 'time_off', key: `time-off-${block.block_id}-${day.date}`, at: Math.max(from, dayStart), block }); } } for (const day of days) { day.entries.sort((left, right) => { if (left.at !== right.at) return left.at - right.at; if (left.kind !== right.kind) return left.kind === 'time_off' ? -1 : 1; return 0; }); } return { ...window, days }; }

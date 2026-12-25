@@ -1,3 +1,4 @@
+import './test-gmail-booking-handoff.mjs';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';

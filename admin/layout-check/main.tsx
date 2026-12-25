@@ -41,6 +41,7 @@ if (screen === 'photo-conversation') {
 const initialPath = screen === 'clients' ? '/clients?q=Fixture'
   : screen === 'enquiries' ? '/enquiries?view=list&q=ENQ-2026-0001'
   : screen === 'money' || screen === 'settings' || screen === 'invoices' ? `/${screen}`
+  : screen === 'calendar' ? '/appointments'
   : screen === 'inbox' ? '/inbox'
   // An unknown sender: the decision panels load after the messages.
   : screen === 'conversation' ? `/inbox/${CONVERSATION_ID}`

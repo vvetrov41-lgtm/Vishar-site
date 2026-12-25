@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { ApiError } from '../lib/api';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import { formatDateTime, formatMoney } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
@@ -29,6 +30,26 @@ export function groupedReceiptInput(
   return { amount: total / 100, allocations: allocations.map(e => ({ sessionId: e.sessionId, amount: e.pence! / 100 })) };
 }
 
+// Only a named server-side validation rejection on the initial request can
+// release the edit lock. Once any outcome is uncertain, even a later rejection
+// cannot prove the original request did not commit.
+export function canEditRejectedGroupedReceipt(cause: unknown, retrying: boolean): boolean {
+  if (retrying || !(cause instanceof ApiError) || !cause.cause || typeof cause.cause !== 'object') return false;
+  const { code, message } = cause.cause as { code?: unknown; message?: unknown };
+  return (code === '23514' && (
+    message === 'existing unallocated project deposit needs review' ||
+    message === 'appointment already covered, not eligible, or has no agreed price' ||
+    message === 'existing session payment or invoice needs review'
+  )) || (code === '23503' && message === 'appointment does not exist') ||
+    (code === '22023' && (
+      message === 'invalid grouped receipt details' ||
+      message === 'provide 2 to 12 explicit session allocations' ||
+      message === 'distinct positive session allocations must add up to the received total' ||
+      message === 'grouped receipts require one artist, client and project' ||
+      message === 'project cannot receive this grouped GBP deposit'
+    ));
+}
+
 const COPY = {
   en: {
     title: 'Record one deposit for multiple sessions',
@@ -40,6 +61,7 @@ const COPY = {
     confirmed: 'Receipt recorded. Booking confirmation is handled by CRM.',
     mismatch: 'Select 2–12 dates, enter valid individual amounts, and match the received total.',
     failed: 'Could not confirm the receipt. Retry with exactly the same details.',
+    rejected: 'CRM rejected this receipt. Review the current session details before correcting and submitting it again.',
     retry: 'Retry the same receipt', review: 'Receipt not yet confirmed. Keep the same details until CRM confirms the result.',
     methods: { studio_direct: 'Received by studio', bank_transfer: 'Bank transfer', cash: 'Cash', card: 'Card', other: 'Other' },
   },
@@ -53,6 +75,7 @@ const COPY = {
     confirmed: 'Платёж записан. Подтверждение записи обработает CRM.',
     mismatch: 'Выбери 2–12 дат. Сумма долей должна точно совпадать с полученным платежом.',
     failed: 'Не удалось подтвердить запись платежа. Повтори запрос с теми же данными.',
+    rejected: 'CRM отклонила платёж. Проверь актуальные данные сеансов перед исправлением и повторной записью.',
     retry: 'Повторить тот же запрос', review: 'Результат записи ещё не подтверждён. Не меняй данные до подтверждения CRM.',
     methods: { studio_direct: 'Приняла студия', bank_transfer: 'Перевод', cash: 'Наличные', card: 'Карта', other: 'Другое' },
   },
@@ -95,6 +118,7 @@ export function GroupedDepositReceiptPanel({ appointments, sessionFinance, onCha
 
   async function submit() {
     if (submitting.current || (!pending.current && !input)) return;
+    const retrying = pending.current !== null;
     submitting.current = true;
     setBusy(true);
     setNotice(null);
@@ -120,7 +144,12 @@ export function GroupedDepositReceiptPanel({ appointments, sessionFinance, onCha
       setNotice(c.confirmed);
       onChanged();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : c.failed);
+      if (pending.current && canEditRejectedGroupedReceipt(cause, retrying)) {
+        pending.current = null;
+        setError(c.rejected);
+      } else {
+        setError(cause instanceof Error ? cause.message : c.failed);
+      }
     } finally {
       submitting.current = false;
       setBusy(false);

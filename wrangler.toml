@@ -55,6 +55,8 @@ enabled = true
 invocation_logs = false
 
 [vars]
+# Dormant Muse receiver; no M08 credential provisioned.
+MUSE_M08_RECEIVE_ENABLED = "false"
 # Activated production receiver; signed per-account envelopes only. Secret is pre-provisioned separately.
 MARKETING_SPEND_RECEIVE_ENABLED = "true"
 # Receiver-only permission; scheduler activation is separate and preserved.
@@ -182,6 +184,7 @@ routes = []
 binding = "AI"
 
 [env.preview.vars]
+MUSE_M08_RECEIVE_ENABLED = "false"
 VISHAR_ENVIRONMENT = "preview"
 AI_ROUTE_ENQUIRY_INTAKE = "workers_ai,qwen"
 AI_ROUTE_CRM_CLIENT_STATE = "workers_ai,workers_ai"

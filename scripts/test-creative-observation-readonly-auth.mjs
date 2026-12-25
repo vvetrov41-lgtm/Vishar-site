@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {verifyAuthorization,verifyContext} from './verify-creative-observation-readonly-auth.mjs';
+import {verifyAuthorization,verifyContext,verifyDormantTail,handshakeWithoutLogs} from './verify-creative-observation-readonly-auth.mjs';
 const id='a'.repeat(32),sha='b'.repeat(40),version='11111111-1111-4111-8111-111111111111';
 const now=Date.parse('2026-12-06T00:00:00Z');
 const ctx={GITHUB_REPOSITORY:'vvetrov41-lgtm/Vishar-site',GITHUB_EVENT_NAME:'workflow_dispatch',
@@ -68,12 +68,88 @@ for(const [token,expectedId] of [['',id],[' x ',id],['example-observer-token','i
  f=fake();await assert.rejects(verifyAuthorization({token,expectedId,now,fetchImpl:f.fetchImpl}),/credential_missing_or_invalid/);
  assert.equal(f.calls.length,0);
 }
+// Dormant-only transport test. Exact API methods, two filters, cleanup, no
+// output of signed connection URLs. Every dependency is synthetic.
+const scheduler=root+account+'vishar-telegram-drain-production/';
+const deployment='22222222-2222-4222-8222-222222222222';
+const tailId='d'.repeat(32), tailUrl='wss://tail.developers.workers.dev/example';
+const dormant=[{name:'MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED',type:'plain_text',text:'false'}];
+function fakeTail({armed=false,drift=false,failConnect=false,failDelete=false,badUrl=false}={}){
+ const calls=[];let connects=0;
+ const fetchImpl=async(url,opts)=>{
+  calls.push({url,method:opts.method,body:opts.body});
+  assert.equal(opts.headers.Authorization,'Bearer example-observer-token');
+  assert.equal(opts.redirect,'error');
+  let result;
+  if(url===scheduler+'deployments')result={deployments:[{id:deployment,versions:[{version_id:version,percentage:100}]}]};
+  else if(url===scheduler+'versions')result={items:[{id:version}]};
+  else if(url===scheduler+'settings')result={bindings:armed||drift&&calls.length>6?[...dormant,{name:'MARKETING_CREATIVE_OBSERVATION_PILOT_AT',type:'plain_text',text:'example'}]:dormant};
+  else if(url===scheduler+'versions/'+version)result={id:version,annotations:{'workers/tag':sha},resources:{bindings:dormant}};
+  else if(url===scheduler+'tails'&&opts.method==='POST'){
+   assert.deepEqual(JSON.parse(opts.body),{filters:[{query:'creative_observation_pilot_v1'},{scriptVersion:version}]});
+   result={id:tailId,url:badUrl?'https://example.invalid':tailUrl,expires_at:'2026-12-06T00:20:00Z'};
+  }else if(url===scheduler+'tails/'+tailId&&opts.method==='DELETE'){
+   if(failDelete)return {ok:false};result={};
+  }else throw Error('unexpected synthetic request');
+  return {ok:true,json:async()=>({success:true,result})};
+ };
+ const run=()=>verifyDormantTail({token:'example-observer-token',expectedVersion:version,expectedSource:sha,now,fetchImpl,connectImpl:async url=>{connects++;assert.equal(url,tailUrl);if(failConnect)throw Error('example failure');}});
+ return {calls,run,connects:()=>connects};
+}
+let t=fakeTail();
+assert.deepEqual(await t.run(),{status:'tail_connectivity_verified',requests:10,tail_tested:true,pilot_armed:false});
+assert.deepEqual(t.calls.map(c=>c.method),['GET','GET','GET','GET','POST','DELETE','GET','GET','GET','GET']);
+assert.equal(t.connects(),1);
+for(const [options,reason] of [[{armed:true},'tail_scheduler_drift'],[{drift:true},'tail_scheduler_drift'],[{failConnect:true},'tail_handshake_failed'],[{failDelete:true},'tail_cleanup_failed'],[{badUrl:true},'tail_response_invalid']]){
+ t=fakeTail(options);await assert.rejects(t.run(),new RegExp(reason));
+ if(options.armed)assert.ok(t.calls.every(c=>c.method==='GET'));
+ else assert.equal(t.calls.filter(c=>c.method==='DELETE').length,1);
+}
+// Real transport contract, using only an in-memory EventEmitter double.
+class MockSocket {
+ static instances=[];
+ constructor(url,protocol,options){
+  assert.equal(url,tailUrl);assert.equal(protocol,'trace-v1');
+  assert.equal(options.followRedirects,false);assert.ok(options.handshakeTimeout>0);
+  this.protocol=protocol;this.handlers=new Map();this.terminated=0;
+  MockSocket.instances.push(this);queueMicrotask(()=>this.emit('open'));
+ }
+ on(name,fn){assert.notEqual(name,'message');this.handlers.set(name,fn);}
+ once(name,fn){this.on(name,fn);}
+ emit(name,...args){this.handlers.get(name)?.(...args);}
+ send(message,options,callback){
+  assert.equal(message,'{"debug":false}');
+  assert.deepEqual(options,{binary:false,compress:false,mask:false,fin:true});
+  callback();
+ }
+ terminate(){this.terminated++;this.emit('close');this.emit('error',Error('synthetic shutdown'));}
+}
+await handshakeWithoutLogs(tailUrl,{WebSocketImpl:MockSocket,timeoutMs:50});
+assert.equal(MockSocket.instances.at(-1).terminated,1);
+class BadSocket extends MockSocket{constructor(...args){super(...args);this.protocol='wrong';}}
+class SendFailure extends MockSocket{send(message,options,callback){callback(Error('synthetic send failure'));}}
+class HangingSocket extends MockSocket{emit(name,...args){if(name!=='open')super.emit(name,...args);}}
+class EarlyClose extends MockSocket{emit(name,...args){super.emit(name==='open'?'close':name,...args);}}
+for(const Socket of [BadSocket,SendFailure,HangingSocket,EarlyClose]){
+ await assert.rejects(handshakeWithoutLogs(tailUrl,{WebSocketImpl:Socket,timeoutMs:25}),/tail_handshake_failed/);
+ assert.equal(MockSocket.instances.at(-1).terminated,1);
+}
 const wf=readFileSync(new URL('../.github/workflows/creative-observation-readonly-auth.yml',import.meta.url),'utf8');
 assert.equal((wf.match(/secrets\.CREATIVE_OBSERVATION_READ_TOKEN/g)||[]).length,1);
 assert.equal((wf.match(/environment: creative-observation-readonly/g)||[]).length,1);
 assert.ok(wf.includes("github.event_name == 'workflow_dispatch'")&&wf.includes("github.sha == inputs.approved_sha"));
 assert.ok(wf.includes("github.run_attempt == 1")&&wf.includes("needs: offline"));
 assert.ok(wf.includes('persist-credentials: false'));
+assert.ok(wf.includes('npm ci --ignore-scripts'));
+assert.ok(wf.includes('8.23.1'));
+// Execute the exact shell-quoted Node expression syntax without loading ws.
+const dependencyAssertion=wf.split('\n').find(line=>line.includes('ws/package.json'));
+assert.ok(dependencyAssertion);
+const expression=dependencyAssertion.match(/node -p '([^']+)'/)[1];
+assert.equal(expression,'require("ws/package.json").version');
+assert.equal(Function('require','return '+expression)(name=>{assert.equal(name,'ws/package.json');return {version:'8.23.1'};}),'8.23.1');
+assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('secrets.CREATIVE_OBSERVATION_READ_TOKEN'));
+assert.ok(wf.indexOf('npm ci --ignore-scripts')<wf.indexOf('Verify exact current canonical SHA and clean checkout'));
 assert.ok(wf.includes('branches: [main, agent/platform-telegram-self-service]'));
 assert.ok(wf.includes('git/ref/heads/main'));
 assert.ok(wf.includes('contents/$path?ref=$registration_sha'));

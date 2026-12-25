@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useAsync } from './AsyncData';
 import { EmptyState, ErrorState, LoadingState } from './StateViews';
-import { parseCreativeObservationReport } from '../lib/creative-observation-report';
+import { creativeObservationRowKey, parseCreativeObservationReport } from '../lib/creative-observation-report';
 import type { CreativeObservation, CreativeObservationScope } from '../lib/creative-observation-report';
 
 type Labels = (ru: string, en: string) => string;
@@ -42,7 +42,7 @@ function TimelineBody({ artistId, scope, load, label, locale }: Props) {
       title={label('Нет зафиксированных наблюдений', 'No recorded observations')}
       hint={label('Креатив мог меняться. Полнота истории не подтверждена.', 'The creative may have changed. History completeness is not established.')} />
       : <ol className="marketing-list">
-        {data.observations.map(event => <li key={JSON.stringify([event.at,event.source,event.event_type,event.attempt_started_at,event.detail,event.old_creative_id,event.new_creative_id])}>
+        {data.observations.map(event => <li key={creativeObservationRowKey(event)}>
           <strong>{eventTitle(event, label)}</strong>
           <span>{format.format(new Date(event.at))}</span>
           <span>{event.source === 'meta_activity' ? label('Журнал Meta', 'Meta activity') : label('Результат подтверждённой операции', 'Approved operation readback')}</span>

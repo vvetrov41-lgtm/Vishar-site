@@ -76,3 +76,42 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] T076 Fresh-check canonical drift and merge only if the extension remains bounded and exact-head CI is green. PR #835 merged to canonical as `7712e81d2c194f68b017026fd386350b6e8b8b1a`.
 - [ ] T077 Roll out the additive migration through the existing production database release guard, then read back exact function definitions, trigger and migration head. [Constitution VII]
 - [ ] T078 Verify production behavior without fabricating customer data: inspect a legitimate new/existing WhatsApp-preferred enquiry path and resulting outbox/provider state; if no legitimate event is available, leave this acceptance criterion explicitly open rather than creating a fake production client. [AC-009, AC-012]
+
+
+## Phase 8: OAuth recovery (#1594)
+
+- [x] Diagnose production outbox and effective acknowledgement/reconciliation: 3 OAuth dead rows, no missing eligible rows. Read-only.
+- [x] Draft bounded Worker retry and intra-batch ambiguity patch plus regression cases.
+- [x] Draft recovery SQL and transaction regression under this spec (not a deployed migration).
+- [ ] Generate ordered migration via pinned CLI, execute PostgreSQL regression, wire verified current-binding OAuth recovery, prove safe behavior for late old-binding failures and cross-drain concurrency.
+- [ ] Project Contacts health through #1572, verify UI and API.
+- [ ] Exact-head full CI, independent review, protected release and authorized real backlog/new-client readback.
+
+- [x] Register candidate recovery and actual acknowledgement/claim regression in the existing pgTAP test directory (20 assertions); candidate source equality enforced by Worker test. Hosted exact-head execution still required.
+
+- [x] Correct lost success acknowledgement handling and add three Worker regressions; exact-head CI required. Durable cross-drain send intent remains open.
+
+- [x] Add isolated durable send-intent SQL candidate and 16 PostgreSQL assertions for lease, phone, account, competing job, lost permit, rejection and ambiguous recovery. Actual parallel-session proof and Worker wiring remain open.
+
+- [x] Implement trusted provider-proof adapter and 13 synthetic cases. Generation-aware database contract and actual callback integration remain open; exact-head validation required.
+
+- [x] Extend recovery candidate with immutable generation CAS, service-only binding read, generation-scoped receipt and 10 additional SQL assertions. Runtime callback and old-lease lifecycle proof remain open.
+
+- [x] Bind durable permit to current OAuth generation and integrate disabled-by-default existing drain path. Add six synthetic actual-drain cases and three SQL generation assertions. Independent concurrency and rollout prerequisites remain open.
+
+- [x] Implement atomic connection CAS and bounded same-account legacy recovery; six added SQL assertions. Callback adapter and exact-head CI pending.
+
+- [x] Wire guarded existing OAuth callback and versioned Contacts credential selection; three synthetic authenticated-callback cases. Activation remains blocked on lifecycle, pending proof retries, concurrent SQL and release checks.
+
+- [x] Add durable bounded recovery proof retry claim/result and 12 regression assertions; runtime scheduled adapter and CI pending.
+
+- [x] Integrate bounded proof retries into existing Calendar scheduler (gate remains off); four synthetic retry tests. Exact-head CI pending.
+
+- [x] Atomic generation-scoped successful contact acknowledgement, seven SQL and two Worker cases. Exact-head CI pending.
+
+- [x] Author isolated two-session PostgreSQL race proof for commit and rollback. Hosted execution evidence pending; do not count sequential fixtures as real overlap.
+
+- [x] Hosted PostgreSQL overlapping transaction proof 2/2 on 5370ca4.
+- [x] Add fenced failure acknowledgement and stale lease regressions; exact new-head CI pending.
+
+- [x] Wire the actual public production OAuth callback to the same gated persistence and recovery helper; four local synthetic regression cases.

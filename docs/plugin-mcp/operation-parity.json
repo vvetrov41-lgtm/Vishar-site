@@ -1,15 +1,15 @@
 {
   "source": "13 current Unified GPT OpenAPI schemas and operator-parity.current.mjs",
   "summary": {
-    "currentGptOperations": 213,
-    "mcpTools": 213,
-    "semanticParityThroughAdapter": 213,
+    "currentGptOperations": 214,
+    "mcpTools": 214,
+    "semanticParityThroughAdapter": 214,
     "directHandlerWithoutAdapter": 0,
-    "requiringActionAdapter": 213,
+    "requiringActionAdapter": 214,
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
-    "excludedStage2Candidates": 14,
+    "excludedStage2Candidates": 15,
     "unresolved": 0
   },
   "operations": [
@@ -1300,7 +1300,7 @@
       "operationId": "createEnquiryFromCommunication",
       "mcpTool": "crm_create_enquiry_from_communication",
       "domain": "Communications",
-      "description": "Uses the normal manual intake rules. Set privacy_acknowledged only when the user confirms the client accepted the privacy notice. Generate one UUID request_id and reuse it only for an identical retry.",
+      "description": "Uses the normal manual intake rules. Email is optional when phone, Instagram, or the linked conversation/client provides a contact route; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1320,8 +1320,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "full_name",
-              "email"
+              "full_name"
             ],
             "properties": {
               "full_name": {
@@ -1385,8 +1384,7 @@
           "conversation_id",
           "request_id",
           "client",
-          "enquiry",
-          "privacy_acknowledged"
+          "enquiry"
         ]
       },
       "outputShape": null,
@@ -1694,7 +1692,7 @@
       "operationId": "createManualEnquiry",
       "mcpTool": "crm_create_manual_enquiry",
       "domain": "CRM Core",
-      "description": "Requires confirmed privacy acknowledgement. Generate one UUID request_id and reuse it only for an identical retry.",
+      "description": "Email is optional when phone or instagram is supplied; do not invent placeholder emails. Omit privacy_acknowledged or set it to false by default. Set it to true only if the client already explicitly accepted the privacy notice and that acceptance is documented; never infer or invent consent and do not prompt for separate consent. Generate one UUID request_id and reuse it only for an identical retry.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -1710,8 +1708,7 @@
             "type": "object",
             "additionalProperties": false,
             "required": [
-              "full_name",
-              "email"
+              "full_name"
             ],
             "properties": {
               "full_name": {
@@ -1779,8 +1776,7 @@
         "required": [
           "request_id",
           "client",
-          "enquiry",
-          "privacy_acknowledged"
+          "enquiry"
         ]
       },
       "outputShape": null,
@@ -2856,6 +2852,96 @@
       "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
       "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
       "sourceSchema": "openapi.crm-core.yaml"
+    },
+    {
+      "operationId": "getEnquiryReplyState",
+      "mcpTool": "crm_get_enquiry_reply_state",
+      "domain": "Projects",
+      "description": "Read the selected artist's first-reply evidence for one enquiry. An outside-CRM attestation may mean answered without a known first-reply time. This does not decide whether a later inbound needs a reply. Failed or denied reads are unknown, not unanswered. No messages are sent and no attestations are written.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enquiry_id": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "enquiry_id"
+        ]
+      },
+      "outputShape": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "enquiry_id",
+          "answered",
+          "first_reply_at",
+          "first_reply_source",
+          "attestation_source",
+          "outside_crm_channel",
+          "outside_crm_recorded_at"
+        ],
+        "properties": {
+          "enquiry_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "answered": {
+            "type": "boolean"
+          },
+          "first_reply_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "first_reply_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attestation_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside_crm_channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outside_crm_recorded_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        }
+      },
+      "outputNote": null,
+      "method": "GET",
+      "path": "/v1/enquiries/{enquiry_id}/reply-state",
+      "readWrite": "read",
+      "destructive": false,
+      "permission": "view_enquiries",
+      "scopes": [
+        "email"
+      ],
+      "handler": [
+        "public.gpt_get_enquiry_reply_state",
+        "public.get_enquiry_reply_state"
+      ],
+      "compatibility": "existing_action_adapter",
+      "adaptation": "Flatten HTTP path/query/body into MCP arguments; route through the existing GPT Action handler.",
+      "securityConcern": "Active Artist/workspace is derived from the signed-in actor, not tool arguments.",
+      "sourceSchema": "openapi.projects.yaml"
     },
     {
       "operationId": "getInstagramConnectionStatus",
@@ -9684,6 +9770,11 @@
       "operationId": "reconcileMonzoLegacyPaidDeposit",
       "status": "excluded_initial_release",
       "reason": "Verified bank transfer for a previously marked-paid project deposit, after explicit operator selection of the existing client and session; creates one immutable receipt without duplicate notification. Not in the current 13 OpenAPI schemas."
+    },
+    {
+      "operationId": "getMuseInboundReviewSnapshot",
+      "status": "excluded_initial_release",
+      "reason": "Provisional inbound review counts and opaque references, scoped to the authorized artist. Notifications owns pending operator attention; no message content or mutation. GPT wrapper owed, not routed or exposed. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "snoozeAttentionItem",

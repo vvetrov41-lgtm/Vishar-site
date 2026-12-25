@@ -41,6 +41,10 @@ function validFact(v: unknown): v is CreativeObservation {
   if (v.detail === 'one_sided') return (a === null) !== (b === null);
   return unknownDetails.has(v.detail) && a === null && b === null;
 }
+// Identity of an observation as represented on the wire, within one report.
+export function creativeObservationRowKey(event: CreativeObservation): string {
+  return JSON.stringify([event.at,event.source,event.event_type,event.attempt_started_at,event.detail,event.old_creative_id,event.new_creative_id]);
+}
 export function parseCreativeObservationReport(value: unknown, scope: CreativeObservationScope): CreativeObservationReport | null {
   if (!exact(value, ['version','account_id','ad_id','timezone','since','until','status','history_complete','truncated','observations']) ||
       value.version !== 1 || value.history_complete !== false || typeof value.truncated !== 'boolean' ||
@@ -51,8 +55,12 @@ export function parseCreativeObservationReport(value: unknown, scope: CreativeOb
       (value.truncated && value.observations.length !== 100)) return null;
   try {
     const localDate = new Intl.DateTimeFormat('en-CA', {timeZone: scope.timezone, year:'numeric', month:'2-digit', day:'2-digit'});
+    const observationKeys = new Set<string>();
     for (let i = 0; i < value.observations.length; i++) {
       const row = value.observations[i] as CreativeObservation;
+      const rowKey = creativeObservationRowKey(row);
+      if (observationKeys.has(rowKey)) return null;
+      observationKeys.add(rowKey);
       const parts = localDate.formatToParts(new Date(row.at));
       const part = (type: string) => parts.find(p => p.type === type)?.value;
       const day = [part('year'),part('month'),part('day')].join('-');

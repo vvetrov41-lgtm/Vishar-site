@@ -1,8 +1,12 @@
 # Release transitions registry (shadow phase)
 
 `scripts/verify-today-db-release.mjs` and its `approvedTransitions` Map literal
-remain the **only** production release decision. Nothing in the release
-workflows reads `supabase/release-transitions/`.
+remain the **only** ordinary single-migration release decision. Nothing in the release
+workflows reads `supabase/release-transitions/`. The separately reviewed #1629
+exception in the same gate admits only the exact 463-version prefix and two
+pinned SQL blobs in order (or the second after reconciliation of a verified
+partial apply). All other states still use the unchanged legacy decision.
+No new release path, no automatic retry and no registry switch.
 
 During the shadow phase a migration PR that admits a new production transition:
 

@@ -97,4 +97,13 @@ select ok(
   'the dedicated Marketing Hub GPT read is unavailable to anonymous and service roles'
 );
 
+-- First-reply is a GPT-only RPC. Check the restored GPT surface here, not
+-- in 050, which deliberately tests the historical pre-GPT surface.
+select ok(
+  has_function_privilege('authenticated', 'public.gpt_get_enquiry_reply_state(uuid)', 'EXECUTE')
+  and not has_function_privilege('anon', 'public.gpt_get_enquiry_reply_state(uuid)', 'EXECUTE')
+  and not has_function_privilege('service_role', 'public.gpt_get_enquiry_reply_state(uuid)', 'EXECUTE'),
+  'the scoped first-reply GPT read is executable only by authenticated'
+);
+
 select * from finish(true);

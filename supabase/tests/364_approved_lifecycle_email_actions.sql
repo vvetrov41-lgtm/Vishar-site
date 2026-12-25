@@ -170,5 +170,74 @@ SELECT ok(
  ),'Tattoo reminder Email HTML decorator is installed'
 );
 
+-- Kristina's fixtures are confined to this test transaction.
+UPDATE crm_private.booking_card_artist_settings
+ SET email_enabled=true, appointment_start_from=null
+ WHERE artist_id='a2222222-2222-4222-8222-222222222222';
+INSERT INTO public.clients(id,full_name,email,workspace_id)
+SELECT 'ff208888-8888-4888-8888-888888888888','Private Venue Fixture',
+ 'private-venue-fixture@example.test',workspace_id
+ FROM public.artists WHERE id='a2222222-2222-4222-8222-222222222222';
+INSERT INTO public.sessions(id,client_id,artist_id,appointment_type,status,start_at,end_at,duration_hours,currency)
+VALUES
+ ('ff206666-6666-4666-8666-666666666666','ff208888-8888-4888-8888-888888888888',
+ 'a2222222-2222-4222-8222-222222222222','in_person_consultation','confirmed',
+ date_trunc('hour',now())+interval '39 days',date_trunc('hour',now())+interval '39 days 30 minutes',0.5,'GBP'),
+ ('ff207777-7777-4777-8777-777777777777','ff208888-8888-4888-8888-888888888888',
+ 'a2222222-2222-4222-8222-222222222222','video_consultation','confirmed',
+ date_trunc('hour',now())+interval '40 days',date_trunc('hour',now())+interval '40 days 30 minutes',0.5,'GBP');
+
+WITH payload AS (
+ SELECT crm_private.render_approved_lifecycle_email_html(
+ 'ff206666-6666-4666-8666-666666666666','consultation_reminder',
+ 'Confirm consultation: '||confirm||E'\nNeed another time: '||reschedule) AS html FROM action_links
+)
+SELECT ok(html LIKE '%16 Exhibition House%' AND html NOT LIKE '%York House%'
+ AND html LIKE '%Confirm consultation%' AND html LIKE '%Need another time%'
+ AND position(crm_private.booking_card_html_escape(
+ (SELECT arrival_guide_url FROM crm_private.booking_card_artist_settings
+ WHERE artist_id='a2222222-2222-4222-8222-222222222222')) IN html)>0,
+ 'Kristina reminder HTML uses Private and its own arrival link') FROM payload;
+
+WITH payload AS (
+ SELECT crm_private.render_consultation_reminder_html(
+ 'ff206666-6666-4666-8666-666666666666', ARRAY[confirm,reschedule,cancel]) AS html FROM action_links
+)
+SELECT ok(html LIKE '%16 Exhibition House%' AND html NOT LIKE '%York House%'
+ AND position(crm_private.booking_card_html_escape(
+ (SELECT studio_map_url FROM crm_private.booking_card_artist_settings
+ WHERE artist_id='a2222222-2222-4222-8222-222222222222')) IN html)>0,
+ 'Kristina standalone reminder HTML links to Private map') FROM payload;
+
+WITH payload AS (
+ SELECT crm_private.render_approved_lifecycle_email_html(
+ 'ff207777-7777-4777-8777-777777777777','consultation_reminder',
+ 'Confirm consultation: '||confirm||E'\nNeed another time: '||reschedule) AS html FROM action_links
+)
+SELECT ok(html LIKE '%video call you on WhatsApp%' AND html NOT LIKE '%Exhibition House%'
+ AND html NOT LIKE '%York House%' AND html NOT LIKE '%Get directions%',
+ 'Kristina video reminder remains remote') FROM payload;
+
+-- Read actual confirmation renderer without invoking a delivery.
+WITH payload AS (
+ SELECT r.* FROM crm_private.booking_cards b
+ CROSS JOIN LATERAL crm_private.render_booking_card_email(b.id,repeat('a',64),repeat('b',64)) r
+ WHERE b.session_id='ff206666-6666-4666-8666-666666666666' AND b.superseded_at IS NULL
+)
+SELECT ok((SELECT count(*)=1 AND coalesce(bool_and(body LIKE '%16 Exhibition House%'
+ AND html_body LIKE '%16 Exhibition House%' AND body NOT LIKE '%York House%'
+ AND html_body NOT LIKE '%York House%'),false) FROM payload),
+ 'Kristina booking confirmation text and HTML both use Private');
+
+WITH payload AS (
+ SELECT r.* FROM crm_private.booking_cards b
+ CROSS JOIN LATERAL crm_private.render_booking_card_email(b.id,repeat('a',64),repeat('b',64)) r
+ WHERE b.session_id='ff207777-7777-4777-8777-777777777777' AND b.superseded_at IS NULL
+)
+SELECT ok((SELECT count(*)=1 AND coalesce(bool_and(body NOT LIKE '%Exhibition House%'
+ AND html_body NOT LIKE '%Exhibition House%' AND body NOT LIKE '%York House%'
+ AND html_body NOT LIKE '%York House%'),false) FROM payload),
+ 'Kristina video booking confirmation has no physical studio');
+
 SELECT * FROM finish(true);
 ROLLBACK;

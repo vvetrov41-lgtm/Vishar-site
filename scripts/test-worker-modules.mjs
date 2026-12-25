@@ -356,6 +356,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
     'service_record_lifecycle_whatsapp_template_status',
     'service_record_video_booking_template_status',
     'service_record_whatsapp_coexistence_state',
+    'service_record_whatsapp_media_caption',
     'service_record_whatsapp_template_proposal',
     'service_record_whatsapp_template_smoke_result',
     // Leased, backend-only structured payloads for booking and lifecycle Utility templates.

@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 
 const read = (path) => fs.readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
 const expectIncludes = (text, needle, label) => {
@@ -466,6 +467,60 @@ expectIncludes(hostSplitScript, 'await verifyInternal(zone);', 'CRM host split s
 // never printed, and neither is a raw policy body.
 expectExcludes(hostSplitScript, 'app.aud', 'CRM host split script');
 expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script');
+
+// #1665 caption dry run. Run the real gate script of the database workflow with
+// synthetic event values; no network, secrets or Supabase.
+{
+  const step = database.split('- name: Verify exact release branch and explicit production gate')[1]
+    ?.split('- name: Verify production Supabase target')[0];
+  const script = step?.split('        run: |\n')[1]?.split('\n').map((line) => line.slice(10)).join('\n');
+  if (!script) throw new Error('Database release gate script not found');
+  const sha = 'a'.repeat(40);
+  const dry = 'release/private-crm-rc1665-backend-auth-caption-dry-run';
+  const auto = 'release/private-crm-rc1665-backend-auth-today-database-only';
+  const base = {
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_NAME: dry, GITHUB_SHA: sha, APPROVED_SHA: sha,
+    GITHUB_ACTOR: 'owner', GITHUB_REPOSITORY_OWNER: 'owner', DEPLOY_REQUESTED: 'false',
+    DEPLOY_ENABLED: 'true', APPROVAL_PHRASE: '', CAPTION_SNAPSHOT_ONLY: 'true',
+  };
+  // Every answer must hold without errexit too: bash 3.2 does not stop on a failed [[ ]].
+  if (!script.includes('set -euo pipefail')) throw new Error('Database release gate must keep strict mode');
+  const variants = { errexit: script, 'no errexit': script.replace('set -euo pipefail', 'set -uo pipefail') };
+  const admitted = (body, change) => spawnSync('bash', ['-c', body], { env: { PATH: process.env.PATH, ...base, ...change } }).status === 0;
+  const phrase = 'DEPLOY_PRIVATE_CRM_DATABASE';
+  const cases = [
+    ['dry run from the dry-run ref', {}, true],
+    ['push of the dry-run ref', { GITHUB_EVENT_NAME: 'push' }, false],
+    ['push that claims deploy', { GITHUB_EVENT_NAME: 'push', DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, false],
+    ['deploy=true', { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, false],
+    ['deploy=true without the snapshot', { DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, CAPTION_SNAPSHOT_ONLY: 'false' }, false],
+    ['dry run without the snapshot', { CAPTION_SNAPSHOT_ONLY: 'false' }, false],
+    ['empty deploy value', { DEPLOY_REQUESTED: '' }, false],
+    ['wrong actor', { GITHUB_ACTOR: 'someone' }, false],
+    ['wrong SHA', { APPROVED_SHA: 'b'.repeat(40) }, false],
+    ['canonical ref', { GITHUB_REF_NAME: 'agent/platform-telegram-self-service' }, false],
+    ['foreign release ref', { GITHUB_REF_NAME: 'release/private-crm-rc1665-inventory-caption-dry-run' }, false],
+    ['suffixed dry-run ref', { GITHUB_REF_NAME: `${dry}-2` }, false],
+    ['other caption dry-run ref', { GITHUB_REF_NAME: 'release/private-crm-rc1665-other-caption-dry-run' }, false],
+    ['suffixed database-only ref', { GITHUB_REF_NAME: `${auto}-2` }, false],
+    ['wrong actor on the database-only ref', { GITHUB_REF_NAME: auto, GITHUB_ACTOR: 'someone' }, false],
+    ['push from a foreign ref', { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: 'release/private-crm-rc7-x', DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, CAPTION_SNAPSHOT_ONLY: '' }, false],
+    // Ordinary routes keep their old answers.
+    ['existing caption dry run', { GITHUB_REF_NAME: auto }, true],
+    ['existing caption deploy', { GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase }, true],
+    ['existing automatic push', { GITHUB_EVENT_NAME: 'push', GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: phrase, CAPTION_SNAPSHOT_ONLY: '' }, true],
+    ['existing dispatch dry run', { GITHUB_REF_NAME: 'release/private-crm-rc7-x', CAPTION_SNAPSHOT_ONLY: 'false' }, true],
+    ['existing deploy without phrase', { GITHUB_REF_NAME: auto, DEPLOY_REQUESTED: 'true' }, false],
+  ];
+  for (const [name, change, expected] of cases) {
+    for (const [mode, body] of Object.entries(variants)) {
+      if (admitted(body, change) !== expected) throw new Error(`Database release gate (${mode}): ${name} must be ${expected ? 'admitted' : 'refused'}`);
+    }
+  }
+  // Creating the dry-run ref must not start the database or the full release.
+  expectExcludes(database.split('workflow_dispatch:')[0], 'caption-dry-run', 'Database push trigger');
+  expectIncludes(privateRelease, "'!release/private-crm-rc*-backend-auth-*'", 'Caption dry-run ref starts no private release');
+}
 
 console.log('CRM host split gate boundaries: passed');
 

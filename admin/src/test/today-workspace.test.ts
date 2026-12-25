@@ -4,12 +4,13 @@
 // rule. It is exercised here directly against records so the ordering cannot
 // drift silently behind a rendering change.
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { summariseToday, type TodayInput } from '../lib/today-workspace';
 import type { Appointment } from '../lib/appointment-api';
 import type { ConversationSummary } from '../lib/communications-api';
 import type { MonzoReconciliationCandidate } from '../lib/payment-api';
 import type { Enquiry, FollowUp, Project } from '../lib/types';
+import type { IntegrationStatus } from '../lib/integration-health';
 
 const ARTIST_ID = 'a1111111-1111-4111-8111-111111111111';
 const CLIENT_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -198,6 +199,45 @@ describe("today's schedule", () => {
     }));
 
     expect(snapshot.today).toHaveLength(0);
+  });
+});
+
+
+describe('operator-local civil day boundaries at UK clock changes', () => {
+  // The existing Today contract uses the operator's timezone. Do not change it
+  // to an artist or UTC zone: only distinguish civil days from 24-hour spans.
+  it.each([
+    { name: 'spring', month: 2, day: 29, before: 0, after: -60 },
+    { name: 'autumn', month: 9, day: 25, before: -60, after: 0 },
+  ])('keeps today and seven subsequent dates separate at $name transition', ({ month, day, before, after }) => {
+    vi.stubEnv('TZ', 'Europe/London');
+    try {
+      const midnight = new Date(2026, month, day);
+      const tomorrow = new Date(2026, month, day + 1);
+      const horizon = new Date(2026, month, day + 8);
+      // Fail rather than silently exercise a UTC-only environment.
+      expect(midnight.getTimezoneOffset()).toBe(before);
+      expect(tomorrow.getTimezoneOffset()).toBe(after);
+      const at = (id: string, instant: number) => appointment({
+        id, start_at: new Date(instant).toISOString(),
+        end_at: new Date(instant + 3600000).toISOString(),
+      });
+      const snapshot = summariseToday(input({
+        now: new Date(2026, month, day, 12),
+        appointments: [
+          at('previous-day', midnight.getTime() - 1),
+          at('today-start', midnight.getTime()),
+          at('today-end', tomorrow.getTime() - 1),
+          at('tomorrow-start', tomorrow.getTime()),
+          at('seventh-day-end', horizon.getTime() - 1),
+          at('outside-horizon', horizon.getTime()),
+        ],
+      }));
+      expect(snapshot.today.map(row => row.id)).toEqual(['today-start', 'today-end']);
+      expect(snapshot.ahead.map(row => row.id)).toEqual(['tomorrow-start', 'seventh-day-end']);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -417,5 +457,112 @@ describe('needs you now', () => {
       acknowledgements,
     }));
     expect(reopened.needsYou.map((item) => item.kind)).toEqual(['reply']);
+  });
+});
+
+describe('Today integration attention', () => {
+  const OTHER_ARTIST = 'b2222222-2222-4222-8222-222222222222';
+  function integration(overrides: Partial<IntegrationStatus> = {}): IntegrationStatus {
+    return {
+      integration_id: 'int-gmail-1',
+      owner_kind: 'artist',
+      owner_id: ARTIST_ID,
+      owner_label: 'Vladimir',
+      integration_type: 'email',
+      provider: 'google',
+      display_label: 'studio@example.test',
+      is_enabled: true,
+      connected_at: '2026-08-01T10:00:00Z',
+      last_success_at: '2026-08-30T11:00:00Z',
+      last_error_at: null,
+      last_error_category: 'none',
+      assigned_artist_ids: [ARTIST_ID],
+      is_selected_route: true,
+      ...overrides,
+    };
+  }
+  const attentionRows = (snapshot: ReturnType<typeof summariseToday>) =>
+    snapshot.needsYou.filter((item) => item.key.startsWith('integration-attention-'));
+
+  it('shows a revoked grant even when the last successful sync is recent', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({
+        is_enabled: false,
+        last_error_category: 'permission_revoked',
+        last_error_at: '2026-08-30T11:30:00Z',
+        last_success_at: '2026-08-30T11:45:00Z',
+      })],
+    }));
+    const rows = attentionRows(snapshot);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].href).toBe('/integrations');
+    expect(rows[0].subject).toBe('studio@example.test');
+  });
+
+  it('keeps a deliberately disabled integration silent', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ is_enabled: false, last_error_category: 'none' })],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(0);
+  });
+
+  it('flags an enabled credential that has expired', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ last_error_category: 'credential_expired', last_error_at: '2026-08-30T10:00:00Z' })],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(1);
+  });
+
+  it('shows only the artist own integrations when scoped to an artist', () => {
+    const snapshot = summariseToday(input({
+      artistId: ARTIST_ID,
+      integrationStatuses: [
+        integration({ integration_id: 'mine', is_enabled: false, last_error_category: 'permission_revoked' }),
+        integration({ integration_id: 'theirs', owner_id: OTHER_ARTIST, is_enabled: false, last_error_category: 'permission_revoked' }),
+      ],
+    }));
+    const keys = attentionRows(snapshot).map((item) => item.key);
+    expect(keys).toEqual(['integration-attention-mine']);
+  });
+
+  it('does not turn transient provider errors into an attention row', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [
+        integration({ integration_id: 'rl', last_error_category: 'rate_limited', last_error_at: '2026-08-30T10:00:00Z', last_success_at: null }),
+        integration({ integration_id: 'pu', last_error_category: 'provider_unavailable', last_error_at: '2026-08-30T10:00:00Z', last_success_at: null }),
+      ],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(0);
+  });
+
+  it('passes workspace-owned integrations through an artist filter', () => {
+    const snapshot = summariseToday(input({
+      artistId: ARTIST_ID,
+      integrationStatuses: [integration({
+        integration_id: 'shared',
+        owner_kind: 'workspace',
+        owner_id: 'workspace-1',
+        is_enabled: false,
+        last_error_category: 'permission_revoked',
+      })],
+    }));
+    expect(attentionRows(snapshot).map((item) => item.key)).toEqual(['integration-attention-shared']);
+  });
+
+  it('uses its own kind so attention rows are not labelled as failed jobs', () => {
+    const snapshot = summariseToday(input({
+      integrationStatuses: [integration({ is_enabled: false, last_error_category: 'permission_revoked' })],
+    }));
+    expect(attentionRows(snapshot)[0].kind).toBe('integration_attention');
+  });
+
+  it('emits one row per integration and keeps it distinct from failed deliveries', () => {
+    const revoked = integration({ is_enabled: false, last_error_category: 'permission_revoked' });
+    const snapshot = summariseToday(input({
+      failedJobCount: 2,
+      integrationStatuses: [revoked, revoked],
+    }));
+    expect(attentionRows(snapshot)).toHaveLength(1);
+    expect(snapshot.needsYou.some((item) => item.key === 'integration-failures')).toBe(true);
   });
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
+import { createTailErrorClassifier, classifyTailError, assertDiscardLogSink, operationFromRef, extractDiagnostics, extractGmailDiagnostics, extractCreativePilotEvidence, summarizeCreativePilotEvidence, creativePilotTailArguments, creativePilotObserverSlot, creativePilotCaptureWindow, assertCreativePilotObserverBindings, snapshotCreativePilotParticipants, jsonFrames, hasMixed401, snapshot, tailArguments, WORKER, OBSERVE_MS } from './observe-backend-auth.mjs';
 const version = '12345678-abcd-4abc-8abc-123456789012';
 const sha = 'a'.repeat(40);
 const pii = 'private-customer@example.test';
@@ -147,3 +147,106 @@ assert.ok(observer.includes('source_sha: deployedSource, observer_source_sha: en
 
 assert.ok(!workflow.split('    steps:')[0].includes('runner.temp'), 'runner context is unavailable in job-level env');
 assert.ok(workflow.includes('echo "WRANGLER_LOG_PATH=$WRANGLER_LOG_PATH" >> "$GITHUB_ENV"'));
+
+const slot=Date.parse('2026-12-05T01:05:00Z');
+const pilotLog={event:'creative_observation_pilot_v1',slot,expected:2,outcome:'accepted',accepted:2,throttled:0,failed:0};
+const pilotFrame={scriptName:WORKER,scriptVersion:{id:version},event:{cron:'*/5 * * * *',scheduledTime:slot,private:pii},logs:[{message:[JSON.stringify(pilotLog)]}],exceptions:[{message:pii}]};
+const acceptedRows=extractCreativePilotEvidence(pilotFrame,version,slot);
+assert.equal(acceptedRows.length,1);
+for(const offset of [10000,29999]){
+ const delayed={...pilotFrame,event:{...pilotFrame.event,scheduledTime:slot+offset}};
+ assert.deepEqual(extractCreativePilotEvidence(delayed,version,slot),acceptedRows);
+}
+for(const offset of [-1,30000,299999,300000,310000]){
+ const wrong={...pilotFrame,event:{...pilotFrame.event,scheduledTime:slot+offset}};
+ assert.deepEqual(extractCreativePilotEvidence(wrong,version,slot),[]);
+}
+assert.equal(summarizeCreativePilotEvidence(acceptedRows,version,slot).outcome,'accepted');
+assert.ok(!JSON.stringify(acceptedRows).includes(pii));
+for(const [outcome,accepted,throttled,failed] of [['limited',1,1,0],['limited',0,2,0],['skipped',null,null,null],['error',null,null,null],['error',1,0,1]]){
+ const frame={...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,outcome,accepted,throttled,failed})]}]};
+ assert.equal(summarizeCreativePilotEvidence(extractCreativePilotEvidence(frame,version,slot),version,slot).outcome,outcome);
+}
+for(const frame of [
+ {...pilotFrame,scriptName:undefined}, {...pilotFrame,scriptVersion:undefined},
+ {...pilotFrame,scriptName:'other'}, {...pilotFrame,scriptVersion:{id:'different'}},
+ {...pilotFrame,event:{cron:'*/5 * * * *',scheduledTime:slot+300000}},
+ {...pilotFrame,event:{cron:'* * * * *',scheduledTime:slot}},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,slot:slot+300000})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,private:pii})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,accepted:3})]}]},
+ {...pilotFrame,logs:[{message:[JSON.stringify({...pilotLog,accepted:1,throttled:1})]}]},
+ {...pilotFrame,logs:[{message:['creative observation refresh',JSON.stringify({accepted:2,throttled:0})]}]},
+])assert.deepEqual(extractCreativePilotEvidence(frame,version,slot),[]);
+assert.equal(summarizeCreativePilotEvidence([],version,slot).outcome,'unobserved');
+assert.equal(summarizeCreativePilotEvidence([...acceptedRows,...acceptedRows],version,slot).outcome,'ambiguous');
+assert.equal(summarizeCreativePilotEvidence(acceptedRows,version,slot+300000).outcome,'unobserved');
+assert.ok(creativePilotTailArguments(version).includes('creative_observation_pilot_v1'));
+assert.ok(creativePilotTailArguments(version).includes(version));
+assert.ok(!creativePilotTailArguments(version).includes('supabase_backend_response'));
+console.log('Creative pilot observer: exact version/slot, sanitized outcomes, absent and duplicate frames verified.');
+
+assert.equal(creativePilotObserverSlot({}),null);
+assert.equal(creativePilotObserverSlot({CREATIVE_OBSERVATION_EVIDENCE_SLOT:String(slot)}),slot);
+for(const bad of [slot,'',String(slot+1),'0'+slot,'1e12'])assert.throws(()=>creativePilotObserverSlot({CREATIVE_OBSERVATION_EVIDENCE_SLOT:bad}),/pilot_observer_slot/);
+assert.equal(creativePilotCaptureWindow(slot,slot-120000),true);
+assert.equal(creativePilotCaptureWindow(slot,slot-600000),true);
+for(const now of [slot-119999,slot-600001,slot,slot+1,NaN])assert.equal(creativePilotCaptureWindow(slot,now),false);
+const pilotBindings=[
+ {name:'MARKETING_CREATIVE_OBSERVATION_PILOT_AT',type:'plain_text',text:String(slot)},
+ {name:'MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED',type:'plain_text',text:'false'},
+ {name:'META_ANALYTICS_SERVICE',type:'service',service:'vishar-meta-analytics'},
+];
+assert.doesNotThrow(()=>assertCreativePilotObserverBindings(pilotBindings,slot));
+for(const bad of [pilotBindings.slice(1),[...pilotBindings,pilotBindings[0]],pilotBindings.map(b=>b.name===pilotBindings[1].name?{...b,text:'true'}:b),pilotBindings.map(b=>b.name===pilotBindings[2].name?{...b,service:'wrong'}:b)])
+ assert.throws(()=>assertCreativePilotObserverBindings(bad,slot),/pilot_observer_bindings/);
+values['/subdomain'].enabled=false;
+values['/settings'].bindings.push(...pilotBindings);
+const pilotObserverEnv={...env,CREATIVE_OBSERVATION_EVIDENCE_SLOT:String(slot),CREATIVE_OBSERVATION_EVIDENCE_VERSION:version};
+const pilotState=await snapshot(pilotObserverEnv,mockFetch);
+assert.equal(pilotState.pilot_slot,slot);
+assert.equal(pilotState.pilot_ordinary_disabled,true);
+await assert.rejects(snapshot({...pilotObserverEnv,CREATIVE_OBSERVATION_EVIDENCE_VERSION:'22345678-abcd-4abc-8abc-123456789012'},mockFetch),/pilot_observer_version/);
+assert.ok(observer.includes('pilotSlot===null?tailArguments(before.version):creativePilotTailArguments(before.version)'));
+assert.ok(observer.includes('captureComplete?pilotRecords:[]'));
+console.log('Dedicated observation-only mode: pinned version, slot, complete capture and closed metadata validated.');
+
+const participantEnv={...pilotObserverEnv,CREATIVE_OBSERVATION_EVIDENCE_PRODUCER_VERSION:version,CREATIVE_OBSERVATION_EVIDENCE_RECEIVER_VERSION:version};
+const producerBindings=[
+ {name:'CRM_MARKETING_CREATIVE_OBSERVATION_BINDINGS',type:'secret_text',value:pii},
+ ...['CRM_MARKETING_CREATIVE_HISTORY_PROBE_ENABLED','CRM_MARKETING_CREATIVE_OBSERVATION_SEND_ENABLED','CRM_MARKETING_CREATIVE_OBSERVATION_REFRESH_ENABLED'].map(name=>({name,type:'plain_text',text:'true'})),
+ {name:'CRM_MARKETING_CREATIVE_OBSERVATION_URL',type:'plain_text',text:'https://api.vishartattoo.com/internal/marketing-creative-observations/v1'},
+];
+const receiverBindings=[
+ {name:'MARKETING_CREATIVE_OBSERVATION_BINDINGS',type:'secret_text',value:pii},
+ {name:'MARKETING_CREATIVE_OBSERVATION_RECEIVE_ENABLED',type:'plain_text',text:'true'},
+];
+const participantFixtures=Object.fromEntries([['vishar-meta-analytics',producerBindings],['tattooai',receiverBindings]].map(([name,bindings])=>[name,{
+ '/deployments':{deployments:[{id:version,versions:[{version_id:version,percentage:100}]}]},
+ '/versions':{items:[{id:version}]},
+ '/settings':{bindings},
+ ['/versions/'+version]:{id:version,annotations:{'workers/tag':sha},resources:{bindings}},
+}]));
+const participantFetch=async (url,init)=>{
+ assert.equal(init.method,undefined);
+ assert.equal(init.redirect,'error');
+ const [name,...rest]=url.split('/workers/scripts/')[1].split('/');
+ return Response.json({success:true,result:participantFixtures[name]['/'+rest.join('/')]});
+};
+const participants=await snapshotCreativePilotParticipants(participantEnv,participantFetch);
+assert.equal(participants.producer.configuration_verified,true);
+assert.equal(participants.receiver.version,version);
+assert.ok(!JSON.stringify(participants).includes(pii));
+const pf=participantFixtures['vishar-meta-analytics'];
+const oldSettings=pf['/settings'];
+for(const bindings of [producerBindings.slice(1),[...producerBindings,producerBindings[0]],producerBindings.map(b=>b.name.endsWith('REFRESH_ENABLED')?{...b,text:'false'}:b)]){
+ pf['/settings']={bindings};
+ await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+}
+pf['/settings']=oldSettings;
+pf['/versions']={items:[{id:'different'}]};
+await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+pf['/versions']={items:[{id:version}]};
+pf['/deployments'].deployments[0].versions[0].percentage=50;
+await assert.rejects(snapshotCreativePilotParticipants(participantEnv,participantFetch),/pilot_participants_drift/);
+console.log('Pilot participant readback: exact active/latest versions, required bindings, unchanged code tags, no secret material.');

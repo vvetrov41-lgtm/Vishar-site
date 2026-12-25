@@ -1,0 +1,63 @@
+name: MCP catalogue rollout validation
+on:
+  pull_request:
+    paths:
+      - '.release/mcp-catalogue-rollout.json'
+      - '.github/workflows/mcp-production-catalogue-rollout.yml'
+      - '.github/workflows/mcp-catalogue-rollout-validation.yml'
+      - '.github/workflows/mcp-production-first-reply.yml'
+      - '.github/workflows/cloudflare-production-inventory.yml'
+      - 'scripts/mcp-catalogue-delta.mjs'
+      - 'scripts/test-mcp-private-image-catalogue.mjs'
+      - 'scripts/guard-mcp-catalogue-release.mjs'
+      - 'scripts/test-guard-mcp-catalogue-release.mjs'
+      - 'scripts/guard-first-reply-mcp-release.mjs'
+      - 'scripts/test-guard-first-reply-mcp-release.mjs'
+      - 'scripts/probe-mcp-plugin-production.mjs'
+      - 'scripts/check-release-ref-routing.mjs'
+      - 'docs/gpt-actions/**'
+      - 'docs/plugin-mcp/**'
+      - 'workers/lib/gpt-domain-operations.js'
+      - 'workers/lib/mcp-*.js'
+      - 'scripts/build-mcp-plugin-tools.mjs'
+permissions:
+  contents: read
+jobs:
+  catalogue:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify reviewed manifest delta against its pinned predecessor (offline)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha }}"
+          npm ci --ignore-scripts
+          node scripts/build-mcp-plugin-tools.mjs
+          node scripts/mcp-catalogue-delta.mjs --manifest-env > "$RUNNER_TEMP/manifest.env"
+          . "$RUNNER_TEMP/manifest.env"
+          git merge-base --is-ancestor "$REVIEWED_RUNTIME" HEAD
+          git worktree add --detach "$RUNNER_TEMP/mcp-previous" "$REVIEWED_RUNTIME"
+          (
+            cd "$RUNNER_TEMP/mcp-previous"
+            npm ci --ignore-scripts
+            node scripts/build-mcp-plugin-tools.mjs
+          )
+          for migration in ${REQUIRED_MIGRATIONS//,/ }; do
+            test -n "$(git ls-files "supabase/migrations/${migration}_*.sql")"
+          done
+          node scripts/mcp-catalogue-delta.mjs --self-test
+          node --test scripts/test-mcp-private-image-catalogue.mjs
+          node scripts/mcp-catalogue-delta.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          node --test scripts/test-guard-mcp-catalogue-release.mjs
+          node --test scripts/test-guard-first-reply-mcp-release.mjs
+          node scripts/check-release-ref-routing.mjs --self-test
+          node scripts/check-release-ref-routing.mjs

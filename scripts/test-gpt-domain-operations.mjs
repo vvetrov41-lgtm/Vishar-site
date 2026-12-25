@@ -334,4 +334,33 @@ for (const entry of DOMAIN_OPERATIONS) {
   assert.doesNotMatch((await denied.json()).message,/private policy detail/);
 }
 
+
+{
+  const path = 'https://gpt.example/v1/enquiries/' + ID + '/reply-state';
+  const row = { enquiry_id: ID, answered: true, first_reply_at: null, first_reply_source: null,
+    attestation_source: 'operator_waiting_for_client', outside_crm_channel: null, outside_crm_recorded_at: null };
+  const request = () => new Request(path, { headers: auth });
+  const calls = [];
+  const response = await handleGptActionsRequest(request(), env, async (url, init) => {
+    calls.push({ url, payload: JSON.parse(init.body), token: init.headers.authorization });
+    return Response.json(row);
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), row);
+  assert.deepEqual(calls, [{ url: env.SUPABASE_URL + '/rest/v1/rpc/gpt_get_enquiry_reply_state', payload: { p_enquiry_id: ID }, token: auth.authorization }]);
+  const { first_reply_at, ...missing } = row;
+  for (const invalid of [missing, { ...row, body: 'private' }, { ...row, answered: 'true' },
+    { ...row, enquiry_id: '22222222-2222-4222-8222-222222222222' }, { ...row, first_reply_at: 'infinity' }, [], null]) {
+    const result = await handleGptActionsRequest(request(), env, async () => Response.json(invalid));
+    assert.equal(result.status, 502);
+    assert.deepEqual(await result.json(), { error: 'invalid_upstream_response' });
+  }
+  for (const query of ['artist_id=' + ID, 'answered=false', 'rpc=anything']) {
+    const result = await handleGptActionsRequest(new Request(path + '?' + query, { headers: auth }), env, async () => { throw new Error('unexpected upstream'); });
+    assert.equal(result.status, 400);
+  }
+  const denied = await handleGptActionsRequest(request(), env, async () => Response.json({ code: '42501', message: 'private detail' }, { status: 403 }));
+  assert.equal(denied.status, 403);
+  assert.doesNotMatch(JSON.stringify(await denied.json()), /private detail/);
+}
 console.log(`GPT domain operations passed: ${DOMAIN_OPERATIONS.length} registry operations route to named RPCs with exact typed parameters and no Artist selector.`);

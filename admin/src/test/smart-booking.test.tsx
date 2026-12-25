@@ -438,10 +438,10 @@ describe('where booking is reachable from', () => {
 
   it('is on the calendar, and says what it is waiting for before it can search', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/appointments' });
-    expect(await screen.findByRole('heading', { name: 'Find a time' })).toBeInTheDocument();
-    // With no artist chosen the section still renders and says so, rather than
-    // vanishing and leaving the operator to guess why.
-    expect(screen.getByText('Choose an artist above to search for free times.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'New booking' })).toBeInTheDocument();
+    // With no artist chosen the section still renders and asks for one in
+    // place, rather than vanishing and leaving the operator to guess why.
+    expect(screen.getByText('Whose calendar? Free times are searched for one artist.')).toBeInTheDocument();
   });
 
   it('asks who the booking is for once an artist is in scope', async () => {

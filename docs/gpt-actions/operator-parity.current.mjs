@@ -167,7 +167,7 @@ export const OPERATOR_PARITY = Object.freeze([
   row('enquiries.get_full', 'CRM Core', 'view_enquiries', 'read', A, 'getEnquiryFull', ['public.gpt_get_enquiry_full']),
   row('enquiries.set_status', 'CRM Core', 'manage_enquiries', 'write', A, 'setEnquiryStatus', ['public.gpt_set_enquiry_status', 'public.transition_enquiry_status']),
   row('enquiries.reply_outside_crm.set', 'Communications', 'manage_enquiries', 'write', N, 'setEnquiryReplyOutsideCrm',
-    ['public.set_enquiry_reply_outside_crm', 'public.get_enquiry_reply_state'],
+    ['public.set_enquiry_reply_outside_crm'],
     { note: 'Shows why an enquiry counts as answered and lets the operator attest a reply the CRM could not see (answered, no reply time). GPT exposure owed (2026-10-04).' }),
   row('enquiries.artist_staff.list', 'CRM Core', 'assign_enquiries', 'read', A, 'listArtistStaff', ['public.gpt_list_artist_staff']),
   row('enquiries.assign', 'CRM Core', 'assign_enquiries', 'write', A, 'assignEnquiry', ['public.gpt_assign_enquiry', 'public.assign_enquiry']),
@@ -197,6 +197,7 @@ export const OPERATOR_PARITY = Object.freeze([
   row('files.enquiry.remove', 'Projects', 'manage_enquiries', 'write', A, 'removeEnquiryFile', ['public.remove_enquiry_reference_manifest']),
   row('activity.list', 'Projects', 'view_crm', 'read', A, 'listActivity', ['public.gpt_list_activity']),
   row('activity.filtered.list', 'Projects', 'view_crm', 'read', A, 'listFilteredActivity', ['public.gpt_list_activity_filtered']),
+  row('enquiries.reply_state.get', 'Projects', 'view_enquiries', 'read', A, 'getEnquiryReplyState', ['public.gpt_get_enquiry_reply_state', 'public.get_enquiry_reply_state']),
   uiOnly('files.device_upload', 'Projects', 'manage_enquiries', 'write', 'device_local',
     'The file bytes live on the user device and are PUT straight to a signed Storage URL by the browser; a GPT Action cannot carry local binary files.',
     ['public.prepare_enquiry_reference_upload', 'public.finalize_enquiry_reference_upload', 'public.cancel_enquiry_reference_upload']),
@@ -304,6 +305,8 @@ export const OPERATOR_PARITY = Object.freeze([
   row('communications.enquiry.create', 'Communications', 'manage_enquiries', 'write', A, 'createEnquiryFromCommunication', ['public.gpt_create_enquiry_from_communication', 'public.create_enquiry_from_communication']),
 
   // ----------------------------------------------------------- Notifications
+  row('attention.inbound_review.snapshot', 'Notifications', 'view_crm', 'read', N, 'getMuseInboundReviewSnapshot', ['public.get_muse_inbound_review_snapshot'],
+    { note: 'Provisional inbound review counts and opaque references, scoped to the authorized artist. Notifications owns pending operator attention; no message content or mutation. GPT wrapper owed, not routed or exposed.' }),
   row('followups.list', 'Notifications', 'view_notifications', 'read', A, 'listFollowUps', ['public.gpt_list_follow_ups']),
   row('followups.create', 'Notifications', 'manage_notifications', 'write', A, 'createFollowUp', ['public.gpt_create_follow_up', 'public.create_follow_up']),
   row('followups.complete', 'Notifications', 'manage_notifications', 'write', A, 'completeFollowUp', ['public.gpt_complete_follow_up', 'public.complete_follow_up']),
