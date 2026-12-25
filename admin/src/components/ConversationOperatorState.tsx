@@ -50,6 +50,7 @@ export function ConversationOperatorState({
   language,
   onChange,
   hint,
+  revision,
 }: {
   conversationId: string;
   linked: boolean;
@@ -59,6 +60,8 @@ export function ConversationOperatorState({
   onChange?: () => void;
   /** Read-only extra line under the CRM's own answer. */
   hint?: ReactNode;
+  /** Changes when the newest message does: the CRM's answer is read again. */
+  revision?: string;
 }) {
   const copy = COPY[language];
   const [state, setState] = useState<ConversationAttention | null>(null);
@@ -72,7 +75,7 @@ export function ConversationOperatorState({
       .then((value) => { if (live) setState(value); })
       .catch(() => { if (live) setState(null); });
     return () => { live = false; };
-  }, [api, conversationId, linked]);
+  }, [api, conversationId, linked, revision]);
 
   if (!state) return null;
   const current = state;
