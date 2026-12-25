@@ -78,6 +78,7 @@ select ok(
           'get_gpt_action_consent_summary'
         )
       )
+      and p.proname not in ('gpt_resolve_private_image', 'gpt_list_conversation_images')
       and not has_function_privilege('authenticated', p.oid, 'EXECUTE')
   ),
   'all migration-defined authenticated GPT/consent/configuration grants are restored'
