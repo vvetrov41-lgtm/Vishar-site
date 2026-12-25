@@ -594,6 +594,7 @@ function ConversationView({ conversationId }: { conversationId: string }) {
         api={api}
         onChange={reloadAttention}
         language={language}
+        revision={`${messages.at(-1)?.id}:${messages.at(-1)?.status}`}
         hint={aiReplyHintEnabled() && conversation.client_id ? (
           <AiReplyHint
             artistId={conversation.artist_id}

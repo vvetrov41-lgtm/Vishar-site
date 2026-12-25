@@ -39,6 +39,23 @@ describe('ConversationOperatorState', () => {
     expect(screen.getByText(/Новое сообщение вернёт диалог в работу/)).toBeTruthy();
   });
 
+  it('reads its answer again when a newer message arrives', async () => {
+    const api = {
+      getConversationAttention: vi.fn()
+        .mockResolvedValueOnce(attention({ needs_reply: false, awaiting_reply_since: null }))
+        .mockResolvedValueOnce(attention({})),
+      setNotCrm: vi.fn(),
+      setHandledOutsideCrm: vi.fn(),
+    };
+    const view = (revision: string) => (
+      <ConversationOperatorState conversationId={CONVERSATION} linked mayAct api={api} language="en" revision={revision} />
+    );
+    const { rerender } = render(view('m1'));
+    expect(await screen.findByText('Nothing here waits on the studio.')).toBeTruthy();
+    rerender(view('m2'));
+    expect(await screen.findByText(/Waiting on the studio since/)).toBeTruthy();
+  });
+
   it('marks an unknown sender personal and can take it back', async () => {
     const api = {
       getConversationAttention: vi.fn()
