@@ -63,7 +63,43 @@ sorts after the two deferred files, so it needs its own reviewed snapshot route.
 
 ## Apply
 
-Disabled. The database workflow refuses every `-image-apply` ref, and
-`image_snapshot_only` is admitted only from the dry-run ref with
-`deploy=false`. Enabling an apply needs the owner's decision and a separate
-reviewed change. The retired caption refs are refused too.
+Only after the owner's explicit decision. Merging the route applies nothing and
+admits nothing: the variable below is unset.
+
+The run is refused unless all of these hold:
+
+- ref `release/private-crm-rc1636-backend-auth-image-apply`, the owner's own
+  first-attempt `workflow_dispatch`, `image_snapshot_only=true`, `deploy=true`;
+- `approval_phrase` = `APPLY_PRIVATE_IMAGE_20261223084100_ONLY`;
+- `CRM_PRODUCTION_DB_DEPLOY_ENABLED` = `true` and
+  `CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA` = the exact canonical SHA;
+- the five required workflows green on that SHA, which is canonical head;
+- dry run 51820832154 (`168e788c`) still reads as a successful owner dry run,
+  and migrations, manifest and release checks are unchanged since that SHA;
+- production before the push: 468 applied, neither function exists, and the
+  push preview names this one file.
+
+Readback, also after a failed push: 469 applied with head `20261223084100`,
+both functions present, no role but the owner holds `EXECUTE`. The function
+manifest and ledger checks follow.
+
+### Owner checklist
+
+1. Record the decision with the exact canonical SHA.
+2. Confirm in the Supabase dashboard that a recent backup exists. The migration
+   touches no data, so this guards against operator error only.
+3. Set the variable, create the ref at that SHA, dispatch once.
+4. After the run, whatever its result, delete the variable and the ref.
+
+### If something goes wrong
+
+- Failed before the push: nothing changed. Fix, then a new decision.
+- Push failed: read the readback. The file has no explicit transaction, so do
+  not assume the CLI left nothing. If a function exists, do not repair history
+  or re-run; a reviewed forward change decides.
+- Applied and unwanted: no role can call the functions. Removal is a new
+  forward migration; it sorts after the two deferred files and needs its own
+  snapshot route.
+
+If the dry-run record expires or any pinned input changes, run a new dry run and
+change the pin in a reviewed commit.
