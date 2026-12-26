@@ -202,11 +202,11 @@ def main():
              "--log-driver", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
              "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
              "--memory", "2g", "--cpus", "2", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
-             "--user", "postgres", "-v", str(data)+":/restore-pgdata",
+             "--user", "postgres", "-v", str(data)+":/var/lib/postgresql/data",
              "--entrypoint", "/bin/sh", IMAGE, "-ec",
              "export PATH=/usr/lib/postgresql/17/bin:$PATH; "
-             "initdb --pgdata=/restore-pgdata --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
-             "exec postgres -D /restore-pgdata -c listen_addresses='' -c unix_socket_directories=/tmp "
+             "initdb --pgdata=/var/lib/postgresql/data --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
+             "exec postgres -D /var/lib/postgresql/data -c listen_addresses='' -c unix_socket_directories=/tmp "
              "-c shared_preload_libraries=pg_stat_statements,supabase_vault -c logging_collector=off"],
             stdout=subprocess.DEVNULL)
         container = True
@@ -219,7 +219,7 @@ def main():
              and set(info["HostConfig"]["Tmpfs"]) == {"/tmp","/run"}
              and info["HostConfig"]["Tmpfs"]["/tmp"] == "rw,nosuid,nodev,size=64m"
              and info["HostConfig"]["Tmpfs"]["/run"] == "rw,nosuid,nodev,size=16m"
-             and [m["Source"] for m in info["Mounts"] if m["Type"] == "bind"] == [str(data)]
+             and [(m["Source"],m["Destination"]) for m in info["Mounts"] if m["Type"] == "bind"] == [(str(data),"/var/lib/postgresql/data")]
              and all(m["Type"] == "bind" or (m["Type"] == "tmpfs" and m["Destination"] in ("/tmp","/run")) for m in info["Mounts"]),
              "Restore runtime isolation not proven")
         pgbin = "/usr/lib/postgresql/17/bin/"
