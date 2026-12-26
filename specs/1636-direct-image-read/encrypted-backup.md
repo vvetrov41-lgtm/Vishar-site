@@ -20,8 +20,26 @@ Postgres database password privately into the actual interactive terminal prompt
 from `scripts/private-crm-encrypted-backup.py` (no echo, clipboard, chat,
 shell history, password file or reset). Password exists only in process memory
 and minimal transient libpq child environment. Direct host exact project,
-TLS verification and read-only transaction required. Do not use generic
-VPS CI, public GitHub artifact, or mint a temporary role.
+TLS verification and read-only transaction required. The production database
+certificate is issued by Supabase's own CA, not the macOS/system CA set. Use
+only the official public [Supabase CA](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt)
+linked by the [Supabase verify-full documentation](https://supabase.com/docs/guides/platform/ssl-enforcement)
+(and official direct-connection guide). Save it as
+`~/Library/Application Support/VisharCRM/EncryptedBackup/supabase-prod-ca-2021.crt`
+with owner-only mode 0600. Exact PEM SHA256
+`700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7`, X.509
+SHA256 fingerprint `807025AD50D4ED219D2C9C7D299C004F824EB00CF7F65AFEF607D07B72E6CAFA`.
+The script pins the fixed path/digest before presenting the password, requires
+`verify-full` with the exact project hostname, and disables password-file
+lookup. A password-free `SELECT 1` must reach the password requirement; only
+then is the owner prompted. One read-only `SELECT 1` with the entered password
+checks authentication; reject an invalid password without retry or backup.
+Report only predefined failure phase and connection category (e.g. TLS,
+authentication, migration ledger, dump, receipt), never subprocess text.
+Certificate pinning is bound by the existing exact backup-script hash in the
+signed receipt; no proof schema or protected gate is relaxed. The synthetic
+focused test is `python3 -B scripts/test-private-crm-owner-backup.py`.
+Do not use generic VPS CI, public GitHub artifact, or mint a temporary role.
 
 The backup script exports a single consistent PostgreSQL snapshot, verifies
 exact 468 ledger head/version hash, reads function manifest and aggregate-only
