@@ -41,7 +41,7 @@ concurrency:
 
 jobs:
   encrypted-backup:
-    if: github.event_name == 'workflow_dispatch' && inputs.backup_only
+    if: github.event_name == 'workflow_dispatch' && inputs.backup_only && github.event.repository.private == true
     name: Private CRM encrypted database backup
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -61,6 +61,7 @@ jobs:
         run: |
           set -euo pipefail
           [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]
+          node -e 'if (require(process.env.GITHUB_EVENT_PATH).repository.private !== true) process.exit(1)'
           [ "$GITHUB_REF_NAME" = release/private-crm-rc1636-backend-auth-encrypted-backup ]
           [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
           [ "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
