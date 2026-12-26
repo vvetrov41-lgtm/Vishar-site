@@ -6,7 +6,7 @@ ORDER BY e.extname COLLATE "C";
 SELECT 'role' || E'\t' || rolname || E'\t' ||
  jsonb_build_array(rolsuper, rolinherit, rolcreaterole, rolcreatedb, rolcanlogin,
                    rolreplication, rolbypassrls, rolconnlimit,
-                   coalesce(rolvaliduntil::text,''))::text
+                   coalesce((rolvaliduntil AT TIME ZONE 'UTC')::text,''))::text
 FROM pg_roles WHERE rolname !~ '^pg_'
 ORDER BY rolname COLLATE "C";
 SELECT 'membership' || E'\t' || jsonb_build_array(granted.rolname, member.rolname,
