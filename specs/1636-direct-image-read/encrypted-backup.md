@@ -10,10 +10,9 @@ Use the existing dispatchable `deploy-private-production-database.yml` from
 the immutable reviewed canonical SHA on
 `release/private-crm-rc1636-backend-auth-encrypted-backup`. The owner first
 attempt sets `backup_only=true`, `deploy=false`,
-`image_snapshot_only=false`, the exact approved SHA, the Mac's native age
-PUBLIC recipient and phrase `ENCRYPTED_PRIVATE_CRM_BACKUP_ONLY`.
+`image_snapshot_only=false`, the exact approved SHA, phrase `ENCRYPTED_PRIVATE_CRM_BACKUP_ONLY`.
 The protected environment must independently hold the exact backup approved
-SHA, SHA256 of that public recipient, and maximum ciphertext bytes established
+SHA, native age public recipient and its SHA256, and maximum ciphertext bytes established
 from current free artifact storage and minute limits. No paid capacity.
 Production mutation job is skipped for backup-only, without exception.
 
@@ -27,7 +26,7 @@ encrypted function manifest, exact ledger prefix and table-count/role/extension
 metadata from the same snapshot; any permission error aborts. Role metadata
 dump is separate; exact restored role inventory is required. Only
 `database.zip.age` is uploaded to the existing private repository artifact
-service, with 1-day retention and a byte cap. A safe metadata receipt is
+service, with 1-day retention and a byte cap. A safe metadata receipt (recipient fingerprint only, no raw public key) is
 recorded in the exact job log after upload. Download the one artifact directly
 to the owner Mac, compare archive and ciphertext digest, and delete the
 artifact immediately. If any step fails, delete any uploaded artifact; do not
