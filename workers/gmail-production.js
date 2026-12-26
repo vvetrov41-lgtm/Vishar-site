@@ -16,6 +16,7 @@ import {
   deterministicRfc822MessageId,
 } from './lib/google-gmail.js';
 import { createGmailSupabase } from './lib/gmail-supabase.js';
+import { proveGmailEnrollmentIdentity, gmailProviderSubjectDigest } from './lib/gmail-inbound-enrollment.js';
 import { handleResendCorrespondenceWebhook } from './lib/resend-correspondence-webhook-handler.mjs';
 import { resendRouteCandidate, dispatchResendCorrespondence, reconcileResendCorrespondence } from './lib/resend-correspondence-queue.mjs';
 import { RESEND_ARTIST, RESEND_INTEGRATION, RESEND_MAILBOX } from './lib/resend-correspondence.mjs';
@@ -193,15 +194,49 @@ async function oauthCallback(url, env, fetchImpl) {
       return html(403, 'Wrong Google account', 'This Gmail connector is bound to a different artist mailbox. Sign in with the expected production Google account.');
     }
 
-    const db = createGmailSupabase(env, fetchImpl);
-    await storeRefreshToken(env, {
+    // Read the stable subject from Google's fixed UserInfo endpoint using the
+    // very same access token as the verified Gmail profile. The requested
+    // scopes already include identity; never grant extra scope or accept a
+    // browser-supplied subject. Do not persist the raw subject or history anchor.
+    const mailbox = {
+      artist_id: config.artistId,
+      integration_key: config.integrationKey,
+      external_account_label: config.expectedEmail,
+    };
+    const record = {
       artist_id: config.artistId,
       integration_key: config.integrationKey,
       mailbox_email: profile.emailAddress,
       refresh_token: tokens.refresh_token,
       scope: tokens.scope,
       connected_at: new Date().toISOString(),
+    };
+    const identity = await proveGmailEnrollmentIdentity({
+      mailbox, stored: record, accessToken: tokens.access_token, fetchImpl,
     });
+    if (identity.state !== 'identity_verified') {
+      return html(403, 'Gmail identity not verified', 'Google did not confirm the expected mailbox identity. The existing connection was not replaced.');
+    }
+    const digest = await gmailProviderSubjectDigest(identity.provider_subject);
+    // Compatibility with pre-digest credentials: their previous subject is
+    // unknown, not verified. A missing token may be an initial connection.
+    // Reject corrupt or inconsistent existing envelopes rather than erasing
+    // them. This is a read-side identity check, not a generation CAS: the
+    // later durable OAuth lifecycle must fence concurrent writes and revokes.
+    let previous = null;
+    try {
+      previous = await loadRefreshToken(env, config.artistId);
+    } catch (error) {
+      if (!(error instanceof Error) || error.message !== 'gmail_refresh_token_missing') throw error;
+    }
+    if (previous && (previous.integration_key !== config.integrationKey
+        || previous.mailbox_email !== config.expectedEmail
+        || (previous.provider_subject_digest !== undefined && previous.provider_subject_digest !== digest))) {
+      return html(409, 'Gmail account changed', 'The account identity differs from the stored connection. Review the connection before replacing it.');
+    }
+
+    const db = createGmailSupabase(env, fetchImpl);
+    await storeRefreshToken(env, { ...record, provider_subject_digest: digest });
     try {
       await db.backendRpc('service_set_gmail_integration', {
         p_artist_id: config.artistId,

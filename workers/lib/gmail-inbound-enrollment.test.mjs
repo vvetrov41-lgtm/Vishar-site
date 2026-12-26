@@ -48,3 +48,12 @@ test('canonical Google email scope is equivalent to shorthand; no scope expansio
  const denied=fixture(identity,profile,{stored:{...stored,scope:'openid https://www.googleapis.com/auth/gmail.readonly'}});
  assert.equal((await prove(denied.args)).reason,'identity_scope_unverified');assert.equal(denied.calls.length,0);
 });
+
+test('stable subject digest matches canonical PostgreSQL domain separation',async()=>{
+ const {gmailProviderSubjectDigest}=await import('./gmail-inbound-enrollment.js');
+ const {createHash}=await import('node:crypto');
+ const d=await gmailProviderSubjectDigest('synthetic-google-subject');
+ assert.equal(d,createHash('sha256').update('google:synthetic-google-subject').digest('hex'));
+ assert.notEqual(d,await gmailProviderSubjectDigest('another-synthetic-subject'));
+ await assert.rejects(gmailProviderSubjectDigest('bad\nsubject'),/gmail_subject_invalid/);
+});
