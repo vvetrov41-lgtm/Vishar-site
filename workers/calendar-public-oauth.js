@@ -10,7 +10,7 @@ import {
 } from './lib/calendar-oauth-security.js';
 import { revokeGoogleRefreshToken } from './lib/google-calendar.js';
 import { persistCalendarConnection } from './calendar-oauth.js';
-import { createContactsConnectionBackend } from './lib/google-contacts-connection.js';
+import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend } from './lib/google-contacts-connection.js';
 
 const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -98,7 +98,10 @@ async function publicStart(request, artistRef, env, fetchImpl = fetch) {
   const state = randomToken();
   const verifier = randomToken(64);
   const challenge = await sha256Base64Url(verifier);
-  const stateRecord = buildOAuthStateRecord(config.artistId, config.alias, verifier, actorEmail);
+  const stateRecord = {
+    ...buildOAuthStateRecord(config.artistId, config.alias, verifier, actorEmail),
+    ...await captureContactsConsentBinding(env,{artistId:config.artistId,integrationKey:config.integrationKey},fetchImpl),
+  };
   await env.CALENDAR_OAUTH_STATE.put(`state:${state}`, JSON.stringify(stateRecord), {
     expirationTtl: STATE_TTL_SECONDS,
   });
@@ -141,7 +144,7 @@ async function publicCallback(request, env, fetchImpl = fetch) {
 
   const contactsBackend=env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED==='true'
     ? createContactsConnectionBackend(env,fetchImpl) : null;
-  const before=contactsBackend ? await contactsBackend.inspect({artistId:config.artistId,integrationKey:config.integrationKey}) : null;
+  const before=await verifyContactsConsentBinding(contactsBackend,{artistId:config.artistId,integrationKey:config.integrationKey},stored);
 
   const tokenResponse = await fetchImpl(GOOGLE_TOKEN_URL, {
     method: 'POST',

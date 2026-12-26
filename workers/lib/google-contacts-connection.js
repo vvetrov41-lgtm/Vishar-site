@@ -1,6 +1,7 @@
 import { CalendarConnectorError, decryptTokenRecord, encryptTokenRecord, loadArtistTokenRecord, validateCalendarRoute, validateCalendarTokenRecord } from './google-calendar.js';
 import { validateGoogleContactsTokenScope } from './google-contacts.js';
 import { readSupabaseConfig } from './supabase.js';
+import { OAuthSecurityError } from './calendar-oauth-security.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const changed = () => new CalendarConnectorError('google_contacts_recovery_binding_changed');
@@ -41,12 +42,39 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || (result.accountEmail!==null && typeof result.accountEmail!=='string')) throw changed();
       return result;
     },
-    async connect(expected,before) {
-      return call('connect_google_contacts_oauth_generation',{
+    async reserveCredential(expected,before) {
+      const result=await call('reserve_google_contacts_credential',{
         ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
         p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
         p_expected_previous_generation:before.generation,
       });
+      if(!result || result.state!=='reserved' || result.artistId!==expected.artistId
+        || result.generation!==expected.generation) throw changed();
+    },
+    async recordCredentialWritten(expected) {
+      const result=await call('record_google_contacts_credential_written',{
+        p_artist_id:expected.artistId,p_generation:expected.generation,
+      });
+      if(result!==true) throw changed();
+    },
+    async connect(expected,before) {
+      return call('finalize_google_contacts_credential',{
+        ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
+        p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
+        p_expected_previous_generation:before.generation,
+      });
+    },
+    async disconnect(expected,before) {
+      if (!UUID.test(before.integrationId || '') || !UUID.test(before.generation || '')
+        || !timestamp(before.bindingUpdatedAt)) throw changed();
+      const result=await call('disconnect_google_contacts_oauth_generation',{
+        ...identity(expected),p_expected_integration_id:before.integrationId,
+        p_expected_binding_updated_at:before.bindingUpdatedAt,p_expected_generation:before.generation,
+      });
+      if(!result || result.disconnected!==true || result.artistId!==expected.artistId
+        || result.integrationKey!==expected.integrationKey || result.integrationId!==before.integrationId
+        || result.generation!==before.generation) throw changed();
+      return result;
     },
     async readBinding(expected) {
       const result=await call('read_google_contacts_oauth_binding',{
@@ -56,6 +84,23 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || result.integrationKey!==expected.integrationKey || result.generation!==expected.generation
         || account(result.accountEmail)!==account(expected.accountEmail)
         || !timestamp(result.bindingUpdatedAt) || !timestamp(result.observedAt)) throw changed();
+      return result;
+    },
+    async claimRetiredCredentials(limit=2, staged=false) {
+      if(!Number.isSafeInteger(limit)||limit<1||limit>4) throw changed();
+      const rows=await call(staged?'claim_abandoned_google_contacts_credentials':'claim_retired_google_contacts_credentials',{p_limit:limit});
+      if(!Array.isArray(rows)||rows.length>limit||rows.some(row=>!row
+        ||typeof row.artistId!=='string'||typeof row.generation!=='string'
+        ||!UUID.test(row.artistId)||!UUID.test(row.generation)
+        ||Object.keys(row).length!==2)
+        ||new Set(rows.map(row=>row.generation)).size!==rows.length) throw changed();
+      return rows;
+    },
+    async ackRetiredCredential(row, staged=false) {
+      const result=await call(staged?'ack_abandoned_google_contacts_credential':'ack_retired_google_contacts_credential',{
+        p_artist_id:row.artistId,p_generation:row.generation,
+      });
+      if(typeof result!=='boolean') throw changed();
       return result;
     },
     async claimRecoveryChecks(limit=2) {
@@ -85,6 +130,39 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
       return result;
     },
   };
+}
+
+// Bind consent to the server-observed generation at the authenticated start,
+// not to a fresh snapshot acquired by a potentially delayed callback.
+// Store no provider email or credential in this additional state.
+const consentBindingFields = ['artistId','integrationKey','integrationId','bindingUpdatedAt','generation'];
+
+function consentBinding(snapshot) {
+  return Object.fromEntries(consentBindingFields.map(field => [field,snapshot[field]]));
+}
+
+export async function captureContactsConsentBinding(env, identity, fetchImpl = fetch) {
+  if (env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED !== 'true') return {};
+  const snapshot = await createContactsConnectionBackend(env,fetchImpl).inspect(identity);
+  return {contactsBinding:consentBinding(snapshot)};
+}
+
+export async function verifyContactsConsentBinding(backend, identity, stored, errorCode='oauth_state_invalid_or_expired') {
+  const invalid = () => new OAuthSecurityError(errorCode,409);
+  const hasBinding = Object.hasOwn(stored,'contactsBinding');
+  // In-flight consent cannot silently cross a feature-mode transition.
+  if (!backend) {
+    if (hasBinding) throw invalid();
+    return null;
+  }
+  const original = stored.contactsBinding;
+  if (!hasBinding || !original || typeof original !== 'object'
+    || original.artistId !== identity.artistId || original.integrationKey !== identity.integrationKey
+    || !consentBindingFields.every(field=>Object.hasOwn(original,field))) throw invalid();
+  const current = await backend.inspect(identity);
+  if (!consentBindingFields.every(field=>original[field]===current[field])) throw invalid();
+  // Preserve the same verified version for the existing transactional CAS.
+  return current;
 }
 
 export async function storeVersionedContactsCredential(env,expected,record) {
@@ -137,4 +215,32 @@ export async function loadCalendarConnectionCredential(env, job, route, fetchImp
     if (binding.bindingUpdatedAt !== before.bindingUpdatedAt) throw changed();
   }
   return { credential: validated, verifyAfterRefresh };
+}
+
+
+// Only positive terminal-generation receipts from the database can select a
+// key. No KV listing, mutable-key deletion, credential read or Google revoke.
+// A lost delete/ack is retried by the bounded database admission schedule.
+export async function drainRetiredContactsCredentials(env,{fetchImpl=fetch,limit=2,staged=false}={}) {
+  const result={claimed:0,deleted:0,failed:0,unrecorded:0};
+  if(env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED!=='true') return result;
+  if(typeof env.CALENDAR_OAUTH_TOKENS?.delete!=='function') throw changed();
+  const backend=createContactsConnectionBackend(env,fetchImpl);
+  const rows=await backend.claimRetiredCredentials(limit,staged);
+  result.claimed=rows.length;
+  for(const row of rows) {
+    try {
+      await env.CALENDAR_OAUTH_TOKENS.delete(googleContactsCredentialKey(row.artistId,row.generation));
+    } catch {
+      result.failed++;
+      continue;
+    }
+    try {
+      if(await backend.ackRetiredCredential(row,staged)) result.deleted++;
+      else result.unrecorded++;
+    } catch {
+      result.unrecorded++;
+    }
+  }
+  return result;
 }
