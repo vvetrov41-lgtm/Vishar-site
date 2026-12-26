@@ -20,8 +20,18 @@ on:
         required: false
         default: false
         type: boolean
+      backup_only:
+        description: Owner-only encrypted logical backup; never run the mutation job
+        required: false
+        default: false
+        type: boolean
+      backup_age_recipient:
+        description: Owner Mac native age PUBLIC recipient only (never the identity)
+        required: false
+        default: ''
+        type: string
       approval_phrase:
-        description: Required only for deploy=true
+        description: Required for deploy or encrypted backup
         required: false
         default: ''
         type: string
@@ -35,7 +45,129 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  encrypted-backup:
+    if: github.event_name == 'workflow_dispatch' && inputs.backup_only
+    name: Private CRM encrypted database backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crm-production
+    steps:
+      - name: Verify owner-only encrypted backup admission
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_ENCRYPTED_BACKUP_APPROVED_SHA }}
+          APPROVAL_PHRASE: ${{ inputs.approval_phrase }}
+          DEPLOY_REQUESTED: ${{ inputs.deploy }}
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
+          AGE_RECIPIENT: ${{ inputs.backup_age_recipient }}
+          RECIPIENT_SHA256: ${{ vars.CRM_PRODUCTION_ENCRYPTED_BACKUP_RECIPIENT_SHA256 }}
+          MAX_CIPHERTEXT_BYTES: ${{ vars.CRM_PRODUCTION_ENCRYPTED_BACKUP_MAX_BYTES }}
+        run: |
+          set -euo pipefail
+          [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]
+          [ "$GITHUB_REF_NAME" = release/private-crm-rc1636-backend-auth-encrypted-backup ]
+          [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          [ "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          [ "$GITHUB_RUN_ATTEMPT" = 1 ]
+          [ "$DEPLOY_REQUESTED" = false ] && [ "$IMAGE_SNAPSHOT_ONLY" = false ]
+          [ "$APPROVED_SHA" = "$GITHUB_SHA" ] && [ "$BACKUP_APPROVED_SHA" = "$GITHUB_SHA" ]
+          [ "$APPROVAL_PHRASE" = ENCRYPTED_PRIVATE_CRM_BACKUP_ONLY ]
+          [[ "$AGE_RECIPIENT" =~ ^age1[a-z0-9]{58}$ ]]
+          [[ "$RECIPIENT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          [ "$(printf %s "$AGE_RECIPIENT" | sha256sum | cut -d' ' -f1)" = "$RECIPIENT_SHA256" ]
+          [[ "$MAX_CIPHERTEXT_BYTES" =~ ^[1-9][0-9]{0,8}$ ]]
+          [ "$MAX_CIPHERTEXT_BYTES" -le 500000000 ]
+
+      - name: Checkout exact backup source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ inputs.approved_sha }}
+          fetch-depth: 0
+
+      - name: Verify exact canonical backup source
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ]
+          [ -z "$(git status --short)" ]
+          [ "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
+          [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
+
+      - name: Install pinned backup tooling without database credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          archive="$RUNNER_TEMP/age-linux.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 \
+            'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz' -o "$archive"
+          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" age/age
+          docker pull postgres@sha256:a6d31f853205ce20d399df4e33a0b4c715672f232f4ee7440499747e6e02c126
+          "$RUNNER_TEMP/age/age" --version
+
+      - name: Stream production snapshot into age ciphertext
+        shell: bash
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.CRM_PRODUCTION_SUPABASE_DB_PASSWORD }}
+          PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
+          AGE_RECIPIENT: ${{ inputs.backup_age_recipient }}
+          RECIPIENT_SHA256: ${{ vars.CRM_PRODUCTION_ENCRYPTED_BACKUP_RECIPIENT_SHA256 }}
+          MAX_CIPHERTEXT_BYTES: ${{ vars.CRM_PRODUCTION_ENCRYPTED_BACKUP_MAX_BYTES }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [ "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
+          [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
+          [ "$PROJECT_REF" = vfjexhfdbrjmuxfdvbdx ]
+          [ -n "$SUPABASE_ACCESS_TOKEN" ] && [ -n "$SUPABASE_DB_PASSWORD" ]
+          export AGE_BINARY="$RUNNER_TEMP/age/age"
+          export BACKUP_DIR="$RUNNER_TEMP/vishar-crm-ciphertext"
+          python3 scripts/private-crm-encrypted-backup.py
+          bytes="$(stat -c %s "$BACKUP_DIR/database.zip.age")"
+          [ "$bytes" -gt 1024 ] && [ "$bytes" -le "$MAX_CIPHERTEXT_BYTES" ]
+
+      - name: Upload ciphertext only for immediate Mac download
+        id: ciphertext
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vishar-crm-encrypted-backup-${{ github.run_id }}
+          path: ${{ runner.temp }}/vishar-crm-ciphertext/database.zip.age
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Record encrypted backup receipt
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.ciphertext.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.ciphertext.outputs.artifact-digest }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, hashlib, json, os, pathlib, re
+          receipt = json.loads((pathlib.Path(os.environ["RUNNER_TEMP"]) / "backup-receipt.json").read_bytes())
+          aid, digest = os.environ["ARTIFACT_ID"], os.environ["ARTIFACT_DIGEST"].removeprefix("sha256:")
+          if not re.fullmatch(r"[1-9][0-9]*", aid) or not re.fullmatch(r"[a-f0-9]{64}", digest):
+              raise SystemExit("Invalid private artifact metadata")
+          receipt.update(artifact_id=aid, artifact_digest=digest)
+          data = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+          # Safe metadata only; immutable successful job log binds the deleted artifact.
+          print("VISHAR_BACKUP_RECEIPT_V1=" + base64.b64encode(data).decode())
+          print("Backup receipt SHA256: " + hashlib.sha256(data).hexdigest())
+          PY
+
+      - name: Clean ephemeral backup ciphertext and receipt
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$RUNNER_TEMP/vishar-crm-ciphertext/database.zip.age" "$RUNNER_TEMP/backup-receipt.json"
+          rmdir -- "$RUNNER_TEMP/vishar-crm-ciphertext" 2>/dev/null || true
+
   production-database:
+    if: github.event_name == 'push' || !inputs.backup_only
     name: Private CRM production database gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -358,6 +490,16 @@ jobs:
 
       - name: Verify production state before the image apply
         if: inputs.image_snapshot_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_RUN_ID: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
         run: node scripts/private-image-apply-gate.mjs --preflight
 
       - name: Apply production migrations without seed
