@@ -29,6 +29,13 @@ SCRIPTS = {
 }
 ENTRIES = {"database.dump", "roles.sql", "function-manifest.tsv", "integrity.tsv", "platform.tsv"}
 NAMESPACE = "vishar-crm-backup-v1"
+OWNER_DIR = pathlib.Path.home() / "Library/Application Support/VisharCRM/EncryptedBackup"
+AGE_HASH = "07af3c9eb6db71ff3a59ab89a08fa7af08bd80bbf4d8295b1c5fe0a61de2dc81"
+KEYGEN_HASH = "950cb06b5860ead929d6723d71e9aa126ff6a70f49ed3c7084a1e416dd78f152"
+DOCKER = pathlib.Path("/Applications/Docker.app/Contents/Resources/bin/docker")
+DOCKER_HASH = "c64e792d83a9c36be40ca8fc03a6f9507359fb17ca366e327558ccc001ae9870"
+SOCKET = pathlib.Path.home() / ".docker/run/docker.sock"
+DOCKER_ENV = {"HOME": str(pathlib.Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"}
 
 def need(ok, why):
     if not ok:
@@ -47,8 +54,29 @@ def hash_file(path):
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
+def docker_cmd(command):
+    return [str(DOCKER), "--host", "unix://" + str(SOCKET), *command]
+
 def run(command, **kwargs):
+    if command[0] == "docker":
+        return subprocess.run(docker_cmd(command[1:]), env=DOCKER_ENV, check=True, stderr=subprocess.DEVNULL, **kwargs)
     return subprocess.run(command, check=True, stderr=subprocess.DEVNULL, **kwargs)
+
+def docker_status(command):
+    return subprocess.run(docker_cmd(command), env=DOCKER_ENV, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode
+
+def verify_local_docker():
+    need(DOCKER.is_file() and DOCKER.resolve() == DOCKER and hash_file(DOCKER) == DOCKER_HASH,
+         "Unexpected Docker executable")
+    need(SOCKET.exists() and not SOCKET.is_symlink() and stat.S_ISSOCK(SOCKET.stat().st_mode)
+         and SOCKET.stat().st_uid == os.getuid(), "Local Docker Unix socket not confirmed")
+    context = subprocess.check_output([str(DOCKER), "context", "inspect", "desktop-linux", "--format",
+                "{{.Endpoints.docker.Host}}"], env=DOCKER_ENV, stderr=subprocess.DEVNULL, text=True).strip()
+    need(context == "unix://" + str(SOCKET), "Desktop context endpoint mismatch")
+    server = run(["docker","info","--format","{{.Name}}|{{.OperatingSystem}}"], stdout=subprocess.PIPE).stdout.decode().strip()
+    need(server == "docker-desktop|Docker Desktop", "Expected local Docker Desktop")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -61,10 +89,21 @@ def main():
     need(sys.platform == "darwin" and re.fullmatch(r"[a-f0-9]{40}", args.source_sha), "Owner Mac and exact SHA required")
     need(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip() == args.source_sha, "Source mismatch")
     need(not subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).strip(), "Dirty source")
+    need(OWNER_DIR.is_dir() and OWNER_DIR.resolve() == OWNER_DIR and stat.S_IMODE(OWNER_DIR.stat().st_mode) == 0o700
+         and OWNER_DIR.stat().st_uid == os.getuid(), "Unsafe owner directory")
+    need(args.age_binary == OWNER_DIR / "age/age"
+         and args.age_identity == OWNER_DIR / "backup-age-classic-identity.txt"
+         and args.signing_key == OWNER_DIR / "restore-signing-key", "Expected fixed owner-local paths")
+    for binary, digest in ((args.age_binary, AGE_HASH), (args.age_binary.with_name("age-keygen"), KEYGEN_HASH)):
+        need(binary.is_file() and not binary.is_symlink() and binary.resolve() == binary and hash_file(binary) == digest,
+             "Unreviewed age binary")
     for key in (args.age_identity, args.signing_key):
-        need(key.is_file() and not key.is_symlink() and stat.S_IMODE(key.stat().st_mode) == 0o600, "Unsafe key")
+        need(key.is_file() and not key.is_symlink() and key.resolve() == key and stat.S_IMODE(key.stat().st_mode) == 0o600 and key.stat().st_uid == os.getuid(), "Unsafe key")
     directory = args.run_directory.resolve(strict=True)
-    need(not args.run_directory.is_symlink() and stat.S_IMODE(directory.stat().st_mode) == 0o700
+    need(args.run_directory == directory and directory.parent == OWNER_DIR / "backups"
+         and directory.parent.resolve() == directory.parent and not args.run_directory.is_symlink()
+         and stat.S_IMODE(directory.parent.stat().st_mode) == 0o700 and directory.parent.stat().st_uid == os.getuid()
+         and stat.S_IMODE(directory.stat().st_mode) == 0o700
          and directory.stat().st_uid == os.getuid(), "Unsafe run directory")
     receipt_file = directory / "backup-receipt.json"
     signature = directory / "backup-receipt.json.sig"
@@ -102,9 +141,10 @@ def main():
 
     # Do not start Docker Desktop automatically; the owner/operator prepares its
     # local runtime and pinned image. Only a single disposable DB container.
-    run(["docker", "info"], stdout=subprocess.DEVNULL)
+    verify_local_docker()
     run(["docker", "image", "inspect", IMAGE], stdout=subprocess.DEVNULL)
     run(["docker", "run", "--rm", "--pull=never", "--network", "none", "--log-driver", "none",
+         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
          "--entrypoint", "/bin/sh", IMAGE, "-c",
          "test -x /usr/lib/postgresql/17/bin/initdb && test -x /usr/lib/postgresql/17/bin/pg_restore && id postgres"],
         stdout=subprocess.DEVNULL)
@@ -147,7 +187,7 @@ def main():
         extensions = {line.split("\t")[1] for line in platform.splitlines() if line.startswith("extension\t")}
         need(extensions == {"citext","pg_stat_statements","pgcrypto","plpgsql","supabase_vault","uuid-ossp"},
              "Unexpected extension inventory; no restore")
-        need("role\tsupabase_admin" in platform.splitlines(), "Unexpected bootstrap role")
+        need(any(line.startswith("role\tsupabase_admin\t") for line in platform.splitlines()), "Unexpected bootstrap role")
         # Bootstrap the exact existing supabase_admin role, then restore every
         # other source role and all attributes/memberships; no ignored errors.
         roles_path = mount / "roles.sql"
@@ -159,7 +199,9 @@ def main():
         data.mkdir(mode=0o777)
         data.chmod(0o777)  # container postgres user initializes this disposable directory
         run(["docker", "run", "--rm", "-d", "--pull=never", "--name", tag, "--network", "none",
-             "--log-driver", "none", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
+             "--log-driver", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
+             "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
+             "--memory", "2g", "--cpus", "2", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
              "--user", "postgres", "-v", str(data)+":/restore-pgdata",
              "--entrypoint", "/bin/sh", IMAGE, "-ec",
              "export PATH=/usr/lib/postgresql/17/bin:$PATH; "
@@ -173,14 +215,17 @@ def main():
              and info["Config"]["Image"] == IMAGE
              and info["Config"]["Labels"]["io.vishar.crm.restore-only"] == receipt["local_run_id"]
              and info["HostConfig"]["LogConfig"]["Type"] == "none"
-             and len(info["Mounts"]) == 1 and info["Mounts"][0]["Source"] == str(data),
+             and info["HostConfig"]["ReadonlyRootfs"] is True
+             and set(info["HostConfig"]["Tmpfs"]) == {"/tmp","/run"}
+             and info["HostConfig"]["Tmpfs"]["/tmp"] == "rw,nosuid,nodev,size=64m"
+             and info["HostConfig"]["Tmpfs"]["/run"] == "rw,nosuid,nodev,size=16m"
+             and [m["Source"] for m in info["Mounts"] if m["Type"] == "bind"] == [str(data)]
+             and all(m["Type"] == "bind" or (m["Type"] == "tmpfs" and m["Destination"] in ("/tmp","/run")) for m in info["Mounts"]),
              "Restore runtime isolation not proven")
         pgbin = "/usr/lib/postgresql/17/bin/"
         psql = ["docker","exec","-i",tag,pgbin+"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h","/tmp","-U","supabase_admin","-d","postgres"]
         for attempt in range(30):
-            ready = subprocess.run(["docker","exec",tag,pgbin+"pg_isready","-h","/tmp","-U","supabase_admin","-d","postgres"],
-                                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            if ready.returncode == 0:
+            if docker_status(["exec",tag,pgbin+"pg_isready","-h","/tmp","-U","supabase_admin","-d","postgres"]) == 0:
                 break
             time.sleep(2)
         else:
@@ -214,8 +259,15 @@ def main():
                  "restore_exit_code":0,"isolated":True,"pg_restore_version":version,"restore_image":IMAGE}
         # Proof is not emitted until isolated DB and encrypted image cleanup.
     finally:
+        # A failed container may already have been auto-removed. Confirm the
+        # local daemon is still available and the exact container is absent
+        # before detaching; a real cleanup failure never yields proof.
         if container:
-            run(["docker","stop","-t","10",tag], stdout=subprocess.DEVNULL)
+            verify_local_docker()
+            if docker_status(["inspect",tag]) == 0:
+                docker_status(["stop","-t","10",tag])
+            need(docker_status(["inspect",tag]) != 0 and docker_status(["info"]) == 0,
+                 "Restore container not confirmed absent; encrypted volume retained")
         if mounted:
             run(["hdiutil","detach",str(mount)], stdout=subprocess.DEVNULL)
         need(not os.path.ismount(mount), "Restore volume still mounted; no proof")
