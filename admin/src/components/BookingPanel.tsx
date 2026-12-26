@@ -117,7 +117,7 @@ export function BookingPanel({
   const [durationMinutes, setDurationMinutes] = useState(420);
   const [preferences, setPreferences] = useState<SchedulingPreferences | null>(null);
   const [overrides, setOverrides] = useState<ScheduleOverride[]>([]);
-  const [conflicts, setConflicts] = useState<BookingConflict[] | null>(null);
+  const [conflicts, setConflicts] = useState<BookingConflict[] | 'unread' | null>(null);
   const [fromDate, setFromDate] = useState(() => todayValue());
   const [consecutiveDays, setConsecutiveDays] = useState(1);
 
@@ -140,8 +140,9 @@ export function BookingPanel({
   const [sessionPriceTouched, setSessionPriceTouched] = useState(false);
   const [checkingConflicts, setCheckingConflicts] = useState(false);
 
-  const blocking = (conflicts ?? []).filter((conflict) => conflict.blocks);
-  const alongside = (conflicts ?? []).filter((conflict) => !conflict.blocks);
+  const found = Array.isArray(conflicts) ? conflicts : [];
+  const blocking = found.filter((conflict) => conflict.blocks);
+  const alongside = found.filter((conflict) => !conflict.blocks);
 
   const durations = DURATION_MINUTES[appointmentType];
   const wantsProject = appointmentFamily(appointmentType) === 'tattoo';
@@ -269,11 +270,14 @@ export function BookingPanel({
           to: to.toISOString(),
         }),
         api.getSchedulingPreferences(artistId),
+        // A failed read fails the search: without these a day with changed
+        // hours would be offered with the usual ones, and the server does not
+        // refuse a booking outside them.
         api.listScheduleOverrides({
           artistId,
           from: dayValue(from),
           to: dayValue(to),
-        }).catch(() => [] as ScheduleOverride[]),
+        }),
       ]);
       setPreferences(prefs);
       setOverrides(dayOverrides);
@@ -322,7 +326,8 @@ export function BookingPanel({
         endAt,
       }));
     } catch {
-      setConflicts(null);
+      // Silence here would look exactly like a free time.
+      setConflicts('unread');
     } finally {
       setCheckingConflicts(false);
     }
@@ -740,6 +745,10 @@ export function BookingPanel({
 
           {checkingConflicts ? <p className="meta">{copy.checking}</p> : null}
 
+          {conflicts === 'unread' && !checkingConflicts ? (
+            <p className="notice warn" role="alert">{copy.conflictsUnread}</p>
+          ) : null}
+
           {blocking.length > 0 ? (
             <p className="notice warn" role="alert">
               {copy.wouldClash.replace('{count}', String(blocking.length))}
@@ -939,6 +948,7 @@ const COPY = {
     alreadyBooked: 'That appointment was already booked. Nothing was duplicated.',
     checkTime: 'Check this time',
     checking: 'Checking the schedule…',
+    conflictsUnread: 'Overlaps could not be checked. Try again. Booking still refuses a real clash.',
     wouldClash: 'This clashes with {count} booking(s) and will be refused.',
     alsoThen: '{count} other appointment(s) happen then. They do not block this one.',
     types: {
@@ -1012,6 +1022,7 @@ const COPY = {
     alreadyBooked: 'Эта запись уже создана. Дубль не появился.',
     checkTime: 'Проверить это время',
     checking: 'Проверяем расписание…',
+    conflictsUnread: 'Не удалось проверить пересечения. Попробуй ещё раз. Настоящее пересечение запись всё равно отклонит.',
     wouldClash: 'Пересекается с {count} записью(ями) — такая запись будет отклонена.',
     alsoThen: 'В это же время есть ещё {count} запись(и). Они не мешают.',
     types: {

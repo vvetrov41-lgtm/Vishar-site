@@ -15,8 +15,13 @@ on:
         required: true
         default: false
         type: boolean
-      caption_snapshot_only:
-        description: Explicit owner-only pinned #1665 snapshot (default off)
+      image_snapshot_only:
+        description: Explicit owner-only pinned #1636 snapshot (default off)
+        required: false
+        default: false
+        type: boolean
+      backup_only:
+        description: One owner-authorized encrypted VPS backup only (never applies migrations)
         required: false
         default: false
         type: boolean
@@ -36,6 +41,8 @@ concurrency:
 
 jobs:
   production-database:
+    # Neither a backup-only dispatch nor its dedicated ref can enter mutation.
+    if: ${{ !inputs.backup_only && github.ref != 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup' }}
     name: Private CRM production database gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -54,13 +61,57 @@ jobs:
           DEPLOY_REQUESTED: ${{ github.event_name == 'push' && 'true' || inputs.deploy }}
           APPROVAL_PHRASE: ${{ github.event_name == 'push' && 'DEPLOY_PRIVATE_CRM_DATABASE' || inputs.approval_phrase }}
           DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DB_DEPLOY_ENABLED }}
-          CAPTION_SNAPSHOT_ONLY: ${{ inputs.caption_snapshot_only }}
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
+          # Unset until the owner decides; set to the one SHA approved to apply.
+          IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
         run: |
           set -euo pipefail
+          required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
-          if [ "$GITHUB_EVENT_NAME" = 'push' ] || [ "$CAPTION_SNAPSHOT_ONLY" = 'true' ]; then
-            [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]
-            [ "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+          # The caption release (#1665) is applied; its refs are retired.
+          if [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
+            echo 'The caption release refs are retired.' >&2
+            exit 1
+          # The one private image apply (#1636). No push trigger names this ref.
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1636-backend-auth-image-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The image apply ref admits only a first-attempt owner dispatch with image_snapshot_only=true and deploy=true.' >&2
+              exit 1
+            fi
+            if [ "$IMAGE_APPLY_APPROVED_SHA" != "$GITHUB_SHA" ]; then
+              echo 'CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA does not name this exact SHA; the apply is not approved.' >&2
+              exit 1
+            fi
+            required_phrase='APPLY_PRIVATE_IMAGE_20261223084100_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == *-image-backup* ]]; then
+            echo 'Backup refs never admit the production database job.' >&2
+            exit 1
+          elif [[ "$GITHUB_REF_NAME" == *-image-apply* ]]; then
+            echo 'This image apply ref is not admitted.' >&2
+            exit 1
+          # Image dry run: a ref whose push starts no release. From it only the
+          # owner's dispatch with the snapshot and deploy=false passes.
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1636-backend-auth-image-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'The image dry-run ref admits only the owner dispatch with image_snapshot_only=true and deploy=false.' >&2
+              exit 1
+            fi
+          elif [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            echo 'image_snapshot_only is admitted only from the image dry-run and apply refs.' >&2
+            exit 1
+          elif [ "$GITHUB_EVENT_NAME" = 'push' ]; then
+            # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
+            if ! [[ "$GITHUB_REF_NAME" =~ ^release/private-crm-rc[0-9]+-backend-auth-today-database-only$ ]]; then
+              echo 'This route requires the database-only release ref.' >&2
+              exit 1
+            fi
+            if [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ]; then
+              echo 'This route may be run only by the repository owner.' >&2
+              exit 1
+            fi
           fi
 
           case "$GITHUB_REF_NAME" in
@@ -81,7 +132,7 @@ jobs:
               echo 'CRM_PRODUCTION_DB_DEPLOY_ENABLED is not explicitly enabled.' >&2
               exit 1
             fi
-            if [ "$APPROVAL_PHRASE" != 'DEPLOY_PRIVATE_CRM_DATABASE' ]; then
+            if [ "$APPROVAL_PHRASE" != "$required_phrase" ]; then
               echo 'The exact production database approval phrase is required for deploy=true.' >&2
               exit 1
             fi
@@ -131,7 +182,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.caption_snapshot_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -164,6 +215,17 @@ jobs:
               }
           done
 
+      - name: Verify the pinned dry run and unchanged release inputs
+        if: inputs.image_snapshot_only && inputs.deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154" > "$RUNNER_TEMP/image-dry-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154/jobs" > "$RUNNER_TEMP/image-dry-run-jobs.json"
+          node scripts/private-image-apply-gate.mjs --evidence "$RUNNER_TEMP/image-dry-run.json" "$RUNNER_TEMP/image-dry-run-jobs.json"
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -186,8 +248,27 @@ jobs:
         with:
           version: 2.110.0
 
+      # The local ports (54320-54324) sit inside Linux's ephemeral range, so an
+      # outbound connection, such as an image pull, can be holding one when its
+      # container binds. Reserve them and retry from a stopped stack.
       - name: Start clean local Supabase stack
-        run: supabase start
+        shell: bash
+        run: |
+          set -uo pipefail
+          # -w replaces the whole list, so keep what the runner already reserves.
+          key=net.ipv4.ip_local_reserved_ports
+          if ! { reserved="$(sysctl -n "$key")" && sudo sysctl -w "$key=${reserved:+$reserved,}54320-54324"; }; then
+            echo 'Could not reserve the local Supabase ports; not starting the stack.' >&2
+            exit 1
+          fi
+          for attempt in 1 2 3; do
+            echo "Starting the local Supabase stack (attempt $attempt)"
+            if supabase start; then exit 0; fi
+            ss -Htanp '( sport >= :54320 and sport <= :54324 )' || true
+            supabase stop --no-backup || true
+            [ "$attempt" -lt 3 ] && sleep $((attempt * 30))
+          done
+          exit 1
 
       - name: Reset local database without development seed
         run: supabase db reset --local --no-seed
@@ -217,17 +298,15 @@ jobs:
             -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
           test -s "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
 
-      - name: Verify clean caption-only database matches immutable snapshot manifest
-        if: inputs.caption_snapshot_only
+      - name: Verify clean image-only database matches immutable snapshot manifest
+        if: inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
-          git merge-base --is-ancestor 33cd0a22707022156c63cfaa1af2d5eba0d31d23 HEAD
-          git show 33cd0a22707022156c63cfaa1af2d5eba0d31d23:supabase/function-manifest.tsv > "$RUNNER_TEMP/caption-expected-local.tsv"
-          echo "cdce34aea2b3f5ffcc6f3734260a8ad09273d9a07406cd14d51a296355b750dd  $RUNNER_TEMP/caption-expected-local.tsv" | sha256sum --check
-          supabase db reset --local --no-seed --version 20261221083000
-          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/caption-actual-local.tsv"
-          cmp "$RUNNER_TEMP/caption-expected-local.tsv" "$RUNNER_TEMP/caption-actual-local.tsv"
+          node scripts/stage-private-image-snapshot.mjs --expected-manifest "$RUNNER_TEMP/image-expected-local.tsv"
+          supabase db reset --local --no-seed --version 20261223084100
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/image-actual-local.tsv"
+          cmp "$RUNNER_TEMP/image-expected-local.tsv" "$RUNNER_TEMP/image-actual-local.tsv"
 
       - name: Stop local Supabase stack
         if: always()
@@ -257,14 +336,14 @@ jobs:
       # Legacy releases admit one pending migration (including reviewed
       # runner-local deferrals). The lineage gate also accepts the exact
       # checksum-pinned #1629 pair; no deferral is needed for that pair.
-      - name: Materialize explicitly approved caption-only snapshot
-        if: inputs.caption_snapshot_only
+      - name: Materialize explicitly approved image-only snapshot
+        if: inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
-          node scripts/stage-caption-snapshot.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/caption-snapshot"
+          node scripts/stage-private-image-snapshot.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/image-snapshot"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.caption_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
@@ -273,7 +352,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: github.event_name == 'push' || inputs.deploy || inputs.caption_snapshot_only
+        if: github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only
         shell: bash
         run: |
           set -euo pipefail
@@ -287,14 +366,45 @@ jobs:
       - name: Dry-run production migrations without seed
         run: supabase db push --dry-run
 
+      - name: Verify production state before the image apply
+        if: inputs.image_snapshot_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
+        run: node scripts/private-image-apply-gate.mjs --preflight
+
       - name: Apply production migrations without seed
         if: github.event_name == 'push' || inputs.deploy
         shell: bash
+        env:
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
         run: |
           set -euo pipefail
           [ "$(git ls-remote origin "refs/heads/agent/platform-telegram-self-service" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
           [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
+          if [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/image-before-push.txt"
+            [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/image-before-push.txt" | sort -u)" \
+              = '20261223084100_mcp_private_image_read.sql' ]
+          fi
           supabase db push
+
+      # Runs after a failed or cancelled push too, and names the outcome.
+      - name: Read back the image apply
+        if: always() && inputs.image_snapshot_only && inputs.deploy
+        run: node scripts/private-image-apply-gate.mjs --readback
 
       - name: Show migration state after production deploy
         if: github.event_name == 'push' || inputs.deploy
@@ -315,9 +425,9 @@ jobs:
           set -euo pipefail
           node scripts/stage-today-db-release.mjs --restore "$RUNNER_TEMP/today-deferred"
 
-      - name: Restore full canonical source after caption snapshot
-        if: always() && inputs.caption_snapshot_only
-        run: node scripts/stage-caption-snapshot.mjs --restore "$RUNNER_TEMP/caption-snapshot"
+      - name: Restore full canonical source after image snapshot
+        if: always() && inputs.image_snapshot_only
+        run: node scripts/stage-private-image-snapshot.mjs --restore "$RUNNER_TEMP/image-snapshot"
 
       - name: Verify complete migration ledger after restoring the source
         if: success() && (github.event_name == 'push' || inputs.deploy)
@@ -334,12 +444,12 @@ jobs:
         if: success() && (github.event_name == 'push' || inputs.deploy)
         shell: bash
         env:
-          CAPTION_SNAPSHOT_ONLY: ${{ inputs.caption_snapshot_only }}
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
         run: |
           set -euo pipefail
-          if [ "$CAPTION_SNAPSHOT_ONLY" = "true" ]; then
-            node scripts/stage-caption-snapshot.mjs --verify-manifest "$RUNNER_TEMP/caption-snapshot"
-            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/caption-snapshot/expected-manifest.tsv"
+          if [ "$IMAGE_SNAPSHOT_ONLY" = "true" ]; then
+            node scripts/stage-private-image-snapshot.mjs --verify-manifest "$RUNNER_TEMP/image-snapshot"
+            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/image-snapshot/expected-manifest.tsv"
           elif [ "${LEAD_MAGNET_FOUNDATION_ONLY:-}" = 'true' ]; then
             node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
           else
@@ -368,3 +478,77 @@ jobs:
             echo '- Remote reset command: none'
             echo '- Seed command: none'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  backup-transfer:
+    name: Private CRM encrypted backup transfer
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backup_only }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: crm-production
+    steps:
+      - name: Verify one owner-only backup dispatch
+        shell: bash
+        env:
+          APPROVED_SHA: ${{ inputs.approved_sha }}
+          BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}
+          BACKUP_ENABLED: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_ENABLED }}
+          DEPLOY: ${{ inputs.deploy }}
+          SNAPSHOT: ${{ inputs.image_snapshot_only }}
+          PHRASE: ${{ inputs.approval_phrase }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'vvetrov41-lgtm/Vishar-site'
+          test "$GITHUB_REF" = 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup'
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch
+          test "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$DEPLOY" = false
+          test "$SNAPSHOT" = false
+          test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          test "$BACKUP_APPROVED_SHA" = "$GITHUB_SHA"
+          test "$BACKUP_ENABLED" = true
+      - name: Checkout exact source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.approved_sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Verify current canonical source and normal CI
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+          test "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          test "$(git ls-remote origin "$GITHUB_REF" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" \
+            --jq '.workflow_runs[] | {name,status,conclusion,head_sha}' | jq -s . > "$RUNNER_TEMP/backup-ci.json"
+          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation' 'Booking host validation' 'WhatsApp production onboarding validation' 'Vishar skills integrity' 'Private CRM backup tools validation'; do
+            jq -e --arg name "$workflow" --arg sha "$GITHUB_SHA" \
+              'any(.[]; .name == $name and .head_sha == $sha and .status == "completed" and .conclusion == "success")' \
+              "$RUNNER_TEMP/backup-ci.json" >/dev/null
+          done
+      - name: Prepare pinned public tools (no production credentials)
+        shell: bash
+        run: bash scripts/prepare-private-crm-backup-tools.sh
+      - name: Create and transfer encrypted backup
+        shell: bash
+        env:
+          BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}
+          PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.CRM_PRODUCTION_SUPABASE_DB_PASSWORD }}
+          BACKUP_DB_HOST: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_DB_HOST }}
+          BACKUP_NONCE: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_NONCE }}
+          BACKUP_RECIPIENT: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_RECIPIENT }}
+          BACKUP_RECIPIENT_SHA256: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_RECIPIENT_SHA256 }}
+          BACKUP_SSH_HOST: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_SSH_HOST }}
+          BACKUP_SSH_USER: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_SSH_USER }}
+          BACKUP_SSH_PRIVATE_KEY: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_SSH_KEY }}
+          BACKUP_SSH_KNOWN_HOSTS: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_KNOWN_HOSTS }}
+          BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          BACKUP_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+        run: python3 -B scripts/private-crm-ci-encrypted-backup.py
