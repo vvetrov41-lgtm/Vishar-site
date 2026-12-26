@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { DRY_RUN, UNCHANGED, STATE_QUERY, verifyDryRunEvidence, verifyUnchanged, verifyState,
-  classify, verifyRecentBackup, verifyMigratorPaths }
+  classify, verifyRecentBackup, verifyMigratorPaths, LOGICAL_BACKUP, LOCAL_BACKUP_SCRIPT_PATHS, canonicalBackupJson, verifyLogicalBackupEvidence, LOGICAL_LEDGER_QUERY, verifyBackupSource, verifySelectedBackup }
   from './private-image-apply-gate.mjs';
 
 // Synthetic run metadata; no network, git history or Supabase.
@@ -76,4 +82,80 @@ for (const body of [backup('FAILED', '2026-01-10T01:00:00Z'), backup('COMPLETED'
   assert.throws(() => verifyRecentBackup(body, now), /backup/);
 }
 assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
+// One targeted local logical-backup regression, both real ephemeral SSH signatures.
+// No production credentials, files, remote calls, or database access.
+{
+  const cfg = LOGICAL_BACKUP, localRunId = 'a'.repeat(32), source = 'a'.repeat(40);
+  const temp = mkdtempSync(join(tmpdir(), 'vishar-test-local-restore-'));
+  try {
+    const key = join(temp, 'test-key');
+    execFileSync('/usr/bin/ssh-keygen', ['-q','-t','ed25519','-N','','-f',key], { stdio: 'ignore' });
+    const restoreKey = readFileSync(key + '.pub','utf8').trim().split(' ').slice(0,2).join(' ');
+    const hash = b => createHash('sha256').update(b).digest('hex');
+    const ledger = { ledger_count:cfg.ledger_count, ledger_head:cfg.ledger_head, ledger_sha256:cfg.ledger_sha256 };
+    const scriptHashes = Object.fromEntries(Object.entries(LOCAL_BACKUP_SCRIPT_PATHS).map(([k,v]) => [k,hash(Buffer.from(v))]));
+    const git = (...args) => args[0] === 'rev-parse' ? Buffer.from(source+'\n') : args[0] === 'show'
+      ? Buffer.from(args[1].slice(source.length+1)) : Buffer.alloc(0);
+    assert.deepEqual(verifyBackupSource(source,source,git),scriptHashes);
+    assert.throws(() => verifyBackupSource('b'.repeat(40),source,git),/same approved canonical/);
+    const receipt = { version:1, project_ref:cfg.project, source_sha:source, local_run_id:localRunId,
+      ...ledger, created_at:'2026-01-10T08:00:00Z', encrypted_sha256:'b'.repeat(64),
+      encrypted_bytes:100, recipient_sha256:'a'.repeat(64), backup_kind:cfg.kind,
+      schema_manifest_sha256:'c'.repeat(64), aggregate_sha256:'d'.repeat(64), platform_sha256:'e'.repeat(64),
+      pg_dump_version:'pg_dump (PostgreSQL) 17.7', age_version:cfg.ageVersion, ...scriptHashes };
+    const receiptBytes = canonicalBackupJson(receipt), receiptSha = hash(receiptBytes);
+    const proof = { version:1, backup_receipt_sha256:receiptSha, project_ref:cfg.project, source_sha:source,
+      local_run_id:localRunId, encrypted_sha256:receipt.encrypted_sha256, ...ledger, schema_manifest_sha256:receipt.schema_manifest_sha256,
+      aggregate_sha256:receipt.aggregate_sha256, platform_sha256:receipt.platform_sha256, completed_at:'2026-01-10T10:00:00Z',
+      restore_exit_code:0, isolated:true, pg_restore_version:'pg_restore (PostgreSQL) 17.6',
+      restore_image:cfg.restoreImage, backup_script_sha256:scriptHashes.backup_script_sha256, restore_script_sha256:scriptHashes.restore_script_sha256 };
+    const proofBytes = canonicalBackupJson(proof);
+    const sign = (file, bytes) => {
+      writeFileSync(file,bytes,{mode:0o600});
+      execFileSync('/usr/bin/ssh-keygen',['-Y','sign','-f',key,'-n','vishar-crm-backup-v1',file],{stdio:'ignore'});
+      return readFileSync(file+'.sig').toString('base64');
+    };
+    const receiptSignature = sign(join(temp,'receipt'),receiptBytes), restoreSignature = sign(join(temp,'proof'),proofBytes);
+    const args = {selected:{run:localRunId,source,receipt:receiptSha},project:cfg.project,scriptHashes,ledger:[ledger],
+      receipt:receiptBytes.toString('base64'),receiptSignature,restoreProof:proofBytes.toString('base64'),
+      restoreSignature,restoreKey,now:Date.parse('2026-01-10T12:00:00Z')};
+    verifyLogicalBackupEvidence(args);
+    for (const changed of [
+      {selected:{...args.selected,source:'0'.repeat(40)}}, {selected:{...args.selected,run:'b'.repeat(32)}},
+      {selected:{...args.selected,receipt:'0'.repeat(64)}},
+      {scriptHashes:{...scriptHashes,backup_script_sha256:'0'.repeat(64)}}, {receiptSignature:restoreSignature},
+      {restoreProof:canonicalBackupJson({...proof,completed_at:'2026-01-10T10:01:00Z'}).toString('base64')},
+      {restoreProof:canonicalBackupJson({...proof,restore_exit_code:1}).toString('base64')},
+      {restoreSignature:receiptSignature}, {ledger:[{...ledger,ledger_sha256:'0'.repeat(64)}]},
+      {now:Date.parse('2026-01-12T12:00:00Z')}
+    ]) assert.throws(() => verifyLogicalBackupEvidence({...args,...changed}));
+    assert.doesNotMatch(LOGICAL_LEDGER_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+// Exercise the actual CLI preflight branch without any credentials or network.
+// Unknown and local modes must fail before the managed API path; a local error
+// must never trigger the managed fallback.
+{
+  const calls = [];
+  const managed = async () => { calls.push('managed'); };
+  const local = async () => { calls.push('local'); throw new Error('local failure'); };
+  for (const mode of [undefined, '', 'managed']) await verifySelectedBackup(mode, managed, local);
+  await assert.rejects(verifySelectedBackup('local-logical', managed, local), /local failure/);
+  await assert.rejects(verifySelectedBackup('logical', managed, local), /Unknown protected/);
+  assert.deepEqual(calls, ['managed','managed','managed','local']);
+  const entry = fileURLToPath(new URL('./private-image-apply-gate.mjs', import.meta.url));
+  for (const [mode, error] of [
+    ['logical', /Unknown protected image backup mode/],
+    ['local-logical', /Local logical backup is only admitted/]
+  ]) {
+    const result = spawnSync(process.execPath, [entry, '--preflight'], {
+      env: { IMAGE_BACKUP_MODE: mode }, encoding: 'utf8', timeout: 5000
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, error);
+    assert.doesNotMatch(result.stderr, /SUPABASE_ACCESS_TOKEN and PROJECT_REF are required/);
+  }
+}
 console.log('Private image apply gate checks passed');
+
+

@@ -358,6 +358,17 @@ jobs:
 
       - name: Verify production state before the image apply
         if: inputs.image_snapshot_only && inputs.deploy
+        env:
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
         run: node scripts/private-image-apply-gate.mjs --preflight
 
       - name: Apply production migrations without seed
