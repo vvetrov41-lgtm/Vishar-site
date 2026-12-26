@@ -9,16 +9,20 @@
 import type { ReactNode } from 'react';
 import { useControlPlaneAccess } from '../lib/control-plane-access';
 import { useLanguage } from '../lib/i18n';
-import { EmptyState, LoadingState } from './StateViews';
+import { apiMessage } from '../lib/api';
+import { EmptyState, ErrorState, LoadingState } from './StateViews';
 
 export function RequireControlPlane({ children }: { children: ReactNode }) {
-  const { canOpenControlPlane, loading } = useControlPlaneAccess();
+  const { canOpenControlPlane, loading, failed, retry } = useControlPlaneAccess();
   const { t } = useLanguage();
 
   // Deliberately not rendered as "no access" while the answer is in flight:
   // showing a refusal and then replacing it with the screen is worse than a
   // moment of loading.
   if (loading) return <LoadingState />;
+
+  // "Could not ask" is not "you are in no organization".
+  if (failed) return <ErrorState message={apiMessage('Could not check your access.')} onRetry={retry} />;
 
   if (!canOpenControlPlane) {
     return (
