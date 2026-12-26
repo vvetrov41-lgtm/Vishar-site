@@ -272,9 +272,10 @@ export function verifyLogicalBackupEvidence(args) {
   verifyCurrentBackupLedger(args.ledger);
 }
 // Keep the managed path as the default. An explicit local choice may never fall back.
-export async function verifySelectedBackup(mode, managed, local) {
+export async function verifySelectedBackup(mode, managed, local, vps) {
   if (mode === undefined || mode === '' || mode === 'managed') return managed();
   if (mode === 'local-logical') return local();
+  if (mode === 'vps-logical') return vps();
   throw new Error('Unknown protected image backup mode; refusing to apply');
 }
 
@@ -295,6 +296,137 @@ async function verifySelectedLogicalBackup() {
   const ledger = await management('query', { method: 'POST', body: JSON.stringify({ query: LOGICAL_LEDGER_QUERY, read_only: true }) });
   verifyCurrentBackupLedger(ledger);
   console.log('Exact owner-selected local encrypted backup, offline restore signatures and production ledger verified');
+}
+
+
+export const VPS_BACKUP = Object.freeze({
+  kind: 'supabase-postgresql-logical-vps-v1',
+  ref: 'release/private-crm-rc1636-backend-auth-image-backup',
+  workflow: '.github/workflows/deploy-private-production-database.yml',
+  job: 'Private CRM encrypted backup transfer',
+  step: 'Create and transfer encrypted backup',
+});
+export const VPS_BACKUP_SCRIPT_PATHS = Object.freeze({
+  ...LOCAL_BACKUP_SCRIPT_PATHS,
+  runner_script_sha256: 'scripts/private-crm-ci-encrypted-backup.py',
+  receiver_script_sha256: 'scripts/private-crm-vps-backup-receiver.py',
+});
+export function verifyVpsBackupSource(source, apply, git = (...args) => execFileSync('git', args)) {
+  const hashes = verifyBackupSource(source, apply, git);
+  for (const key of ['runner_script_sha256','receiver_script_sha256']) {
+    hashes[key] = digest(git('show', `${apply}:${VPS_BACKUP_SCRIPT_PATHS[key]}`));
+  }
+  return hashes;
+}
+const workflowId = x => typeof x === 'string' && x.length <= 20 && /^[1-9][0-9]*$/.test(x) && x.trim() === x;
+const VPS_RECEIPT_KEYS = [...RECEIPT_KEYS, 'transfer_nonce','backup_workflow_run_id','backup_workflow_run_attempt',
+  'backup_workflow_ref','backup_workflow_path','backup_workflow_head_sha','runner_script_sha256','receiver_script_sha256',
+  'receiver_receipt_sha256','runner_receipt_sha256','upload_key_fingerprint_sha256','vps_host_key_sha256','received_at'];
+const VPS_PROOF_KEYS = [...PROOF_KEYS, 'transfer_nonce','backup_workflow_run_id','receiver_receipt_sha256',
+  'runner_receipt_sha256','receiver_script_sha256','runner_script_sha256'];
+const RECEIVER_KEYS = ['version','transfer_nonce','encrypted_sha256','encrypted_bytes','received_at','receiver_script_sha256',
+  'upload_key_fingerprint_sha256','vps_host_key_sha256'];
+const RUNNER_EXCLUDED = new Set(['encrypted_sha256','encrypted_bytes','received_at','receiver_receipt_sha256','runner_receipt_sha256']);
+function verifyVpsBackupDocuments({ selected, project, scriptHashes, receipt, receiptSignature,
+  restoreProof, restoreSignature, restoreKey, now = Date.now() }) {
+  requireThat(localRunId(selected.run) && workflowId(selected.workflowRun) && hex40(selected.source) && hex64(selected.receipt)
+    && hex64(selected.uploadKey) && hex64(selected.hostKey) && project === LOGICAL_BACKUP.project
+    && exactKeys(scriptHashes, Object.keys(VPS_BACKUP_SCRIPT_PATHS)) && Object.values(scriptHashes).every(hex64),
+    'Protected VPS backup selection or canonical script pins are missing');
+  const receiptBytes = strictBase64(receipt, 8192);
+  const r = canonicalObject(receiptBytes);
+  requireThat(digest(receiptBytes) === selected.receipt && exactKeys(r, VPS_RECEIPT_KEYS) && r.version === 1
+    && r.project_ref === project && r.source_sha === selected.source && r.local_run_id === selected.run && r.transfer_nonce === selected.run
+    && r.backup_kind === VPS_BACKUP.kind && sameLedger(r) && strictUtc(r.created_at) && strictUtc(r.received_at)
+    && Date.parse(r.created_at) <= Date.parse(r.received_at) && Date.parse(r.received_at) <= now
+    && now - Date.parse(r.created_at) <= 36 * 3600 * 1000
+    && r.backup_workflow_run_id === selected.workflowRun && r.backup_workflow_run_attempt === 1
+    && r.backup_workflow_ref === 'refs/heads/' + VPS_BACKUP.ref && r.backup_workflow_path === VPS_BACKUP.workflow
+    && r.backup_workflow_head_sha === selected.source
+    && hex64(r.encrypted_sha256) && Number.isSafeInteger(r.encrypted_bytes) && r.encrypted_bytes > 0
+    && hex64(r.recipient_sha256) && hex64(r.schema_manifest_sha256) && hex64(r.aggregate_sha256) && hex64(r.platform_sha256)
+    && hex64(r.receiver_receipt_sha256) && hex64(r.runner_receipt_sha256)
+    && r.upload_key_fingerprint_sha256 === selected.uploadKey && r.vps_host_key_sha256 === selected.hostKey
+    && matchesPgVersion('pg_dump',r.pg_dump_version) && r.age_version === LOGICAL_BACKUP.ageVersion
+    && Object.keys(VPS_BACKUP_SCRIPT_PATHS).every(k => r[k] === scriptHashes[k]),
+    'VPS logical backup receipt is stale, mismatched or malformed');
+  // Bind the two independently transported metadata documents exactly; only the
+  // ciphertext and this bounded receiver sidecar travelled via the VPS.
+  const sidecar = Object.fromEntries(RECEIVER_KEYS.map(k => [k,r[k]]));
+  const runner = Object.fromEntries(Object.entries(r).filter(([k]) => !RUNNER_EXCLUDED.has(k)));
+  requireThat(digest(canonicalBackupJson(sidecar)) === r.receiver_receipt_sha256
+    && digest(canonicalBackupJson(runner)) === r.runner_receipt_sha256,
+    'VPS receiver or encrypted runner receipt is not bound to the owner-signed receipt');
+  const proofBytes = strictBase64(restoreProof, 8192);
+  const p = canonicalObject(proofBytes);
+  requireThat(exactKeys(p, VPS_PROOF_KEYS) && p.version === 1 && p.backup_receipt_sha256 === selected.receipt
+    && ['project_ref','source_sha','local_run_id','encrypted_sha256','ledger_count','ledger_head','ledger_sha256',
+      'schema_manifest_sha256','aggregate_sha256','platform_sha256','backup_script_sha256','restore_script_sha256',
+      'transfer_nonce','backup_workflow_run_id','receiver_receipt_sha256','runner_receipt_sha256',
+      'receiver_script_sha256','runner_script_sha256'].every(k => p[k] === r[k])
+    && strictUtc(p.completed_at) && Date.parse(p.completed_at) >= Date.parse(r.received_at) && Date.parse(p.completed_at) <= now
+    && p.restore_exit_code === 0 && p.isolated === true && matchesPgVersion('pg_restore',p.pg_restore_version)
+    && p.restore_image === LOGICAL_BACKUP.restoreImage, 'Owner offline VPS restore proof is incomplete or bound to another backup');
+  // The existing owner key is the only signer: no CI or VPS signing authority.
+  verifyOwnerSignature(restoreKey, strictBase64(receiptSignature, 4096), receiptBytes);
+  verifyOwnerSignature(restoreKey, strictBase64(restoreSignature, 4096), proofBytes);
+  return r;
+}
+function verifyVpsRunEvidence(run, jobs, artifacts, selected, owner, repository, receipt) {
+  requireThat(typeof owner === 'string' && owner.length > 0 && repository === 'vvetrov41-lgtm/Vishar-site'
+    && String(run.id) === selected.workflowRun && run.run_attempt === 1 && run.head_sha === selected.source
+    && run.head_branch === VPS_BACKUP.ref && run.path === VPS_BACKUP.workflow
+    && run.event === 'workflow_dispatch' && run.status === 'completed' && run.conclusion === 'success'
+    && run.actor?.login === owner && run.triggering_actor?.login === owner && run.repository?.full_name === repository
+    && run.head_repository?.full_name === repository && strictUtc(run.run_started_at) && strictUtc(run.updated_at)
+    && Date.parse(receipt.created_at) >= Date.parse(run.run_started_at) && Date.parse(receipt.received_at) <= Date.parse(run.updated_at),
+    'VPS backup is not the exact successful first-attempt owner workflow');
+  requireThat(Array.isArray(jobs.jobs) && jobs.total_count === jobs.jobs.length && jobs.jobs.length === 2,
+    'VPS backup workflow jobs are incomplete or unexpected');
+  const mutation = jobs.jobs.filter(job => job.name === DRY_RUN.job);
+  requireThat(mutation.length === 1 && mutation[0].status === 'completed' && mutation[0].conclusion === 'skipped',
+    'VPS backup run also entered the production mutation job');
+  const transfer = jobs.jobs.filter(job => job.name === VPS_BACKUP.job);
+  requireThat(transfer.length === 1 && transfer[0].status === 'completed' && transfer[0].conclusion === 'success'
+    && String(transfer[0].run_id) === selected.workflowRun && transfer[0].head_sha === selected.source
+    && transfer[0].steps?.filter(step => step.name === VPS_BACKUP.step).length === 1
+    && transfer[0].steps.find(step => step.name === VPS_BACKUP.step).conclusion === 'success',
+    'VPS backup has no exact successful ciphertext transfer step');
+  requireThat(artifacts?.total_count === 0 && Array.isArray(artifacts.artifacts) && artifacts.artifacts.length === 0,
+    'VPS backup run has an unexpected GitHub artifact or artifact absence is unverified');
+}
+export function verifyVpsBackupEvidence(args) {
+  const receipt = verifyVpsBackupDocuments(args);
+  verifyVpsRunEvidence(args.run, args.jobs, args.artifacts, args.selected, args.owner, args.repository, receipt);
+  verifyCurrentBackupLedger(args.ledger);
+}
+async function verifySelectedVpsBackup() {
+  const env = process.env;
+  const selected = { run: env.IMAGE_BACKUP_RUN_ID, source: env.IMAGE_BACKUP_SOURCE_SHA, receipt: env.IMAGE_BACKUP_RECEIPT_SHA256,
+    workflowRun: env.IMAGE_BACKUP_WORKFLOW_RUN_ID, hostKey: env.IMAGE_BACKUP_VPS_HOST_KEY_SHA256, uploadKey: env.IMAGE_BACKUP_UPLOAD_KEY_SHA256 };
+  requireThat(env.GITHUB_ACTOR === env.GITHUB_REPOSITORY_OWNER && env.GITHUB_TRIGGERING_ACTOR === env.GITHUB_REPOSITORY_OWNER
+    && env.GITHUB_REPOSITORY === 'vvetrov41-lgtm/Vishar-site'
+    && env.GITHUB_RUN_ATTEMPT === '1' && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_SHA === env.IMAGE_APPLY_APPROVED_SHA
+    && env.GITHUB_REF_NAME === 'release/private-crm-rc1636-backend-auth-image-apply' && env.PROJECT_REF === LOGICAL_BACKUP.project,
+    'VPS logical backup is only admitted in the one protected owner image apply');
+  const scriptHashes = verifyVpsBackupSource(selected.source, env.IMAGE_APPLY_APPROVED_SHA);
+  const receipt = verifyVpsBackupDocuments({ selected, project: env.PROJECT_REF, scriptHashes,
+    receipt: env.IMAGE_BACKUP_RECEIPT_B64, receiptSignature: env.IMAGE_BACKUP_RECEIPT_SIGNATURE_B64,
+    restoreProof: env.IMAGE_BACKUP_RESTORE_PROOF_B64, restoreSignature: env.IMAGE_BACKUP_RESTORE_SIGNATURE_B64,
+    restoreKey: env.IMAGE_BACKUP_RESTORE_PUBLIC_KEY });
+  // Only exact run metadata, never logs or artifacts themselves. No write credentials.
+  const root = `repos/${env.GITHUB_REPOSITORY}/actions`;
+  const read = path => {
+    try { return JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1048576, stdio: ['ignore','pipe','ignore'] })); }
+    catch { throw new Error('Could not read exact VPS backup workflow metadata'); }
+  };
+  const run = read(`${root}/runs/${selected.workflowRun}`);
+  const jobs = read(`${root}/runs/${selected.workflowRun}/jobs?per_page=100`);
+  const artifacts = read(`${root}/runs/${selected.workflowRun}/artifacts?per_page=100`);
+  verifyVpsRunEvidence(run, jobs, artifacts, selected, env.GITHUB_REPOSITORY_OWNER, env.GITHUB_REPOSITORY, receipt);
+  const ledger = await management('query', { method: 'POST', body: JSON.stringify({ query: LOGICAL_LEDGER_QUERY, read_only: true }) });
+  verifyCurrentBackupLedger(ledger);
+  console.log('Exact owner-selected VPS ciphertext backup, offline restore signatures, protected run and production ledger verified');
 }
 
 async function management(path, init, area = 'database') {
@@ -322,7 +454,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   } else if (mode === '--preflight') {
     await verifySelectedBackup(process.env.IMAGE_BACKUP_MODE,
       async () => verifyRecentBackup(await management('backups', { method: 'GET' })),
-      verifySelectedLogicalBackup);
+      verifySelectedLogicalBackup, verifySelectedVpsBackup);
     const linked = 'supabase/.temp/pooler-url';
     verifyMigratorPaths(existsSync(linked) ? readFileSync(linked, 'utf8') : null,
       await management('pooler', { method: 'GET' }, 'config/database'), process.env.PROJECT_REF);
@@ -339,5 +471,3 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error('Expected --evidence <run> <jobs>, --preflight, --readback or --query');
   }
 }
-
-

@@ -93,3 +93,99 @@ both signatures, exact script/source identity, project, live ordered ledger,
 ciphertext/digest/restore metadata and backup freshness <=36h. No generic
 approval flag. If any check fails, stop and keep current production.
 No automatic retry or migration application from the backup/restore scripts.
+
+## One-time protected VPS transport (only by separate owner decision)
+
+If the owner cannot authenticate from Mac, do not reset/copy the DB password.
+The already existing protected `crm-production` GitHub environment has the DB
+credential. With separate approval for the owner's existing private VPS, the
+same protected database workflow may be manually dispatched from the exact
+`release/private-crm-rc1636-backend-auth-image-backup` ref, `backup_only=true`,
+`deploy=false`, `image_snapshot_only=false`, phrase `BACKUP_PRIVATE_CRM_VPS_ONLY`.
+Only the owner, first attempt, exact reviewed canonical source/green ordinary CI
+and explicit one-use `CRM_PRODUCTION_VPS_BACKUP_ENABLED=true` and
+`CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA=<exact SHA>` admit the backup job. The
+production-database job is skipped. Do not broaden the existing environment
+branch policy, create a public artifact, or dispatch from a PR or push.
+Use only included hosted Linux CI and the existing VPS (zero new costs).
+
+**Before activation:** use the existing owner-authenticated strict SSH host
+pin, check available disk/sshd config and actual Ed25519 host key. Confirm the
+exact existing Supabase *session* pooler host from the authorized dashboard or
+existing linked configuration (project-qualified user, port 5432, not 6543).
+The runner installs signed official PG17 client and pin-verified Linux age
+1.4.0 public archive and public Supabase CA before secrets are loaded. The
+only secret-bearing step uses the existing DB password for a read-only snapshot;
+SSH and age children receive no DB password. The backup ZIP is streamed directly
+through age to SSH, no plaintext file, no output/log of database rows, receipts,
+addresses or credentials. No public artifact or provider mutation.
+
+**Owner-controlled one-use receiver:** generate a random 32-lowercase-hex nonce
+and one ephemeral Ed25519 SSH key (NOT the existing owner signing key). Use a
+new unprivileged account `crmback<first 12 nonce chars>` on the already approved
+SSH server, password locked, no sudo, no other keys/auth routes. A real system
+shell is needed for sshd's forced command; deny interactive use by the key's
+`restrict,command="..."` options. Root owns its home/.ssh/authorized_keys, so the
+account cannot add keys. Public authorized_keys may be root-owned/readable only
+as needed by sshd. Check actual sshd effective config, alternative key providers
+and key restrictions; do not edit global SSH config. Add expiry-time option if
+supported by the existing sshd. Install the exact source bytes of
+`scripts/private-crm-vps-backup-receiver.py` at
+`/usr/local/libexec/vishar-crm-vps-backup-receiver.py` root-owned 0755. Root owns
+`/srv/vishar-crm-backup` and its nonce child (both 0711), with one `incoming`
+child 0700 owned only by the temporary account. The exact forced command is
+`/usr/bin/python3 -I /usr/local/libexec/vishar-crm-vps-backup-receiver.py`
+with static `--nonce`, `--expires-epoch` (no more than one hour ahead),
+`--max-bytes` (at most 2 GiB; size selected within disk and restore scope),
+`--upload-key-sha256`, `--host-key-sha256` (SHA256 of decoded OpenSSH Ed25519
+public key blobs, hex). Never interpolate a remote command/argument. The receiver
+accepts only binary age ciphertext, consumes an exclusive lock before reading,
+never overwrites, enforces cap and deadline (at most 30 min), and creates exact
+ciphertext and canonical private receiver receipt only on complete EOF. No shell,
+PTY, forwarding, read/list/download, public service or persistent daemon.
+
+One-use transfer environment secrets: `CRM_PRODUCTION_VPS_BACKUP_NONCE`,
+`CRM_PRODUCTION_VPS_BACKUP_DB_HOST`, `CRM_PRODUCTION_VPS_BACKUP_RECIPIENT`,
+`CRM_PRODUCTION_VPS_BACKUP_RECIPIENT_SHA256`, `CRM_PRODUCTION_VPS_BACKUP_SSH_HOST`,
+`CRM_PRODUCTION_VPS_BACKUP_SSH_USER`, `CRM_PRODUCTION_VPS_BACKUP_SSH_KEY`,
+`CRM_PRODUCTION_VPS_BACKUP_KNOWN_HOSTS`; pinned key selections
+`CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256` and
+`CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256`. Only the ephemeral upload
+private key is temporarily in the protected environment; never transfer the DB
+password, age identity, owner signing key, or existing administrator SSH key.
+Do not write values into workflow arguments/logs. The runner receives only the
+exact known_hosts Ed25519 line and uses StrictHostKeyChecking, no alternative
+host/user/key/password/forwarding. Abort without retry if any stage fails.
+
+**Download, revoke, restore:** once the actual owner dispatch succeeds and the
+production job is skipped, the operator uses the already authorized owner SSH
+session, strict pinned host, to download only `database.zip.age` and
+`receiver-receipt.json` into the owner-private Mac `backups/<nonce>` directory
+(0700, files 0600). Compare complete ciphertext bytes/hash to sidecar. Do not
+read plaintext or client records. Immediately remove incoming ciphertext,
+sidecar, temporary account/key and dedicated nonce directory, verify absence,
+and remove temporary protected transfer secrets/disable backup kill switch;
+remove the temporary backup release ref after proof/when appropriate. If the
+run fails or expires, remove partial output and revoke the key, never reuse it.
+Keep only the selected transport fingerprint seals required for the separate
+protected apply, never a live upload key. Record receiver deletion readback.
+Write owner-local canonical mode0600 `transport-expected.json` only after
+verified deletion, exact keys: version=1, transfer_nonce, source_sha,
+backup_workflow_run_id (decimal string), upload_key_fingerprint_sha256,
+vps_host_key_sha256, vps_deleted=true. No secret or public record.
+
+Invoke the same owner Mac `private-crm-local-restore.py` with `--vps-transfer`
+and same exact source/age identity/owner signing key/run directory as the direct
+route. It authenticates transport metadata and successful GitHub owner
+workflow/attempt/step, skipped mutation and zero artifacts. All database
+plaintext is decrypted only inside the disposable encrypted APFS volume; exact
+same isolated PG17 restore, ledger/manifest/aggregate/platform checks. Runner
+metadata inside ciphertext and receiver receipt are canonical hashes, bound to
+nonce/source/workflow/host/upload-key/ciphertext metadata. Both final backup
+receipt and restore proof are signed by the existing owner key only after
+actual successful restore and cleanup. No remote signing key. The protected
+`vps-logical` gate independently rechecks the actual run and exact selected
+nonce/workflow ID/host key/upload key, both signatures, script pins and current
+production ledger. All proof metadata is delivered only via the existing
+protected env secrets; managed/local modes unchanged. No approval of a DB
+migration is inferred from successful backup. If any check fails, stop.

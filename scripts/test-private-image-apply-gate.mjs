@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { DRY_RUN, UNCHANGED, STATE_QUERY, verifyDryRunEvidence, verifyUnchanged, verifyState,
-  classify, verifyRecentBackup, verifyMigratorPaths, LOGICAL_BACKUP, LOCAL_BACKUP_SCRIPT_PATHS, canonicalBackupJson, verifyLogicalBackupEvidence, LOGICAL_LEDGER_QUERY, verifyBackupSource, verifySelectedBackup }
+  classify, verifyRecentBackup, verifyMigratorPaths, LOGICAL_BACKUP, LOCAL_BACKUP_SCRIPT_PATHS, canonicalBackupJson, verifyLogicalBackupEvidence, LOGICAL_LEDGER_QUERY, verifyBackupSource, verifySelectedBackup, VPS_BACKUP, VPS_BACKUP_SCRIPT_PATHS, verifyVpsBackupSource, verifyVpsBackupEvidence }
   from './private-image-apply-gate.mjs';
 
 // Synthetic run metadata; no network, git history or Supabase.
@@ -129,6 +129,52 @@ assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|gran
       {restoreSignature:receiptSignature}, {ledger:[{...ledger,ledger_sha256:'0'.repeat(64)}]},
       {now:Date.parse('2026-01-12T12:00:00Z')}
     ]) assert.throws(() => verifyLogicalBackupEvidence({...args,...changed}));
+
+    // VPS successor of the same fixture: use the SAME ephemeral owner key,
+    // exact protected run/receiver fingerprints and independent receipt hashes.
+    const vpsScripts = Object.fromEntries(Object.entries(VPS_BACKUP_SCRIPT_PATHS).map(([k,v]) => [k,hash(Buffer.from(v))]));
+    assert.deepEqual(verifyVpsBackupSource(source,source,git),vpsScripts);
+    const workflowRun = '123', hostKey = '1'.repeat(64), uploadKey = '2'.repeat(64);
+    const vpsReceipt = {...receipt,...vpsScripts,backup_kind:VPS_BACKUP.kind,transfer_nonce:localRunId,
+      backup_workflow_run_id:workflowRun,backup_workflow_run_attempt:1,backup_workflow_ref:'refs/heads/'+VPS_BACKUP.ref,
+      backup_workflow_path:VPS_BACKUP.workflow,backup_workflow_head_sha:source,upload_key_fingerprint_sha256:uploadKey,
+      vps_host_key_sha256:hostKey,received_at:'2026-01-10T08:10:00Z'};
+    const sidecarKeys = ['version','transfer_nonce','encrypted_sha256','encrypted_bytes','received_at','receiver_script_sha256',
+      'upload_key_fingerprint_sha256','vps_host_key_sha256'];
+    vpsReceipt.receiver_receipt_sha256 = hash(canonicalBackupJson(Object.fromEntries(sidecarKeys.map(k=>[k,vpsReceipt[k]]))));
+    const runnerExcluded = new Set(['encrypted_sha256','encrypted_bytes','received_at','receiver_receipt_sha256','runner_receipt_sha256']);
+    vpsReceipt.runner_receipt_sha256 = hash(canonicalBackupJson(Object.fromEntries(Object.entries(vpsReceipt).filter(([k])=>!runnerExcluded.has(k)))));
+    const vpsBytes=canonicalBackupJson(vpsReceipt), vpsHash=hash(vpsBytes);
+    const vpsProof={...proof,backup_receipt_sha256:vpsHash,transfer_nonce:localRunId,backup_workflow_run_id:workflowRun,
+      receiver_receipt_sha256:vpsReceipt.receiver_receipt_sha256,runner_receipt_sha256:vpsReceipt.runner_receipt_sha256,
+      receiver_script_sha256:vpsScripts.receiver_script_sha256,runner_script_sha256:vpsScripts.runner_script_sha256};
+    const vpsProofBytes=canonicalBackupJson(vpsProof);
+    const repo='vvetrov41-lgtm/Vishar-site';
+    const run={id:123,run_attempt:1,head_sha:source,head_branch:VPS_BACKUP.ref,path:VPS_BACKUP.workflow,event:'workflow_dispatch',
+      status:'completed',conclusion:'success',actor:{login:'owner'},triggering_actor:{login:'owner'},repository:{full_name:repo},
+      head_repository:{full_name:repo},run_started_at:'2026-01-10T07:55:00Z',updated_at:'2026-01-10T08:15:00Z'};
+    const jobs={total_count:2,jobs:[{name:DRY_RUN.job,status:'completed',conclusion:'skipped'},
+      {name:VPS_BACKUP.job,status:'completed',conclusion:'success',run_id:123,head_sha:source,steps:[{name:VPS_BACKUP.step,conclusion:'success'}]}]};
+    const vpsArgs={...args,selected:{run:localRunId,source,receipt:vpsHash,workflowRun,hostKey,uploadKey},scriptHashes:vpsScripts,
+      receipt:vpsBytes.toString('base64'),receiptSignature:sign(join(temp,'vps-receipt'),vpsBytes),
+      restoreProof:vpsProofBytes.toString('base64'),restoreSignature:sign(join(temp,'vps-proof'),vpsProofBytes),
+      run,jobs,artifacts:{total_count:0,artifacts:[]},owner:'owner',repository:repo};
+    verifyVpsBackupEvidence(vpsArgs);
+    for(const changed of [
+      {run:{...run,run_attempt:2}},{run:{...run,head_sha:'b'.repeat(40)}},{run:{...run,conclusion:'failure'}},
+      {jobs:{...jobs,jobs:[{...jobs.jobs[0],conclusion:'success'},jobs.jobs[1]]}},
+      {jobs:{...jobs,jobs:[jobs.jobs[0],{...jobs.jobs[1],steps:[{name:VPS_BACKUP.step,conclusion:'failure'}]}]}},
+      {artifacts:{total_count:1,artifacts:[{}]}},
+      {selected:{...vpsArgs.selected,uploadKey:'0'.repeat(64)}},{selected:{...vpsArgs.selected,hostKey:'0'.repeat(64)}},
+      {scriptHashes:{...vpsScripts,receiver_script_sha256:'0'.repeat(64)}},
+      {restoreSignature:vpsArgs.receiptSignature},{ledger:[{...ledger,ledger_sha256:'0'.repeat(64)}]},
+      {now:Date.parse('2026-01-12T12:00:00Z')}
+    ]) assert.throws(()=>verifyVpsBackupEvidence({...vpsArgs,...changed}));
+    // Even an owner-signed receipt that substitutes the receiver sidecar digest
+    // cannot satisfy the canonical transport binding.
+    const wrongReceipt=canonicalBackupJson({...vpsReceipt,receiver_receipt_sha256:'0'.repeat(64)});
+    assert.throws(()=>verifyVpsBackupEvidence({...vpsArgs,selected:{...vpsArgs.selected,receipt:hash(wrongReceipt)},
+      receipt:wrongReceipt.toString('base64'),receiptSignature:sign(join(temp,'wrong-receipt'),wrongReceipt)}),/receiver or encrypted runner receipt/);
     assert.doesNotMatch(LOGICAL_LEDGER_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
   } finally { rmSync(temp,{recursive:true,force:true}); }
 }
@@ -139,14 +185,17 @@ assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|gran
   const calls = [];
   const managed = async () => { calls.push('managed'); };
   const local = async () => { calls.push('local'); throw new Error('local failure'); };
-  for (const mode of [undefined, '', 'managed']) await verifySelectedBackup(mode, managed, local);
-  await assert.rejects(verifySelectedBackup('local-logical', managed, local), /local failure/);
-  await assert.rejects(verifySelectedBackup('logical', managed, local), /Unknown protected/);
-  assert.deepEqual(calls, ['managed','managed','managed','local']);
+  const vps = async () => { calls.push('vps'); throw new Error('vps failure'); };
+  for (const mode of [undefined, '', 'managed']) await verifySelectedBackup(mode, managed, local, vps);
+  await assert.rejects(verifySelectedBackup('local-logical', managed, local, vps), /local failure/);
+  await assert.rejects(verifySelectedBackup('vps-logical', managed, local, vps), /vps failure/);
+  await assert.rejects(verifySelectedBackup('logical', managed, local, vps), /Unknown protected/);
+  assert.deepEqual(calls, ['managed','managed','managed','local','vps']);
   const entry = fileURLToPath(new URL('./private-image-apply-gate.mjs', import.meta.url));
   for (const [mode, error] of [
     ['logical', /Unknown protected image backup mode/],
-    ['local-logical', /Local logical backup is only admitted/]
+    ['local-logical', /Local logical backup is only admitted/],
+    ['vps-logical', /VPS logical backup is only admitted/]
   ]) {
     const result = spawnSync(process.execPath, [entry, '--preflight'], {
       env: { IMAGE_BACKUP_MODE: mode }, encoding: 'utf8', timeout: 5000
@@ -157,5 +206,3 @@ assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|gran
   }
 }
 console.log('Private image apply gate checks passed');
-
-
