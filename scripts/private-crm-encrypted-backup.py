@@ -156,7 +156,7 @@ def main():
             "ledger_count": LEDGER_COUNT, "ledger_head": LEDGER_HEAD, "ledger_sha256": LEDGER_SHA,
             "created_at": created, "encrypted_sha256": digest.hexdigest(),
             "encrypted_bytes": ciphertext.stat().st_size,
-            "age_recipient": recipient, "backup_kind": "supabase-postgresql-logical-v1",
+            "age_recipient_sha256": sha(recipient.encode()), "backup_kind": "supabase-postgresql-logical-v1",
             "schema_manifest_sha256": sha(manifest), "aggregate_sha256": sha(aggregate),
             "platform_sha256": sha(roles_ext), "pg_dump_image": IMAGE, "age_version": "1.4.0",
         }
