@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      backup_probe_only:
+        description: One owner-authorized read-only connection/snapshot diagnostic (no archive or migration)
+        required: false
+        default: false
+        type: boolean
       approval_phrase:
         description: Required only for deploy=true
         required: false
@@ -42,7 +47,7 @@ concurrency:
 jobs:
   production-database:
     # Neither a backup-only dispatch nor its dedicated ref can enter mutation.
-    if: ${{ !inputs.backup_only && github.ref != 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup' }}
+    if: ${{ !inputs.backup_only && !inputs.backup_probe_only && github.ref != 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup' }}
     name: Private CRM production database gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -481,7 +486,7 @@ jobs:
 
   backup-transfer:
     name: Private CRM encrypted backup transfer
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backup_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backup_only || inputs.backup_probe_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: crm-production
@@ -495,6 +500,8 @@ jobs:
           DEPLOY: ${{ inputs.deploy }}
           SNAPSHOT: ${{ inputs.image_snapshot_only }}
           PHRASE: ${{ inputs.approval_phrase }}
+          BACKUP_ONLY: ${{ inputs.backup_only }}
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'vvetrov41-lgtm/Vishar-site'
@@ -505,7 +512,13 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$DEPLOY" = false
           test "$SNAPSHOT" = false
-          test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
+          if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
+            test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
+          elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then
+            test "$PHRASE" = PROBE_PRIVATE_CRM_CONNECTION_ONLY
+          else
+            exit 1
+          fi
           test "$APPROVED_SHA" = "$GITHUB_SHA"
           test "$BACKUP_APPROVED_SHA" = "$GITHUB_SHA"
           test "$BACKUP_ENABLED" = true
@@ -534,8 +547,26 @@ jobs:
           done
       - name: Prepare pinned public tools (no production credentials)
         shell: bash
-        run: bash scripts/prepare-private-crm-backup-tools.sh
+        env:
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
+        run: |
+          if [[ "$PROBE_ONLY" = true ]]; then
+            bash scripts/prepare-private-crm-backup-tools.sh --probe-only
+          else
+            bash scripts/prepare-private-crm-backup-tools.sh
+          fi
+      - name: Probe production connection and snapshot (read-only, no archive)
+        if: ${{ inputs.backup_probe_only && !inputs.backup_only }}
+        shell: bash
+        env:
+          BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}
+          PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.CRM_PRODUCTION_SUPABASE_DB_PASSWORD }}
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
+          BACKUP_ONLY: ${{ inputs.backup_only }}
+        run: python3 -B scripts/private-crm-backup-connection-probe.py
       - name: Create and transfer encrypted backup
+        if: ${{ inputs.backup_only && !inputs.backup_probe_only }}
         shell: bash
         env:
           BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}
