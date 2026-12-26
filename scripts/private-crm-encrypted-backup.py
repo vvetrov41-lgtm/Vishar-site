@@ -27,6 +27,49 @@ BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")
 OWNER_DIR = pathlib.Path.home() / "Library/Application Support/VisharCRM/EncryptedBackup"
 AGE_HASH = "07af3c9eb6db71ff3a59ab89a08fa7af08bd80bbf4d8295b1c5fe0a61de2dc81"
 KEYGEN_HASH = "950cb06b5860ead929d6723d71e9aa126ff6a70f49ed3c7084a1e416dd78f152"
+# Supabase's public database CA, from its official verify-full instructions.
+# https://supabase.com/docs/guides/platform/ssl-enforcement
+# https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt
+CA_FILE = OWNER_DIR / "supabase-prod-ca-2021.crt"
+CA_HASH = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7"
+FAILURE_PHASE = "owner_preflight"
+
+class SafeConnectionFailure(RuntimeError):
+    CODES = {"authentication_rejected", "tls_certificate_failed", "password_required",
+             "connection_unavailable", "connection_failed", "unexpected_passwordless_connection"}
+    def __init__(self, code):
+        super().__init__("Connection preflight refused")
+        self.code = code if code in self.CODES else "connection_failed"
+
+def connection_result(returncode, stderr):
+    """Classify a SELECT 1 connection only; never expose driver text."""
+    if returncode == 0:
+        return "authenticated"
+    message = stderr.lower()
+    if b"password authentication failed" in message or b"authentication credentials are invalid" in message:
+        return "authentication_rejected"
+    if b"no password supplied" in message:
+        return "password_required"
+    if b"certificate" in message or b"ssl error" in message:
+        return "tls_certificate_failed"
+    if any(marker in message for marker in (b"timed out", b"timeout", b"network is unreachable",
+                                             b"could not connect", b"could not translate host")):
+        return "connection_unavailable"
+    return "connection_failed"
+
+def connection_probe(env):
+    # The only result is SELECT 1; data never enters a log or file. No password
+    # is supplied for the TLS prerequisite; actual auth is attempted once.
+    try:
+        result = subprocess.run([str(BIN / "psql"), "-X", "-qAt", "--no-password",
+                                 "-v", "ON_ERROR_STOP=1", "-c", "SELECT 1"],
+                                env=env, capture_output=True, timeout=15)
+    except subprocess.TimeoutExpired:
+        return "connection_unavailable"
+    if result.returncode == 0 and result.stdout.strip() != b"1":
+        return "connection_failed"
+    return connection_result(result.returncode, result.stderr)
+
 
 def need(ok, why):
     if not ok:
@@ -38,7 +81,34 @@ def sha(data):
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
+def build_receipt(source_sha, run_id, created, ciphertext, recipient, manifest, aggregate,
+                  roles_ext, pg_dump_version, age_version):
+    digest = hashlib.sha256()
+    with ciphertext.open("rb") as stream:
+        need(stream.readline() == b"age-encryption.org/v1\n", "Not age ciphertext")
+        stream.seek(0)
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    receipt = {
+        "version": 1, "project_ref": PROJECT,
+        "source_sha": source_sha, "local_run_id": run_id,
+        "ledger_count": LEDGER_COUNT, "ledger_head": LEDGER_HEAD, "ledger_sha256": LEDGER_SHA,
+        "created_at": created, "encrypted_sha256": digest.hexdigest(),
+        "encrypted_bytes": ciphertext.stat().st_size,
+        "recipient_sha256": sha(recipient.encode()), "backup_kind": "supabase-postgresql-logical-local-v1",
+        "schema_manifest_sha256": sha(manifest), "aggregate_sha256": sha(aggregate),
+        "platform_sha256": sha(roles_ext), "pg_dump_version": pg_dump_version, "age_version": age_version,
+        "backup_script_sha256": sha(pathlib.Path(__file__).read_bytes()),
+        "restore_script_sha256": sha((ROOT / "scripts/private-crm-local-restore.py").read_bytes()),
+        "integrity_script_sha256": sha((ROOT / "scripts/private-crm-backup-integrity.sql").read_bytes()),
+        "platform_script_sha256": sha((ROOT / "scripts/private-crm-backup-platform.sql").read_bytes()),
+        "manifest_script_sha256": sha((ROOT / "scripts/function-manifest.sql").read_bytes()),
+    }
+    need(receipt["encrypted_bytes"] > 1024, "Ciphertext too small")
+    return receipt
+
 def main():
+    global FAILURE_PHASE
     parser = argparse.ArgumentParser()
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--directory", required=True, type=pathlib.Path)
@@ -71,18 +141,32 @@ def main():
     need(age_version == "1.4.0", "Unexpected age version")
     pg_dump_version = subprocess.check_output([str(BIN / "pg_dump"), "--version"], text=True).strip()
     need(re.fullmatch(r"pg_dump \(PostgreSQL\) 17\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", pg_dump_version), "Expected native PG17 client")
+    FAILURE_PHASE = "tls_preflight"
+    need(CA_FILE.is_file() and not CA_FILE.is_symlink() and CA_FILE.resolve() == CA_FILE
+         and stat.S_IMODE(CA_FILE.stat().st_mode) == 0o600 and CA_FILE.stat().st_uid == os.getuid()
+         and sha(CA_FILE.read_bytes()) == CA_HASH, "Unreviewed Supabase CA")
+    env = {"PATH": str(BIN) + ":/usr/bin:/bin", "HOME": os.environ["HOME"],
+           "LANG": "C", "PGHOST": HOST, "PGPORT": "5432", "PGUSER": "postgres",
+           "PGDATABASE": "postgres", "PGPASSFILE": "/dev/null", "PGSSLMODE": "verify-full",
+           "PGSSLROOTCERT": str(CA_FILE), "PGCONNECT_TIMEOUT": "10",
+           "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=300000 -c lock_timeout=2000"}
+    tls_result = connection_probe(env)
+    if tls_result != "password_required":
+        raise SafeConnectionFailure("unexpected_passwordless_connection" if tls_result == "authenticated" else tls_result)
+    FAILURE_PHASE = "authentication"
     # The owner enters the existing database password privately here. No
     # shell interpolation, command argument, history, file or terminal echo.
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         password = getpass.getpass("Existing Supabase production database password (hidden): ")
     need(bool(password), "Password not entered")
-    env = {"PATH": str(BIN) + ":/usr/bin:/bin", "HOME": os.environ["HOME"],
-           "LANG": "C", "PGHOST": HOST, "PGPORT": "5432", "PGUSER": "postgres",
-           "PGDATABASE": "postgres", "PGPASSWORD": password, "PGSSLMODE": "verify-full",
-           "PGSSLROOTCERT": "system",
-           "PGOPTIONS": "-c default_transaction_read_only=on -c statement_timeout=300000 -c lock_timeout=2000"}
+    env["PGPASSWORD"] = password
     del password
+    auth_result = connection_probe(env)
+    if auth_result != "authenticated":
+        env.pop("PGPASSWORD", None)
+        raise SafeConnectionFailure(auth_result)
+    FAILURE_PHASE = "snapshot"
     def child(argv, **kwargs):
         return subprocess.Popen([str(BIN / argv[0]), *argv[1:]], env=env, stderr=subprocess.DEVNULL, **kwargs)
     def ask(sql):
@@ -110,34 +194,41 @@ def main():
         # Same transaction for ledger, schema, aggregate and database dump.
         snapshot = ask("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();").decode().strip()
         need(re.fullmatch(r"[0-9A-Fa-f]+-[0-9A-Fa-f]+-[0-9]+", snapshot), "Invalid snapshot")
+        FAILURE_PHASE = "database_identity"
         current = ask("SELECT current_user || '|' || current_database() || '|' || current_setting('server_version_num');").decode().strip()
         need(re.fullmatch(r"postgres\|postgres\|17[0-9]{4}", current), "Expected production postgres / PG17")
         need(ask("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();").strip() == b"t", "TLS not active")
+        FAILURE_PHASE = "migration_ledger"
         ledger = ask("""SELECT count(*) || '|' || max(version) || '|' ||
           encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex')
           FROM supabase_migrations.schema_migrations;""").decode().strip()
         need(ledger == f"{LEDGER_COUNT}|{LEDGER_HEAD}|{LEDGER_SHA}", "Unexpected production ledger")
+        FAILURE_PHASE = "schema_manifest"
         manifest = ask((ROOT / "scripts/function-manifest.sql").read_text())
         need(manifest.count(b"\n") > 100, "Incomplete function manifest")
+        FAILURE_PHASE = "integrity_metadata"
         aggregate = ask((ROOT / "scripts/private-crm-backup-integrity.sql").read_text())
         need(aggregate.count(b"\n") > 10, "Incomplete aggregate metadata")
+        FAILURE_PHASE = "platform_metadata"
         roles_ext = ask((ROOT / "scripts/private-crm-backup-platform.sql").read_text())
         need(roles_ext.count(b"\n") > 5, "Incomplete platform metadata")
         created = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
         # zipfile supports non-seekable streaming output; the DB archive is
         # never a local plaintext file. Captured dump errors are never printed.
+        FAILURE_PHASE = "encryption"
         with ciphertext.open("xb") as cipher:
             os.chmod(ciphertext, 0o600)
             enc = subprocess.Popen([str(args.age_binary), "-r", recipient],
                                    stdin=subprocess.PIPE, stdout=cipher, stderr=subprocess.DEVNULL)
             with zipfile.ZipFile(enc.stdin, mode="w", compression=zipfile.ZIP_STORED,
                                  allowZip64=True) as archive:
-                for name, args in (
+                for name, dump_args in (
                     ("database.dump", ["pg_dump", "--format=custom",
                       "--lock-wait-timeout=2s", "--no-password", "--snapshot=" + snapshot]),
                     ("roles.sql", ["pg_dumpall", "--roles-only", "--no-role-passwords", "--no-password"]),
                 ):
-                    dump = child(args, stdout=subprocess.PIPE)
+                    FAILURE_PHASE = "database_dump" if name == "database.dump" else "roles_dump"
+                    dump = child(dump_args, stdout=subprocess.PIPE)
                     try:
                         with archive.open(name, mode="w", force_zip64=True) as entry:
                             while chunk := dump.stdout.read(1024 * 1024):
@@ -151,33 +242,16 @@ def main():
                 archive.writestr("function-manifest.tsv", manifest)
                 archive.writestr("integrity.tsv", aggregate)
                 archive.writestr("platform.tsv", roles_ext)
+            FAILURE_PHASE = "encryption"
             enc.stdin.close()
             need(enc.wait() == 0, "Encryption failed")
         ask("ROLLBACK;")
         # Do not let a failed dump/encryption/metadata query become an artifact.
-        digest = hashlib.sha256()
-        with ciphertext.open("rb") as stream:
-            need(stream.readline() == b"age-encryption.org/v1\n", "Not age ciphertext")
-            stream.seek(0)
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        receipt = {
-            "version": 1, "project_ref": PROJECT,
-            "source_sha": args.source_sha, "local_run_id": run_id,
-            "ledger_count": LEDGER_COUNT, "ledger_head": LEDGER_HEAD, "ledger_sha256": LEDGER_SHA,
-            "created_at": created, "encrypted_sha256": digest.hexdigest(),
-            "encrypted_bytes": ciphertext.stat().st_size,
-            "recipient_sha256": sha(recipient.encode()), "backup_kind": "supabase-postgresql-logical-local-v1",
-            "schema_manifest_sha256": sha(manifest), "aggregate_sha256": sha(aggregate),
-            "platform_sha256": sha(roles_ext), "pg_dump_version": pg_dump_version, "age_version": age_version,
-            "backup_script_sha256": sha(pathlib.Path(__file__).read_bytes()),
-            "restore_script_sha256": sha((ROOT / "scripts/private-crm-local-restore.py").read_bytes()),
-            "integrity_script_sha256": sha((ROOT / "scripts/private-crm-backup-integrity.sql").read_bytes()),
-            "platform_script_sha256": sha((ROOT / "scripts/private-crm-backup-platform.sql").read_bytes()),
-            "manifest_script_sha256": sha((ROOT / "scripts/function-manifest.sql").read_bytes()),
-        }
-        need(receipt["encrypted_bytes"] > 1024, "Ciphertext too small")
+        FAILURE_PHASE = "receipt"
+        receipt = build_receipt(args.source_sha, run_id, created, ciphertext, recipient,
+                                manifest, aggregate, roles_ext, pg_dump_version, age_version)
         receipt_file.write_bytes(canonical(receipt))
+        FAILURE_PHASE = "signature"
         subprocess.run(["/usr/bin/ssh-keygen", "-Y", "sign", "-f", str(args.signing_key),
                         "-n", "vishar-crm-backup-v1", str(receipt_file)],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -206,5 +280,6 @@ if __name__ == "__main__":
         main()
     except BaseException as exc:
         # No raw error or driver/subprocess text: it can contain credentials or data.
-        print("Encrypted backup failed; no accepted archive", file=sys.stderr)
+        reason = ("; reason=" + exc.code) if isinstance(exc, SafeConnectionFailure) else ""
+        print("Encrypted backup failed; no accepted archive; phase=" + FAILURE_PHASE + reason, file=sys.stderr)
         sys.exit(1)
