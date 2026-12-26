@@ -13,7 +13,8 @@ and later protected apply. Owner Mac has official PG17 libpq client, pinned
 age 1.4.0 (official Darwin arm64 SHA256
 `4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876`),
 FileVault and owner-only age/Ed25519 signing identities stored locally with
-0600 permissions. Neither key leaves Mac. Use native age classic X25519 public
+0600 permissions. The scripts verify their exact owner-local paths and pinned
+age/age-keygen binary digests before asking for the password. Neither key leaves Mac. Use native age classic X25519 public
 recipient fingerprint pinned by the owner/operator. Owner enters existing
 Postgres database password privately into the actual interactive terminal prompt
 from `scripts/private-crm-encrypted-backup.py` (no echo, clipboard, chat,
@@ -25,7 +26,8 @@ VPS CI, public GitHub artifact, or mint a temporary role.
 The backup script exports a single consistent PostgreSQL snapshot, verifies
 exact 468 ledger head/version hash, reads function manifest and aggregate-only
 counts for public, crm_private, auth, storage and migration tables plus
-role/extension metadata. It streams the complete PG logical custom archive
+role/extension attributes and memberships from the same snapshot; counts include
+all ordinary/partitioned non-system tables, not just selected CRM tables. It streams the complete PG logical custom archive
 (no silently excluded schemas/tables) and roles-only SQL without login
 passwords into age ciphertext, including the encrypted metadata. Any denied
 read aborts, no accepted archive. No raw DB subprocess output or plaintext file.
@@ -48,7 +50,10 @@ without production credentials. The script checks actual signed receipt,
 ciphertext hash/size and source hashes, mounts a dedicated disposable AES-256
 encrypted APFS disk image, extracts only inside that volume, checks metadata
 and initializes one isolated PostgreSQL instance with Docker network none,
-no ports, no application, no providers, no cron/network extensions or logs.
+no ports, no application, no providers, no cron/network extensions or logs. Exact pinned
+local Docker Desktop Unix socket, verified executable hash and context; never
+inherit remote Docker host/context/TLS settings. Read-only container root and
+bounded tmpfs, owner-local encrypted data mount only.
 The exact local bootstrap role `supabase_admin` is created once; role-only
 restore removes only its single duplicate CREATE statement and restores all
 other roles/attributes/memberships. Unknown role/extension configuration or
