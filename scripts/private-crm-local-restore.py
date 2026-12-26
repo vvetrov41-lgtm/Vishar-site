@@ -16,6 +16,8 @@ import subprocess
 import sys
 import time
 import zipfile
+import base64
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
@@ -54,6 +56,65 @@ def hash_file(path):
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
+VPS_REF = "refs/heads/release/private-crm-rc1636-backend-auth-image-backup"
+VPS_WORKFLOW = ".github/workflows/deploy-private-production-database.yml"
+VPS_SCRIPTS = {"runner_script_sha256":"scripts/private-crm-ci-encrypted-backup.py",
+               "receiver_script_sha256":"scripts/private-crm-vps-backup-receiver.py"}
+VPS_SIDE_KEYS = {"version","transfer_nonce","encrypted_sha256","encrypted_bytes","received_at",
+                 "receiver_script_sha256","upload_key_fingerprint_sha256","vps_host_key_sha256"}
+VPS_PROOF_KEYS = ("transfer_nonce","backup_workflow_run_id","receiver_receipt_sha256","runner_receipt_sha256",
+                  "receiver_script_sha256","runner_script_sha256")
+
+def read_canonical(path):
+    need(path.is_file() and not path.is_symlink() and path.stat().st_uid==os.getuid()
+         and stat.S_IMODE(path.stat().st_mode)==0o600 and path.stat().st_size<=65536,"Unsafe receipt metadata")
+    raw=path.read_bytes(); value=json.loads(raw); need(canonical(value)==raw,"Noncanonical receipt metadata")
+    return value
+
+def combine_vps_receipts(inside,side):
+    need(set(side)==VPS_SIDE_KEYS and side["version"]==1,"Unexpected receiver receipt")
+    for k in ("transfer_nonce","receiver_script_sha256","upload_key_fingerprint_sha256","vps_host_key_sha256"):
+        need(inside[k]==side[k],"Transfer receipt mismatch")
+    return {**inside,**{k:side[k] for k in ("encrypted_sha256","encrypted_bytes","received_at")},
+            "receiver_receipt_sha256":sha(canonical(side)),"runner_receipt_sha256":sha(canonical(inside))}
+
+def verify_vps_workflow(run_id,source):
+    need(re.fullmatch(r"[1-9][0-9]{1,19}",run_id),"Invalid workflow run")
+    base="https://api.github.com/repos/vvetrov41-lgtm/Vishar-site/actions/runs/"+run_id
+    def get(suffix):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*args,**kwargs): return None
+        request=urllib.request.Request(base+suffix,headers={"Accept":"application/vnd.github+json","User-Agent":"Vishar-CRM-backup-verifier"})
+        with urllib.request.build_opener(NoRedirect()).open(request,timeout=15) as response:
+            need(response.status==200,"Workflow readback failed"); raw=response.read(1024*1024+1); need(len(raw)<=1024*1024,"Workflow metadata too large")
+        return json.loads(raw)
+    run=get(""); need(str(run["id"])==run_id and run["head_sha"]==source and run["head_branch"]==VPS_REF.removeprefix("refs/heads/")
+        and run["path"]==VPS_WORKFLOW and run["event"]=="workflow_dispatch" and run["run_attempt"]==1
+        and run["status"]=="completed" and run["conclusion"]=="success"
+        and run["actor"]["login"]=="vvetrov41-lgtm" and run["triggering_actor"]["login"]=="vvetrov41-lgtm","Unverified protected backup run")
+    jobs=get("/attempts/1/jobs?per_page=100"); need(jobs["total_count"]==len(jobs["jobs"])==2,"Unexpected backup job count")
+    backup=[j for j in jobs["jobs"] if j["name"]=="Private CRM encrypted backup transfer"]
+    mutation=[j for j in jobs["jobs"] if j["name"]=="Private CRM production database gate"]
+    need(len(backup)==len(mutation)==1 and backup[0]["conclusion"]=="success" and mutation[0]["conclusion"]=="skipped","Backup/mutation separation not proven")
+    steps=[x for x in backup[0]["steps"] if x["name"]=="Create and transfer encrypted backup"]
+    need(len(steps)==1 and steps[0]["conclusion"]=="success","Transfer step not proven")
+    need(get("/artifacts")["total_count"]==0,"Public backup artifact forbidden")
+
+def verify_vps_expected(expected,side,directory,source):
+    keys={"version","transfer_nonce","source_sha","backup_workflow_run_id","upload_key_fingerprint_sha256","vps_host_key_sha256","vps_deleted"}
+    need(set(expected)==keys and expected["version"]==1 and expected["vps_deleted"] is True,"Private destination cleanup not confirmed")
+    need(expected["source_sha"]==source and expected["transfer_nonce"]==directory.name==side["transfer_nonce"],"Wrong transfer selection")
+    for k in ("upload_key_fingerprint_sha256","vps_host_key_sha256"):
+        need(re.fullmatch(r"[a-f0-9]{64}",expected[k]) and expected[k]==side[k],"Wrong transport key selection")
+    # Existing strict owner VPS host pin, no network or credential read here.
+    known=pathlib.Path.home()/".ssh/vishar-commander-hermes-ro/known_hosts"
+    pins=[]
+    for line in known.read_text().splitlines():
+        fields=line.split()
+        if len(fields)>=3 and fields[1]=="ssh-ed25519": pins.append(sha(base64.b64decode(fields[2],validate=True)))
+    need(expected["vps_host_key_sha256"] in pins,"Owner VPS host pin not confirmed")
+    verify_vps_workflow(expected["backup_workflow_run_id"],source)
+
 def docker_cmd(command):
     return [str(DOCKER), "--host", "unix://" + str(SOCKET), *command]
 
@@ -80,6 +141,7 @@ def verify_local_docker():
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--vps-transfer", action="store_true")
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--run-directory", required=True, type=pathlib.Path)
     parser.add_argument("--age-binary", required=True, type=pathlib.Path)
@@ -109,35 +171,39 @@ def main():
     signature = directory / "backup-receipt.json.sig"
     ciphertext = directory / "database.zip.age"
     proof_file = directory / "restore-proof.json"
-    for path in (receipt_file, signature, ciphertext):
-        need(path.is_file() and not path.is_symlink(), "Missing exact backup file")
-    need(not proof_file.exists(), "Restore proof already exists; no repeated restore")
-    receipt_bytes = receipt_file.read_bytes()
-    receipt = json.loads(receipt_bytes)
-    need(canonical(receipt) == receipt_bytes and receipt["version"] == 1 and receipt["project_ref"] == PROJECT
-         and receipt["source_sha"] == args.source_sha and receipt["local_run_id"] == directory.name
-         and re.fullmatch(r"[a-f0-9]{32}", directory.name)
-         and receipt["backup_kind"] == "supabase-postgresql-logical-local-v1"
-         and receipt["ledger_count"] == 468 and receipt["ledger_head"] == "20261221083000"
-         and receipt["ledger_sha256"] == "bdc2c6e2e2f0ba15bf570ffae9eff9326d2494845ca82deb03ca1843919a6ed8",
-         "Unexpected backup receipt")
-    created = datetime.datetime.fromisoformat(receipt["created_at"].replace("Z", "+00:00"))
-    now = datetime.datetime.now(datetime.timezone.utc)
-    need(datetime.timedelta(0) <= now-created <= datetime.timedelta(hours=36), "Expired backup")
-    need(all(receipt[k] == hash_file(ROOT / path) for k, path in SCRIPTS.items()), "Backup source differs")
-    need(ciphertext.stat().st_size == receipt["encrypted_bytes"] and hash_file(ciphertext) == receipt["encrypted_sha256"], "Ciphertext mismatch")
-    recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
-    need(sha(recipient.encode()) == receipt["recipient_sha256"], "Wrong owner age identity")
+    need(ciphertext.is_file() and not ciphertext.is_symlink() and ciphertext.stat().st_uid==os.getuid()
+         and stat.S_IMODE(ciphertext.stat().st_mode)==0o600,"Missing exact ciphertext")
+    need(re.fullmatch(r"[a-f0-9]{32}",directory.name) and not proof_file.exists(),"Invalid or completed restore")
     os.umask(0o077)
-    signer_file = directory / "restore-allowed-signers"
-    public = subprocess.check_output(["/usr/bin/ssh-keygen", "-y", "-f", str(args.signing_key)], text=True).strip().split()
-    need(len(public) >= 2 and public[0] == "ssh-ed25519", "Expected owner signing key")
-    signer_file.write_text("vishar-crm-owner " + " ".join(public[:2]) + "\n")
-    try:
-        run(["/usr/bin/ssh-keygen", "-Y", "verify", "-f", str(signer_file), "-I", "vishar-crm-owner",
-             "-n", NAMESPACE, "-s", str(signature)], input=receipt_bytes, stdout=subprocess.DEVNULL)
-    finally:
-        signer_file.unlink(missing_ok=True)
+    recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
+    def verify_receipt(receipt):
+        need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
+             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==468
+             and receipt["ledger_head"]=="20261221083000" and receipt["ledger_sha256"]=="bdc2c6e2e2f0ba15bf570ffae9eff9326d2494845ca82deb03ca1843919a6ed8","Unexpected backup identity")
+        created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
+        need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
+        paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS
+        need(all(receipt[k]==hash_file(ROOT/path) for k,path in paths.items()),"Backup source differs")
+        need(ciphertext.stat().st_size==receipt["encrypted_bytes"] and hash_file(ciphertext)==receipt["encrypted_sha256"],"Ciphertext mismatch")
+        need(sha(recipient.encode())==receipt["recipient_sha256"],"Wrong owner age identity")
+    if args.vps_transfer:
+        need(not receipt_file.exists() and not signature.exists(),"VPS receipt already signed")
+        side=read_canonical(directory/"receiver-receipt.json"); expected=read_canonical(directory/"transport-expected.json")
+        need(set(side)==VPS_SIDE_KEYS and side["version"]==1 and 1024<side["encrypted_bytes"]<=2*1024**3,"Unexpected receiver receipt")
+        need(side["encrypted_bytes"]==ciphertext.stat().st_size and side["encrypted_sha256"]==hash_file(ciphertext),"Receiver ciphertext mismatch")
+        verify_vps_expected(expected,side,directory,args.source_sha)
+    else:
+        for path in (receipt_file,signature): need(path.is_file() and not path.is_symlink(),"Missing exact backup file")
+        receipt_bytes=receipt_file.read_bytes(); receipt=json.loads(receipt_bytes)
+        need(canonical(receipt)==receipt_bytes and receipt["backup_kind"]=="supabase-postgresql-logical-local-v1","Unexpected local backup receipt")
+        verify_receipt(receipt)
+        signer_file=directory/"restore-allowed-signers"
+        public=subprocess.check_output(["/usr/bin/ssh-keygen","-y","-f",str(args.signing_key)],text=True).strip().split()
+        need(len(public)>=2 and public[0]=="ssh-ed25519","Expected owner signing key")
+        signer_file.write_text("vishar-crm-owner "+" ".join(public[:2])+"\n")
+        try:
+            run(["/usr/bin/ssh-keygen","-Y","verify","-f",str(signer_file),"-I","vishar-crm-owner","-n",NAMESPACE,"-s",str(signature)],input=receipt_bytes,stdout=subprocess.DEVNULL)
+        finally: signer_file.unlink(missing_ok=True)
 
     # Do not start Docker Desktop automatically; the owner/operator prepares its
     # local runtime and pinned image. Only a single disposable DB container.
@@ -148,7 +214,7 @@ def main():
          "--entrypoint", "/bin/sh", IMAGE, "-c",
          "test -x /usr/lib/postgresql/17/bin/initdb && test -x /usr/lib/postgresql/17/bin/pg_restore && id postgres"],
         stdout=subprocess.DEVNULL)
-    tag = "vishar-crm-restore-" + receipt["local_run_id"]
+    tag = "vishar-crm-restore-" + directory.name
     image_file = directory / (tag + ".sparsebundle")
     mount = directory / "restore-volume"
     need(not image_file.exists() and not mount.exists(), "Existing restore residue; do not repeat")
@@ -173,11 +239,18 @@ def main():
             run([str(args.age_binary), "-d", "-i", str(args.age_identity), str(ciphertext)],
                 stdout=decrypted)
         with zipfile.ZipFile(zip_path) as z:
-            need(len(z.namelist()) == len(ENTRIES) and set(z.namelist()) == ENTRIES, "Unexpected encrypted archive members")
-            for name in sorted(ENTRIES):
+            entries=ENTRIES|{"runner-receipt.json"} if args.vps_transfer else ENTRIES
+            need(len(z.namelist())==len(entries) and set(z.namelist())==entries,"Unexpected encrypted archive members")
+            for name in sorted(entries):
                 with z.open(name) as src, (mount / name).open("xb") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
         zip_path.unlink()
+        if args.vps_transfer:
+            inside=read_canonical(mount/"runner-receipt.json")
+            need(inside["backup_kind"]=="supabase-postgresql-logical-vps-v1" and inside["backup_workflow_run_id"]==expected["backup_workflow_run_id"]
+                 and inside["backup_workflow_run_attempt"]==1 and inside["backup_workflow_ref"]==VPS_REF and inside["backup_workflow_path"]==VPS_WORKFLOW
+                 and inside["backup_workflow_head_sha"]==args.source_sha,"Unexpected runner identity")
+            receipt=combine_vps_receipts(inside,side); receipt_bytes=canonical(receipt); verify_receipt(receipt)
         for file, key in (("function-manifest.tsv","schema_manifest_sha256"),
                           ("integrity.tsv","aggregate_sha256"),("platform.tsv","platform_sha256")):
             need(hash_file(mount / file) == receipt[key], "Archive metadata mismatch")
@@ -257,6 +330,7 @@ def main():
                   "platform_sha256","backup_script_sha256","restore_script_sha256")},
                  "completed_at":datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),
                  "restore_exit_code":0,"isolated":True,"pg_restore_version":version,"restore_image":IMAGE}
+        if args.vps_transfer: proof.update({k:receipt[k] for k in VPS_PROOF_KEYS})
         # Proof is not emitted until isolated DB and encrypted image cleanup.
     finally:
         # A failed container may already have been auto-removed. Confirm the
@@ -274,6 +348,11 @@ def main():
         if image_file.exists():
             shutil.rmtree(image_file)
         mount.rmdir()
+    if args.vps_transfer:
+        receipt_file.write_bytes(receipt_bytes)
+        try: run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(receipt_file)],stdout=subprocess.DEVNULL)
+        except BaseException:
+            receipt_file.unlink(missing_ok=True); signature.unlink(missing_ok=True); raise
     proof_file.write_bytes(canonical(proof))
     run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
         stdout=subprocess.DEVNULL)
