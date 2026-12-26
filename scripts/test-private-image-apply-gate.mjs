@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { DRY_RUN, UNCHANGED, STATE_QUERY, verifyDryRunEvidence, verifyUnchanged, verifyState,
-  classify, verifyRecentBackup, verifyMigratorPaths, LOGICAL_BACKUP, LOCAL_BACKUP_SCRIPT_PATHS, canonicalBackupJson, verifyLogicalBackupEvidence, LOGICAL_LEDGER_QUERY, verifyBackupSource }
+  classify, verifyRecentBackup, verifyMigratorPaths, LOGICAL_BACKUP, LOCAL_BACKUP_SCRIPT_PATHS, canonicalBackupJson, verifyLogicalBackupEvidence, LOGICAL_LEDGER_QUERY, verifyBackupSource, verifySelectedBackup }
   from './private-image-apply-gate.mjs';
 
 // Synthetic run metadata; no network, git history or Supabase.
@@ -131,5 +132,30 @@ assert.doesNotMatch(STATE_QUERY, /\b(insert|update|delete|alter|drop|create|gran
     assert.doesNotMatch(LOGICAL_LEDGER_QUERY, /\b(insert|update|delete|alter|drop|create|grant|revoke)\s/i);
   } finally { rmSync(temp,{recursive:true,force:true}); }
 }
+// Exercise the actual CLI preflight branch without any credentials or network.
+// Unknown and local modes must fail before the managed API path; a local error
+// must never trigger the managed fallback.
+{
+  const calls = [];
+  const managed = async () => { calls.push('managed'); };
+  const local = async () => { calls.push('local'); throw new Error('local failure'); };
+  for (const mode of [undefined, '', 'managed']) await verifySelectedBackup(mode, managed, local);
+  await assert.rejects(verifySelectedBackup('local-logical', managed, local), /local failure/);
+  await assert.rejects(verifySelectedBackup('logical', managed, local), /Unknown protected/);
+  assert.deepEqual(calls, ['managed','managed','managed','local']);
+  const entry = fileURLToPath(new URL('./private-image-apply-gate.mjs', import.meta.url));
+  for (const [mode, error] of [
+    ['logical', /Unknown protected image backup mode/],
+    ['local-logical', /Local logical backup is only admitted/]
+  ]) {
+    const result = spawnSync(process.execPath, [entry, '--preflight'], {
+      env: { IMAGE_BACKUP_MODE: mode }, encoding: 'utf8', timeout: 5000
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, error);
+    assert.doesNotMatch(result.stderr, /SUPABASE_ACCESS_TOKEN and PROJECT_REF are required/);
+  }
+}
 console.log('Private image apply gate checks passed');
+
 
