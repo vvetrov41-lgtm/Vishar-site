@@ -9,8 +9,20 @@ def load(name):
 
 receiver=load('private-crm-vps-backup-receiver.py')
 restore=load('private-crm-local-restore.py')
+probe=load('private-crm-backup-connection-probe.py')
 
 class TransportTest(unittest.TestCase):
+    def test_probe_outcome_only_categorical(self):
+        passed = b"connected\nsnapshot_pass\nidentity_pass\nbackend_ssl_pass\nrollback_pass\n"
+        self.assertEqual(probe.outcome(0,passed,b''),('complete','pass'))
+        self.assertEqual(probe.outcome(2,b'',b'password authentication failed for sensitive role'),('authentication_or_connection','authentication_rejected'))
+        self.assertEqual(probe.outcome(2,b'',b'certificate verify failed: hidden details'),('authentication_or_connection','tls_certificate_failed'))
+        self.assertEqual(probe.outcome(2,b'connected\n',b'permission denied secret'),('snapshot','permission_denied'))
+        self.assertEqual(probe.outcome(0,b'connected\nsnapshot_pass\nidentity_fail\n',b''),('identity','check_failed'))
+        self.assertEqual(probe.outcome(0,b'connected\nsnapshot_pass\nidentity_pass\nbackend_ssl_fail\n',b''),('backend_ssl','check_failed'))
+        self.assertEqual(probe.outcome(0,b'connected\nprivate value\n',b''),('snapshot','unexpected_output'))
+        self.assertEqual(probe.outcome(0,passed+b'private value\n',b''),('complete','unexpected_output'))
+        self.assertEqual(probe.outcome(2,b'',b'unrecognized raw private details'),('authentication_or_connection','unknown_failure'))
     def test_receiver_one_use_cap_and_hash(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d); data=b'age-encryption.org/v1\n'+b'x'*2048

@@ -199,3 +199,21 @@ nonce/workflow ID/host key/upload key, both signatures, script pins and current
 production ledger. All proof metadata is delivered only via the existing
 protected env secrets; managed/local modes unchanged. No approval of a DB
 migration is inferred from successful backup. If any check fails, stop.
+
+### Owner-only read-only connection diagnostic
+
+When the transfer stops at the snapshot stage, the same protected backup ref may
+be manually dispatched once with `backup_probe_only=true`, `backup_only=false`,
+`deploy=false`, `image_snapshot_only=false`, exact approved canonical SHA and
+`PROBE_PRIVATE_CRM_CONNECTION_ONLY`. The production mutation and archive-transfer
+steps cannot run. Existing owner/attempt/ref, protected approval and exact CI
+checks remain required. Only the existing database password is provided to the
+probe; no transfer credentials, VPS destination, archive, or age tooling are
+involved. The exact signed PG17 client and pinned official CA are prepared first.
+The probe makes one verify-full session-pooler connection using the same startup
+options and read-only repeatable-read snapshot checks as transfer; only fixed
+categorical phase/result labels can reach logs. No client records, snapshot
+identifier, driver errors, role names or connection values are printed. Backend
+SSL remains a required independent check, even when the client TLS handshake
+has verified the pooler's certificate. Any failure stays closed; it does not
+approve a retry, a backup receipt, or a migration.
