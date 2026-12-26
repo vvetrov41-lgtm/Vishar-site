@@ -1,0 +1,38 @@
+{
+  "branch": "muse/1554-inbound-classifier",
+  "canonical_spec": {
+    "branch": "muse/1554-inbound-classifier",
+    "deliverable": "gmail-result",
+    "delivery": "gmail",
+    "head_sha": "3a3fb0b7e3d82c4814441ecd9148e9a608853117",
+    "kind": "classifier-e2e",
+    "repo": "vishar-site",
+    "requested_by": "owner",
+    "rev": 1,
+    "scope": "Classify one synthetic held-out inbound message per classifier-rules.md v1",
+    "task_id": "muse:classifier-e2e-1"
+  },
+  "canonical_spec_json": "{\"branch\":\"muse/1554-inbound-classifier\",\"deliverable\":\"gmail-result\",\"delivery\":\"gmail\",\"head_sha\":\"3a3fb0b7e3d82c4814441ecd9148e9a608853117\",\"kind\":\"classifier-e2e\",\"repo\":\"vishar-site\",\"requested_by\":\"owner\",\"rev\":1,\"scope\":\"Classify one synthetic held-out inbound message per classifier-rules.md v1\",\"task_id\":\"muse:classifier-e2e-1\"}",
+  "deliverable": "gmail-result",
+  "delivery": "gmail",
+  "head_sha": "3a3fb0b7e3d82c4814441ecd9148e9a608853117",
+  "issue_body_template": "SYNTHETIC TEST DATA ONLY — not real work, not a real client message.\n\n<!-- vishar-muse-task\ntask_id: muse:classifier-e2e-1\nkind: classifier-e2e\nrev: 1\nrequested_by: owner\nrepo: vishar-site\nbranch: muse/1554-inbound-classifier\nhead_sha: 3a3fb0b7e3d82c4814441ecd9148e9a608853117\ndelivery: gmail\ndeliverable: gmail-result\nscope: Classify one synthetic held-out inbound message per classifier-rules.md v1\nspec_sha256: 731bef965afc7f6b8c96834ee1bdd72455c803a640179d2c36e08f5d88d4f318\n-->\n\nSYNTHETIC held-out message to classify (one message only, synthetic data only):\nHeld-out ID: HO-001 (channel: gmail, artist: vladimir, language: en; synthetic fixture only).\n\n\"Hi Vladimir, I'd like to book a fine-line dragonfly tattoo on my shoulder blade, about 12 cm. Are you taking bookings in February?\"\n\nRules: ~/workspace/integrations/muse-inbound-classifier/classifier-rules.md v1.\nStrict output: {category, confidence, mixed_intent, reason_code, version: 1}.\nVerify with the real evaluateDecision (vendor file) and send the result by Gmail only.",
+  "issue_title": "[E2E-SYNTHETIC] Muse classifier e2e test (not real work)",
+  "kind": "classifier-e2e",
+  "repo": "vishar-site",
+  "requested_by": "owner",
+  "rev": 1,
+  "scope": "Classify one synthetic held-out inbound message per classifier-rules.md v1",
+  "spec_sha256": "731bef965afc7f6b8c96834ee1bdd72455c803a640179d2c36e08f5d88d4f318",
+  "status": "FINAL — held-out message HO-001 inserted; spec_sha256 computed with sha256sum in step 2",
+  "task_id": "muse:classifier-e2e-1",
+  "held_out": {
+    "id": "HO-001",
+    "channel": "gmail",
+    "artist": "vladimir",
+    "language": "en",
+    "expected_category_per_rules_v1": "new_enquiry",
+    "message": "Hi Vladimir, I'd like to book a fine-line dragonfly tattoo on my shoulder blade, about 12 cm. Are you taking bookings in February?"
+  },
+  "issue_body": "SYNTHETIC TEST DATA ONLY — not real work, not a real client message.\n\n<!-- vishar-muse-task\ntask_id: muse:classifier-e2e-1\nkind: classifier-e2e\nrev: 1\nrequested_by: owner\nrepo: vishar-site\nbranch: muse/1554-inbound-classifier\nhead_sha: 3a3fb0b7e3d82c4814441ecd9148e9a608853117\ndelivery: gmail\ndeliverable: gmail-result\nscope: Classify one synthetic held-out inbound message per classifier-rules.md v1\nspec_sha256: 731bef965afc7f6b8c96834ee1bdd72455c803a640179d2c36e08f5d88d4f318\n-->\n\nSYNTHETIC held-out message to classify (one message only, synthetic data only):\nHeld-out ID: HO-001 (channel: gmail, artist: vladimir, language: en; synthetic fixture only).\n\n\"Hi Vladimir, I'd like to book a fine-line dragonfly tattoo on my shoulder blade, about 12 cm. Are you taking bookings in February?\"\n\nRules: ~/workspace/integrations/muse-inbound-classifier/classifier-rules.md v1.\nStrict output: {category, confidence, mixed_intent, reason_code, version: 1}.\nVerify with the real evaluateDecision (vendor file) and send the result by Gmail only."
+}
