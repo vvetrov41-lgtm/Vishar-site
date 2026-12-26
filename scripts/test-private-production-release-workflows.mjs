@@ -1,3 +1,4 @@
+import './test-private-image-apply-gate.mjs';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
@@ -482,6 +483,7 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
     GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF_NAME: dry, GITHUB_SHA: sha, APPROVED_SHA: sha,
     GITHUB_ACTOR: 'owner', GITHUB_REPOSITORY_OWNER: 'owner', DEPLOY_REQUESTED: 'false',
     DEPLOY_ENABLED: 'true', APPROVAL_PHRASE: '', IMAGE_SNAPSHOT_ONLY: 'true',
+    GITHUB_TRIGGERING_ACTOR: 'owner', GITHUB_RUN_ATTEMPT: '1', IMAGE_APPLY_APPROVED_SHA: '',
   };
   // Every answer must hold without errexit too: bash 3.2 does not stop on a failed [[ ]].
   if (!script.includes('set -euo pipefail')) throw new Error('Database release gate must keep strict mode');
@@ -520,9 +522,29 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
     ['image snapshot deploy on the ordinary ref', { GITHUB_REF_NAME: auto, ...go }, false],
     ['image dry run from another release', { GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-image-dry-run' }, false],
   );
-  // Image apply is disabled and the caption refs are retired, whatever is asked.
+  // The one image apply: every condition is needed.
   const apply = 'release/private-crm-rc1636-backend-auth-image-apply';
-  for (const ref of [apply, 'release/private-crm-rc1665-backend-auth-caption-apply',
+  const applyPhrase = 'APPLY_PRIVATE_IMAGE_20261223084100_ONLY';
+  const approved = { GITHUB_REF_NAME: apply, DEPLOY_REQUESTED: 'true', APPROVAL_PHRASE: applyPhrase,
+    IMAGE_APPLY_APPROVED_SHA: sha };
+  cases.push(['approved image apply', approved, true]);
+  for (const [name, change] of Object.entries({
+    'no owner variable': { IMAGE_APPLY_APPROVED_SHA: '' },
+    'variable names another SHA': { IMAGE_APPLY_APPROVED_SHA: 'b'.repeat(40) },
+    'general phrase': { APPROVAL_PHRASE: phrase },
+    'releases disabled': { DEPLOY_ENABLED: 'false' },
+    'deploy=false': { DEPLOY_REQUESTED: 'false' },
+    'no snapshot': { IMAGE_SNAPSHOT_ONLY: 'false' },
+    'push event': { GITHUB_EVENT_NAME: 'push' },
+    'other actor': { GITHUB_ACTOR: 'someone' },
+    're-run by another actor': { GITHUB_TRIGGERING_ACTOR: 'someone' },
+    're-run': { GITHUB_RUN_ATTEMPT: '2' },
+    'suffixed ref': { GITHUB_REF_NAME: `${apply}-2` },
+    'another release': { GITHUB_REF_NAME: 'release/private-crm-rc7-backend-auth-image-apply' },
+  })) cases.push([`image apply with ${name}`, { ...approved, ...change }, false]);
+  cases.push(['apply phrase on the ordinary ref', { ...ordinary, ...go, APPROVAL_PHRASE: applyPhrase }, false]);
+  // The caption refs stay retired, whatever is asked.
+  for (const ref of ['release/private-crm-rc1665-backend-auth-caption-apply',
     'release/private-crm-rc1665-backend-auth-caption-dry-run']) {
     for (const IMAGE_SNAPSHOT_ONLY of ['true', 'false']) {
       cases.push(
@@ -556,6 +578,10 @@ expectExcludes(hostSplitScript, 'JSON.stringify(policy)', 'CRM host split script
   // Creating the dry-run ref must not start the database or the full release.
   expectExcludes(database.split('workflow_dispatch:')[0], 'image-dry-run', 'Database push trigger');
   expectIncludes(privateRelease, "'!release/private-crm-rc*-backend-auth-*'", 'Image dry-run ref starts no private release');
+  expectIncludes(database, 'if: always() && inputs.image_snapshot_only && inputs.deploy', 'Image readback runs after a failed push');
+  for (const step of ['--evidence', '--preflight', '--readback']) {
+    expectIncludes(database, `node scripts/private-image-apply-gate.mjs ${step}`, `Image apply ${step}`);
+  }
 }
 
 // The dry run of 25 December died on a busy local database port. Run the real

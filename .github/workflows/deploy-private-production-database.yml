@@ -55,16 +55,31 @@ jobs:
           APPROVAL_PHRASE: ${{ github.event_name == 'push' && 'DEPLOY_PRIVATE_CRM_DATABASE' || inputs.approval_phrase }}
           DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DB_DEPLOY_ENABLED }}
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
+          # Unset until the owner decides; set to the one SHA approved to apply.
+          IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
         run: |
           set -euo pipefail
+          required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
           # The caption release (#1665) is applied; its refs are retired.
           if [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
             echo 'The caption release refs are retired.' >&2
             exit 1
-          # Applying the private image migration (#1636) awaits an owner decision.
+          # The one private image apply (#1636). No push trigger names this ref.
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1636-backend-auth-image-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "$IMAGE_SNAPSHOT_ONLY" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The image apply ref admits only a first-attempt owner dispatch with image_snapshot_only=true and deploy=true.' >&2
+              exit 1
+            fi
+            if [ "$IMAGE_APPLY_APPROVED_SHA" != "$GITHUB_SHA" ]; then
+              echo 'CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA does not name this exact SHA; the apply is not approved.' >&2
+              exit 1
+            fi
+            required_phrase='APPLY_PRIVATE_IMAGE_20261223084100_ONLY'
           elif [[ "$GITHUB_REF_NAME" == *-image-apply* ]]; then
-            echo 'The private image apply is disabled.' >&2
+            echo 'This image apply ref is not admitted.' >&2
             exit 1
           # Image dry run: a ref whose push starts no release. From it only the
           # owner's dispatch with the snapshot and deploy=false passes.
@@ -75,7 +90,7 @@ jobs:
               exit 1
             fi
           elif [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
-            echo 'image_snapshot_only is admitted only from the image dry-run ref.' >&2
+            echo 'image_snapshot_only is admitted only from the image dry-run and apply refs.' >&2
             exit 1
           elif [ "$GITHUB_EVENT_NAME" = 'push' ]; then
             # Explicit exits: bash 3.2 ignores a failed [[ ]] under errexit.
@@ -107,7 +122,7 @@ jobs:
               echo 'CRM_PRODUCTION_DB_DEPLOY_ENABLED is not explicitly enabled.' >&2
               exit 1
             fi
-            if [ "$APPROVAL_PHRASE" != 'DEPLOY_PRIVATE_CRM_DATABASE' ]; then
+            if [ "$APPROVAL_PHRASE" != "$required_phrase" ]; then
               echo 'The exact production database approval phrase is required for deploy=true.' >&2
               exit 1
             fi
@@ -189,6 +204,17 @@ jobs:
                 exit 1
               }
           done
+
+      - name: Verify the pinned dry run and unchanged release inputs
+        if: inputs.image_snapshot_only && inputs.deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154" > "$RUNNER_TEMP/image-dry-run.json"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154/jobs" > "$RUNNER_TEMP/image-dry-run-jobs.json"
+          node scripts/private-image-apply-gate.mjs --evidence "$RUNNER_TEMP/image-dry-run.json" "$RUNNER_TEMP/image-dry-run-jobs.json"
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -330,14 +356,30 @@ jobs:
       - name: Dry-run production migrations without seed
         run: supabase db push --dry-run
 
+      - name: Verify production state before the image apply
+        if: inputs.image_snapshot_only && inputs.deploy
+        run: node scripts/private-image-apply-gate.mjs --preflight
+
       - name: Apply production migrations without seed
         if: github.event_name == 'push' || inputs.deploy
         shell: bash
+        env:
+          IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
         run: |
           set -euo pipefail
           [ "$(git ls-remote origin "refs/heads/agent/platform-telegram-self-service" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
           [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
+          if [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/image-before-push.txt"
+            [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/image-before-push.txt" | sort -u)" \
+              = '20261223084100_mcp_private_image_read.sql' ]
+          fi
           supabase db push
+
+      # Runs after a failed or cancelled push too, and names the outcome.
+      - name: Read back the image apply
+        if: always() && inputs.image_snapshot_only && inputs.deploy
+        run: node scripts/private-image-apply-gate.mjs --readback
 
       - name: Show migration state after production deploy
         if: github.event_name == 'push' || inputs.deploy

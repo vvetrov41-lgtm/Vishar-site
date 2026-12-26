@@ -63,7 +63,77 @@ sorts after the two deferred files, so it needs its own reviewed snapshot route.
 
 ## Apply
 
-Disabled. The database workflow refuses every `-image-apply` ref, and
-`image_snapshot_only` is admitted only from the dry-run ref with
-`deploy=false`. Enabling an apply needs the owner's decision and a separate
-reviewed change. The retired caption refs are refused too.
+Only after the owner's explicit decision. Merging the route applies nothing and
+admits nothing: the variable below is unset.
+
+The run is refused unless all of these hold:
+
+- ref `release/private-crm-rc1636-backend-auth-image-apply`, the owner's own
+  first-attempt `workflow_dispatch`, `image_snapshot_only=true`, `deploy=true`;
+- `approval_phrase` = `APPLY_PRIVATE_IMAGE_20261223084100_ONLY`;
+- `CRM_PRODUCTION_DB_DEPLOY_ENABLED` = `true` and
+  `CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA` = the exact canonical SHA;
+- the five required workflows green on that SHA, which is canonical head;
+- dry run 51820832154 (`168e788c`) still reads as a successful owner dry run,
+  and migrations, manifest and release checks are unchanged since that SHA;
+- a `COMPLETED` production backup (or PITR point) from the last 36 hours, read
+  from the Management API; no paid plan change is implied, so without one the
+  apply is refused;
+- production before the push: 468 applied, neither function exists, the push
+  preview names this one file, the pooler login (linked URL and pooler
+  configuration) is `postgres` or `postgres.<project ref>`, existing `gpt_*`
+  functions belong to `postgres`,
+  no API role inherits `postgres`, and no default privilege of `postgres` would
+  give `EXECUTE` to a role the migration does not revoke.
+
+Readback runs after every apply attempt, also a failed or cancelled one, and
+prints `absent`, `committed` or `inconsistent`. Success needs 469 applied with
+head `20261223084100`, both functions owned by `postgres`, no non-owner grant,
+no API role inheriting `postgres` and no effective `EXECUTE` for `anon`,
+`authenticated`, `service_role` or `authenticator`. `absent` needs 468 applied
+with head exactly `20261221083000`. Anything missing or unexpected is
+`inconsistent`.
+
+### Transaction
+
+The pinned CLI 2.110.0 sends `BEGIN`, the file's statements, the history row and
+`COMMIT`, and `ROLLBACK` on an error. Observed with that binary against a
+disposable PostgreSQL 16: a failing statement left no function and no history
+row. Do not add `BEGIN`/`COMMIT` to the file; a manual commit could split SQL
+from history. A connection lost during `COMMIT` can still report failure after
+success, so the readback decides.
+
+### Owner checklist
+
+1. Record the decision with the exact canonical SHA.
+2. Set the variable, create the ref at that SHA, dispatch once.
+3. After the run, whatever its result, delete the variable and the ref.
+
+### Recovery
+
+Freeze first: delete `CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA` and the apply
+ref. Never re-run, `migration repair`, or delete history. The two deferred files
+stay deferred.
+
+If the job's readback did not run, classify by hand: print the query with
+`node scripts/private-image-apply-gate.mjs --query` and run it inside
+`begin transaction read only; ... rollback;`.
+
+| Outcome | Meaning | Action |
+|---|---|---|
+| `absent` | nothing committed | fix the cause; a new decision and SHA |
+| `committed`, job red | applied, a later step failed | not safe yet: run the ledger and function manifest checks in full; only when both pass is there no database action |
+| `inconsistent`, API role can execute | exposed | emergency revoke below |
+| `inconsistent`, other | unknown state | keep frozen; reviewed forward change |
+
+`emergency-revoke.sql` removes every non-owner `EXECUTE` on the two functions and
+nothing else, so the ledger and the manifest stay consistent. It cannot remove
+access that comes from membership in the owner role. Run the readback query
+after it, always; if `effective` or `members` is not empty, or anything else
+differs from `committed`, stay frozen and take it to review. It is break-glass:
+`AGENTS.md` allows production DDL only through the release workflows, so running
+it by hand needs the owner's explicit exception for that incident. It is not a
+migration and no workflow runs it. Removing the functions is a forward migration.
+
+If the dry-run record expires or any pinned input changes, run a new dry run and
+change the pin in a reviewed commit.
