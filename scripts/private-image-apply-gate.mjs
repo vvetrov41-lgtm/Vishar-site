@@ -271,6 +271,13 @@ export function verifyLogicalBackupEvidence(args) {
   verifyLocalBackupDocuments(args);
   verifyCurrentBackupLedger(args.ledger);
 }
+// Keep the managed path as the default. An explicit local choice may never fall back.
+export async function verifySelectedBackup(mode, managed, local) {
+  if (mode === undefined || mode === '' || mode === 'managed') return managed();
+  if (mode === 'local-logical') return local();
+  throw new Error('Unknown protected image backup mode; refusing to apply');
+}
+
 async function verifySelectedLogicalBackup() {
   const env = process.env;
   const selected = { run: env.IMAGE_BACKUP_RUN_ID, source: env.IMAGE_BACKUP_SOURCE_SHA, receipt: env.IMAGE_BACKUP_RECEIPT_SHA256 };
@@ -313,7 +320,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     verifyUnchanged();
     console.log('Pinned dry run verified; SQL, manifest and release checks unchanged since it');
   } else if (mode === '--preflight') {
-    verifyRecentBackup(await management('backups', { method: 'GET' }));
+    await verifySelectedBackup(process.env.IMAGE_BACKUP_MODE,
+      async () => verifyRecentBackup(await management('backups', { method: 'GET' })),
+      verifySelectedLogicalBackup);
     const linked = 'supabase/.temp/pooler-url';
     verifyMigratorPaths(existsSync(linked) ? readFileSync(linked, 'utf8') : null,
       await management('pooler', { method: 'GET' }, 'config/database'), process.env.PROJECT_REF);
@@ -330,4 +339,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     throw new Error('Expected --evidence <run> <jobs>, --preflight, --readback or --query');
   }
 }
+
 
