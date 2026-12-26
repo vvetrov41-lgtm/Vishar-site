@@ -13,6 +13,8 @@ import {
   wasSentOnce,
 } from '../lib/money-intent';
 import { useApi, useSession } from '../lib/session';
+import { evidenceNotice, evidenceReceivedTotals } from '../lib/payment-evidence-view';
+import type { EvidenceOutcome } from '../lib/payment-evidence';
 import type { Appointment } from '../lib/appointment-api';
 import type {
   ProjectDepositPreview,
@@ -51,6 +53,8 @@ export function ProjectDepositPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [created, setCreated] = useState<ProjectDepositRequestResult | null>(null);
+  // The ledger answer is kept together with the project it was read for, so it can never be shown for another one.
+  const [evidenceState, setEvidenceState] = useState<{ scope: string; outcome: EvidenceOutcome } | null>(null);
   const [manualAmounts, setManualAmounts] = useState<Record<string, string>>({});
   const [overrideInput, setOverrideInput] = useState('');
   const [reusableUrl, setReusableUrl] = useState('');
@@ -87,6 +91,15 @@ export function ProjectDepositPanel({
     ) ?? null,
     [depositRequests]
   );
+  // Off by default. Turn on only after the reader migration is applied and stand-verified (see the r23 package).
+  const evidenceEnabled = import.meta.env.VITE_PAYMENT_EVIDENCE_READER_ENABLED === 'true';
+  const evidenceScope = JSON.stringify([profile?.id ?? null, project.artist_id, project.id]);
+  const evidenceOutcome = evidenceEnabled && evidenceState?.scope === evidenceScope ? evidenceState.outcome : null;
+  const ledgerNotice = useMemo(
+    () => evidenceNotice(evidenceOutcome, requests),
+    [evidenceOutcome, requests]
+  );
+  const confirmedReceived = useMemo(() => evidenceReceivedTotals(evidenceOutcome, requests), [evidenceOutcome, requests]);
   const legacyPaid = project.deposit_status === 'paid' && (finance?.deposit_amount ?? 0) > 0;
   const currency = preview?.currency ?? project.currency;
   const calculatedAmount = preview?.calculable ? preview.amount ?? null : null;
@@ -106,8 +119,22 @@ export function ProjectDepositPanel({
     ? null
     : formatMoney(manualProjectAmount, manualProjectCurrency, language);
 
+  // Never blocks or fails the panel: any problem leaves the existing request list exactly as it was.
+  async function loadEvidence(sequence: number) {
+    const projectId = project.id;
+    const scope = evidenceScope;
+    let outcome: EvidenceOutcome;
+    try {
+      outcome = await api.readProjectEvidence(projectId);
+    } catch {
+      outcome = { status: 'reader_error', read: null, evidence: null, errorCode: null };
+    }
+    if (sequence === loadSequence.current) setEvidenceState({ scope, outcome });
+  }
+
   async function reload(background = false) {
     const sequence = ++loadSequence.current;
+    if (evidenceEnabled) setEvidenceState(null);
     if (!background) setLoading(true);
     try {
       const [nextRequests, nextPreview] = await Promise.all([
@@ -117,6 +144,7 @@ export function ProjectDepositPanel({
       if (sequence !== loadSequence.current) return;
       setRequests(nextRequests);
       setPreview(nextPreview);
+      if (evidenceEnabled) void loadEvidence(sequence);
       const nextOverride = nextPreview?.override_amount == null ? '' : String(nextPreview.override_amount);
       const previousOverride = lastOverride.current;
       lastOverride.current = nextOverride;
@@ -133,6 +161,7 @@ export function ProjectDepositPanel({
     } catch (cause) {
       if (sequence === loadSequence.current) {
         setError(cause instanceof Error ? cause.message : copy.loadFailed);
+        if (evidenceEnabled) setEvidenceState({ scope: evidenceScope, outcome: { status: 'reader_error', read: null, evidence: null, errorCode: null } });
       }
     } finally {
       if (sequence === loadSequence.current) setLoading(false);
@@ -288,7 +317,7 @@ export function ProjectDepositPanel({
       </details>
 
       {loading ? <p className="notice">{copy.loading}</p> : null}
-      {receivedDeposits.length > 0 && !loading ? (
+      {!evidenceEnabled && receivedDeposits.length > 0 && !loading ? (
         <dl className="definition">
           {receivedDeposits.map(([depositCurrency, total]) => (
             <Fragment key={depositCurrency}>
@@ -297,7 +326,44 @@ export function ProjectDepositPanel({
             </Fragment>
           ))}
         </dl>
-      ) : legacyPaid ? <p className="notice ok">{copy.legacyPaidNotice}</p> : null}
+      ) : legacyPaid && !evidenceEnabled ? <p className="notice ok">{copy.legacyPaidNotice}</p> : null}
+
+      {evidenceEnabled && !loading && confirmedReceived.length > 0 ? (
+        <dl className="definition">
+          {confirmedReceived.map(([ledgerCurrency, total]) => (
+            <Fragment key={ledgerCurrency}>
+              <dt>{copy.evidenceReceived}</dt>
+              <dd>{formatMoney(total, ledgerCurrency, language)}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : null}
+      {evidenceEnabled && !loading && ledgerNotice.kind === 'hidden' ? (
+        <p className="notice" role="status">{copy.evidenceLoading}</p>
+      ) : null}
+      {!loading && ledgerNotice.kind === 'refunds' ? (
+        <dl className="definition" data-testid="payment-evidence-notice" data-kind="refunds">
+          {ledgerNotice.totals.map(([ledgerCurrency, total]) => (
+            <Fragment key={ledgerCurrency}>
+              <dt>{copy.evidenceRefunded}</dt>
+              <dd>{formatMoney(total, ledgerCurrency, language)}</dd>
+            </Fragment>
+          ))}
+        </dl>
+      ) : null}
+      {!loading && (ledgerNotice.kind === 'no_requests' || ledgerNotice.kind === 'no_access' || ledgerNotice.kind === 'unavailable' || ledgerNotice.kind === 'unconfirmed') ? (
+        <p
+          className={ledgerNotice.kind === 'no_access' ? 'notice warn' : 'notice'}
+          role="status"
+          data-testid="payment-evidence-notice"
+          data-kind={ledgerNotice.kind}
+        >
+          {ledgerNotice.kind === 'no_requests'
+            ? copy.evidenceNoRequests
+            : ledgerNotice.kind === 'no_access' ? copy.evidenceNoAccess
+              : ledgerNotice.kind === 'unconfirmed' ? copy.evidenceUnconfirmed : copy.evidenceUnavailable}
+        </p>
+      ) : null}
 
       {!loading && preview && !preview.policy_configured ? (
         <div className="notice warn">
@@ -458,10 +524,20 @@ export function ProjectDepositPanel({
                   {formatMoney(request.amount, request.currency, language)} · {requestStatus(request.status, language)}
                 </div>
                 <div className="meta">
-                  {copy.received}: {formatMoney(request.net_paid, request.currency, language)}
-                  {!['cancelled', 'expired'].includes(request.status) ? (
-                    <> · {copy.outstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
-                  ) : null}
+                  {evidenceEnabled ? (
+                    // Request balances are operational state, not cash evidence. In particular
+                    // net_paid can contain adjustments; never relabel it as received money.
+                    !['cancelled', 'expired'].includes(request.status) && request.outstanding_amount > 0
+                      ? <>{copy.requestOutstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
+                      : null
+                  ) : (
+                    <>
+                      {copy.received}: {formatMoney(request.net_paid, request.currency, language)}
+                      {!['cancelled', 'expired'].includes(request.status) ? (
+                        <> · {copy.outstanding}: {formatMoney(request.outstanding_amount, request.currency, language)}</>
+                      ) : null}
+                    </>
+                  )}
                 </div>
 
                 {request.outstanding_amount > 0 && ['pending', 'partially_paid'].includes(request.status) ? (
@@ -727,6 +803,7 @@ const COPY = {
     requestsTitle: 'Existing deposit requests',
     received: 'Received',
     outstanding: 'Outstanding',
+    requestOutstanding: 'Outstanding per payment request',
     cancelRequest: 'Cancel this request',
     cancelConfirm: 'Cancel this unpaid payment request? You can then set a different deposit amount and create a new link.',
     cancelConfirmTitle: 'Cancel payment request?',
@@ -757,6 +834,13 @@ const COPY = {
     invalidOverride: 'Enter a positive deposit amount.',
     overrideFailed: 'Could not save the project deposit amount.',
     saving: 'Saving…',
+    evidenceReceived: 'Received according to the payment ledger',
+    evidenceRefunded: 'Refunded according to the payment ledger',
+    evidenceLoading: 'Checking the payment ledger…',
+    evidenceNoRequests: 'There are no payment requests for this project.',
+    evidenceNoAccess: 'The payment ledger is not available to you.',
+    evidenceUnavailable: 'Could not read the payment ledger. Payment request information is shown separately.',
+    evidenceUnconfirmed: 'Received and refunded amounts cannot be confirmed: the ledger contains an adjustment.',
   },
   ru: {
     workflowHelp: 'Как работает депозит',
@@ -808,6 +892,7 @@ const COPY = {
     requestsTitle: 'Запросы на депозит',
     received: 'Получено',
     outstanding: 'Осталось',
+    requestOutstanding: 'Осталось по запросу на оплату',
     cancelRequest: 'Отменить этот запрос',
     cancelConfirm: 'Отменить этот неоплаченный запрос? После этого можно поставить другую сумму и создать новую ссылку.',
     cancelConfirmTitle: 'Отменить запрос на оплату?',
@@ -838,5 +923,12 @@ const COPY = {
     invalidOverride: 'Введи положительную сумму депозита.',
     overrideFailed: 'Не удалось сохранить сумму депозита проекта.',
     saving: 'Сохраняем…',
+    evidenceReceived: 'Получено по журналу платежей',
+    evidenceRefunded: 'Возвращено по журналу платежей',
+    evidenceLoading: 'Проверяем журнал платежей…',
+    evidenceNoRequests: 'Запросов на оплату по этому проекту нет.',
+    evidenceNoAccess: 'Нет доступа к журналу платежей.',
+    evidenceUnavailable: 'Не удалось прочитать журнал платежей. Показаны данные из списка запросов.',
+    evidenceUnconfirmed: 'Суммы получения и возврата нельзя подтвердить: в журнале есть корректировка.',
   },
 } as const;
