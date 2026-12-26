@@ -1,97 +1,72 @@
-# Owner-only encrypted logical backup, #1636
+# Owner Mac encrypted logical backup, #1636
 
-This is the supported free-tier alternative to a managed backup only after the
-owner's explicit decision, with the managed backup route unchanged. A backup
-run never applies a migration. It is not a Supabase physical backup or PITR.
+Free-tier alternative to a managed backup only after owner's explicit
+decision. The managed backup route is unchanged. This is a logical database
+backup, not physical Supabase backup or PITR. `Vishar-site` is PUBLIC:
+no production backup workflow, artifact, customer bytes, key, or receipt
+is uploaded to it. No external intermediary or new database role.
 
-## Exact protected source and delivery
+## Exact approved direct source
 
-Use the existing dispatchable `deploy-private-production-database.yml` from
-the immutable reviewed canonical SHA on
-`release/private-crm-rc1636-backend-auth-encrypted-backup`. The owner first
-attempt sets `backup_only=true`, `deploy=false`,
-`image_snapshot_only=false`, the exact approved SHA, phrase `ENCRYPTED_PRIVATE_CRM_BACKUP_ONLY`.
-The protected environment must independently hold the exact backup approved
-SHA, native age public recipient and its SHA256, and maximum ciphertext bytes established
-from current free artifact storage and minute limits. No paid capacity.
-Production mutation job is skipped for backup-only, without exception.
+Use same exact reviewed canonical integration SHA for the local backup, restore
+and later protected apply. Owner Mac has official PG17 libpq client, pinned
+age 1.4.0 (official Darwin arm64 SHA256
+`4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876`),
+FileVault and owner-only age/Ed25519 signing identities stored locally with
+0600 permissions. Neither key leaves Mac. Use native age classic X25519 public
+recipient fingerprint pinned by the owner/operator. Owner enters existing
+Postgres database password privately into the actual interactive terminal prompt
+from `scripts/private-crm-encrypted-backup.py` (no echo, clipboard, chat,
+shell history, password file or reset). Password exists only in process memory
+and minimal transient libpq child environment. Direct host exact project,
+TLS verification and read-only transaction required. Do not use generic
+VPS CI, public GitHub artifact, or mint a temporary role.
 
-The protected runner uses only its existing database password/token, verified
-primary session-pooler identity, TLS verification, fixed project and read-only
-PG17 connection. All DB archive bytes from a single exported snapshot are
-streamed into the encrypted output without plaintext file, log, Docker
-logging, or artifact. The archive contains complete PG logical dump (no
-silently excluded schemas/tables), roles-only without login passwords,
-encrypted function manifest, exact ledger prefix and table-count/role/extension
-metadata from the same snapshot; any permission error aborts. Role metadata
-dump is separate; exact restored role inventory is required. Only
-`database.zip.age` is uploaded to the existing private repository artifact
-service, with 1-day retention and a byte cap. A safe metadata receipt (recipient fingerprint only, no raw public key) is
-recorded in the exact job log after upload. Download the one artifact directly
-to the owner Mac, compare archive and ciphertext digest, and delete the
-artifact immediately. If any step fails, delete any uploaded artifact; do not
-re-run automatically. Never copy a private decryption identity or database
-credential off Mac/its existing custody.
+The backup script exports a single consistent PostgreSQL snapshot, verifies
+exact 468 ledger head/version hash, reads function manifest and aggregate-only
+counts for public, crm_private, auth, storage and migration tables plus
+role/extension metadata. It streams the complete PG logical custom archive
+(no silently excluded schemas/tables) and roles-only SQL without login
+passwords into age ciphertext, including the encrypted metadata. Any denied
+read aborts, no accepted archive. No raw DB subprocess output or plaintext file.
+Signed canonical JSON receipt only after encryption/digest success, with exact
+source SHA and reviewed script hashes, restore-signing key never exposed.
 
-Logical archive covers DB objects/data only. A database backup does not
-contain external Storage object bytes, provider settings, custom role login
-passwords, or the root key that decrypts Supabase Vault data. Do not retrieve
-those keys or storage objects for this migration. The proposed migration
-changes only database functions, not those services. If a complete logical
-archive cannot be restored without weakening this rule, stop.
+Logical DB archive excludes external Storage object bytes, provider settings,
+custom role login passwords and the root key that decrypts Supabase Vault
+data. Do not retrieve these for this migration. Migration affects only DB
+functions; if complete logical archives cannot be restored without relaxing
+security, stop. 
 
-## One actual restore on owner Mac
+## One genuine local restore
 
-- Verify the public age recipient is the owner Mac identity, check the
-  immutable receipt and exact SHA256 of downloaded ciphertext. Verify absence
-  of the temporary artifact after deletion. Store the encrypted archive in the
-  owner-only local folder; preserve it, not the extracted plaintext.
-- Create and mount one dedicated encrypted APFS disk image on FileVault-enabled
-  Mac, no network share or sync folder. Decrypt/unzip only into that volume:
-  DB files and any error output are encrypted at rest; never print customer
-  data or SQL errors into chat, terminal, workflow or application logs.
-- Read platform metadata from the encrypted archive locally to preflight
-  required roles and extensions before starting PostgreSQL. Use the official
-  corresponding production Supabase PG17.6.1.155 runtime pinned to ARM64 image
-  `supabase/postgres@sha256:9c09909e66c4da304b3fa280216670408ed76c7587d6c3887e3ed016cd5993da`.
-  Do not start the application, expose ports, or give it production credentials.
-  One fresh isolated database with Docker networking disabled, container logs
-  disabled and data directory bind-mounted inside the encrypted volume.
-  Keep cron and any background delivery disabled before import; no provider
-  calls or existing database connections. If required extensions cannot be
-  initialized safely, stop before actual restore.
-- Use role-only SQL with no login passwords, preserving original owners and
-  grants. The initial local bootstrap role may already exist: account for its
-  single exact CREATE ROLE only after verifying it is the intended local
-  bootstrap role, never blanket-ignore errors or drop existing user databases.
-  Restore the complete PG custom archive with PG17 `pg_restore --exit-on-error`
-  and exact success exit status. Never use --no-owner/--no-acl, schema exclusions
-  or ignore-errors to manufacture a manifest match. Any unknown error means
-  no proof; freeze rather than repeated attempts.
-- Compare restored exact 468 ledger head/version hash, full public/crm_private
-  function manifest (body+owner+ACL), all table aggregate counts for public,
-  crm_private, auth, storage and supabase_migrations, and role/extension
-  metadata with the archive receipt. This is real restore, not just checksum
-  or listing; no customer row values leave the encrypted volume. Stop the
-  isolated runtime and destroy/detach its disposable encrypted volume, keeping
-  only the encrypted backup, machine-readable receipt/proof and signature.
+Use `scripts/private-crm-local-restore.py` on owner Mac, same clean source
+SHA and run directory. Prepare the local Docker runtime and pinned compatible
+production PG17.6.1.155 Supabase image
+`supabase/postgres@sha256:9c09909e66c4da304b3fa280216670408ed76c7587d6c3887e3ed016cd5993da`
+without production credentials. The script checks actual signed receipt,
+ciphertext hash/size and source hashes, mounts a dedicated disposable AES-256
+encrypted APFS disk image, extracts only inside that volume, checks metadata
+and initializes one isolated PostgreSQL instance with Docker network none,
+no ports, no application, no providers, no cron/network extensions or logs.
+The exact local bootstrap role `supabase_admin` is created once; role-only
+restore removes only its single duplicate CREATE statement and restores all
+other roles/attributes/memberships. Unknown role/extension configuration or
+errors fail closed. `pg_restore --exit-on-error --single-transaction` is
+required; no --no-owner, --no-acl or blanket error ignoring. Restore must
+match actual exact production ledger hash, full function manifest
+(owner/ACL/body), aggregate table counts, and role/extension metadata.
+Rehash ciphertext after restore; destroy the isolated runtime and temporary
+encrypted volume before signing proof. No plaintext or content leaves the
+encrypted volume; only durable local ciphertext retained.
 
-The signed proof is canonical JSON sorted keys, UTF-8 bytes without trailing
-newline (UTC timestamps in seconds or milliseconds). It repeats every exact
-receipt project/source/run/ciphertext/ledger/schema/aggregate/platform digest,
-adds receipt SHA256, completed_at, restore_exit_code=0, isolated=true,
-artifact_deleted=true, actual pg_restore_version and exact restore_image.
-Sign the exact bytes on Mac with the owner-only Ed25519 signing identity via
-OpenSSH SSHSIG namespace `vishar-crm-backup-v1`; public key has no comment and
-principal `vishar-crm-owner`. The protected release gate verifies source/run
-receipt and signed proof, not a flag or self-reported filename. Only the
-same canonical SHA may be used for backup and apply; if changed, stop.
-The backup receipt is valid for 36 hours. No subsequent application decision
-or activation is implied by backup success.
-
-## Failure
-
-If the job/transfer/restore fails or artifact deletion is not confirmed,
-remove the exact backup approval ref/variable, keep migration frozen, report
-only the blocker, and preserve safe existing service. No paid fallback,
-automatic mutation or migration re-run.
+Signed receipts and proof use canonical JSON UTF-8 sorted keys without
+trailing newline and SSHSIG namespace `vishar-crm-backup-v1`, principal
+`vishar-crm-owner`. The owner keeps private signing key on Mac. Pass only
+the exact signed metadata payloads/signatures/public key via **protected
+environment secrets** for one exact authorized apply; no raw logs,
+public repo files or comments. The local-only branch of the gate checks
+both signatures, exact script/source identity, project, live ordered ledger,
+ciphertext/digest/restore metadata and backup freshness <=36h. No generic
+approval flag. If any check fails, stop and keep current production.
+No automatic retry or migration application from the backup/restore scripts.
