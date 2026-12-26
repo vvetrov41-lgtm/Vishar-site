@@ -49,6 +49,7 @@ paths:
     patch:
       operationId: updateProjectDeposit
       summary: Update project deposit amount and status
+      description: Legacy status marker only, not a received-payment record. For one received deposit covering multiple confirmed future tattoo sessions, use recordGroupedSessionDepositReceipt with the exact agreed allocations; never fall back to status paid when a receipt is refused.
       x-openai-isConsequential: true
       parameters:
         - {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
@@ -142,7 +143,7 @@ paths:
       operationId: confirmProjectDepositManually
       summary: "Record that the project deposit was paid outside Vishar payments"
       x-openai-isConsequential: true
-      description: "Money action. Only when the user states the deposit was actually received."
+      description: "Money action. Only when the user states the deposit was actually received. For one received payment covering multiple confirmed future tattoo sessions, use recordGroupedSessionDepositReceipt instead; do not use a legacy paid marker if this operation is refused."
       parameters:
         - {name: "project_id", in: "path", required: true, schema: {type: "string", format: "uuid"}}
       requestBody:
@@ -241,7 +242,7 @@ paths:
       operationId: recordGroupedSessionDepositReceipt
       summary: "Record one received deposit across several tattoo sessions"
       x-openai-isConsequential: true
-      description: "Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. Do not assume allocations or request a new payment. Reuse the same request ID on identical retries."
+      description: "Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. A project cost estimate is not required; each session needs its agreed price. Do not fall back to project paid status, assume allocations or request a new payment. Reuse the same request ID on identical retries."
       requestBody:
         required: true
         content:

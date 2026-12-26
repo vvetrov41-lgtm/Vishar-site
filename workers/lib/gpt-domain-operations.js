@@ -399,7 +399,7 @@ export const DOMAIN_OPERATIONS = Object.freeze([
       p.dateTime('occurred_at', 'p_occurred_at'),
     ],
     summary: 'Record that the project deposit was paid outside Vishar payments',
-    description: 'Money action. Only when the user states the deposit was actually received.',
+    description: 'Money action. Only when the user states the deposit was actually received. For one received payment covering multiple confirmed future tattoo sessions, use recordGroupedSessionDepositReceipt instead; do not use a legacy paid marker if this operation is refused.',
   }),
   op({
     id: 'recordSessionReceipt', domain: 'Project Finance', method: 'POST',
@@ -426,7 +426,7 @@ export const DOMAIN_OPERATIONS = Object.freeze([
       p.dateTime('occurred_at', 'p_occurred_at'),
     ],
     summary: 'Record one received deposit across several tattoo sessions',
-    description: 'Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. Do not assume allocations or request a new payment. Reuse the same request ID on identical retries.',
+    description: 'Money action. Use only when the operator confirms one actual received payment, its exact total and the agreed allocation to each of 2–12 distinct sessions in one project. Use this once, not separate session receipts. Read current appointments first. A project cost estimate is not required; each session needs its agreed price. Do not fall back to project paid status, assume allocations or request a new payment. Reuse the same request ID on identical retries.',
   }),
   op({
     id: 'requestGroupedSessionDeposit', domain: 'Project Finance', method: 'POST', path: '/v1/sessions/deposit-request',

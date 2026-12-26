@@ -306,6 +306,7 @@ paths:
     patch:
       operationId: updateProjectDeposit
       summary: Update project deposit amount and status
+      description: Legacy status marker only, not a received-payment record. For one received deposit covering multiple confirmed future tattoo sessions, use recordGroupedSessionDepositReceipt with the exact agreed allocations; never fall back to status paid when a receipt is refused.
       x-openai-isConsequential: true
       parameters:
         - {name: project_id, in: path, required: true, schema: {type: string, format: uuid}}
