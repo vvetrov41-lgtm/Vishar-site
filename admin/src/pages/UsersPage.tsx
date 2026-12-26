@@ -66,26 +66,6 @@ export function UsersPage() {
       {actionError ? <div className="notice warn" role="alert">{actionError}</div> : null}
       {actionSuccess ? <div className="notice ok" role="status">{actionSuccess}</div> : null}
 
-      <section className="team-section" aria-labelledby="team-invite-title">
-        <div className="team-heading">
-          <div>
-            <h2 id="team-invite-title">{t('users.inviteTitle')}</h2>
-            <p>{t('users.inviteHint')}</p>
-          </div>
-        </div>
-        <InviteForm
-          artists={data.artists}
-          busy={busy}
-          configured={api.teamInviteConfigured}
-          onInvite={async (invite) => {
-            await run(
-              () => api.inviteStaff(invite),
-              t('users.inviteSuccess')
-            );
-          }}
-        />
-      </section>
-
       <section className="team-section" aria-labelledby="team-members-title">
         <div className="team-heading">
           <div>
@@ -165,6 +145,26 @@ export function UsersPage() {
             );
           })}
         </div>
+      </section>
+
+      <section className="team-section" aria-labelledby="team-invite-title">
+        <div className="team-heading">
+          <div>
+            <h2 id="team-invite-title">{t('users.inviteTitle')}</h2>
+            <p>{t('users.inviteHint')}</p>
+          </div>
+        </div>
+        <InviteForm
+          artists={data.artists}
+          busy={busy}
+          configured={api.teamInviteConfigured}
+          onInvite={async (invite) => {
+            await run(
+              () => api.inviteStaff(invite),
+              t('users.inviteSuccess')
+            );
+          }}
+        />
       </section>
 
       <p className="notice">{t('users.notice')}</p>

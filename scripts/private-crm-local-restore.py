@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""One owner Mac encrypted-volume restore of the actual logical backup.
+No external service, exposed ports, production password, or raw restore logs.
+"""
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import pathlib
+import re
+import secrets
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import zipfile
+import base64
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+PROJECT = "vfjexhfdbrjmuxfdvbdx"
+IMAGE = "supabase/postgres@sha256:9c09909e66c4da304b3fa280216670408ed76c7587d6c3887e3ed016cd5993da"
+SCRIPTS = {
+    "backup_script_sha256": "scripts/private-crm-encrypted-backup.py",
+    "restore_script_sha256": "scripts/private-crm-local-restore.py",
+    "integrity_script_sha256": "scripts/private-crm-backup-integrity.sql",
+    "platform_script_sha256": "scripts/private-crm-backup-platform.sql",
+    "manifest_script_sha256": "scripts/function-manifest.sql",
+}
+ENTRIES = {"database.dump", "roles.sql", "function-manifest.tsv", "integrity.tsv", "platform.tsv"}
+NAMESPACE = "vishar-crm-backup-v1"
+OWNER_DIR = pathlib.Path.home() / "Library/Application Support/VisharCRM/EncryptedBackup"
+AGE_HASH = "07af3c9eb6db71ff3a59ab89a08fa7af08bd80bbf4d8295b1c5fe0a61de2dc81"
+KEYGEN_HASH = "950cb06b5860ead929d6723d71e9aa126ff6a70f49ed3c7084a1e416dd78f152"
+DOCKER = pathlib.Path("/Applications/Docker.app/Contents/Resources/bin/docker")
+DOCKER_HASH = "c64e792d83a9c36be40ca8fc03a6f9507359fb17ca366e327558ccc001ae9870"
+SOCKET = pathlib.Path.home() / ".docker/run/docker.sock"
+DOCKER_ENV = {"HOME": str(pathlib.Path.home()), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "C"}
+
+def need(ok, why):
+    if not ok:
+        raise RuntimeError(why)
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+def hash_file(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+VPS_REF = "refs/heads/release/private-crm-rc1636-backend-auth-image-backup"
+VPS_WORKFLOW = ".github/workflows/deploy-private-production-database.yml"
+VPS_SCRIPTS = {"runner_script_sha256":"scripts/private-crm-ci-encrypted-backup.py",
+               "receiver_script_sha256":"scripts/private-crm-vps-backup-receiver.py"}
+VPS_SIDE_KEYS = {"version","transfer_nonce","encrypted_sha256","encrypted_bytes","received_at",
+                 "receiver_script_sha256","upload_key_fingerprint_sha256","vps_host_key_sha256"}
+VPS_PROOF_KEYS = ("transfer_nonce","backup_workflow_run_id","receiver_receipt_sha256","runner_receipt_sha256",
+                  "receiver_script_sha256","runner_script_sha256")
+
+def read_canonical(path):
+    need(path.is_file() and not path.is_symlink() and path.stat().st_uid==os.getuid()
+         and stat.S_IMODE(path.stat().st_mode)==0o600 and path.stat().st_size<=65536,"Unsafe receipt metadata")
+    raw=path.read_bytes(); value=json.loads(raw); need(canonical(value)==raw,"Noncanonical receipt metadata")
+    return value
+
+def combine_vps_receipts(inside,side):
+    need(set(side)==VPS_SIDE_KEYS and side["version"]==1,"Unexpected receiver receipt")
+    for k in ("transfer_nonce","receiver_script_sha256","upload_key_fingerprint_sha256","vps_host_key_sha256"):
+        need(inside[k]==side[k],"Transfer receipt mismatch")
+    return {**inside,**{k:side[k] for k in ("encrypted_sha256","encrypted_bytes","received_at")},
+            "receiver_receipt_sha256":sha(canonical(side)),"runner_receipt_sha256":sha(canonical(inside))}
+
+def verify_vps_workflow(run_id,source):
+    need(re.fullmatch(r"[1-9][0-9]{1,19}",run_id),"Invalid workflow run")
+    base="https://api.github.com/repos/vvetrov41-lgtm/Vishar-site/actions/runs/"+run_id
+    def get(suffix):
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*args,**kwargs): return None
+        request=urllib.request.Request(base+suffix,headers={"Accept":"application/vnd.github+json","User-Agent":"Vishar-CRM-backup-verifier"})
+        with urllib.request.build_opener(NoRedirect()).open(request,timeout=15) as response:
+            need(response.status==200,"Workflow readback failed"); raw=response.read(1024*1024+1); need(len(raw)<=1024*1024,"Workflow metadata too large")
+        return json.loads(raw)
+    run=get(""); need(str(run["id"])==run_id and run["head_sha"]==source and run["head_branch"]==VPS_REF.removeprefix("refs/heads/")
+        and run["path"]==VPS_WORKFLOW and run["event"]=="workflow_dispatch" and run["run_attempt"]==1
+        and run["status"]=="completed" and run["conclusion"]=="success"
+        and run["actor"]["login"]=="vvetrov41-lgtm" and run["triggering_actor"]["login"]=="vvetrov41-lgtm","Unverified protected backup run")
+    jobs=get("/attempts/1/jobs?per_page=100"); need(jobs["total_count"]==len(jobs["jobs"])==2,"Unexpected backup job count")
+    backup=[j for j in jobs["jobs"] if j["name"]=="Private CRM encrypted backup transfer"]
+    mutation=[j for j in jobs["jobs"] if j["name"]=="Private CRM production database gate"]
+    need(len(backup)==len(mutation)==1 and backup[0]["conclusion"]=="success" and mutation[0]["conclusion"]=="skipped","Backup/mutation separation not proven")
+    steps=[x for x in backup[0]["steps"] if x["name"]=="Create and transfer encrypted backup"]
+    need(len(steps)==1 and steps[0]["conclusion"]=="success","Transfer step not proven")
+    need(get("/artifacts")["total_count"]==0,"Public backup artifact forbidden")
+
+def verify_vps_expected(expected,side,directory,source):
+    keys={"version","transfer_nonce","source_sha","backup_workflow_run_id","upload_key_fingerprint_sha256","vps_host_key_sha256","vps_deleted"}
+    need(set(expected)==keys and expected["version"]==1 and expected["vps_deleted"] is True,"Private destination cleanup not confirmed")
+    need(expected["source_sha"]==source and expected["transfer_nonce"]==directory.name==side["transfer_nonce"],"Wrong transfer selection")
+    for k in ("upload_key_fingerprint_sha256","vps_host_key_sha256"):
+        need(re.fullmatch(r"[a-f0-9]{64}",expected[k]) and expected[k]==side[k],"Wrong transport key selection")
+    # Existing strict owner VPS host pin, no network or credential read here.
+    known=pathlib.Path.home()/".ssh/vishar-commander-hermes-ro/known_hosts"
+    pins=[]
+    for line in known.read_text().splitlines():
+        fields=line.split()
+        if len(fields)>=3 and fields[1]=="ssh-ed25519": pins.append(sha(base64.b64decode(fields[2],validate=True)))
+    need(expected["vps_host_key_sha256"] in pins,"Owner VPS host pin not confirmed")
+    verify_vps_workflow(expected["backup_workflow_run_id"],source)
+
+def docker_cmd(command):
+    return [str(DOCKER), "--host", "unix://" + str(SOCKET), *command]
+
+def run(command, **kwargs):
+    if command[0] == "docker":
+        return subprocess.run(docker_cmd(command[1:]), env=DOCKER_ENV, check=True, stderr=subprocess.DEVNULL, **kwargs)
+    return subprocess.run(command, check=True, stderr=subprocess.DEVNULL, **kwargs)
+
+def docker_status(command):
+    return subprocess.run(docker_cmd(command), env=DOCKER_ENV, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL).returncode
+
+def verify_local_docker():
+    need(DOCKER.is_file() and DOCKER.resolve() == DOCKER and hash_file(DOCKER) == DOCKER_HASH,
+         "Unexpected Docker executable")
+    need(SOCKET.exists() and not SOCKET.is_symlink() and stat.S_ISSOCK(SOCKET.stat().st_mode)
+         and SOCKET.stat().st_uid == os.getuid(), "Local Docker Unix socket not confirmed")
+    context = subprocess.check_output([str(DOCKER), "context", "inspect", "desktop-linux", "--format",
+                "{{.Endpoints.docker.Host}}"], env=DOCKER_ENV, stderr=subprocess.DEVNULL, text=True).strip()
+    need(context == "unix://" + str(SOCKET), "Desktop context endpoint mismatch")
+    server = run(["docker","info","--format","{{.Name}}|{{.OperatingSystem}}"], stdout=subprocess.PIPE).stdout.decode().strip()
+    need(server == "docker-desktop|Docker Desktop", "Expected local Docker Desktop")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--vps-transfer", action="store_true")
+    parser.add_argument("--source-sha", required=True)
+    parser.add_argument("--run-directory", required=True, type=pathlib.Path)
+    parser.add_argument("--age-binary", required=True, type=pathlib.Path)
+    parser.add_argument("--age-identity", required=True, type=pathlib.Path)
+    parser.add_argument("--signing-key", required=True, type=pathlib.Path)
+    args = parser.parse_args()
+    need(sys.platform == "darwin" and re.fullmatch(r"[a-f0-9]{40}", args.source_sha), "Owner Mac and exact SHA required")
+    need(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip() == args.source_sha, "Source mismatch")
+    need(not subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).strip(), "Dirty source")
+    need(OWNER_DIR.is_dir() and OWNER_DIR.resolve() == OWNER_DIR and stat.S_IMODE(OWNER_DIR.stat().st_mode) == 0o700
+         and OWNER_DIR.stat().st_uid == os.getuid(), "Unsafe owner directory")
+    need(args.age_binary == OWNER_DIR / "age/age"
+         and args.age_identity == OWNER_DIR / "backup-age-classic-identity.txt"
+         and args.signing_key == OWNER_DIR / "restore-signing-key", "Expected fixed owner-local paths")
+    for binary, digest in ((args.age_binary, AGE_HASH), (args.age_binary.with_name("age-keygen"), KEYGEN_HASH)):
+        need(binary.is_file() and not binary.is_symlink() and binary.resolve() == binary and hash_file(binary) == digest,
+             "Unreviewed age binary")
+    for key in (args.age_identity, args.signing_key):
+        need(key.is_file() and not key.is_symlink() and key.resolve() == key and stat.S_IMODE(key.stat().st_mode) == 0o600 and key.stat().st_uid == os.getuid(), "Unsafe key")
+    directory = args.run_directory.resolve(strict=True)
+    need(args.run_directory == directory and directory.parent == OWNER_DIR / "backups"
+         and directory.parent.resolve() == directory.parent and not args.run_directory.is_symlink()
+         and stat.S_IMODE(directory.parent.stat().st_mode) == 0o700 and directory.parent.stat().st_uid == os.getuid()
+         and stat.S_IMODE(directory.stat().st_mode) == 0o700
+         and directory.stat().st_uid == os.getuid(), "Unsafe run directory")
+    receipt_file = directory / "backup-receipt.json"
+    signature = directory / "backup-receipt.json.sig"
+    ciphertext = directory / "database.zip.age"
+    proof_file = directory / "restore-proof.json"
+    need(ciphertext.is_file() and not ciphertext.is_symlink() and ciphertext.stat().st_uid==os.getuid()
+         and stat.S_IMODE(ciphertext.stat().st_mode)==0o600,"Missing exact ciphertext")
+    need(re.fullmatch(r"[a-f0-9]{32}",directory.name) and not proof_file.exists(),"Invalid or completed restore")
+    os.umask(0o077)
+    recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
+    def verify_receipt(receipt):
+        need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
+             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==468
+             and receipt["ledger_head"]=="20261221083000" and receipt["ledger_sha256"]=="bdc2c6e2e2f0ba15bf570ffae9eff9326d2494845ca82deb03ca1843919a6ed8","Unexpected backup identity")
+        created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
+        need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
+        paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS
+        need(all(receipt[k]==hash_file(ROOT/path) for k,path in paths.items()),"Backup source differs")
+        need(ciphertext.stat().st_size==receipt["encrypted_bytes"] and hash_file(ciphertext)==receipt["encrypted_sha256"],"Ciphertext mismatch")
+        need(sha(recipient.encode())==receipt["recipient_sha256"],"Wrong owner age identity")
+    if args.vps_transfer:
+        need(not receipt_file.exists() and not signature.exists(),"VPS receipt already signed")
+        side=read_canonical(directory/"receiver-receipt.json"); expected=read_canonical(directory/"transport-expected.json")
+        need(set(side)==VPS_SIDE_KEYS and side["version"]==1 and 1024<side["encrypted_bytes"]<=2*1024**3,"Unexpected receiver receipt")
+        need(side["encrypted_bytes"]==ciphertext.stat().st_size and side["encrypted_sha256"]==hash_file(ciphertext),"Receiver ciphertext mismatch")
+        verify_vps_expected(expected,side,directory,args.source_sha)
+    else:
+        for path in (receipt_file,signature): need(path.is_file() and not path.is_symlink(),"Missing exact backup file")
+        receipt_bytes=receipt_file.read_bytes(); receipt=json.loads(receipt_bytes)
+        need(canonical(receipt)==receipt_bytes and receipt["backup_kind"]=="supabase-postgresql-logical-local-v1","Unexpected local backup receipt")
+        verify_receipt(receipt)
+        signer_file=directory/"restore-allowed-signers"
+        public=subprocess.check_output(["/usr/bin/ssh-keygen","-y","-f",str(args.signing_key)],text=True).strip().split()
+        need(len(public)>=2 and public[0]=="ssh-ed25519","Expected owner signing key")
+        signer_file.write_text("vishar-crm-owner "+" ".join(public[:2])+"\n")
+        try:
+            run(["/usr/bin/ssh-keygen","-Y","verify","-f",str(signer_file),"-I","vishar-crm-owner","-n",NAMESPACE,"-s",str(signature)],input=receipt_bytes,stdout=subprocess.DEVNULL)
+        finally: signer_file.unlink(missing_ok=True)
+
+    # Do not start Docker Desktop automatically; the owner/operator prepares its
+    # local runtime and pinned image. Only a single disposable DB container.
+    verify_local_docker()
+    run(["docker", "image", "inspect", IMAGE], stdout=subprocess.DEVNULL)
+    run(["docker", "run", "--rm", "--pull=never", "--network", "none", "--log-driver", "none",
+         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
+         "--entrypoint", "/bin/sh", IMAGE, "-c",
+         "test -x /usr/lib/postgresql/17/bin/initdb && test -x /usr/lib/postgresql/17/bin/pg_restore && id postgres"],
+        stdout=subprocess.DEVNULL)
+    tag = "vishar-crm-restore-" + directory.name
+    image_file = directory / (tag + ".sparsebundle")
+    mount = directory / "restore-volume"
+    need(not image_file.exists() and not mount.exists(), "Existing restore residue; do not repeat")
+    mount.mkdir(mode=0o700)
+    passphrase = (secrets.token_urlsafe(48) + "\n").encode()
+    mounted = False
+    container = False
+    try:
+        run(["hdiutil", "create", "-size", "8g", "-type", "SPARSEBUNDLE", "-fs", "APFS",
+             "-volname", tag, "-encryption", "AES-256", "-stdinpass", str(image_file)],
+            input=passphrase, stdout=subprocess.DEVNULL)
+        encrypted = run(["hdiutil", "isencrypted", str(image_file)], stdout=subprocess.PIPE).stdout
+        need(b"YES" in encrypted.upper() or b"TRUE" in encrypted.upper(), "Encrypted volume not confirmed")
+        run(["hdiutil", "attach", "-stdinpass", "-nobrowse", "-mountpoint", str(mount), str(image_file)],
+            input=passphrase, stdout=subprocess.DEVNULL)
+        mounted = True
+        del passphrase
+        need(os.path.ismount(mount), "Encrypted volume mount not verified")
+        # All transient plaintext exists only inside this encrypted APFS image.
+        zip_path = mount / "data.zip"
+        with zip_path.open("xb") as decrypted:
+            run([str(args.age_binary), "-d", "-i", str(args.age_identity), str(ciphertext)],
+                stdout=decrypted)
+        with zipfile.ZipFile(zip_path) as z:
+            entries=ENTRIES|{"runner-receipt.json"} if args.vps_transfer else ENTRIES
+            need(len(z.namelist())==len(entries) and set(z.namelist())==entries,"Unexpected encrypted archive members")
+            for name in sorted(entries):
+                with z.open(name) as src, (mount / name).open("xb") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+        zip_path.unlink()
+        if args.vps_transfer:
+            inside=read_canonical(mount/"runner-receipt.json")
+            need(inside["backup_kind"]=="supabase-postgresql-logical-vps-v1" and inside["backup_workflow_run_id"]==expected["backup_workflow_run_id"]
+                 and inside["backup_workflow_run_attempt"]==1 and inside["backup_workflow_ref"]==VPS_REF and inside["backup_workflow_path"]==VPS_WORKFLOW
+                 and inside["backup_workflow_head_sha"]==args.source_sha,"Unexpected runner identity")
+            receipt=combine_vps_receipts(inside,side); receipt_bytes=canonical(receipt); verify_receipt(receipt)
+        for file, key in (("function-manifest.tsv","schema_manifest_sha256"),
+                          ("integrity.tsv","aggregate_sha256"),("platform.tsv","platform_sha256")):
+            need(hash_file(mount / file) == receipt[key], "Archive metadata mismatch")
+        platform = (mount / "platform.tsv").read_text()
+        # Actual production metadata was reviewed before this run. No cron or
+        # pg_net extension is installed; refuse any new extension unexpectedly.
+        extensions = {line.split("\t")[1] for line in platform.splitlines() if line.startswith("extension\t")}
+        need(extensions == {"citext","pg_stat_statements","pgcrypto","plpgsql","supabase_vault","uuid-ossp"},
+             "Unexpected extension inventory; no restore")
+        need(any(line.startswith("role\tsupabase_admin\t") for line in platform.splitlines()), "Unexpected bootstrap role")
+        # Bootstrap the exact existing supabase_admin role, then restore every
+        # other source role and all attributes/memberships; no ignored errors.
+        roles_path = mount / "roles.sql"
+        roles = roles_path.read_text()
+        roles, removed = re.subn(r'^CREATE ROLE (?:"supabase_admin"|supabase_admin);\s*$', "", roles, flags=re.MULTILINE)
+        need(removed == 1, "Unexpected bootstrap-role statement")
+        roles_path.write_text(roles)
+        data = mount / "pgdata"
+        data.mkdir(mode=0o777)
+        data.chmod(0o777)  # container postgres user initializes this disposable directory
+        run(["docker", "run", "--rm", "-d", "--pull=never", "--name", tag, "--network", "none",
+             "--log-driver", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
+             "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
+             "--memory", "2g", "--cpus", "2", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
+             "--user", "postgres", "-v", str(data)+":/var/lib/postgresql/data",
+             "--entrypoint", "/bin/sh", IMAGE, "-ec",
+             "export PATH=/usr/lib/postgresql/17/bin:$PATH; "
+             "initdb --pgdata=/var/lib/postgresql/data --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
+             "exec postgres -D /var/lib/postgresql/data -c listen_addresses='' -c unix_socket_directories=/tmp "
+             "-c shared_preload_libraries=pg_stat_statements,supabase_vault -c logging_collector=off"],
+            stdout=subprocess.DEVNULL)
+        container = True
+        info = json.loads(run(["docker", "inspect", tag], stdout=subprocess.PIPE).stdout)[0]
+        need(info["HostConfig"]["NetworkMode"] == "none" and not info["HostConfig"]["PortBindings"]
+             and info["Config"]["Image"] == IMAGE
+             and info["Config"]["Labels"]["io.vishar.crm.restore-only"] == receipt["local_run_id"]
+             and info["HostConfig"]["LogConfig"]["Type"] == "none"
+             and info["HostConfig"]["ReadonlyRootfs"] is True
+             and set(info["HostConfig"]["Tmpfs"]) == {"/tmp","/run"}
+             and info["HostConfig"]["Tmpfs"]["/tmp"] == "rw,nosuid,nodev,size=64m"
+             and info["HostConfig"]["Tmpfs"]["/run"] == "rw,nosuid,nodev,size=16m"
+             and [(m["Source"],m["Destination"]) for m in info["Mounts"] if m["Type"] == "bind"] == [(str(data),"/var/lib/postgresql/data")]
+             and all(m["Type"] == "bind" or (m["Type"] == "tmpfs" and m["Destination"] in ("/tmp","/run")) for m in info["Mounts"]),
+             "Restore runtime isolation not proven")
+        pgbin = "/usr/lib/postgresql/17/bin/"
+        psql = ["docker","exec","-i",tag,pgbin+"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h","/tmp","-U","supabase_admin","-d","postgres"]
+        for attempt in range(30):
+            if docker_status(["exec",tag,pgbin+"pg_isready","-h","/tmp","-U","supabase_admin","-d","postgres"]) == 0:
+                break
+            time.sleep(2)
+        else:
+            raise RuntimeError("Isolated PG17 did not start")
+        with roles_path.open("rb") as role_input:
+            run(psql + ["--single-transaction"], stdin=role_input, stdout=subprocess.DEVNULL)
+        restore = ["docker","exec","-i",tag,pgbin+"pg_restore"]
+        version = run(restore+["--version"], stdout=subprocess.PIPE).stdout.decode().strip()
+        need(re.fullmatch(r"pg_restore \(PostgreSQL\) 17\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", version), "Expected PG17 restore")
+        with (mount / "database.dump").open("rb") as original:
+            run(restore+["--exit-on-error","--single-transaction","-h","/tmp","-U","supabase_admin","-d","postgres"],
+                stdin=original, stdout=subprocess.DEVNULL)
+        def query(sql):
+            return run(psql, input=sql, stdout=subprocess.PIPE).stdout
+        ledger = query(b"""SELECT count(*) || '|' || max(version) || '|' ||
+          encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex')
+          FROM supabase_migrations.schema_migrations;""").decode().strip()
+        need(ledger == f"{receipt['ledger_count']}|{receipt['ledger_head']}|{receipt['ledger_sha256']}", "Restored ledger mismatch")
+        for path,key in (("scripts/function-manifest.sql","schema_manifest_sha256"),
+                         ("scripts/private-crm-backup-integrity.sql","aggregate_sha256"),
+                         ("scripts/private-crm-backup-platform.sql","platform_sha256")):
+            need(sha(query((ROOT / path).read_bytes())) == receipt[key], "Restored metadata mismatch")
+
+        # Recheck actual complete artifact bytes after restore.
+        need(hash_file(ciphertext) == receipt["encrypted_sha256"], "Ciphertext changed")
+        proof = {"version":1,"backup_receipt_sha256":sha(receipt_bytes),
+                 **{k:receipt[k] for k in ("project_ref","source_sha","local_run_id","encrypted_sha256",
+                  "ledger_count","ledger_head","ledger_sha256","schema_manifest_sha256","aggregate_sha256",
+                  "platform_sha256","backup_script_sha256","restore_script_sha256")},
+                 "completed_at":datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),
+                 "restore_exit_code":0,"isolated":True,"pg_restore_version":version,"restore_image":IMAGE}
+        if args.vps_transfer: proof.update({k:receipt[k] for k in VPS_PROOF_KEYS})
+        # Proof is not emitted until isolated DB and encrypted image cleanup.
+    finally:
+        # A failed container may already have been auto-removed. Confirm the
+        # local daemon is still available and the exact container is absent
+        # before detaching; a real cleanup failure never yields proof.
+        if container:
+            verify_local_docker()
+            if docker_status(["inspect",tag]) == 0:
+                docker_status(["stop","-t","10",tag])
+            need(docker_status(["inspect",tag]) != 0 and docker_status(["info"]) == 0,
+                 "Restore container not confirmed absent; encrypted volume retained")
+        if mounted:
+            run(["hdiutil","detach",str(mount)], stdout=subprocess.DEVNULL)
+        need(not os.path.ismount(mount), "Restore volume still mounted; no proof")
+        if image_file.exists():
+            shutil.rmtree(image_file)
+        mount.rmdir()
+    if args.vps_transfer:
+        receipt_file.write_bytes(receipt_bytes)
+        try: run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(receipt_file)],stdout=subprocess.DEVNULL)
+        except BaseException:
+            receipt_file.unlink(missing_ok=True); signature.unlink(missing_ok=True); raise
+    proof_file.write_bytes(canonical(proof))
+    run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
+        stdout=subprocess.DEVNULL)
+    print("Encrypted local restore verified and signed. Run: " + receipt["local_run_id"])
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException:
+        print("Local restore not verified; no accepted proof", file=sys.stderr)
+        sys.exit(1)

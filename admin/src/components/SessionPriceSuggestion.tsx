@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { useLanguage } from '../lib/i18n';
 import { useApi } from '../lib/session';
 import {
@@ -11,17 +11,35 @@ import {
 // One read per artist / project per page load; rates change rarely and a
 // stale suggestion is harmless because the operator still sees the price.
 const pricingCache = new Map<string, Promise<ArtistSessionPricing | null>>();
-const projectRateCache = new Map<string, Promise<{ rate: number | null; currency: string | null }>>();
+type ProjectRate = { rate: number | null; currency: string | null };
+const projectRateCache = new Map<string, Promise<ProjectRate | null>>();
+
+// Bumped when rates are saved here, so a form that is already open re-reads them.
+let generation = 0;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+function useCacheGeneration() {
+  return useSyncExternalStore(subscribe, () => generation);
+}
 
 export function clearSessionPricingCache(artistId?: string) {
   if (artistId) pricingCache.delete(artistId);
   else pricingCache.clear();
   projectRateCache.clear();
+  generation += 1;
+  listeners.forEach((listener) => listener());
 }
 
-export function useArtistSessionPricing(artistId: string | null | undefined, enabled: boolean) {
+// null means unread (pending or failed); `value` is what the read returned.
+export function useArtistPricingRead(artistId: string | null | undefined, enabled: boolean) {
   const api = useApi();
-  const [pricing, setPricing] = useState<ArtistSessionPricing | null>(null);
+  const version = useCacheGeneration();
+  const [pricing, setPricing] = useState<{ artistId: string; version: number; value: ArtistSessionPricing } | null>(null);
 
   useEffect(() => {
     if (!enabled || !artistId) {
@@ -31,21 +49,29 @@ export function useArtistSessionPricing(artistId: string | null | undefined, ena
     let cancelled = false;
     let request = pricingCache.get(artistId);
     if (!request) {
-      request = api.getArtistSessionPricing(artistId).catch(() => null);
+      // A failed read is not cached: the next visit asks again.
+      const attempt = api.getArtistSessionPricing(artistId).catch(() => {
+        // Only this attempt: a newer read may hold the key by now.
+        if (pricingCache.get(artistId) === attempt) pricingCache.delete(artistId);
+        return null;
+      });
+      request = attempt;
       pricingCache.set(artistId, request);
     }
     void request.then((value) => {
-      if (!cancelled) setPricing(value);
+      if (!cancelled) setPricing(value && { artistId, version, value });
     });
     return () => { cancelled = true; };
-  }, [api, artistId, enabled]);
+  }, [api, artistId, enabled, version]);
 
-  return pricing;
+  // Never another artist's rates, or rates from before the last save.
+  return pricing && pricing.artistId === artistId && pricing.version === version ? pricing : null;
 }
 
 function useProjectHourlyRate(projectId: string | null | undefined, enabled: boolean) {
   const api = useApi();
-  const [value, setValue] = useState<{ rate: number | null; currency: string | null } | null>(null);
+  const version = useCacheGeneration();
+  const [value, setValue] = useState<(ProjectRate & { projectId: string; version: number }) | null>(null);
 
   useEffect(() => {
     if (!enabled || !projectId) {
@@ -55,21 +81,26 @@ function useProjectHourlyRate(projectId: string | null | undefined, enabled: boo
     let cancelled = false;
     let request = projectRateCache.get(projectId);
     if (!request) {
-      request = api.getProjectFinance(projectId)
+      const attempt: Promise<ProjectRate | null> = api.getProjectFinance(projectId)
         .then((finance) => ({
           rate: finance?.hourly_rate != null ? Number(finance.hourly_rate) : null,
           currency: finance?.currency ?? null,
         }))
-        .catch(() => ({ rate: null, currency: null }));
+        .catch(() => {
+          if (projectRateCache.get(projectId) === attempt) projectRateCache.delete(projectId);
+          return null;
+        });
+      request = attempt;
       projectRateCache.set(projectId, request);
     }
     void request.then((result) => {
-      if (!cancelled) setValue(result);
+      if (!cancelled) setValue(result && { ...result, projectId, version });
     });
     return () => { cancelled = true; };
-  }, [api, projectId, enabled]);
+  }, [api, projectId, enabled, version]);
 
-  return value;
+  // null means unread (pending or failed), which is not the same as no rate.
+  return value && value.projectId === projectId && value.version === version ? value : null;
 }
 
 /**
@@ -91,9 +122,16 @@ export function useSessionPriceSuggestion({
   durationMinutes: number | null;
   enabled: boolean;
 }): PriceSuggestion | null {
-  const artistPricing = useArtistSessionPricing(artistId, enabled);
+  const artist = useArtistPricingRead(artistId, enabled);
   const fetched = useProjectHourlyRate(projectId, enabled && projectHourlyRate === undefined);
   if (!enabled) return null;
+  // Until the project's own rate is known, the artist's rate would be a guess
+  // at an agreed price.
+  if (projectHourlyRate === undefined && projectId && !fetched) return null;
+  // The artist's full-day price can replace hours times rate, so their rates
+  // have to be known too.
+  if (artistId && !artist) return null;
+  const artistPricing = artist?.value ?? null;
   const rate = projectHourlyRate !== undefined ? projectHourlyRate : fetched?.rate ?? null;
   const currency = projectCurrency ?? fetched?.currency ?? null;
   return suggestSessionPrice(durationMinutes, {

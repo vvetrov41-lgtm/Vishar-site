@@ -10,6 +10,7 @@ import { LanguageSync } from './components/LanguageSync';
 import './components/AppShell.css';
 import { RequireCapability } from './components/RequireCapability';
 import { RequireControlPlane } from './components/RequireControlPlane';
+import { RouteErrorBoundary } from './components/RouteErrorBoundary';
 import { EmptyState, LoadingState } from './components/StateViews';
 import { useLanguage } from './lib/i18n';
 import { ArtistScopeProvider } from './lib/artist-scope';
@@ -108,7 +109,9 @@ export function App() {
         <AppShell>
           <LanguageSync />
           <OwnerTwoFactorBanner />
-          <Routes />
+          <RouteErrorBoundary>
+            <Routes />
+          </RouteErrorBoundary>
         </AppShell>
       </ControlPlaneAccessProvider>
     </ArtistScopeProvider>

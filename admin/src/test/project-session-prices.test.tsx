@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { App } from '../App';
+import { clearSessionPricingCache } from '../components/SessionPriceSuggestion';
 import { CLIENT_ID, PROJECT_ID, VLADIMIR_ARTIST_ID, renderWithSession } from './fixtures';
 
 const FUTURE_SESSION_ID = 'aaaa1111-2222-4333-8444-555566667777';
@@ -117,5 +118,60 @@ describe('pre-fill follows late suggestions but never overwrites typing', () => 
     await waitFor(() => {
       expect(rpcCalls.some((call) => call.name === 'set_appointment_price')).toBe(true);
     });
+  });
+
+  it('fills nothing while the artist rates are unread, keeps a typed amount, fills after a good read', async () => {
+    clearSessionPricingCache();
+    const options = {
+      role: 'owner' as const,
+      path: `/projects/${PROJECT_ID}`,
+      artistPricing: {
+        artist_id: VLADIMIR_ARTIST_ID, configured: true, currency: 'GBP', hourly_rate: 140,
+        full_day_rate: 600, full_day_hours: 7, session_deposit_amount: null, updated_at: null,
+      },
+      extraSessions: [{
+        id: FUTURE_SESSION_ID,
+        artist_id: VLADIMIR_ARTIST_ID,
+        client_id: CLIENT_ID,
+        project_id: PROJECT_ID,
+        enquiry_id: null,
+        appointment_type: 'tattoo_session',
+        status: 'confirmed',
+        start_at: futureDay(40, 11),
+        end_at: futureDay(40, 18),
+        duration_hours: 7,
+        currency: 'GBP',
+        payment_status: 'unpaid',
+        calendar_provider: 'none',
+        calendar_event_id: null,
+        calendar_version: 0,
+        notes: null,
+        cancelled_at: null,
+      }],
+    };
+    const open = async () => {
+      const panel = await screen.findByRole('region', { name: 'Session prices' });
+      return { panel, input: within(panel).getByLabelText('Session price') };
+    };
+
+    renderWithSession(<App />, { ...options, failRpc: 'get_artist_session_pricing' });
+    const failed = await open();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(failed.input).toHaveValue('');
+    expect(failed.panel).toHaveTextContent('Rates not read');
+    expect(within(failed.panel).getByRole('button', { name: /Save prices \(0\)/ })).toBeDisabled();
+    fireEvent.change(failed.input, { target: { value: '650' } });
+    expect(failed.input).toHaveValue('650');
+
+    cleanup();
+    renderWithSession(<App />, options);
+    const good = await open();
+    await waitFor(() => expect(good.input).toHaveValue('600.00'));
+
+    // A typed amount survives the rates being read again.
+    fireEvent.change(good.input, { target: { value: '650' } });
+    await act(async () => { clearSessionPricingCache(); });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(good.input).toHaveValue('650');
   });
 });

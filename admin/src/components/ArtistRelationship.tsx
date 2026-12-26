@@ -5,9 +5,12 @@ import { useLanguage } from '../lib/i18n';
 export function ArtistRelationship({
   artistIds,
   showEmpty = false,
+  bare = false,
 }: {
   artistIds: string[];
   showEmpty?: boolean;
+  /** Show the name alone; the label is still read out. */
+  bare?: boolean;
 }) {
   const { artists } = useArtistScope();
   const { t } = useLanguage();
@@ -25,7 +28,7 @@ export function ArtistRelationship({
     >
       {values.map((name) => (
         <span key={name} className="badge" aria-hidden="true">
-          {t('artistScope.label')}: {name}
+          {bare ? name : `${t('artistScope.label')}: ${name}`}
         </span>
       ))}
     </span>

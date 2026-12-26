@@ -1,0 +1,31 @@
+name: Private CRM backup tools validation
+
+on:
+  pull_request:
+    paths:
+      - scripts/prepare-private-crm-backup-tools.sh
+      - .github/workflows/private-crm-backup-tools-validation.yml
+      - .github/workflows/deploy-private-production-database.yml
+  push:
+    branches:
+      - agent/platform-telegram-self-service
+    paths:
+      - scripts/prepare-private-crm-backup-tools.sh
+      - .github/workflows/private-crm-backup-tools-validation.yml
+      - .github/workflows/deploy-private-production-database.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-tools:
+    name: Verify public-only PG17 backup tools
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare and verify exact public tools
+        run: bash scripts/prepare-private-crm-backup-tools.sh
