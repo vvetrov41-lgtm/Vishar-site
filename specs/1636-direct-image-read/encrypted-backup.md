@@ -113,8 +113,18 @@ Use only included hosted Linux CI and the existing VPS (zero new costs).
 pin, check available disk/sshd config and actual Ed25519 host key. Confirm the
 exact existing Supabase *session* pooler host from the authorized dashboard or
 existing linked configuration (project-qualified user, port 5432, not 6543).
-The runner installs signed official PG17 client and pin-verified Linux age
-1.4.0 public archive and public Supabase CA before secrets are loaded. The
+The runner uses `scripts/prepare-private-crm-backup-tools.sh` on Ubuntu 24.04
+(noble): the official signed PostgreSQL Apt repository (noble-pgdg) supplies
+PG17, with exact armored key SHA256
+`0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76` and primary
+fingerprint `B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8`, repository-scoped
+Signed-By and strict signature enforcement. Install only the selected PG17 client
+package and dependencies; verify psql/pg_dump/pg_dumpall 17.x executable versions.
+The path-filtered `Private CRM backup tools validation` workflow runs the same
+script on Ubuntu 24.04 with no protected environment or credentials; its actual
+exact-head success is mandatory before the backup-only job. Pinned Linux age
+1.4.0 and public Supabase CA are verified by the same public tools script, before
+secrets are loaded. The
 only secret-bearing step uses the existing DB password for a read-only snapshot;
 SSH and age children receive no DB password. The backup ZIP is streamed directly
 through age to SSH, no plaintext file, no output/log of database rows, receipts,

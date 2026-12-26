@@ -527,30 +527,14 @@ jobs:
           test "$(git ls-remote origin "$GITHUB_REF" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA"
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&per_page=100" \
             --jq '.workflow_runs[] | {name,status,conclusion,head_sha}' | jq -s . > "$RUNNER_TEMP/backup-ci.json"
-          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation' 'Booking host validation' 'WhatsApp production onboarding validation' 'Vishar skills integrity'; do
+          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation' 'Booking host validation' 'WhatsApp production onboarding validation' 'Vishar skills integrity' 'Private CRM backup tools validation'; do
             jq -e --arg name "$workflow" --arg sha "$GITHUB_SHA" \
               'any(.[]; .name == $name and .head_sha == $sha and .status == "completed" and .conclusion == "success")' \
               "$RUNNER_TEMP/backup-ci.json" >/dev/null
           done
       - name: Prepare pinned public tools (no production credentials)
         shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          tools="$RUNNER_TEMP/crm-backup-tools"
-          mkdir -m 700 "$tools"
-          sudo apt-get update -qq >/dev/null
-          sudo apt-get install -y --no-install-recommends postgresql-client-17 >/dev/null
-          /usr/lib/postgresql/17/bin/pg_dump --version | grep -Eq '^pg_dump \(PostgreSQL\) 17\.'
-          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 90 \
-            'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz' -o "$tools/age.tar.gz"
-          echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | (cd "$tools" && sha256sum -c -) >/dev/null
-          tar -xzOf "$tools/age.tar.gz" age/age > "$tools/age"
-          chmod 700 "$tools/age"
-          echo '6626cb0c408c915ed7a0142e07a372407b7026acc851ae9850bdfed17f5707af  age' | (cd "$tools" && sha256sum -c -) >/dev/null
-          curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 30 \
-            'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt' -o "$tools/prod-ca-2021.crt"
-          echo '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  prod-ca-2021.crt' | (cd "$tools" && sha256sum -c -) >/dev/null
+        run: bash scripts/prepare-private-crm-backup-tools.sh
       - name: Create and transfer encrypted backup
         shell: bash
         env:
