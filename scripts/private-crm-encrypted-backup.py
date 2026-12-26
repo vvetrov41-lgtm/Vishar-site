@@ -70,7 +70,7 @@ def main():
     age_version = subprocess.check_output([str(args.age_binary), "--version"], text=True).strip().removeprefix("v")
     need(age_version == "1.4.0", "Unexpected age version")
     pg_dump_version = subprocess.check_output([str(BIN / "pg_dump"), "--version"], text=True).strip()
-    need(re.fullmatch(r"pg_dump \\(PostgreSQL\\) 17\\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", pg_dump_version), "Expected native PG17 client")
+    need(re.fullmatch(r"pg_dump \(PostgreSQL\) 17\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", pg_dump_version), "Expected native PG17 client")
     # The owner enters the existing database password privately here. No
     # shell interpolation, command argument, history, file or terminal echo.
     with warnings.catch_warnings():
