@@ -15,6 +15,7 @@ import re
 import subprocess
 import sys
 import zipfile
+import warnings
 
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
 LEDGER_COUNT = 468
@@ -23,6 +24,9 @@ LEDGER_SHA = "bdc2c6e2e2f0ba15bf570ffae9eff9326d2494845ca82deb03ca1843919a6ed8"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"
 BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")
+OWNER_DIR = pathlib.Path.home() / "Library/Application Support/VisharCRM/EncryptedBackup"
+AGE_HASH = "07af3c9eb6db71ff3a59ab89a08fa7af08bd80bbf4d8295b1c5fe0a61de2dc81"
+KEYGEN_HASH = "950cb06b5860ead929d6723d71e9aa126ff6a70f49ed3c7084a1e416dd78f152"
 
 def need(ok, why):
     if not ok:
@@ -47,8 +51,19 @@ def main():
     need(re.fullmatch(r"[a-f0-9]{40}", args.source_sha), "Exact source SHA required")
     need(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip() == args.source_sha, "Source mismatch")
     need(not subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).strip(), "Dirty source")
+    need(OWNER_DIR.is_dir() and OWNER_DIR.resolve() == OWNER_DIR and not OWNER_DIR.is_symlink()
+         and stat.S_IMODE(OWNER_DIR.stat().st_mode) == 0o700 and OWNER_DIR.stat().st_uid == os.getuid(), "Unsafe owner directory")
+    need(args.directory == OWNER_DIR / "backups" and args.age_binary == OWNER_DIR / "age/age"
+         and args.age_identity == OWNER_DIR / "backup-age-classic-identity.txt"
+         and args.signing_key == OWNER_DIR / "restore-signing-key", "Expected fixed owner-local paths")
+    for binary, digest in ((args.age_binary, AGE_HASH), (args.age_binary.with_name("age-keygen"), KEYGEN_HASH)):
+        need(binary.is_file() and not binary.is_symlink() and binary.resolve() == binary
+             and sha(binary.read_bytes()) == digest, "Unreviewed age binary")
+    args.directory.mkdir(mode=0o700, exist_ok=True)
+    need(args.directory.is_dir() and args.directory.resolve() == args.directory and not args.directory.is_symlink()
+         and stat.S_IMODE(args.directory.stat().st_mode) == 0o700 and args.directory.stat().st_uid == os.getuid(), "Unsafe local backup directory")
     for key in (args.age_identity, args.signing_key):
-        need(key.is_file() and not key.is_symlink() and stat.S_IMODE(key.stat().st_mode) == 0o600, "Unsafe local key path")
+        need(key.is_file() and not key.is_symlink() and key.resolve() == key and stat.S_IMODE(key.stat().st_mode) == 0o600 and key.stat().st_uid == os.getuid(), "Unsafe local key path")
     recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
     need(re.fullmatch(r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}", recipient), "Expected native age recipient")
     need(sha(recipient.encode()) == args.recipient_sha256, "Recipient pin mismatch")
@@ -58,7 +73,9 @@ def main():
     need(re.fullmatch(r"pg_dump \\(PostgreSQL\\) 17\\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", pg_dump_version), "Expected native PG17 client")
     # The owner enters the existing database password privately here. No
     # shell interpolation, command argument, history, file or terminal echo.
-    password = getpass.getpass("Existing Supabase production database password (hidden): ")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        password = getpass.getpass("Existing Supabase production database password (hidden): ")
     need(bool(password), "Password not entered")
     env = {"PATH": str(BIN) + ":/usr/bin:/bin", "HOME": os.environ["HOME"],
            "LANG": "C", "PGHOST": HOST, "PGPORT": "5432", "PGUSER": "postgres",
@@ -82,7 +99,6 @@ def main():
 
     run_id = secrets.token_hex(16)
     out = args.directory / run_id
-    need(args.directory.is_dir() and not args.directory.is_symlink(), "Owner backup directory unavailable")
     os.umask(0o077)
     out.mkdir(mode=0o700, exist_ok=False)
     ciphertext = out / "database.zip.age"
