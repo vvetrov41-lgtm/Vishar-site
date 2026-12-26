@@ -21,6 +21,11 @@ def receive(stream,directory,nonce,cap,receiver_hash,upload_hash,host_hash,recei
     # Deliberately never remove the lock, even after a refused/partial upload.
     with exclusive(directory/'attempt.lock') as lock:
         lock.write(b'consumed\n'); lock.flush(); os.fsync(lock.fileno())
+    # Persist the exclusive lock's directory entry before reading any bytes.
+    # A crash during upload must not reopen the still-valid one-use receiver.
+    lock_dir=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try: os.fsync(lock_dir)
+    finally: os.close(lock_dir)
     partial=directory/'database.zip.age.partial'; final=directory/'database.zip.age'
     side_partial=directory/'receiver-receipt.json.partial'; side=directory/'receiver-receipt.json'
     need(not any(p.exists() or p.is_symlink() for p in (partial,final,side_partial,side)))
