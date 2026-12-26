@@ -1,0 +1,36 @@
+name: Bridge artifact publisher (dormant)
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - scripts/bridge-publisher/**
+      - .github/workflows/bridge-artifact-publisher.yml
+permissions:
+  contents: read
+concurrency:
+  group: bridge-artifact-publisher
+  cancel-in-progress: false
+jobs:
+  offline-contract:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/release/bridge-publisher'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+      - run: node --test scripts/bridge-publisher/*.test.mjs
+  publish:
+    # Hard lock: no enrolled independent issuer, provider evidence adapter or credentials yet.
+    # Do not remove solely because the synthetic contract passes.
+    if: ${{ false && github.ref == 'refs/heads/release/bridge-publisher' && github.run_attempt == '1' }}
+    needs: offline-contract
+    environment: bridge-artifact-publisher
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - run: exit 1
+
