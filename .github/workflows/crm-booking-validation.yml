@@ -232,7 +232,19 @@ jobs:
 
       - name: Verify private CRM artifact contains no staging endpoints or privileged credentials
         working-directory: .
-        run: node scripts/check-private-crm-artifact.mjs admin/dist
+        run: |
+          node scripts/check-private-crm-artifact.mjs admin/dist
+          node scripts/check-marketing-geo-artifact.mjs --self-test
+          node scripts/check-marketing-geo-artifact.mjs admin/dist false
+
+      - name: Build and verify the protected GEO read-only operator artifact
+        env:
+          VITE_CRM_SURFACE: internal
+          VITE_MARKETING_GEO_ENABLED: "true"
+          VITE_MARKETING_GEO_IMPORT_ENABLED: "false"
+        run: |
+          npm run build
+          node ../scripts/check-marketing-geo-artifact.mjs dist true
 
   admin:
     name: Private CRM
