@@ -10,6 +10,18 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / 'supabase/tests/1589_lifecycle_manual_cancel_candidate.sql'
 LIMIT = 256
+# The bounded dormant install: fail fast on writer locks, no API grant, and no
+# transaction control (db push runs the file and its history row together).
+HEADER = '''-- #1590 browser-only dormant migration. No plugin or reply-aware activation.
+-- Release is prohibited until the "do not apply" marker below is resolved by a
+-- reviewed decision. This header does not lift it.
+-- DDL takes writer-blocking locks on automation_jobs, automation_rules, sessions
+-- and artists: fail fast. supabase db push already runs this file and its history
+-- row in one transaction, so no BEGIN/COMMIT here; apply it no other way.
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+'''
+NO_GRANT = '-- No EXECUTE grant while dormant. The reviewed activation migration grants it.'
 TRIGGERS = (
     ('automation_jobs', 'lifecycle_cancel_checkin_v1_fence'),
     ('sessions', 'lifecycle_schedule_generation_checkin_v1'),
@@ -109,7 +121,8 @@ on crm_private.checkin_browser_activation for each row execute function crm_priv
     grants = re.findall(r'^grant execute on function (.+?) to authenticated;',sql,re.M)
     assert grants == ['public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)'], grants
     assert 'lifecycle_checkin_plugin_' not in sql
-    return '-- #1590 browser-only dormant migration. No plugin or reply-aware activation.\n' + sql
+    sql = replace_once(sql, f'grant execute on function {grants[0]} to authenticated;', NO_GRANT)
+    return HEADER + sql
 
 if __name__ == '__main__':
     print(render(),end='')

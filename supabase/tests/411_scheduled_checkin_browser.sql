@@ -78,12 +78,16 @@ select ok(not exists(select 1 from crm_private.lifecycle_schedule_generation_che
 select ok(not has_table_privilege('authenticated','crm_private.checkin_browser_activation','update')
  and not has_table_privilege('service_role','crm_private.checkin_browser_activation','update')
  and not has_function_privilege('authenticated','crm_private.lifecycle_cancel_admitted_core_checkin_v1(uuid,uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
+ and not has_function_privilege('authenticated','public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
  and not has_function_privilege('anon','public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute')
  and not has_function_privilege('service_role','public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)','execute'),
  'activation and private core are not accessible to API roles');
 select ok(to_regclass('crm_private.lifecycle_checkin_plugin_grant_checkin_v1') is null
  and to_regprocedure('crm_private.lifecycle_checkin_plugin_checkin_v1(uuid,uuid,text,bigint,uuid,text,uuid)') is null,
  'no installed plugin grant or RPC');
+
+-- Stands in for the activation grant, inside this rolled back test only.
+grant execute on function public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid) to authenticated;
 
 create function pg_temp.checkin_browser(p_action text,p_gen bigint default null,p_challenge uuid default null,
  p_revision text default null,p_attempt uuid default null,p_session uuid default 'c1589000-0000-4000-8000-000000000006',
