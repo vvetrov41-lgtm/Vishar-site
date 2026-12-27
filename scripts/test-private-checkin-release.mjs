@@ -41,10 +41,13 @@ for (const recorded of [undefined, '', 'true', source, gate.approvalText('b'.rep
   assert.throws(() => gate.verifyApproval(recorded, source), /owner approval/);
 }
 
-// No dry run is pinned by this change, so apply cannot pass.
+// Unpinned apply must always fail closed, independently of the committed pin.
 const committed = JSON.parse(readFileSync(gate.DRY_RUN_PIN, 'utf8'));
-assert.deepEqual(committed, { id: null, sha: null });
-assert.throws(() => gate.verifyDryRunEvidence(committed, {}, {}, 'owner'), /No protected dry run/);
+assert.deepEqual(Object.keys(committed).sort(), ['id', 'sha']);
+assert.ok((committed.id === null && committed.sha === null) ||
+  (typeof committed.id === 'string' && /^[1-9][0-9]{0,19}$/.test(committed.id) &&
+   typeof committed.sha === 'string' && /^[0-9a-f]{40}$/.test(committed.sha)));
+assert.throws(() => gate.verifyDryRunEvidence({ id: null, sha: null }, {}, {}, 'owner'), /No protected dry run/);
 const pin = { id: '9', sha: source };
 const run = { id: 9, head_sha: source, head_branch: gate.REFS.dryRun, path: gate.WORKFLOW, event: 'workflow_dispatch',
   status: 'completed', conclusion: 'success', run_attempt: 1, actor: { login: 'owner' }, triggering_actor: { login: 'owner' } };
