@@ -14,14 +14,16 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const versions = [...readdirSync('supabase/migrations').filter(f => f !== CAPTION_HISTORY.file
   && f.split('_', 1)[0] <= '20261225120000'), CAPTION_HISTORY.file].map(f => f.split('_', 1)[0]).sort();
 
-// The new pin is the image pin plus the image migration, and the backup tools use it.
+// Historical immutable check-in stage: its prior ledger is the image pin plus the image migration.
+// The current backup producer pin advances independently after an applied stage.
 assert.equal(hash(versions.slice(0, 468).join(',')), IMAGE_APPLIED_SHA256);
 assert.equal(hash(versions.slice(0, 469).join(',')), gate.PRIOR_LEDGER.ledger_sha256);
 assert.equal(LOGICAL_BACKUP.ledger_count, 468, 'the image pin is unchanged');
-for (const file of ['scripts/private-crm-encrypted-backup.py', 'scripts/private-crm-local-restore.py']) {
-  const source = readFileSync(file, 'utf8');
-  for (const value of Object.values(gate.PRIOR_LEDGER)) assert.ok(source.includes(String(value)), file);
-}
+assert.deepEqual(gate.PRIOR_LEDGER, {
+  ledger_count: 469,
+  ledger_head: '20261223084100',
+  ledger_sha256: '18f4b490841859ffe2176ffe84148d78e33bc9b03c67f98e1c4dc76b3db47766',
+});
 assert.equal(hash(readFileSync('supabase/migrations/' + gate.MIGRATION)), gate.MIGRATION_SHA256);
 assert.match(readFileSync('supabase/migrations/' + gate.MIGRATION, 'utf8'), /do not apply this to production/i);
 
@@ -149,9 +151,9 @@ const backup = workflow.slice(workflow.indexOf('\n  backup-transfer:')).split('\
 const transfer = change => spawnSync('bash', ['-c', backup], { env: { ...base, GITHUB_REPOSITORY: 'vvetrov41-lgtm/Vishar-site',
   GITHUB_REPOSITORY_OWNER: 'vvetrov41-lgtm', GITHUB_ACTOR: 'vvetrov41-lgtm', GITHUB_TRIGGERING_ACTOR: 'vvetrov41-lgtm',
   GITHUB_REF: 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup', DEPLOY: 'false', SNAPSHOT: 'false',
-  CHECKIN_SNAPSHOT: 'false', BACKUP_ONLY: 'true', PROBE_ONLY: 'false', PHRASE: 'BACKUP_PRIVATE_CRM_VPS_ONLY',
+  CHECKIN_SNAPSHOT: 'false', ATTENTION_IMAGE_ONLY: 'false', BACKUP_ONLY: 'true', PROBE_ONLY: 'false', PHRASE: 'BACKUP_PRIVATE_CRM_VPS_ONLY',
   BACKUP_APPROVED_SHA: source, BACKUP_ENABLED: 'true', ...change } }).status === 0;
 assert.ok(transfer({}), 'ordinary backup');
-assert.ok(!transfer({ CHECKIN_SNAPSHOT: 'true' }) && !transfer({ SNAPSHOT: 'true' }), 'mixed stage and backup');
+assert.ok(!transfer({ CHECKIN_SNAPSHOT: 'true' }) && !transfer({ SNAPSHOT: 'true' }) && !transfer({ ATTENTION_IMAGE_ONLY: 'true' }), 'mixed stage and backup');
 
 console.log('Check-in 102841 release gate: exact stage, approval, backup and refs PASS');
