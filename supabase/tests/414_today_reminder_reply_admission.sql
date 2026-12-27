@@ -90,6 +90,15 @@ select pg_temp.classify('no_reply_needed');
 select is(pg_temp.seen(), 'wtr', 'off: the current false alert is unchanged');
 update crm_private.conversation_reply_evidence_admission set reminder_today_enabled = true;
 select is(pg_temp.seen(), '---', 'on: an exact closing verdict clears waiting, Today and the queued reminder');
+update crm_private.conversation_reply_evidence_admission set writer_since = null;
+select is(pg_temp.seen(), 'wtr', 'writer switched off: its earlier verdict no longer suppresses');
+update crm_private.conversation_reply_evidence_admission set writer_since = now() - interval '1 day';
+select is(pg_temp.seen(), 'wtr', 're-admitted with an earlier date: the old verdict does not revive');
+-- Deleting the old row stands in for a later context: the same context keeps
+-- its old row and stays unsuppressed.
+delete from crm_private.conversation_reply_evidence;
+select pg_temp.classify('no_reply_needed');
+select is(pg_temp.seen(), '---', 'a fresh result suppresses');
 update public.communication_conversations set integration_key = 'other-account-414' where id = 'f4061111-1111-4111-8111-111111111111';
 select is(pg_temp.seen(), 'wtr', 'another account: the verdict does not apply');
 update public.communication_conversations set integration_key = 'vladimir-production' where id = 'f4061111-1111-4111-8111-111111111111';
