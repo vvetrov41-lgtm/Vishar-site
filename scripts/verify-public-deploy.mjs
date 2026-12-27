@@ -4,6 +4,7 @@
 //
 //   node scripts/verify-public-deploy.mjs --base https://<preview>.pages.dev
 //   node scripts/verify-public-deploy.mjs --base https://vishartattoo.com
+//   node scripts/verify-public-deploy.mjs --self-test
 //
 // Preview deployments of this project sit behind Cloudflare Access. To check
 // one from a terminal, export an Access service token (never commit it):
@@ -13,20 +14,20 @@
 //   1. every allowlisted page and root file returns 200;
 //   2. assets: every CSS/JS/font file plus one file per asset directory → 200;
 //   3. _headers rules apply (security headers on HTML, caching rules);
-//   4. _redirects rules apply (301 with the expected Location);
+//   4. _redirects rules apply (redirect Location, or a 200 internal rewrite);
 //   5. every git-tracked file outside the public set returns 404, as do the
 //      internal directories themselves and an unknown path.
 import { execFileSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectPublicFiles } from './build-public.mjs';
 
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const base = (args[args.indexOf('--base') + 1] || '').replace(/\/$/, '');
-if (!args.includes('--base') || !/^https?:\/\//.test(base)) {
-  console.error('Usage: verify-public-deploy.mjs --base <https://host>');
+const selfTest = args.length === 1 && args[0] === '--self-test';
+if (!selfTest && (!args.includes('--base') || !/^https?:\/\//.test(base))) {
+  console.error('Usage: verify-public-deploy.mjs --base <https://host> or --self-test');
   process.exit(2);
 }
 const CONCURRENCY = 8;
@@ -45,11 +46,14 @@ function urlForFile(file) {
   return `/${file.split('/').map(encodeURIComponent).join('/')}`;
 }
 
-async function request(urlPath, method = 'GET') {
+async function request(urlPath, method = 'GET', captureBody = false, origin = base) {
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const response = await fetch(base + urlPath, { method, redirect: 'manual', headers: accessHeaders });
-      if (method === 'GET') await response.arrayBuffer();
+      const response = await fetch(origin + urlPath, { method, redirect: 'manual', headers: origin === base ? accessHeaders : {} });
+      if (method === 'GET') {
+        const body = await response.arrayBuffer();
+        if (captureBody) return { response, body };
+      }
       return response;
     } catch (error) {
       if (attempt === 2) throw error;
@@ -66,7 +70,61 @@ async function pool(items, worker) {
   }));
 }
 
+// Pages 200 rules are internal rewrites, not redirects. Check both the
+// exact same-origin public target and the actual bytes served at the alias.
+async function checkRedirectRule([from, to, status], publicUrls, origin = base) {
+  const expected = String(status || 301);
+  if (expected === '200') {
+    // Only explicit, same-origin public targets can be used for this check.
+    if (!to.startsWith('/') || to.startsWith('//') || !publicUrls.has(to)) {
+      return `rewrite ${from}: target ${to} is not an allowlisted same-origin public URL`;
+    }
+    const alias = await request(from, 'GET', true, origin);
+    const target = await request(to, 'GET', true, origin);
+    if (alias.response.status !== 200 || alias.response.headers.has('location') ||
+      target.response.status !== 200 || target.response.headers.has('location') ||
+      target.body.byteLength === 0 || !Buffer.from(alias.body).equals(Buffer.from(target.body))) {
+      return `rewrite ${from} → ${alias.response.status} (expected 200 without Location and exact public target body ${to}; target returned ${target.response.status})`;
+    }
+    return null;
+  }
+  const response = await request(from, 'HEAD', false, origin);
+  const location = response.headers.get('location') || '';
+  if (String(response.status) !== expected || !location.endsWith(to)) {
+    return `redirect ${from} → ${response.status} ${location} (expected ${expected} ${to})`;
+  }
+  return null;
+}
+
+async function runRedirectSelfTest() {
+  const { createServer } = await import('node:http');
+  const { default: assert } = await import('node:assert/strict');
+  const body = '<html>arrival guide fixture</html>';
+  const server = createServer((req, res) => {
+    if (['/visit', '/visit/', '/arrival/fixture/'].includes(req.url)) res.end(body);
+    else if (req.url === '/wrong-content') res.end('<html>not the guide</html>');
+    else if (req.url === '/wrong-location') { res.setHeader('Location', '/arrival/fixture/'); res.end(body); }
+    else if (req.url === '/old') { res.writeHead(301, { Location: '/arrival/fixture/' }); res.end(); }
+    else { res.writeHead(404); res.end(); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    const target = '/arrival/fixture/';
+    const urls = new Set([target]);
+    for (const from of ['/visit', '/visit/']) assert.equal(await checkRedirectRule([from, target, '200'], urls, origin), null);
+    for (const from of ['/wrong-content', '/wrong-location', '/missing']) assert.match(await checkRedirectRule([from, target, '200'], urls, origin), /^rewrite /);
+    for (const to of ['/private/', '//example.test/']) assert.match(await checkRedirectRule(['/visit', to, '200'], urls, origin), /not an allowlisted/);
+    assert.equal(await checkRedirectRule(['/old', target, '301'], urls, origin), null);
+    assert.match(await checkRedirectRule(['/old', '/wrong/', '301'], urls, origin), /^redirect /);
+    console.log('PASS public deploy redirect/rewrite fixture');
+  } finally {
+    await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+}
+
 async function main() {
+  const { collectPublicFiles } = await import('./build-public.mjs');
   const probe = await request('/', 'HEAD');
   const probeLocation = probe && probe.headers.get('location');
   if (probeLocation && probeLocation.includes('cloudflareaccess.com')) {
@@ -125,12 +183,10 @@ async function main() {
   // 4. _redirects.
   const redirectRules = (await fs.readFile(path.join(rootDir, '_redirects'), 'utf8'))
     .split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#')).map((l) => l.split(/\s+/));
-  for (const [from, to, status] of redirectRules) {
-    const response = await request(from, 'HEAD');
-    const location = response.headers.get('location') || '';
-    if (String(response.status) !== String(status || 301) || !location.endsWith(to)) {
-      fail(`redirect ${from} → ${response.status} ${location} (expected ${status || 301} ${to})`);
-    }
+  const publicUrls = new Set(publicFiles.map(urlForFile));
+  for (const rule of redirectRules) {
+    const problem = await checkRedirectRule(rule, publicUrls);
+    if (problem) fail(problem);
   }
   passes.push(`${redirectRules.length} _redirects rules checked.`);
 
@@ -162,7 +218,7 @@ async function main() {
   process.exit(failures.length ? 1 : 0);
 }
 
-main().catch((error) => {
+(selfTest ? runRedirectSelfTest() : main()).catch((error) => {
   console.error(error.stack || error.message || error);
   process.exit(1);
 });
