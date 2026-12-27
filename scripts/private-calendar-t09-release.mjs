@@ -156,7 +156,7 @@ async function main([mode,...args]){
    need(prefix>=0,'Unexpected Calendar/T09 ledger; no retry');await verifyState(prefix);
    need(prefix===2,'Batch partial or absent; no retry or Worker/consumer activation');
    console.log('Exact post-manifest, calendar ACL, AI writer-only preserved');
-
+   return;
  }
  throw Error('Invalid CALENDAR_T09 gate operation');
 }

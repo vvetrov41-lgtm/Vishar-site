@@ -35,6 +35,10 @@ assert.equal(gate.classifyLedger(gate.PRIOR),0);
 assert.equal(gate.classifyLedger(gate.MID),1);
 assert.equal(gate.classifyLedger(gate.AFTER),2);
 assert.equal(gate.classifyLedger({...gate.AFTER,ledger_count:478}),-1);
+// No DB is used by this CLI control-flow assertion: successful readback must
+// explicitly exit its branch rather than fall into the invalid-command guard.
+const cliSource=readFileSync('scripts/private-calendar-t09-release.mjs','utf8');
+assert.match(cliSource,/console\.log\('Exact post-manifest, calendar ACL, AI writer-only preserved'\);\s*return;\s*}\s*throw Error\('Invalid CALENDAR_T09 gate operation'\)/);
 gate.verifyPreview(gate.FILES.join('\n'));
 for(const list of ['',gate.FILES[0],gate.FILES[1],gate.FILES.slice().reverse().join('\n'),gate.FILES.join('\n')+'\n20261227150000_unrelated.sql'])assert.throws(()=>gate.verifyPreview(list));
 const source='a'.repeat(40),p={id:'9',sha:source};
