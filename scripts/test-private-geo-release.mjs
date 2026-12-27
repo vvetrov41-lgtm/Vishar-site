@@ -41,7 +41,7 @@ const env={GITHUB_REF_NAME:gate.REFS.dryRun,GITHUB_EVENT_NAME:'workflow_dispatch
 const passes=change=>spawnSync('bash',['-c',guard],{env:{...process.env,...env,...change}}).status===0;
 assert.ok(passes({}));
 for(const change of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_TRIGGERING_ACTOR:'other'},{DEPLOY_REQUESTED:'true'},
- {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{GEO_ONLY:'false'}])assert.ok(!passes(change),JSON.stringify(change));
+ {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{GEO_ONLY:'false'},{T07_ONLY:'true'}])assert.ok(!passes(change),JSON.stringify(change));
 const apply={GITHUB_REF_NAME:gate.REFS.apply,DEPLOY_REQUESTED:'true',APPROVAL_PHRASE:'APPLY_MARKETING_GEO_SCHEMA_ONLY',GEO_APPLY_APPROVAL:gate.approvalText(source)};
 assert.ok(passes(apply));assert.ok(!passes({...apply,GEO_APPLY_APPROVAL:''}));
 console.log('Exact GEO protected ledger/preview/owner dry-run and apply source gate PASS');
