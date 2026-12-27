@@ -10,7 +10,7 @@ const env={MARKETING_GEO_IMPORT_ENABLED:'true',SUPABASE_URL:'https://synthetic-t
   PUBLIC_WRITE_RATE_LIMIT:{limit:async({key})=>{assert.ok(['geo-import:'+actor,'geo-import-ip:192.0.2.1'].includes(key));return {success:true};}}};
 let auth=0,snap=0,commit=0,uncertain=false;
 const fetchImpl=async(url,opts)=>{
-  assert.equal(opts.redirect,'error');
+  assert.equal(opts.redirect,'manual');
   if(url.endsWith('/auth/v1/user')){auth++;assert.equal(opts.headers.apikey,env.SUPABASE_PUBLISHABLE_KEY);assert.ok(opts.headers.Authorization.startsWith('Bearer '));return Response.json({id:actor,role:'authenticated',is_anonymous:false});}
   const args=JSON.parse(opts.body);assert.equal(args.p_actor,actor);assert.equal(args.p_artist,artist);assert.equal(args.p_property,doc.property);
   assert.equal(opts.headers.apikey,env.SUPABASE_SECRET_KEY);assert.equal(opts.headers.Authorization,undefined);

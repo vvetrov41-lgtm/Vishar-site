@@ -36,7 +36,7 @@ function GeoArtistTab({artistId,actor,owner,api,label}:{artistId:string;actor:st
   const rpc=useMemo<GeoRpc>(()=>(_name,args)=>api.readGeoMeasurements(args),[api]);
   const selected=loadedApi===api&&status==='ready'?rows.find(r=>r.property===property):undefined;
   return <section aria-label={label('GEO','GEO')}>
-    <h2>GEO</h2>
+    <h2>{label('GEO','GEO')}</h2>
     {loadedApi!==api||status==='loading'?<p role="status">{label('Загрузка проектов…','Loading properties…')}</p>
       :status==='unknown'?<p role="status">{label('Реестр недоступен. Данные неизвестны.','Property registry unavailable. Data unknown.')}</p>
       :rows.length===0?<p>{label('Нет допущенных GEO-проектов.','No admitted GEO properties.')}</p>:<>

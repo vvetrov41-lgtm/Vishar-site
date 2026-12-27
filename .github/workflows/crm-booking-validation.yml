@@ -555,9 +555,13 @@ jobs:
           set -euo pipefail
           test ! -e supabase/.temp/project-ref
           supabase db reset --local --no-seed --version 20261227100500
-          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'select max(version) from supabase_migrations.schema_migrations')" = 20261227100500
-          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'select count(*) from supabase_migrations.schema_migrations')" = 473
-          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = 17
+          # Canonical Git source omits the separately custodied historical caption
+          # migration; production ledger473 is NOT the local canonical source list.
+          local_ledger="$(psql -XqAt -v ON_ERROR_STOP=1 -c "select count(*)||':'||max(version)||':'||encode(sha256(convert_to(string_agg(version,',' ORDER BY version COLLATE \"C\"),'UTF8')),'hex') from supabase_migrations.schema_migrations")"
+          local_major="$(psql -XqAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")"
+          printf 'Actual disposable source ledger %s; PG major %s\n' "$local_ledger" "$local_major"
+          test "$local_ledger" = 472:20261227100500:fcc02ff5e2db94b38991756374c60b0112c2de80e3e279a8c9ed54a78faf055d
+          test "$local_major" = 17
           mv "$RUNNER_TEMP/geo-forward.sql" supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql
           test "$(sha256sum supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql | cut -d' ' -f1)" = eeefbea2c80ca41de2fac308a2aa1b24223e22081c53b1624e750fc1fce6149c
           export GEO_MANIFEST_OUT="$RUNNER_TEMP/geo-new-manifest.tsv"

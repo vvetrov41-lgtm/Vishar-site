@@ -69,7 +69,7 @@ The exact reviewed SQL body is staged as forward migration
 `20261227113000_marketing_geo_aggregate_hub.sql` with only bounded DDL settings and
 four exact public-wrapper grants. All private helpers/tables remain revoked; zero
 registry seeds. Actual canonical integration basis `417d8dd368cd1c5d16e59646e068c0c84ba00335`,
-prior source ledger 473, manifest 1220. The temporary draft-only existing CRM validation
+prior production ledger 473, exact local canonical source ledger 472 (private historical caption migration separately custodied), manifest 1220. The temporary draft-only existing CRM validation
 job checks exact head/base, starts its unique local PG17 Supabase stack with no linked
 project, resets to prior canonical migrations, applies the candidate once, uses actual
 canonical Auth and membership helpers, then verifies a real two-session lock wait with

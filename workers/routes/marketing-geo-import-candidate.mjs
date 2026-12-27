@@ -37,7 +37,7 @@ async function readBytes(request,max){
 }
 async function approvedActor(fetchImpl,config,publishable,token){
   // Auth is verified remotely; decoding an unverified JWT is not identity.
-  const res=await fetchImpl(config.url+'/auth/v1/user',{method:'GET',redirect:'error',
+  const res=await fetchImpl(config.url+'/auth/v1/user',{method:'GET',redirect:'manual',
     headers:{apikey:publishable,Authorization:'Bearer '+token,Accept:'application/json'},
     signal:AbortSignal.timeout(6000)});
   if(res.status===401||res.status===403)return null;
@@ -51,7 +51,7 @@ function scopedRpc(fetchImpl,config){
     // Exact service RPCs only, same already-configured backend key. No shared
     // allow-list expansion, no automatic 401/network retry or response echo.
     const response=await fetchImpl(config.url+'/rest/v1/rpc/'+serviceNames[name],{
-      method:'POST',redirect:'error',headers:{...config.authHeaders,'Content-Type':'application/json',Accept:'application/json'},
+      method:'POST',redirect:'manual',headers:{...config.authHeaders,'Content-Type':'application/json',Accept:'application/json'},
       body:JSON.stringify(args),signal:AbortSignal.timeout(15000)});
     if(!response.ok){
       if(response.status===403)throw Error('not_admitted');

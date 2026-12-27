@@ -7,10 +7,20 @@ import { CAPTION_HISTORY } from './verify-today-db-release.mjs';
 import * as gate from './private-attention-image-batch.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const version=f=>f.split('_',1)[0];
-const files=execFileSync('git',['ls-tree','--name-only','HEAD:supabase/migrations'],{encoding:'utf8'}).trim().split('\n').concat(CAPTION_HISTORY.file).sort();
+// The approved batch is immutable history. Once its dry-run source is pinned,
+// exercise that exact archived tree instead of mistaking later migrations for
+// pending members of the old three-file release. Actual gate still rejects them.
+const frozen=JSON.parse(readFileSync(gate.DRY_PIN,'utf8')).sha;
+const basis=frozen??'HEAD';
+assert.ok(basis==='HEAD'||/^[0-9a-f]{40}$/.test(basis));
+if(basis!=='HEAD')execFileSync('git',['merge-base','--is-ancestor',basis,'HEAD']);
+const names=ref=>execFileSync('git',['ls-tree','--name-only',ref+':supabase/migrations'],{encoding:'utf8'}).trim().split('\n').concat(CAPTION_HISTORY.file).sort();
+const files=names(basis), current=names('HEAD');
+assert.deepEqual(current.filter(f=>version(f)<=version(gate.FILES.at(-1))),files);
 const versions=files.map(version);
 const ledger=(n)=>versions.map((v,i)=>`${v} | ${i<n?v:''} | t`).join('\n');
 assert.deepEqual(gate.validateLedger(ledger(470),files),versions);
+if(current.length!==files.length)assert.throws(()=>gate.validateLedger(ledger(470),current));
 for(const n of [469,471,472,473])assert.throws(()=>gate.validateLedger(ledger(n),files));
 assert.throws(()=>gate.validateLedger(ledger(470),[...files,'20261227110000_unrelated.sql']));
 const row=n=>({ledger_count:n,ledger_head:versions[n-1],ledger_sha256:sha(versions.slice(0,n).join(','))});
@@ -20,11 +30,14 @@ gate.verifyPreview(gate.FILES.join('\n'));
 for(const invalid of [gate.FILES.slice(0,-1),[...gate.FILES,'20261227110000_unrelated.sql'],[...gate.FILES].reverse()])assert.throws(()=>gate.verifyPreview(invalid.join('\n')));
 assert.throws(()=>gate.checkedSourcePin({migrations_tree:null,manifest_sha256:null,sql_sha256:{}}));
 const source=gate.checkedSourcePin(JSON.parse(readFileSync(gate.SOURCE_PIN,'utf8')));
-assert.equal(source.migrations_tree,execFileSync('git',['rev-parse','HEAD:supabase/migrations'],{encoding:'utf8'}).trim());
-assert.equal(source.manifest_sha256,sha(execFileSync('git',['show','HEAD:supabase/function-manifest.tsv'])));
-for(const f of gate.FILES)assert.equal(source.sql_sha256[f],sha(execFileSync('git',['show','HEAD:supabase/migrations/'+f])));
+assert.equal(source.migrations_tree,execFileSync('git',['rev-parse',basis+':supabase/migrations'],{encoding:'utf8'}).trim());
+assert.equal(source.manifest_sha256,sha(execFileSync('git',['show',basis+':supabase/function-manifest.tsv'])));
+for(const f of gate.FILES){
+ assert.equal(source.sql_sha256[f],sha(execFileSync('git',['show',basis+':supabase/migrations/'+f])));
+ assert.equal(source.sql_sha256[f],sha(execFileSync('git',['show','HEAD:supabase/migrations/'+f])));
+}
 for(const f of ['scripts/private-crm-encrypted-backup.py','scripts/private-crm-local-restore.py']){
- const code=readFileSync(f,'utf8');for(const v of Object.values(gate.PRIOR))assert.ok(code.includes(String(v)),f);
+ const code=execFileSync('git',['show',basis+':'+f],{encoding:'utf8'});for(const v of Object.values(gate.PRIOR))assert.ok(code.includes(String(v)),f);
 }
 const sourceSha='a'.repeat(40), pin={id:'9',sha:sourceSha};
 const run={id:9,head_sha:sourceSha,head_branch:gate.REFS.dryRun,path:gate.WORKFLOW,event:'workflow_dispatch',status:'completed',conclusion:'success',run_attempt:1,actor:{login:'owner'},triggering_actor:{login:'owner'}};

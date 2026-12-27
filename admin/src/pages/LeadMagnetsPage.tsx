@@ -286,7 +286,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
     <nav className="marketing-tabs" aria-label={label('Маркетинг', 'Marketing')}>
       {TABS.map(([key, ru, en]) => <button key={key} type="button" aria-pressed={tab === key}
         onClick={() => { setTab(key); setContact(null); }}>{label(ru, en)}</button>)}
-      {GEO_ENABLED&&<button type="button" aria-pressed={tab==='geo'} onClick={()=>setTab('geo')}>GEO</button>}
+      {GEO_ENABLED&&<button type="button" aria-pressed={tab==='geo'} onClick={()=>setTab('geo')}>{label('GEO','GEO')}</button>}
     </nav>
     {tab==='geo'&&GEO_ENABLED?<GeoMarketingTabCandidate artistId={artistId} label={label}/>:<>
     <div className="marketing-filters">

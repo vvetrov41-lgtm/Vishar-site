@@ -40,7 +40,7 @@ export function GeoReadPanelCandidate({scope,rpc,sessionEpoch,label}: {scope:Geo
   };
   return <section aria-label={label("Замеры GEO","GEO search measurements")}>
     <h2>{label("Замеры GEO","GEO search measurements")}</h2>
-    <p>{scope.project} · {scope.domains.join(', ')} · {scope.since} to {scope.until} (UTC)</p>
+    <p>{scope.project} · {scope.domains.join(', ')} · {scope.since} {label('по','to')} {scope.until} {label('(UTC)','(UTC)')}</p>
     <p>{label("Только результаты поиска Claude WebSearch. Это не позиции Google, ответы ИИ или доля конкурентов. Каждый замер показан отдельно, без суммирования.","Claude WebSearch retrieval only. Not Google ranking, AI answers, or competitor share. Counts are separate by measured run; no totals across runs.")}</p>
     {visible.status==='loading'&&<p role="status">{label("Загрузка замеров…","Loading measurements…")}</p>}
     {visible.status==='unavailable'&&<p role="status">{label("Замеры недоступны. Данные не определены.","Measurements unavailable. No data has been inferred.")}</p>}
@@ -48,13 +48,13 @@ export function GeoReadPanelCandidate({scope,rpc,sessionEpoch,label}: {scope:Geo
     {(visible.status==='unavailable'||visible.status==='restart_required')&&<button type="button" onClick={()=>setEpoch(v=>v+1)}>{label("Обновить замеры","Reload measurements")}</button>}
     {visible.status==='ready'&&visible.page?.rows.length===0&&<p>{label("Нет сохранённых замеров за период. Это не означает нулевую видимость.","No saved measurements in this period. This is not zero visibility.")}</p>}
     {visible.page?.rows.map(row=><article key={row.runId}>
-      <h3>{row.observed} · revision {row.revision}</h3>
-      <p>Week {row.start} to {row.end}; {row.region} · {row.locale} · {row.mode}</p>
-      <p>{row.coverage.status==='complete'?label('Полный','Complete'):label('Частичный','Partial')}: {row.coverage.answered} answered of {row.coverage.listed} listed; {row.coverage.attempted} attempted.</p>
-      {CLASSES.map(name=><section key={name} aria-label={label(...classes[name])}>
-        <h4>{label(...classes[name])}: {row.classes[name].answered}/{row.classes[name].asked} answered</h4>
+      <h3>{row.observed} {label('· версия','· revision')} {row.revision}</h3>
+      <p>{label('Неделя','Week')} {row.start} {label('по','to')} {row.end}; {row.region} · {row.locale} · {row.mode}</p>
+      <p>{row.coverage.status==='complete'?label('Полный','Complete'):label('Частичный','Partial')}: {row.coverage.answered} {label('ответов из','answered of')} {row.coverage.listed} {label('в списке;','listed;')} {row.coverage.attempted} {label('попыток.','attempted.')}</p>
+      {CLASSES.map(name=><section key={name} aria-label={label(classes[name][0],classes[name][1])}>
+        <h4>{label(classes[name][0],classes[name][1])}: {row.classes[name].answered}/{row.classes[name].asked} {label('ответов','answered')}</h4>
         <dl>{METRICS.map(metric=>{const count=row.classes[name].results[metric];return <div key={metric}>
-          <dt>{label(...metrics[metric])}</dt><dd>{count.yes===null?label('Неизвестно (не измерено)','Unknown (not measured)'):String(count.yes)+' of '+count.of}</dd>
+          <dt>{label(metrics[metric][0],metrics[metric][1])}</dt><dd>{count.yes===null?label('Неизвестно (не измерено)','Unknown (not measured)'):String(count.yes)+' '+label('из','of')+' '+count.of}</dd>
         </div>;})}</dl>
       </section>)}
     </article>)}
