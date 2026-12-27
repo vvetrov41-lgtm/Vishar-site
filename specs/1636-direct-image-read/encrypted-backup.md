@@ -42,7 +42,7 @@ focused test is `python3 -B scripts/test-private-crm-owner-backup.py`.
 Do not use generic VPS CI, public GitHub artifact, or mint a temporary role.
 
 The backup script exports a single consistent PostgreSQL snapshot, verifies
-exact pinned ledger head/version hash (468 before the image apply, 469 since, see `specs/1589-checkin-cancellation/release-102841.md`), reads function manifest and aggregate-only
+exact pinned ledger head/version hash (468 before the image apply, 469 before the check-in apply, now 470 at `20261223102841`; see `specs/1589-checkin-cancellation/release-102841.md`), reads function manifest and aggregate-only
 counts for public, crm_private, auth, storage and migration tables plus
 role/extension attributes and memberships from the same snapshot; counts include
 all ordinary/partitioned non-system tables, not just selected CRM tables. It streams the complete PG logical custom archive

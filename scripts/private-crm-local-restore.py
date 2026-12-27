@@ -227,8 +227,8 @@ def main():
     recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
     def verify_receipt(receipt):
         need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
-             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==469
-             and receipt["ledger_head"]=="20261223084100" and receipt["ledger_sha256"]=="18f4b490841859ffe2176ffe84148d78e33bc9b03c67f98e1c4dc76b3db47766","Unexpected backup identity")
+             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==470
+             and receipt["ledger_head"]=="20261223102841" and receipt["ledger_sha256"]=="0003f439a3b99aeef2783ec8f901243712eec7e8f3322900b260e4be7c914983","Unexpected backup identity")
         created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
         need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
         paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS

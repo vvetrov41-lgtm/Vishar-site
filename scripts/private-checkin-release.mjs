@@ -244,7 +244,7 @@ function read(path) {
     return JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 1048576, stdio: ['ignore', 'pipe', 'ignore'] }));
   } catch { throw new Error('Could not read exact workflow metadata'); }
 }
-async function verifyBackup() {
+export async function verifyBackup(pin = PRIOR_LEDGER) {
   const env = process.env;
   const logical = async vps => {
     const paths = vps ? VPS_BACKUP_SCRIPT_PATHS : LOCAL_BACKUP_SCRIPT_PATHS;
@@ -252,7 +252,7 @@ async function verifyBackup() {
       workflowRun: env.IMAGE_BACKUP_WORKFLOW_RUN_ID, hostKey: env.IMAGE_BACKUP_VPS_HOST_KEY_SHA256,
       uploadKey: env.IMAGE_BACKUP_UPLOAD_KEY_SHA256 };
     const root = `repos/${env.GITHUB_REPOSITORY}/actions/runs/${selected.workflowRun}`;
-    const args = { selected, project: env.PROJECT_REF, pin: PRIOR_LEDGER,
+    const args = { selected, project: env.PROJECT_REF, pin,
       scriptHashes: backupScriptHashes(selected.source, env.GITHUB_SHA, paths),
       receipt: env.IMAGE_BACKUP_RECEIPT_B64, receiptSignature: env.IMAGE_BACKUP_RECEIPT_SIGNATURE_B64,
       restoreProof: env.IMAGE_BACKUP_RESTORE_PROOF_B64, restoreSignature: env.IMAGE_BACKUP_RESTORE_SIGNATURE_B64,

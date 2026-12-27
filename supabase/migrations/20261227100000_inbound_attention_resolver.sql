@@ -6,6 +6,9 @@
 -- Nothing here changes Today, reminders, claims or sends anything, and the list
 -- returns nothing until it is admitted.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+
 alter table crm_private.conversation_reply_evidence_admission
   add column attention_enabled boolean not null default false;
 
