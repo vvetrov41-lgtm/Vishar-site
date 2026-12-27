@@ -23,3 +23,26 @@ Next after actual SQL acceptance and current protected CRM batch: allocate ordin
 narrow service-only wrappers and actor-verified existing Worker upload/read route; then existing Marketing tab
 with scope, source, coverage, current revisions. One actual closed-week admitted own-property export→import→exact replay
 and readback, no production write or new registration before its own normal gates.
+
+## Unmounted read client / presentation candidate
+`geo-read-client-candidate.ts` reads only the eventual authenticated narrow RPC, with a
+single explicitly admitted property/project/domain-set and actual artist (supplied by the
+future registry-aware parent, not guessed from an export or a UI "all" scope). Whole closed
+UTC weeks only, at most 93 days; exact page identity and generation are checked, current
+rows are validated and projected to covered counts without raw evidence/digests. No rows
+means no saved measurement, null means unknown. Each record's class denominator remains
+separate; no aggregation across captures or claim about Google rank, AI answers or spend.
+`geo-read-panel-candidate.tsx` is deliberately unmounted in specs/; the current Marketing
+Hub remains unchanged. Generation change on a later page discards prior pages and offers
+an explicit reload. The parent also supplies a non-secret auth-session epoch, not a token.
+Late responses after scope/RPC/session change or unmount cannot overwrite the
+new view; mismatched prior state is hidden immediately. Existing authenticated CRM client is injected; no browser service credential.
+A future exact authenticated read RPC wrapper and trusted admitted-property registry
+selection are required before mounting; the current private read function has no public
+grant. Empty readback does not independently prove domains: they must originate in that
+future owner-maintained registry, not user text. No upload, worker route, migration,
+registry exposure, live data or production change in this delta.
+One focused Node synthetic test uses the actual #1729 parser/merge fixture and current
+candidate page shape to validate scope mismatch, real zero versus null, empty state,
+generation restart and no pre-admission call; no claim of actual mounted React or PG17
+readback. The TS client typechecks against existing modern browser APIs.

@@ -1,0 +1,27 @@
+// Focused synthetic read projection: real existing export fixture, no DB/route/UI mount.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import { parseGeoHubExport,mergeGeoHubExport } from '../../workers/lib/marketing-geo-import.mjs';
+import { readGeoPage,appendGeoPage } from './geo-read-client-candidate.ts';
+const doc=await parseGeoHubExport(await readFile(new URL('../../scripts/fixtures/geo-hub-export-v1.synthetic.json',import.meta.url),'utf8'));
+const artistId='00000000-0000-0000-0000-000000000001';
+const scope={artistId,property:doc.property,project:doc.profile,domains:doc.records[0].domains,since:doc.period.start,until:doc.period.end};
+const {held}=await mergeGeoHubExport(new Map(),doc,{artistId,admission:{property:doc.property,project:doc.profile,artist_id:artistId}});
+const original={property:scope.property,project:scope.project,artist_id:artistId,generation:'1',entries:[...held.values()],next_cursor:null};
+const now=new Date('2026-12-27T12:00:00Z');
+let calls=0;
+const rpc=(data)=>async(name,args)=>{calls++;assert.equal(name,'marketing_geo_read_candidate');assert.deepEqual(args,{p_artist:artistId,p_property:scope.property,p_since:scope.since,p_until:scope.until,p_after:null,p_limit:50});return {data,error:null};};
+const a=await readGeoPage(rpc(original),scope,null,now);
+assert.equal(a.rows[0].classes.ambiguous.results.retrieval_source.yes,null);
+assert.equal(a.rows[0].classes.generic.results.name_in_result_titles.yes,0);
+assert.equal(Object.hasOwn(a.rows[0],'evidence'),false);
+assert.equal((await readGeoPage(rpc({...original,entries:[]}),scope,null,now)).rows.length,0);
+const foreign=structuredClone(original);foreign.entries[0].artist_id='00000000-0000-0000-0000-000000000002';
+await assert.rejects(readGeoPage(rpc(foreign),scope,null,now),/invalid_geo_readback/);
+const falseZero=structuredClone(original);falseZero.entries[0].record.classes.ambiguous.results.retrieval_source.yes=0;
+await assert.rejects(readGeoPage(rpc(falseZero),scope,null,now),/invalid_geo_readback/);
+const count=calls;
+await assert.rejects(readGeoPage(rpc(original),{...scope,artistId:'all'},null,now),/invalid_geo_readback/);
+assert.equal(calls,count);
+assert.deepEqual(appendGeoPage({...a,next:a.rows[0].runId},{generation:'2',rows:[],next:null}),{status:'restart_required'});
+console.log('PASS one focused synthetic scope/zero/unknown/generation read projection; no route or UI proof');
