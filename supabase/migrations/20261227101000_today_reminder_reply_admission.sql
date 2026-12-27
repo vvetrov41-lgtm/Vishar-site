@@ -10,6 +10,8 @@
 -- Everything else, including needs_review, stays as it was. Gmail is untouched.
 -- A verdict counts only while the writer is admitted and only if it was
 -- recorded since that admission last changed, here and in the attention list.
+-- The claim and the recorder also require a job created since then, so a job
+-- claimed under an earlier admission cannot finish into the current one.
 -- Rollback: set reminder_today_enabled back to false. A queued reminder already
 -- cancelled at claim is not recreated.
 
@@ -96,8 +98,8 @@ $$;
 revoke all on function crm_private.admitted_reply_since(uuid, timestamptz)
   from public, anon, authenticated, service_role;
 
--- Wrap the two places that decide "waiting" and narrow the resolver's verdict;
--- fail closed if any of them moved.
+-- Wrap the two places that decide "waiting", narrow the resolver's verdict and
+-- the evidence claim and recorder; fail closed if any of them moved.
 do $migration$
 declare
   v_oid regprocedure;
@@ -108,7 +110,9 @@ begin
   foreach v_oid in array array[
     'crm_private.unanswered_waiting_since(text,uuid,uuid)'::regprocedure,
     'crm_private.pulse_items(uuid,boolean,boolean,timestamptz)'::regprocedure,
-    'crm_private.resolve_conversation_attention(uuid)'::regprocedure
+    'crm_private.resolve_conversation_attention(uuid)'::regprocedure,
+    'crm_private.bind_reply_evidence_claim()'::regprocedure,
+    'public.service_record_client_reply_state(uuid,text)'::regprocedure
   ] loop
     if v_oid = 'crm_private.unanswered_waiting_since(text,uuid,uuid)'::regprocedure then
       v_old := 'select crm_private.conversation_awaiting_reply_since(c.id) as since';
@@ -119,6 +123,14 @@ begin
           and exists (select 1 from crm_private.conversation_reply_evidence_admission g
             where g.writer_since is not null and g.writer_admitted_at is not null
               and e.recorded_at >= greatest(g.writer_since, g.writer_admitted_at))) as verdict';
+    elsif v_oid = 'crm_private.bind_reply_evidence_claim()'::regprocedure then
+      v_old := 'where a.writer_since is not null and new.created_at >= a.writer_since) then';
+      v_new := 'where a.writer_since is not null and a.writer_admitted_at is not null
+      and new.created_at >= greatest(a.writer_since, a.writer_admitted_at)) then';
+    elsif v_oid = 'public.service_record_client_reply_state(uuid,text)'::regprocedure then
+      v_old := 'where a.writer_since is not null and v_job.created_at >= a.writer_since)';
+      v_new := 'where a.writer_since is not null and a.writer_admitted_at is not null
+        and v_job.created_at >= greatest(a.writer_since, a.writer_admitted_at))';
     else
       v_old := 'select c.*,r.awaiting_since from conv_scope c';
       v_new := 'select c.*,crm_private.admitted_reply_since(c.id,r.awaiting_since) as awaiting_since from conv_scope c';

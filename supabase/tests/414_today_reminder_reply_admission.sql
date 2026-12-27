@@ -54,9 +54,9 @@ $$;
 create function pg_temp.classify(p_state text) returns void language plpgsql as $$
 declare v_job uuid := gen_random_uuid();
 begin
-  insert into public.crm_agent_jobs (id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts)
+  insert into public.crm_agent_jobs (id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts, created_at)
   select v_job, a.id, a.workspace_id, 'f4011111-1111-4111-8111-111111111111', 'refresh_client_ai_state', 'attn-413:' || v_job,
-    crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1
+    crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1, clock_timestamp()
   from public.artists a where a.id = 'a1111111-1111-4111-8111-111111111111';
   update public.crm_agent_jobs set status = 'processing', lease_token = gen_random_uuid(), lease_until = now() + interval '5 minutes' where id = v_job;
   update public.crm_agent_jobs set status = 'succeeded', lease_token = null, lease_until = null where id = v_job;
@@ -99,6 +99,19 @@ select is(pg_temp.seen(), 'wtr', 're-admitted with an earlier date: the old verd
 delete from crm_private.conversation_reply_evidence;
 select pg_temp.classify('no_reply_needed');
 select is(pg_temp.seen(), '---', 'a fresh result suppresses');
+-- A job claimed under one admission answers after the writer was re-admitted.
+delete from crm_private.conversation_reply_evidence;
+insert into public.crm_agent_jobs (id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts, created_at)
+select 'f4081111-1111-4111-8111-11111111114a', a.id, a.workspace_id, 'f4011111-1111-4111-8111-111111111111', 'refresh_client_ai_state', 'late-414',
+  crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1, clock_timestamp()
+from public.artists a where a.id = 'a1111111-1111-4111-8111-111111111111';
+update public.crm_agent_jobs set status = 'processing', lease_token = gen_random_uuid(), lease_until = now() + interval '5 minutes'
+  where id = 'f4081111-1111-4111-8111-11111111114a';
+update crm_private.conversation_reply_evidence_admission set writer_since = null;
+update crm_private.conversation_reply_evidence_admission set writer_since = now() - interval '2 days';
+update public.crm_agent_jobs set status = 'succeeded', lease_token = null, lease_until = null where id = 'f4081111-1111-4111-8111-11111111114a';
+select public.service_record_client_reply_state('f4081111-1111-4111-8111-11111111114a', 'no_reply_needed');
+select is(pg_temp.seen(), 'wtr', 'a late answer from an earlier admission leaves nothing to suppress with');
 update public.communication_conversations set integration_key = 'other-account-414' where id = 'f4061111-1111-4111-8111-111111111111';
 select is(pg_temp.seen(), 'wtr', 'another account: the verdict does not apply');
 update public.communication_conversations set integration_key = 'vladimir-production' where id = 'f4061111-1111-4111-8111-111111111111';

@@ -69,9 +69,9 @@ $$;
 create function pg_temp.classify(p_state text) returns void language plpgsql as $$
 declare v_job uuid := gen_random_uuid();
 begin
-  insert into public.crm_agent_jobs (id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts)
+  insert into public.crm_agent_jobs (id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts, created_at)
   select v_job, a.id, a.workspace_id, 'f4011111-1111-4111-8111-111111111111', 'refresh_client_ai_state', 'attn-413:' || v_job,
-    crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1
+    crm_private.client_ai_watermark(a.id, 'f4011111-1111-4111-8111-111111111111'), 'succeeded', 1, clock_timestamp()
   from public.artists a where a.id = 'a1111111-1111-4111-8111-111111111111';
   update public.crm_agent_jobs set status = 'processing', lease_token = gen_random_uuid(), lease_until = now() + interval '5 minutes' where id = v_job;
   update public.crm_agent_jobs set status = 'succeeded', lease_token = null, lease_until = null where id = v_job;
