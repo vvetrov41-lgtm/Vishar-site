@@ -40,6 +40,11 @@ on:
         required: false
         default: false
         type: boolean
+      calendar_t09_only:
+        description: Explicit owner-only ordered Calendar recovery and T09 parity install
+        required: false
+        default: false
+        type: boolean
       backup_only:
         description: One owner-authorized encrypted VPS backup only (never applies migrations)
         required: false
@@ -96,12 +101,17 @@ jobs:
           ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
           GEO_ONLY: ${{ inputs.geo_only }}
           T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
           GEO_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_GEO_APPLY_APPROVAL }}
           T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
         run: |
           set -euo pipefail
           required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
+          if [ "${CALENDAR_T09_ONLY:-}" = 'true' ] && { [ "${T07_ONLY:-}" = 'true' ] || [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one Calendar/T09 database stage may be selected.' >&2; exit 1
+          fi
           if [ "${T07_ONLY:-}" = 'true' ] && { [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
             echo 'Only one T07 database stage may be selected.' >&2; exit 1
           fi
@@ -117,7 +127,23 @@ jobs:
           fi
 
           # The one 20261223102841 apply. No push trigger names this ref.
-          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-t07-apply' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1668-backend-auth-calendar-t09-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CALENDAR_T09_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ "${CALENDAR_T09_APPLY_APPROVAL:-}" != "APPLY CALENDAR_T09 20261227130000:d1fd367929a81f5b476a066064e30df33ce425ab0698ae388349f2c5dfd6f544,20261227140000:63653e546a5e9a531b1ab632d4ee04c4be9bf32f8dd7694fcff40dc7b7e9abd4 ONLY source=$GITHUB_SHA" ]; then
+              echo 'The CALENDAR_T09 apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_CALENDAR_T09_ORDERED_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1668-backend-auth-calendar-t09-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CALENDAR_T09_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The CALENDAR_T09 dry-run ref requires exact first-attempt owner dispatch.' >&2; exit 1
+            fi
+          elif [ "${CALENDAR_T09_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-calendar-t09-* ]]; then
+            echo 'CALENDAR_T09 stage and its exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-t07-apply' ]]; then
             if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${T07_ONLY:-}" != 'true' ] \
               || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
               || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
@@ -302,7 +328,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only || inputs.geo_only || inputs.t07_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only || inputs.geo_only || inputs.t07_only || inputs.calendar_t09_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -375,6 +401,13 @@ jobs:
           T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
         run: node scripts/private-t07-release.mjs --evidence
 
+      - name: Verify exact owner approval and pinned CALENDAR_T09 dry run
+        if: inputs.calendar_t09_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --evidence
+
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -438,7 +471,7 @@ jobs:
         run: supabase db lint --local --schema public,crm_private --level error --fail-on error
 
       - name: Generate exact foundation-only manifest from clean local migrations
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.geo_only && !inputs.t07_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -529,8 +562,15 @@ jobs:
           set -euo pipefail
           [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
           node scripts/private-t07-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
+      - name: Verify exact CALENDAR_T09 migration ledger
+        if: inputs.calendar_t09_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-calendar-t09-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -539,7 +579,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only
+        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -551,7 +591,7 @@ jobs:
           fi
 
       - name: Dry-run production migrations without seed
-        if: ${{ !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only }}
+        if: ${{ !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only }}
         run: supabase db push --dry-run
 
       - name: Verify exact attention image batch dry run
@@ -579,6 +619,15 @@ jobs:
           node scripts/private-t07-release.mjs --dry-state
           supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/t07-preview.txt"
           node scripts/private-t07-release.mjs --preview "$RUNNER_TEMP/t07-preview.txt"
+
+      - name: Verify exact CALENDAR_T09 migration dry run
+        if: inputs.calendar_t09_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/private-calendar-t09-release.mjs --dry-state
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/calendar-t09-preview.txt"
+          node scripts/private-calendar-t09-release.mjs --preview "$RUNNER_TEMP/calendar-t09-preview.txt"
 
       - name: Verify production state before the image apply
         if: inputs.image_snapshot_only && inputs.deploy
@@ -675,6 +724,25 @@ jobs:
           T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
         run: node scripts/private-t07-release.mjs --preflight
 
+      - name: Verify production state before the CALENDAR_T09 apply
+        if: inputs.calendar_t09_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --preflight
+
       - name: Apply production migrations without seed
         if: github.event_name == 'push' || inputs.deploy
         shell: bash
@@ -684,6 +752,7 @@ jobs:
           ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
           GEO_ONLY: ${{ inputs.geo_only }}
           T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
         run: |
           set -euo pipefail
           [ "$(git ls-remote origin "refs/heads/agent/platform-telegram-self-service" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
@@ -709,6 +778,10 @@ jobs:
           if [ "$T07_ONLY" = 'true' ]; then
             supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/t07-before-push.txt"
             node scripts/private-t07-release.mjs --preview "$RUNNER_TEMP/t07-before-push.txt"
+          fi
+          if [ "$CALENDAR_T09_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/calendar-t09-before-push.txt"
+            node scripts/private-calendar-t09-release.mjs --preview "$RUNNER_TEMP/calendar-t09-before-push.txt"
           fi
           supabase db push
 
@@ -736,6 +809,12 @@ jobs:
         env:
           T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
         run: node scripts/private-t07-release.mjs --readback
+
+      - name: Read back the CALENDAR_T09 apply
+        if: always() && inputs.calendar_t09_only && inputs.deploy
+        env:
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --readback
 
       - name: Show migration state after production deploy
         if: github.event_name == 'push' || inputs.deploy
@@ -837,6 +916,7 @@ jobs:
           ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
           GEO_ONLY: ${{ inputs.geo_only }}
           T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
           PHRASE: ${{ inputs.approval_phrase }}
           BACKUP_ONLY: ${{ inputs.backup_only }}
           PROBE_ONLY: ${{ inputs.backup_probe_only }}
@@ -854,6 +934,7 @@ jobs:
           test "$ATTENTION_IMAGE_ONLY" = false
           test "$GEO_ONLY" = false
           test "$T07_ONLY" = false
+          test "$CALENDAR_T09_ONLY" = false
           if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
             test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
           elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then
