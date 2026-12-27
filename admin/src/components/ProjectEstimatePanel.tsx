@@ -4,6 +4,7 @@ import { useLanguage } from '../lib/i18n';
 import { useApi } from '../lib/session';
 import type { Appointment } from '../lib/appointment-api';
 import type { Project, ProjectFinance } from '../lib/types';
+import { clearSessionPricingCache } from './SessionPriceSuggestion';
 
 export function ProjectEstimatePanel({
   project,
@@ -87,6 +88,8 @@ export function ProjectEstimatePanel({
         estimateTotal: parsedTotal,
         currency: project.currency,
       });
+      // The booking form on this page may be holding the old hourly rate.
+      clearSessionPricingCache();
       setEditing(false);
       onSaved();
     } catch (cause) {

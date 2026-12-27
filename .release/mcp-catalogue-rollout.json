@@ -1,6 +1,6 @@
 {
   "worker": "vishar-mcp-production",
-  "previous_version": "1f47229b-086e-42a4-af5b-aee5d3b626f7",
-  "previous_source": "5bbf540558724e78a6a2931672ca7304323c0d98",
-  "delta": "scoped-optional-email-intake"
+  "previous_version": "042f0ea7-fd8d-4465-9215-8b1623ccd84e",
+  "previous_source": "ef59770019c97de83f341c3885ba3d1e61cd7c5e",
+  "delta": "private-image-read"
 }

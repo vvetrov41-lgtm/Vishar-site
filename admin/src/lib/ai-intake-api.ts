@@ -46,7 +46,21 @@ export type ClientAiState =
       enabled: boolean;
       summary: string;
       is_stale: boolean;
+      /** The open AI recommendation, or null when there is none to read. */
+      next_action: ClientAiNextAction | null;
     };
+
+export interface ClientAiNextAction {
+  action_type: string;
+  reason: string;
+  is_stale: boolean;
+}
+
+function parseNextAction(value: unknown): ClientAiNextAction | null {
+  if (!isObject(value) || typeof value.action_type !== 'string' || typeof value.reason !== 'string'
+    || typeof value.is_stale !== 'boolean') return null;
+  return { action_type: value.action_type, reason: value.reason.trim(), is_stale: value.is_stale };
+}
 
 /**
  * Manual Russian translation of the client's enquiry text. The original text
@@ -124,6 +138,7 @@ function parseClientAiState(value: unknown): ClientAiState {
     enabled: value.enabled,
     summary: value.summary.trim(),
     is_stale: value.is_stale,
+    next_action: parseNextAction(value.next_action),
   };
 }
 

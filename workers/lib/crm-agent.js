@@ -309,7 +309,13 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
   // Server-owned contact guard applies to advisory text only. Keep the SQL
   // action allow-list intact and don't change booking facts or reply marks.
   const contactBoundary = explicitClientContactBoundary(job.input?.timeline);
-  const suppressDraft = Boolean(contactBoundary && DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type));
+  // A recent studio message is not a due sales follow-up. Only the exact
+  // server-derived SLA state qualifies; never infer timing from model text.
+  const prematureFollowUp = stored.next_action.action_type === 'follow_up' &&
+    facts.last_speaker === 'studio' && facts.sla_state === 'ok' &&
+    facts.sla_reason === 'waiting_on_client' && facts.waiting_on_candidate === 'client';
+  const suppressDraft = Boolean(prematureFollowUp ||
+    (contactBoundary && DRAFTABLE_ACTION_TYPES.includes(stored.next_action.action_type)));
   if (suppressDraft) {
     const preferred = contactBoundary === 'no_contact'
       ? ['no_action', 'artist_review'] : ['await_client', 'no_action', 'artist_review'];
@@ -319,7 +325,9 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
     const ru = outputLanguage(job.input) === 'ru';
     const reason = contactBoundary === 'no_contact'
       ? (ru ? 'Клиент прямо попросил больше не писать. Не предлагать повторный контакт.' : 'Client explicitly requested no further contact. Do not propose a follow-up.')
-      : (ru ? 'Клиент сказал, что напишет сам, когда будет готов. Не предлагать повторный контакт.' : 'Client said they will contact the studio when ready. Do not propose a follow-up.');
+      : contactBoundary === 'client_initiates'
+        ? (ru ? 'Клиент сказал, что напишет сам, когда будет готов. Не предлагать повторный контакт.' : 'Client said they will contact the studio when ready. Do not propose a follow-up.')
+        : (ru ? 'Студия ожидает ответа клиента, срок повторного контакта ещё не наступил.' : 'The studio is waiting for the client; a follow-up is not due yet.');
     stored.next_action = { action_type: action, reason, priority: 'normal', missing_information: [], draft_reply: null };
   }
 

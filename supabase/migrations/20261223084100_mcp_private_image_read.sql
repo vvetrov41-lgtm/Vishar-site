@@ -1,5 +1,6 @@
 -- Uninstalled candidate. No service role, signing, provider fetch or write.
 -- Call with the same authenticated actor JWT later used for Storage.
+-- Installed with no EXECUTE for any API role; activation is a later migration.
 create or replace function public.gpt_resolve_private_image(
   p_source text, p_parent_id uuid, p_image_id uuid
 ) returns jsonb
@@ -36,6 +37,7 @@ begin
       from public.communication_messages m
      where m.id = p_image_id and m.conversation_id = v_conversation.id
        and m.artist_id = v_artist and m.media_state = 'stored'
+       and m.message_type = 'image'
        and m.media_path in (
          'artists/' || v_artist || '/messages/' || m.id || '.jpg',
          'artists/' || v_artist || '/messages/' || m.id || '.png',
@@ -70,6 +72,7 @@ begin
     into v_object_id, v_object_updated, v_object_version, v_metadata
     from storage.objects o where o.bucket_id = v_bucket and o.name = v_path;
   if v_object_id is null or v_object_updated is null
+     or v_mime is null or v_mime not in ('image/jpeg','image/png','image/webp')
      or v_metadata->>'size' is null or v_metadata->>'size' !~ '^[0-9]{1,8}$'
      or v_metadata->>'mimetype' is distinct from v_mime then
     raise exception 'image unavailable' using errcode = '42501';
@@ -87,7 +90,6 @@ end;
 $$;
 revoke all on function public.gpt_resolve_private_image(text,uuid,uuid)
   from public, anon, authenticated, service_role;
-grant execute on function public.gpt_resolve_private_image(text,uuid,uuid) to authenticated;
 
 
 -- Metadata-only discovery. A stored row is not proof that its bytes can be
@@ -142,4 +144,3 @@ end;
 $$;
 revoke all on function public.gpt_list_conversation_images(uuid,integer)
   from public, anon, authenticated, service_role;
-grant execute on function public.gpt_list_conversation_images(uuid,integer) to authenticated;

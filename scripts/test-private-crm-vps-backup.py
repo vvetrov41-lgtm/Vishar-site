@@ -1,0 +1,86 @@
+"""Synthetic-only receiver and Mac transport metadata contract exercises."""
+import hashlib, importlib.util, io, json, os, pathlib, stat, tempfile, unittest
+from unittest.mock import patch
+
+def load(name):
+    p=pathlib.Path(__file__).with_name(name)
+    spec=importlib.util.spec_from_file_location(name,p)
+    m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m); return m
+
+receiver=load('private-crm-vps-backup-receiver.py')
+restore=load('private-crm-local-restore.py')
+probe=load('private-crm-backup-connection-probe.py')
+
+class TransportTest(unittest.TestCase):
+    def test_probe_outcome_only_categorical(self):
+        passed = b"connected\nsnapshot_pass\nidentity_pass\nbackend_ssl_pass\nrollback_pass\n"
+        self.assertEqual(probe.outcome(0,passed,b''),('complete','pass'))
+        self.assertEqual(probe.outcome(2,b'',b'password authentication failed for sensitive role'),('authentication_or_connection','authentication_rejected'))
+        self.assertEqual(probe.outcome(2,b'',b'certificate verify failed: hidden details'),('authentication_or_connection','tls_certificate_failed'))
+        self.assertEqual(probe.outcome(2,b'connected\n',b'permission denied secret'),('snapshot','permission_denied'))
+        self.assertEqual(probe.outcome(0,b'connected\nsnapshot_pass\nidentity_fail\n',b''),('identity','check_failed'))
+        self.assertEqual(probe.outcome(0,b'connected\nsnapshot_pass\nidentity_pass\nbackend_ssl_fail\n',b''),('backend_ssl','check_failed'))
+        self.assertEqual(probe.outcome(0,b'connected\nprivate value\n',b''),('snapshot','unexpected_output'))
+        self.assertEqual(probe.outcome(0,passed+b'private value\n',b''),('complete','unexpected_output'))
+        self.assertEqual(probe.outcome(2,b'',b'unrecognized raw private details'),('authentication_or_connection','unknown_failure'))
+    def test_pinned_nix_pg17_toolchain(self):
+        self.assertEqual(restore.PGBIN, '/nix/var/nix/profiles/default/bin/')
+        versions = '\n'.join(f'{tool} (PostgreSQL) 17.6' for tool in restore.PG_TOOLS).encode()
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':versions})()) as command:
+            restore.verify_image_toolchain()
+            args = command.call_args.args[0]
+            self.assertIn('--network',args); self.assertIn('none',args); self.assertIn('--pull=never',args)
+            self.assertEqual(args[-1],restore.PGBIN)
+            self.assertIn(restore.IMAGE,args)
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':versions.replace(b'17.6',b'16.6')})()):
+            with self.assertRaises(RuntimeError): restore.verify_image_toolchain()
+    def test_memory_only_restore_isolation(self):
+        self.assertEqual(restore.RESTORE_MEMORY, 2 * 1024**3)
+        self.assertEqual(set(restore.RESTORE_TMPFS), {'/tmp','/run','/var/lib/postgresql/data','/etc/postgresql-custom'})
+        info = {'HostConfig': {'Memory':restore.RESTORE_MEMORY,'MemorySwap':restore.RESTORE_MEMORY,
+                 'Tmpfs':dict(restore.RESTORE_TMPFS),'Binds':None,'Mounts':None}, 'Mounts': []}
+        self.assertTrue(restore.memory_only_config(info))
+        self.assertFalse(restore.memory_only_config({**info,'Mounts':[{'Type':'volume','Destination':'/var/lib/postgresql/data'}]}))
+        self.assertFalse(restore.memory_only_config({**info,'HostConfig':{**info['HostConfig'],'MemorySwap':0}}))
+        self.assertFalse(restore.memory_only_config({**info,'HostConfig':{**info['HostConfig'],'Binds':['/host:/var/lib/postgresql/data']}}))
+        result = type('Result',(),{'stdout':b'0\ntmpfs\ntmpfs\ntmpfs\ntmpfs\n'})()
+        with patch.object(restore,'run',return_value=result) as command:
+            restore.verify_memory_runtime('synthetic')
+            self.assertIn('memory.swap.max',command.call_args.args[0][-1])
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':b'max\ntmpfs\ntmpfs\ntmpfs\ntmpfs\n'})()):
+            with self.assertRaises(RuntimeError): restore.verify_memory_runtime('synthetic')
+    def test_receiver_one_use_cap_and_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d); data=b'age-encryption.org/v1\n'+b'x'*2048
+            receipt=receiver.receive(io.BytesIO(data),p,'a'*32,4096,'b'*64,'c'*64,'d'*64,receiver.utc_now())
+            self.assertEqual(receipt['encrypted_sha256'],hashlib.sha256(data).hexdigest())
+            self.assertEqual(receipt['encrypted_bytes'],len(data))
+            self.assertEqual(json.loads((p/'receiver-receipt.json').read_bytes()),receipt)
+            with self.assertRaises(Exception): receiver.receive(io.BytesIO(data),p,'a'*32,4096,'b'*64,'c'*64,'d'*64,receiver.utc_now())
+        with tempfile.TemporaryDirectory() as d:
+            p=pathlib.Path(d)
+            with self.assertRaises(Exception): receiver.receive(io.BytesIO(data),p,'a'*32,2048,'b'*64,'c'*64,'d'*64,receiver.utc_now())
+            self.assertFalse((p/'database.zip.age').exists())
+            self.assertFalse((p/'receiver-receipt.json').exists())
+    def test_attempt_directory_is_durable_before_first_read(self):
+        synced=[]; real_fsync=os.fsync
+        def record_sync(fd):
+            synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            real_fsync(fd)
+        class CheckedStream(io.BytesIO):
+            def read(self,*args):
+                self_test.assertIn(True,synced,"attempt lock directory must be fsynced before any read")
+                return super().read(*args)
+        self_test=self
+        with tempfile.TemporaryDirectory() as d, patch.object(receiver.os,'fsync',side_effect=record_sync):
+            receiver.receive(CheckedStream(b'age-encryption.org/v1\n'+b'x'*2048),pathlib.Path(d),
+                             'a'*32,4096,'b'*64,'c'*64,'d'*64)
+    def test_receipt_binding(self):
+        side={"version":1,"transfer_nonce":"a"*32,"encrypted_sha256":"e"*64,"encrypted_bytes":2048,"received_at":"2026-12-26T14:00:01Z","receiver_script_sha256":"b"*64,"upload_key_fingerprint_sha256":"c"*64,"vps_host_key_sha256":"d"*64}
+        inside={"transfer_nonce":"a"*32,"receiver_script_sha256":"b"*64,"upload_key_fingerprint_sha256":"c"*64,"vps_host_key_sha256":"d"*64}
+        out=restore.combine_vps_receipts(inside,side)
+        self.assertEqual(out['receiver_receipt_sha256'],restore.sha(restore.canonical(side)))
+        self.assertEqual(out['runner_receipt_sha256'],restore.sha(restore.canonical(inside)))
+        self.assertEqual(out['encrypted_sha256'],'e'*64)
+        with self.assertRaises(Exception): restore.combine_vps_receipts({**inside,'transfer_nonce':'f'*32},side)
+if __name__=='__main__': unittest.main()

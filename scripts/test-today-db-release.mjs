@@ -6,6 +6,7 @@ import { placeHistory, removeHistory } from './inject-historical-migration.mjs';
 import { createHash } from 'node:crypto';
 import { compareProductionMigrationLedger } from './check-production-migration-ledger.mjs';
 import { verifyTodayLineage, deferredTodayMigration, verifyTodayReleaseLineage, CAPTION_HISTORY } from './verify-today-db-release.mjs';
+import './test-private-image-snapshot-staging.mjs';
 const valid = ' Local | Remote | Time\n 20261010080000 | 20261010080000 | t\n 20261010170000 | | t';
 assert.equal(verifyTodayLineage(valid), '20261010170000');
 // Captured format from the pinned CLI 2.110.0 in the production runner.
