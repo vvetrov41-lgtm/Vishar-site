@@ -1,0 +1,39 @@
+name: Readable booking promotion validation
+
+on:
+  pull_request:
+    paths:
+      - 'specs/readable-booking-confirmation/promotion/**'
+      - '.github/workflows/readable-booking-promotion-validation.yml'
+      - 'supabase/migrations/*_readable_booking_authority_storage.sql'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: readable-booking-promotion-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  composed-candidate:
+    if: github.event.pull_request.number == 1608 && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Install and test exact dormant composed candidate
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: bash specs/readable-booking-confirmation/promotion/run-current-promotion-ci.sh
