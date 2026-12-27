@@ -25,7 +25,8 @@ create table crm_private.conversation_reply_evidence (
   artist_id uuid not null references public.artists(id) on delete cascade,
   client_id uuid not null references public.clients(id) on delete cascade,
   message_id uuid not null references public.communication_messages(id) on delete cascade,
-  -- The studio account the thread arrived on.
+  -- The channel and studio account the thread arrived on.
+  channel text not null,
   integration_key text not null,
   context_watermark text not null check (context_watermark ~ '^[a-f0-9]{64}$'),
   reply_state text not null check (reply_state in ('reply_required', 'no_reply_needed')),
@@ -157,11 +158,12 @@ begin
   --    less than 300 UTF-16 units (projectClientStateInput), so the message must
   --    be one of those three and fit in that cut.
   --  * Exactly one chat message, email, Gmail item or enquiry may carry that time.
-  -- The first result for one message in one context stands: a replayed job
-  -- cannot contradict it, while a changed context may replace it.
+  -- The first result for one message in one context and account stands: a
+  -- replayed job cannot contradict it, while a changed context or account may
+  -- replace it.
   insert into crm_private.conversation_reply_evidence as e
-    (conversation_id, artist_id, client_id, message_id, integration_key, context_watermark, reply_state)
-  select m.conversation_id, v_job.artist_id, v_job.client_id, m.id, c.integration_key, v_job.snapshot_hash, p_reply_state
+    (conversation_id, artist_id, client_id, message_id, channel, integration_key, context_watermark, reply_state)
+  select m.conversation_id, v_job.artist_id, v_job.client_id, m.id, c.channel::text, c.integration_key, v_job.snapshot_hash, p_reply_state
   from public.communication_messages m
   join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
   where c.client_id = v_job.client_id
@@ -188,11 +190,11 @@ begin
         and t.source in ('communication', 'email', 'gmail', 'gmail_thread', 'enquiry')) = 1
   on conflict (conversation_id) do update
     set artist_id = excluded.artist_id, client_id = excluded.client_id,
-        message_id = excluded.message_id, integration_key = excluded.integration_key,
+        message_id = excluded.message_id, channel = excluded.channel, integration_key = excluded.integration_key,
         context_watermark = excluded.context_watermark,
         reply_state = excluded.reply_state, recorded_at = clock_timestamp()
-    where (e.message_id, e.context_watermark)
-      is distinct from (excluded.message_id, excluded.context_watermark);
+    where (e.message_id, e.context_watermark, e.channel, e.integration_key)
+      is distinct from (excluded.message_id, excluded.context_watermark, excluded.channel, excluded.integration_key);
 
   -- One classifier mark per message: a retried call records nothing new.
   if exists (
@@ -250,7 +252,8 @@ begin
   where e.conversation_id = v_conversation.id
     and exists (
       select 1 from crm_private.conversation_reply_evidence_admission g where g.consumer_enabled)
-    and e.integration_key is not distinct from v_conversation.integration_key
+    and e.channel = v_conversation.channel::text
+    and e.integration_key = v_conversation.integration_key
     and e.artist_id = v_conversation.artist_id
     and e.client_id = v_conversation.client_id
     and e.context_watermark = crm_private.client_ai_watermark(e.artist_id, e.client_id)

@@ -178,6 +178,19 @@ select public.service_record_client_reply_state('f4081111-1111-4111-8111-1111111
 select is(pg_temp.evidence_for('f4071111-1111-4111-8111-111111111117'), 1::bigint,
   'control: the same answer under the claimed account is kept');
 
+-- Same message and context, another account or channel.
+select is(pg_temp.verdict(), 'no_reply_needed', 'the kept answer is shown');
+update public.communication_conversations set channel = 'instagram', integration_key = 'vladimir-production'
+  where id = 'f4061111-1111-4111-8111-111111111111';
+select is(pg_temp.verdict(), null, 'the same account key on another channel is not shown');
+update public.communication_conversations set channel = 'whatsapp', integration_key = 'other-account-412'
+  where id = 'f4061111-1111-4111-8111-111111111111';
+select pg_temp.claim('f4081111-1111-4111-8111-111111111117');
+select public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111117', 'reply_required');
+select is(pg_temp.verdict(), 'reply_required', 'a fresh claim under the new account replaces the old row');
+select public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111117', 'no_reply_needed');
+select is(pg_temp.verdict(), 'reply_required', 'within that binding the first answer stands');
+
 select ok(not has_table_privilege('service_role', 'crm_private.conversation_reply_evidence_admission',
   'select,insert,update,delete'), 'no API role can turn either admission on');
 select ok(not has_table_privilege('authenticated', 'crm_private.conversation_reply_evidence', 'select')
