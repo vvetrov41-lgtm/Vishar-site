@@ -48,9 +48,10 @@ this change does not widen it.
 
 ## Before and after
 - Preflight (read only): approval, backup and signatures, `postgres` as migrator,
-  ledger 469, none of the 13 functions or 6 tables, no foreign default grants.
+  ledger 469, none of the 13 functions, 6 tables or the sequence, no foreign
+  default grants on functions, tables or sequences.
 - Readback: ledger 470, head `20261223102841`, 13 functions owned by `postgres`,
-  6 tables, 5 writer triggers disabled, gate `enabled=false, epoch=0`, no EXECUTE
+  6 tables, one sequence owned by `postgres` with no grant beyond its owner, 5 writer triggers disabled, gate `enabled=false, epoch=0`, no EXECUTE
   for any API role, no table grants, function manifest equal to the image state
   plus those functions.
 

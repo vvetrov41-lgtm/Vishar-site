@@ -60,15 +60,17 @@ assert.throws(() => gate.verifyDryRunEvidence(pin, run, jobs('success'), 'owner'
 assert.throws(() => gate.verifyDryRunEvidence(pin, run, jobs('skipped', 'skipped'), 'owner'), /not a check-in dry run/);
 assert.ok(!gate.UNCHANGED.includes(gate.DRY_RUN_PIN) && gate.UNCHANGED.includes(gate.WORKFLOW));
 
-const clean = { grantees: [], effective: [], table_grants: 0, members: [], enabled_fences: 0 };
+const clean = { grantees: [], effective: [], sequence_grantees: [], sequence_effective: [], table_grants: 0, members: [], enabled_fences: 0 };
 const before = { applied: 469, head: '20261223084100', recorded: false, functions: 0, tables: 0, disabled_fences: 0,
-  owners: [], default_grantees: [], ...clean };
+  sequences: 0, sequence_owners: [], owners: [], default_grantees: [], ...clean };
 const after = { applied: 470, head: gate.VERSION, recorded: true, functions: 13, tables: 6, disabled_fences: 5,
-  owners: ['postgres'], ...clean };
+  sequences: 1, sequence_owners: ['postgres'], owners: ['postgres'], ...clean };
 gate.verifyState('preflight', [before]);
 gate.verifyState('readback', [after]);
 assert.throws(() => gate.verifyState('preflight', [{ ...before, default_grantees: ['x'] }]), /default_grantees/);
-for (const change of [{ effective: ['authenticated'] }, { applied: 471 }, { enabled_fences: 1 }, { table_grants: 1 }]) {
+assert.throws(() => gate.verifyState('preflight', [{ ...before, sequences: 1 }]), /sequences/);
+for (const change of [{ effective: ['authenticated'] }, { applied: 471 }, { enabled_fences: 1 }, { table_grants: 1 },
+  { sequences: 0 }, { sequence_owners: ['x'] }, { sequence_grantees: ['x'] }, { sequence_effective: ['anon'] }]) {
   assert.throws(() => gate.verifyState('readback', [{ ...after, ...change }]), new RegExp(Object.keys(change)[0]));
   assert.equal(gate.classify([{ ...after, ...change }]), 'inconsistent');
 }
@@ -138,4 +140,15 @@ for (const change of [{ CHECKIN_APPLY_APPROVAL: '' }, { CHECKIN_APPLY_APPROVAL: 
   { ...dry, CHECKIN_SNAPSHOT_ONLY: 'false' }, { GITHUB_REF_NAME: 'release/private-crm-rc1589-backend-auth-checkin-other' }]) {
   assert.ok(!passes(change), JSON.stringify(change));
 }
+// The encrypted backup job refuses a mixed stage and backup request.
+const backup = workflow.slice(workflow.indexOf('\n  backup-transfer:')).split('\n        run: |\n')[1]
+  .split('\n      - name: ')[0].replace(/^ {10}/gm, '');
+const transfer = change => spawnSync('bash', ['-c', backup], { env: { ...base, GITHUB_REPOSITORY: 'vvetrov41-lgtm/Vishar-site',
+  GITHUB_REPOSITORY_OWNER: 'vvetrov41-lgtm', GITHUB_ACTOR: 'vvetrov41-lgtm', GITHUB_TRIGGERING_ACTOR: 'vvetrov41-lgtm',
+  GITHUB_REF: 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup', DEPLOY: 'false', SNAPSHOT: 'false',
+  CHECKIN_SNAPSHOT: 'false', BACKUP_ONLY: 'true', PROBE_ONLY: 'false', PHRASE: 'BACKUP_PRIVATE_CRM_VPS_ONLY',
+  BACKUP_APPROVED_SHA: source, BACKUP_ENABLED: 'true', ...change } }).status === 0;
+assert.ok(transfer({}), 'ordinary backup');
+assert.ok(!transfer({ CHECKIN_SNAPSHOT: 'true' }) && !transfer({ SNAPSHOT: 'true' }), 'mixed stage and backup');
+
 console.log('Check-in 102841 release gate: exact stage, approval, backup and refs PASS');

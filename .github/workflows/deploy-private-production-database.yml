@@ -598,6 +598,7 @@ jobs:
           BACKUP_ENABLED: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_ENABLED }}
           DEPLOY: ${{ inputs.deploy }}
           SNAPSHOT: ${{ inputs.image_snapshot_only }}
+          CHECKIN_SNAPSHOT: ${{ inputs.checkin_snapshot_only }}
           PHRASE: ${{ inputs.approval_phrase }}
           BACKUP_ONLY: ${{ inputs.backup_only }}
           PROBE_ONLY: ${{ inputs.backup_probe_only }}
@@ -611,6 +612,7 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$DEPLOY" = false
           test "$SNAPSHOT" = false
+          test "$CHECKIN_SNAPSHOT" = false
           if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
             test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
           elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then

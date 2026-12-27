@@ -165,6 +165,8 @@ const LIST = `array[${FUNCTIONS.map(f => `'${f}'`).join(',')}]`;
 const API_ROLES = "('anon','authenticated','service_role','authenticator')";
 const FOUND = `(select p.oid, p.proowner, p.proacl from unnest(${LIST}) f(name)
   join pg_proc p on p.pronamespace::regnamespace::text || '.' || p.proname = f.name) x`;
+const SEQUENCES = `(select c.oid, c.relowner, c.relacl from pg_class c
+  where c.relnamespace = 'crm_private'::regnamespace and c.relkind = 'S' and c.relname like '%checkin\\_v1%') s`;
 // One read-only row. It names no object of the migration, so it parses before and after.
 export const STATE_QUERY = `select
   (select count(*)::int from supabase_migrations.schema_migrations) as applied,
@@ -173,6 +175,14 @@ export const STATE_QUERY = `select
   (select count(*)::int from ${FOUND}) as functions,
   (select count(*)::int from pg_class c where c.relnamespace = 'crm_private'::regnamespace and c.relkind = 'r'
      and c.relname like any (array['%checkin\\_v1%','checkin\\_browser%'])) as tables,
+  (select count(*)::int from ${SEQUENCES}) as sequences,
+  (select coalesce(json_agg(distinct pg_get_userbyid(s.relowner)), '[]'::json) from ${SEQUENCES}) as sequence_owners,
+  (select coalesce(json_agg(distinct coalesce(r.rolname, 'PUBLIC')), '[]'::json) from ${SEQUENCES}
+     cross join lateral aclexplode(coalesce(s.relacl, acldefault('s', s.relowner))) a
+     left join pg_roles r on r.oid = a.grantee
+     where a.privilege_type in ('USAGE','SELECT','UPDATE') and a.grantee <> s.relowner) as sequence_grantees,
+  (select coalesce(json_agg(distinct r.rolname), '[]'::json) from ${SEQUENCES} cross join pg_roles r
+     where r.rolname in ${API_ROLES} and has_sequence_privilege(r.oid, s.oid, 'usage,select,update')) as sequence_effective,
   (select count(*)::int from pg_trigger where tgname = any(array[${FENCE_TRIGGERS.map(t => `'${t}'`).join(',')}])
      and tgenabled = 'D') as disabled_fences,
   (select count(*)::int from pg_trigger where tgname = any(array[${FENCE_TRIGGERS.map(t => `'${t}'`).join(',')}])
@@ -191,20 +201,20 @@ export const STATE_QUERY = `select
      cross join lateral aclexplode(d.defaclacl) a left join pg_roles r on r.oid = a.grantee
      where d.defaclrole = 'postgres'::regrole and a.grantee <> d.defaclrole
        and ((d.defaclobjtype = 'f' and d.defaclnamespace in (0, 'public'::regnamespace, 'crm_private'::regnamespace))
-         or (d.defaclobjtype = 'r' and d.defaclnamespace in (0, 'crm_private'::regnamespace)))
+         or (d.defaclobjtype in ('r','S') and d.defaclnamespace in (0, 'crm_private'::regnamespace)))
        and coalesce(r.rolname, 'PUBLIC') not in ('PUBLIC','anon','authenticated','service_role')) as default_grantees,
   (select coalesce(json_agg(r.rolname), '[]'::json) from pg_roles r
      where r.rolname in ${API_ROLES} and pg_has_role(r.oid, 'postgres', 'member')) as members,
   (select coalesce(json_agg(distinct pg_get_userbyid(x.proowner)), '[]'::json) from ${FOUND}) as owners`;
 export const GATE_QUERY = 'select enabled, epoch::int as epoch from crm_private.checkin_browser_activation';
 
-const CLEAN = { grantees: [], effective: [], table_grants: 0, members: [], enabled_fences: 0 };
+const CLEAN = { grantees: [], effective: [], sequence_grantees: [], sequence_effective: [], table_grants: 0, members: [], enabled_fences: 0 };
 const PRIOR = { applied: PRIOR_LEDGER.ledger_count, head: PRIOR_LEDGER.ledger_head, recorded: false,
-  functions: 0, tables: 0, disabled_fences: 0, owners: [], ...CLEAN };
+  functions: 0, tables: 0, sequences: 0, disabled_fences: 0, owners: [], sequence_owners: [], ...CLEAN };
 const EXPECTED = {
   preflight: { ...PRIOR, default_grantees: [] },
   readback: { applied: PRIOR_LEDGER.ledger_count + 1, head: VERSION, recorded: true, functions: FUNCTIONS.length,
-    tables: 6, disabled_fences: FENCE_TRIGGERS.length, owners: ['postgres'], ...CLEAN },
+    tables: 6, sequences: 1, disabled_fences: FENCE_TRIGGERS.length, owners: ['postgres'], sequence_owners: ['postgres'], ...CLEAN },
 };
 const differs = (row, want) => Object.keys(want).find(k => JSON.stringify(row?.[k]) !== JSON.stringify(want[k]));
 export function verifyState(phase, rows) {
