@@ -192,9 +192,10 @@ function exactKeys(obj, keys) {
   return obj !== null && typeof obj === 'object' && !Array.isArray(obj)
     && Object.keys(obj).length === keys.length && keys.every(k => Object.hasOwn(obj, k));
 }
-function sameLedger(obj) {
-  return obj.ledger_count === LOGICAL_BACKUP.ledger_count && obj.ledger_head === LOGICAL_BACKUP.ledger_head
-    && obj.ledger_sha256 === LOGICAL_BACKUP.ledger_sha256;
+// The ledger a backup was taken at. The image apply keeps the default pin.
+function sameLedger(obj, pin = LOGICAL_BACKUP) {
+  return obj.ledger_count === pin.ledger_count && obj.ledger_head === pin.ledger_head
+    && obj.ledger_sha256 === pin.ledger_sha256;
 }
 export const LOGICAL_LEDGER_QUERY = `select count(*)::int as ledger_count, max(version) as ledger_head,
   encode(sha256(convert_to(string_agg(version, ',' order by version),'UTF8')),'hex') as ledger_sha256
@@ -235,7 +236,7 @@ function matchesPgVersion(command, value) {
   return typeof value === 'string' && value.trim() === value && versions[command]?.test(value) === true;
 }
 function verifyLocalBackupDocuments({ selected, project, scriptHashes, receipt, receiptSignature,
-  restoreProof, restoreSignature, restoreKey, now = Date.now() }) {
+  restoreProof, restoreSignature, restoreKey, pin, now = Date.now() }) {
   requireThat(localRunId(selected.run) && hex40(selected.source) && hex64(selected.receipt)
     && project === LOGICAL_BACKUP.project && exactKeys(scriptHashes, Object.keys(LOCAL_BACKUP_SCRIPT_PATHS))
     && Object.values(scriptHashes).every(hex64), 'Protected local logical backup selection or canonical script pins are missing');
@@ -246,7 +247,7 @@ function verifyLocalBackupDocuments({ selected, project, scriptHashes, receipt, 
   const r = canonicalObject(receiptBytes);
   requireThat(digest(receiptBytes) === selected.receipt && exactKeys(r, RECEIPT_KEYS) && r.version === 1
     && r.project_ref === project && r.source_sha === selected.source && r.local_run_id === selected.run
-    && r.backup_kind === LOGICAL_BACKUP.kind && sameLedger(r) && strictUtc(r.created_at)
+    && r.backup_kind === LOGICAL_BACKUP.kind && sameLedger(r, pin) && strictUtc(r.created_at)
     && Date.parse(r.created_at) <= now && now - Date.parse(r.created_at) <= 36 * 3600 * 1000
     && hex64(r.encrypted_sha256) && Number.isSafeInteger(r.encrypted_bytes) && r.encrypted_bytes > 0
     && hex64(r.recipient_sha256) && hex64(r.schema_manifest_sha256) && hex64(r.aggregate_sha256) && hex64(r.platform_sha256)
@@ -264,12 +265,12 @@ function verifyLocalBackupDocuments({ selected, project, scriptHashes, receipt, 
   verifyOwnerSignature(restoreKey, strictBase64(receiptSignature, 4096), receiptBytes);
   verifyOwnerSignature(restoreKey, strictBase64(restoreSignature, 4096), proofBytes);
 }
-function verifyCurrentBackupLedger(ledger) {
-  requireThat(sameLedger(oneRow(ledger)), 'Logical backup snapshot ledger differs from current production ledger');
+function verifyCurrentBackupLedger(ledger, pin) {
+  requireThat(sameLedger(oneRow(ledger), pin), 'Logical backup snapshot ledger differs from current production ledger');
 }
 export function verifyLogicalBackupEvidence(args) {
   verifyLocalBackupDocuments(args);
-  verifyCurrentBackupLedger(args.ledger);
+  verifyCurrentBackupLedger(args.ledger, args.pin);
 }
 // Keep the managed path as the default. An explicit local choice may never fall back.
 export async function verifySelectedBackup(mode, managed, local, vps) {
@@ -328,7 +329,7 @@ const RECEIVER_KEYS = ['version','transfer_nonce','encrypted_sha256','encrypted_
   'upload_key_fingerprint_sha256','vps_host_key_sha256'];
 const RUNNER_EXCLUDED = new Set(['encrypted_sha256','encrypted_bytes','received_at','receiver_receipt_sha256','runner_receipt_sha256']);
 function verifyVpsBackupDocuments({ selected, project, scriptHashes, receipt, receiptSignature,
-  restoreProof, restoreSignature, restoreKey, now = Date.now() }) {
+  restoreProof, restoreSignature, restoreKey, pin, now = Date.now() }) {
   requireThat(localRunId(selected.run) && workflowId(selected.workflowRun) && hex40(selected.source) && hex64(selected.receipt)
     && hex64(selected.uploadKey) && hex64(selected.hostKey) && project === LOGICAL_BACKUP.project
     && exactKeys(scriptHashes, Object.keys(VPS_BACKUP_SCRIPT_PATHS)) && Object.values(scriptHashes).every(hex64),
@@ -337,7 +338,7 @@ function verifyVpsBackupDocuments({ selected, project, scriptHashes, receipt, re
   const r = canonicalObject(receiptBytes);
   requireThat(digest(receiptBytes) === selected.receipt && exactKeys(r, VPS_RECEIPT_KEYS) && r.version === 1
     && r.project_ref === project && r.source_sha === selected.source && r.local_run_id === selected.run && r.transfer_nonce === selected.run
-    && r.backup_kind === VPS_BACKUP.kind && sameLedger(r) && strictUtc(r.created_at) && strictUtc(r.received_at)
+    && r.backup_kind === VPS_BACKUP.kind && sameLedger(r, pin) && strictUtc(r.created_at) && strictUtc(r.received_at)
     && Date.parse(r.created_at) <= Date.parse(r.received_at) && Date.parse(r.received_at) <= now
     && now - Date.parse(r.created_at) <= 36 * 3600 * 1000
     && r.backup_workflow_run_id === selected.workflowRun && r.backup_workflow_run_attempt === 1
@@ -398,7 +399,7 @@ function verifyVpsRunEvidence(run, jobs, artifacts, selected, owner, repository,
 export function verifyVpsBackupEvidence(args) {
   const receipt = verifyVpsBackupDocuments(args);
   verifyVpsRunEvidence(args.run, args.jobs, args.artifacts, args.selected, args.owner, args.repository, receipt);
-  verifyCurrentBackupLedger(args.ledger);
+  verifyCurrentBackupLedger(args.ledger, args.pin);
 }
 async function verifySelectedVpsBackup() {
   const env = process.env;
@@ -429,7 +430,7 @@ async function verifySelectedVpsBackup() {
   console.log('Exact owner-selected VPS ciphertext backup, offline restore signatures, protected run and production ledger verified');
 }
 
-async function management(path, init, area = 'database') {
+export async function management(path, init, area = 'database') {
   const token = process.env.SUPABASE_ACCESS_TOKEN;
   const ref = process.env.PROJECT_REF;
   requireThat(token && /^[a-z0-9]{20}$/.test(ref || ''), 'SUPABASE_ACCESS_TOKEN and PROJECT_REF are required');
