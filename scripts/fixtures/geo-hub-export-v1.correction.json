@@ -1,0 +1,110 @@
+{
+ "digest": "e29572491a7c47a5645140f9f6891f17941ada99cd63228b60087d137c5e3d37",
+ "not_measured": [
+  "organic_rank",
+  "answer_citation",
+  "answer_mention",
+  "ai_visibility",
+  "competitor_share",
+  "query_fanout",
+  "provider_spend",
+  "device"
+ ],
+ "period": {
+  "days": 7,
+  "end": "2026-12-20",
+  "start": "2026-12-14",
+  "timezone": "UTC"
+ },
+ "profile": "p0",
+ "property": "studio-1",
+ "records": [
+  {
+   "classes": {
+    "ambiguous": {
+     "answered": 1,
+     "asked": 1,
+     "results": {
+      "name_in_result_titles": {
+       "of": 1,
+       "yes": 0
+      },
+      "our_address": {
+       "of": 1,
+       "yes": 1
+      },
+      "retrieval_source": {
+       "of": 1,
+       "yes": 1
+      }
+     }
+    },
+    "branded": {
+     "answered": 1,
+     "asked": 1,
+     "results": {
+      "name_in_result_titles": {
+       "of": 1,
+       "yes": 0
+      },
+      "our_address": {
+       "of": 1,
+       "yes": 1
+      },
+      "retrieval_source": {
+       "of": 1,
+       "yes": 1
+      }
+     }
+    },
+    "generic": {
+     "answered": 0,
+     "asked": 0,
+     "results": {
+      "name_in_result_titles": {
+       "of": 0,
+       "yes": null
+      },
+      "our_address": {
+       "of": 0,
+       "yes": null
+      },
+      "retrieval_source": {
+       "of": 0,
+       "yes": null
+      }
+     }
+    }
+   },
+   "cohort": "c-54b78078727198270f9d78f558486293",
+   "cohort_kind": "fixed",
+   "collector": "claude-code",
+   "coverage": {
+    "answered": 2,
+    "attempted": 2,
+    "listed": 2,
+    "status": "complete"
+   },
+   "digest": "eb137400386ee8dd63d346b1d6c4b120fb8e43b3e39b09a3b0c35d42f4c56c28",
+   "domains": [
+    "p0.example.org"
+   ],
+   "engine": "claude-websearch",
+   "evidence": "e-c225f9a2d0fb615e2a8f42436061a11d",
+   "locale": "unknown",
+   "mode": "standard",
+   "observed": "2026-12-14",
+   "region": "US",
+   "revision": 2,
+   "run_id": "2026-12-14.c225f9a2d0fb615e2a8f42436061a11d.r2",
+   "supersedes": "2026-12-14.c225f9a2d0fb615e2a8f42436061a11d"
+  }
+ ],
+ "rotation": {
+  "reason": "not_run",
+  "status": "unknown"
+ },
+ "schema": "geo-hub-export-v1",
+ "source": "websearch",
+ "surface": "retrieval"
+}
