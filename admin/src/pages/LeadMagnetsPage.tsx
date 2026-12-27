@@ -10,7 +10,7 @@ import { useLanguage } from '../lib/i18n';
 import type { MarketingFilters, MarketingReport } from '../lib/lead-magnets-api';
 import './LeadMagnetsPage.css';
 
-const GEO_ENABLED = import.meta.env.VITE_MARKETING_GEO_ENABLED === 'true';
+const GEO_ENABLED = import.meta.env.VITE_CRM_SURFACE === 'internal' && import.meta.env.VITE_MARKETING_GEO_ENABLED === 'true';
 const TABS = [
   ['overview', 'Обзор', 'Overview'],
   ['guides', 'Гайды', 'Guides'],
