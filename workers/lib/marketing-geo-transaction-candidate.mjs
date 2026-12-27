@@ -1,14 +1,16 @@
 // Candidate only. No endpoint, credentials, service binding or activation.
 // Caller must use the existing authenticated CRM owner session, verified server-side.
-import { parseGeoHubExport, mergeGeoHubExport } from '../../workers/lib/marketing-geo-import.mjs';
+import { parseGeoHubExport, mergeGeoHubExport } from './marketing-geo-import.mjs';
 const same = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const need = (ok,why) => { if(!ok) throw new Error(why); };
 const key = e => JSON.stringify([e.property,e.source,e.record.run_id]);
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const HOST=/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
-export async function importGeoCandidate(input,{actorId,artistId,rpc,now=Date.now}) {
+export async function importGeoCandidate(input,{actorId,artistId,rpc,now=Date.now,expectedProperty,expectedWeek}) {
   need(UUID.test(actorId)&&UUID.test(artistId)&&typeof rpc==='function','not_authenticated');
   const document=await parseGeoHubExport(input);
+  need(expectedProperty===undefined||document.property===expectedProperty,'property_not_selected');
+  need(expectedWeek===undefined||document.period.start===expectedWeek,'week_not_selected');
   // The week has to be closed in UTC, not merely shaped as a week.
   need(document.period.end < new Date(now()).toISOString().slice(0,10),'week_not_closed');
   need(document.records.length>0,'no_measurements');

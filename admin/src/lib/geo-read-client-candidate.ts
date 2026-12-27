@@ -14,7 +14,8 @@ export type GeoRow = Readonly<{
   classes: Record<ClassName, { asked: number; answered: number; results: Record<MetricName, Count> }>;
 }>;
 export type GeoPage = Readonly<{ generation: string; rows: readonly GeoRow[]; next: string | null }>;
-export type GeoRpc = (name: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
+export type GeoReadArgs = {p_artist:string;p_property:string;p_since:string;p_until:string;p_after:string|null;p_limit:number};
+export type GeoRpc = (name: 'marketing_geo_read_candidate', args: GeoReadArgs) => PromiseLike<{ data: unknown; error: unknown }>;
 type Obj = Record<string, unknown>;
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -41,6 +42,20 @@ function validateScope(s: GeoScope, now: Date) {
     && same(s.domains,[...new Set(s.domains)].sort())
     && day(s.since)&&day(s.until)&&s.since<=s.until && Date.parse(s.until)-Date.parse(s.since)<=92*86400000
     && s.until<now.toISOString().slice(0,10) && new Date(s.since).getUTCDay()===1 && new Date(s.until).getUTCDay()===0);
+}
+export type GeoProperty=Readonly<{artistId:string;property:string;project:string;domains:readonly string[]}>;
+export function readGeoProperties(data:unknown,artistId:string):GeoProperty[]{
+  need(match(artistId,UUID)&&Array.isArray(data)&&data.length<=100);
+  const rows=data.map(r=>{
+    need(exact(r,['artist_id','property','project','domains'])&&r.artist_id===artistId
+      &&match(r.property,ID)&&match(r.project,ID)&&!r.project.toLowerCase().startsWith('audit-')
+      &&Array.isArray(r.domains)&&r.domains.length>0&&r.domains.length<=20
+      &&r.domains.every(d=>match(d,HOST)&&d.length<=253&&!d.startsWith('www.'))
+      &&same(r.domains,[...new Set(r.domains)].sort()));
+    return {artistId,property:r.property,project:r.project,domains:r.domains as string[]};
+  });
+  need(new Set(rows.map(r=>r.property)).size===rows.length);
+  return rows;
 }
 function row(e: unknown,s:GeoScope):GeoRow {
   need(exact(e,['artist_id','property','profile','source','surface','period','record','replaced_by'])

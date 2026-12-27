@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {importGeoCandidate} from './geo-import-transaction-candidate.mjs';
+import {importGeoCandidate} from '../../workers/lib/marketing-geo-transaction-candidate.mjs';
 import {geoDigest} from '../../workers/lib/marketing-geo-import.mjs';
 const base=JSON.parse(readFileSync(new URL('../../scripts/fixtures/geo-hub-export-v1.synthetic.json',import.meta.url)));
 const correction=JSON.parse(readFileSync(new URL('../../scripts/fixtures/geo-hub-export-v1.correction.json',import.meta.url)));

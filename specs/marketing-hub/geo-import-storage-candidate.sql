@@ -297,3 +297,43 @@ begin
 end $$;
 revoke all on function crm_private.marketing_geo_read_candidate(uuid,text,date,date,text,integer)
   from public,anon,authenticated,service_role;
+
+-- Exact intended authenticated list and RPC entrypoints. No callable grants.
+-- Later protected migration may grant only these two read wrappers to authenticated
+-- and only two service wrappers to service_role; no raw tables or private helpers.
+create function crm_private.marketing_geo_list_candidate(p_artist uuid)
+returns jsonb language plpgsql security definer set search_path=pg_catalog,public,crm_private as $$
+declare v_count integer; v_rows jsonb;
+begin
+  if crm_private.jwt_role() is distinct from 'authenticated' or auth.uid() is null
+    or crm_private.has_artist_capability(p_artist,'view_enquiries') is distinct from true
+    then raise exception 'not_authorized' using errcode='42501'; end if;
+  perform pg_advisory_xact_lock_shared(hashtextextended('marketing-geo-v1:registry',0));
+  select count(*) into v_count from crm_private.marketing_geo_property_candidate where artist_id=p_artist and enabled;
+  if v_count>100 then raise exception 'registry_bound'; end if;
+  select coalesce(jsonb_agg(jsonb_build_object('artist_id',artist_id,'property',property,'project',project,'domains',domains)
+    order by property),'[]'::jsonb) into v_rows from crm_private.marketing_geo_property_candidate where artist_id=p_artist and enabled;
+  if octet_length(v_rows::text)>1000000 then raise exception 'registry_bound'; end if;
+  return v_rows;
+end $$;
+revoke all on function crm_private.marketing_geo_list_candidate(uuid) from public,anon,authenticated,service_role;
+
+create function public.marketing_geo_list_candidate(p_artist uuid) returns jsonb
+language sql security definer set search_path=pg_catalog,public,crm_private
+as $$ select crm_private.marketing_geo_list_candidate(p_artist) $$;
+revoke all on function public.marketing_geo_list_candidate(uuid) from public,anon,authenticated,service_role;
+
+create function public.marketing_geo_read_candidate(p_artist uuid,p_property text,p_since date,p_until date,p_after text,p_limit integer)
+returns jsonb language sql security definer set search_path=pg_catalog,public,crm_private
+as $$ select crm_private.marketing_geo_read_candidate(p_artist,p_property,p_since,p_until,p_after,p_limit) $$;
+revoke all on function public.marketing_geo_read_candidate(uuid,text,date,date,text,integer) from public,anon,authenticated,service_role;
+
+create function public.service_marketing_geo_snapshot_candidate(p_actor uuid,p_artist uuid,p_property text,p_project text,p_domains jsonb)
+returns jsonb language sql security definer set search_path=pg_catalog,public,crm_private
+as $$ select crm_private.marketing_geo_snapshot_candidate(p_actor,p_artist,p_property,p_project,p_domains) $$;
+revoke all on function public.service_marketing_geo_snapshot_candidate(uuid,uuid,text,text,jsonb) from public,anon,authenticated,service_role;
+
+create function public.service_marketing_geo_commit_candidate(p_actor uuid,p_artist uuid,p_property text,p_generation bigint,p_entries jsonb)
+returns jsonb language sql security definer set search_path=pg_catalog,public,crm_private
+as $$ select crm_private.marketing_geo_commit_candidate(p_actor,p_artist,p_property,p_generation,p_entries) $$;
+revoke all on function public.service_marketing_geo_commit_candidate(uuid,uuid,text,bigint,jsonb) from public,anon,authenticated,service_role;

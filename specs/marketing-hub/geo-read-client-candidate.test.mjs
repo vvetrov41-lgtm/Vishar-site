@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import { parseGeoHubExport,mergeGeoHubExport } from '../../workers/lib/marketing-geo-import.mjs';
-import { readGeoPage,appendGeoPage } from './geo-read-client-candidate.ts';
+import { readGeoPage,appendGeoPage } from '../../admin/src/lib/geo-read-client-candidate.ts';
 const doc=await parseGeoHubExport(await readFile(new URL('../../scripts/fixtures/geo-hub-export-v1.synthetic.json',import.meta.url),'utf8'));
 const artistId='00000000-0000-0000-0000-000000000001';
 const scope={artistId,property:doc.property,project:doc.profile,domains:doc.records[0].domains,since:doc.period.start,until:doc.period.end};

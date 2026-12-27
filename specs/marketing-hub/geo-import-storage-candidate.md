@@ -1,12 +1,12 @@
-# GEO aggregate store candidate (not mounted)
+# GEO aggregate store + gated existing CRM integration (branch only)
 The existing `workers/lib/marketing-geo-import.mjs` remains the strict parser, canonical digest and merge authority.
-These new files are outside migrations and runtime. No real property mapping, grant, route, UI, schedule or deployment.
+The SQL is outside migrations. The draft now includes actual default-off existing Worker/UI wiring, but no real property mapping, grant, configuration, schedule or deployment.
 The candidate uses the existing private PostgreSQL/artist membership architecture. The eventual existing CRM Worker
 must verify the current owner session using Supabase Auth, take the actor ID from the verified JWT, and choose the artist
 through existing CRM scope. Only its narrow service RPC wrapper may invoke these private candidates. Never expose a
 generic service key or let browser callers supply actor identity. No new account credential or queue is proposed.
 An explicit disabled server-owned property registry binds project and **exact domain set** to a real artist.
-No automatic registration, no public audit or TattooGuide-to-artist inference. The separate private owner admission function rejects noncanonical domains, domain/subdomain overlap (even disabled properties), duplicate identity and any rebind; the global registry lock and absent table grants serialize admissions. No public registry API is present. Registry updates require a reviewed
+No automatic registration, no public audit or TattooGuide-to-artist inference. The separate private owner admission function rejects noncanonical domains, domain/subdomain overlap (even disabled properties), duplicate identity and any rebind; the global registry lock and absent table grants serialize admissions. A candidate authenticated read-only registry list is present; no public registration or grant. Registry updates require a reviewed
 owner action; immutable history prevents silently rebinding data after an import.
 Snapshot is read only after owner, property, project and exact domains match. Commit locks the property, checks its
 monotonic generation, rechecks/locks active owner membership and globally binds opaque evidence under sorted
@@ -19,30 +19,47 @@ The focused Node test exercises the real JS parser and merge with mock RPC only.
 for an empty disposable PostgreSQL 17 database named `geo_candidate_*`; run `psql -X -f test-geo-import-storage-candidate.sql`.
 It checks actual store/replay/CAS/correction/global evidence and rolls back. The preceding initial source (809a1be6) SQL fixture ran in isolated in-memory PGlite 0.6.2 (PostgreSQL 19 WASM) from offline cache: PASS.
 This refined registry/readback and generation-receipt delta is source-only and awaits the ordinary PostgreSQL 17 concurrent/authorization fixture; no repeat PGlite, Docker or VPS run.
-Next after actual SQL acceptance and current protected CRM batch: allocate ordinary forward migration slot,
-narrow service-only wrappers and actor-verified existing Worker upload/read route; then existing Marketing tab
-with scope, source, coverage, current revisions. One actual closed-week admitted own-property export→import→exact replay
+Next after actual SQL acceptance and current protected CRM batch: allocate ordinary forward migration slot and reviewed exact EXECUTE grants; prepare existing Worker and Admin release. One actual closed-week admitted own-property export→import→exact replay
 and readback, no production write or new registration before its own normal gates.
 
-## Unmounted read client / presentation candidate
+## Default-off read client / presentation
 `geo-read-client-candidate.ts` reads only the eventual authenticated narrow RPC, with a
 single explicitly admitted property/project/domain-set and actual artist (supplied by the
-future registry-aware parent, not guessed from an export or a UI "all" scope). Whole closed
+authenticated admitted-property registry, not guessed from an export or a UI "all" scope). Whole closed
 UTC weeks only, at most 93 days; exact page identity and generation are checked, current
 rows are validated and projected to covered counts without raw evidence/digests. No rows
 means no saved measurement, null means unknown. Each record's class denominator remains
 separate; no aggregation across captures or claim about Google rank, AI answers or spend.
-`geo-read-panel-candidate.tsx` is deliberately unmounted in specs/; the current Marketing
-Hub remains unchanged. Generation change on a later page discards prior pages and offers
+`admin/src/components/GeoReadPanelCandidate.tsx` is mounted only in the existing Marketing
+GEO tab if `VITE_MARKETING_GEO_ENABLED=true` at build time; current production remains unchanged. Generation change on a later page discards prior pages and offers
 an explicit reload. The parent also supplies a non-secret auth-session epoch, not a token.
 Late responses after scope/RPC/session change or unmount cannot overwrite the
 new view; mismatched prior state is hidden immediately. Existing authenticated CRM client is injected; no browser service credential.
-A future exact authenticated read RPC wrapper and trusted admitted-property registry
-selection are required before mounting; the current private read function has no public
-grant. Empty readback does not independently prove domains: they must originate in that
-future owner-maintained registry, not user text. No upload, worker route, migration,
-registry exposure, live data or production change in this delta.
+Candidate public read/list wrappers remain revoked from every API role. The actual UI selects a single property from the trusted list, not user text or export. Existing authenticated CRM API exposes only those two exact read calls. Empty readback does not independently prove domains: they originate in that registry.
 One focused Node synthetic test uses the actual #1729 parser/merge fixture and current
 candidate page shape to validate scope mismatch, real zero versus null, empty state,
 generation restart and no pre-admission call; no claim of actual mounted React or PG17
 readback. The TS client typechecks against existing modern browser APIs.
+
+## Existing protected route and upload (branch only)
+The existing tattooai Worker serves `api.vishartattoo.com`; the exact browser route
+`/crm/marketing-geo-import` is dispatched only through its current entrypoint and returns
+404 unless `MARKETING_GEO_IMPORT_ENABLED=true`. No new service, scheduled job, API key,
+shared service-client allowlist expansion or fallback. Only the two existing CRM origins
+are allowed. The actor comes from actual Supabase Auth `/auth/v1/user`, never from client
+JSON, with the existing publishable key and current session token. Artist/property/week
+selection headers constrain the strict raw export; both service RPC transactions recheck
+owner and exact domain membership. Bounded body, rate limiter must be present, exact
+two-name service RPC adapter using existing backend config, no automatic POST replay.
+No raw capture/customer/link data passes the parser; no provider body returned.
+The existing Marketing page now has a build-default-OFF GEO tab, separate from recipient
+and advertising metrics. Select an explicit actual artist, then an admitted property and
+closed UTC week. Owner upload is explicit, one JSON file, exact same selected scope.
+Unconfirmed commit never claims rollback and blocks immediate repeat; refresh readback.
+The actual source path is in the draft; no flag changes, grants, DB data or deployment.
+One focused route fixture (real parser/merge with synthetic Auth/RPC) passed. Required
+before release: actual PostgreSQL17 fixture against canonical helpers, real two-session
+CAS/auth checks and normal Admin build/CI; reviewed grants only to the two authenticated
+read wrappers and two service write wrappers after protected CRM release. Register only
+explicit real owner-approved project/artist/domain bindings (no TattooGuide artist guess).
+Then one actual existing closed-week export import→exact replay→Marketing Hub readback.
