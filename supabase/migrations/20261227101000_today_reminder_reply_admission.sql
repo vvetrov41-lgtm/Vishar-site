@@ -1,0 +1,99 @@
+-- #1639 T07: Today, the unanswered-reply sweep and the reminder claim read the
+-- same exact-event attention decision. Off by default, and off means the
+-- previous answer, unchanged.
+--
+-- Admitted, it only does two things:
+--  * drops a waiting thread when a current classifier verdict closes its one
+--    newest text message (exact account, channel and context);
+--  * keeps a thread waiting when an earlier message is still unanswered and
+--    only the newest one looked closed.
+-- Everything else, including needs_review, stays as it was. Gmail is untouched.
+-- Rollback: set reminder_today_enabled back to false. A queued reminder already
+-- cancelled at claim is not recreated.
+
+alter table crm_private.conversation_reply_evidence_admission
+  add column reminder_today_enabled boolean not null default false;
+
+create function crm_private.admitted_reply_since(p_conversation_id uuid, p_current timestamptz)
+returns timestamptz
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  select case
+    when not exists (select 1 from crm_private.conversation_reply_evidence_admission g
+                     where g.reminder_today_enabled) then p_current
+    when p_current is not null then case when exists (
+      select 1
+      from crm_private.resolve_conversation_attention(p_conversation_id) r
+      join public.communication_messages m on m.id = r.message_id
+      join public.communication_conversations c on c.id = m.conversation_id
+      where r.state = 'no_reply_needed' and r.reason = 'classifier'
+        -- A question or an operator's own mark outranks the classifier.
+        and m.message_type = 'text' and m.body !~ '[?¿؟]'
+        and not exists (
+          select 1 from crm_private.client_reply_marks k
+          where k.artist_id = c.artist_id and k.client_id = c.client_id and k.message_at = r.event_at
+            and k.source = 'operator' and k.reply_state = 'reply_required')
+    ) then null else p_current end
+    else (
+      select latest.at
+      from public.communication_conversations c
+      cross join lateral (
+        select m.id, coalesce(m.provider_timestamp, m.created_at) as at
+        from public.communication_messages m
+        where m.conversation_id = c.id and m.direction = 'inbound'
+          and crm_private.communication_event_is_actionable(m.message_type)
+        order by coalesce(m.provider_timestamp, m.created_at) desc, m.id desc
+        limit 1
+      ) latest
+      cross join lateral (select crm_private.conversation_last_studio_reply_at(c.id) as at) studio
+      where c.id = p_conversation_id and c.state = 'open'
+        and not crm_private.conversation_hidden_as_not_crm(c.not_crm_at, c.client_id, c.enquiry_id)
+        and latest.at > coalesce(studio.at, '-infinity'::timestamptz)
+        and exists (
+          select 1 from public.communication_messages e
+          where e.conversation_id = c.id and e.direction = 'inbound' and e.id <> latest.id
+            and crm_private.communication_event_is_actionable(e.message_type)
+            and coalesce(e.provider_timestamp, e.created_at) > coalesce(studio.at, '-infinity'::timestamptz)
+            and not coalesce(crm_private.is_short_reply_acknowledgement(e.body), false)
+            and crm_private.inbound_message_handled_by_booking(e.id) is null
+            and crm_private.studio_reaction_acknowledged_at(e.id) is null
+            and not exists (
+              select 1 from public.attention_acknowledgements k
+              where k.artist_id = c.artist_id and k.item_kind = 'conversation_reply'
+                and k.entity_id = c.id and k.observed_at >= coalesce(e.provider_timestamp, e.created_at)))
+    )
+  end;
+$$;
+revoke all on function crm_private.admitted_reply_since(uuid, timestamptz)
+  from public, anon, authenticated, service_role;
+
+-- Wrap the two places that decide "waiting"; fail closed if either moved.
+do $migration$
+declare
+  v_oid regprocedure;
+  v_definition text;
+  v_old text;
+  v_new text;
+begin
+  foreach v_oid in array array[
+    'crm_private.unanswered_waiting_since(text,uuid,uuid)'::regprocedure,
+    'crm_private.pulse_items(uuid,boolean,boolean,timestamptz)'::regprocedure
+  ] loop
+    if v_oid = 'crm_private.unanswered_waiting_since(text,uuid,uuid)'::regprocedure then
+      v_old := 'select crm_private.conversation_awaiting_reply_since(c.id) as since';
+      v_new := 'select crm_private.admitted_reply_since(c.id, crm_private.conversation_awaiting_reply_since(c.id)) as since';
+    else
+      v_old := 'select c.*,r.awaiting_since from conv_scope c';
+      v_new := 'select c.*,crm_private.admitted_reply_since(c.id,r.awaiting_since) as awaiting_since from conv_scope c';
+    end if;
+    select pg_get_functiondef(v_oid) into v_definition;
+    if (length(v_definition) - length(replace(v_definition, v_old, ''))) <> length(v_old) then
+      raise exception 'Expected exactly one waiting projection in %', v_oid;
+    end if;
+    execute replace(v_definition, v_old, v_new);
+  end loop;
+end;
+$migration$;
