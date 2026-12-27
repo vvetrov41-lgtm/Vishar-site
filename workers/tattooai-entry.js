@@ -34,6 +34,7 @@ import {
 } from './routes/appointment-client-action.js';
 import { handleOutgoingMessageReview, isOutgoingMessageReviewPath } from './routes/outgoing-message-review.js';
 import { handleReplyDraft, isReplyDraftPath } from './routes/reply-draft.js';
+import { handleGeoImportCandidate, isGeoImportPath } from './routes/marketing-geo-import-candidate.mjs';
 import { handleMessageTranslate, isMessageTranslatePath } from './routes/message-translate.js';
 import {
   handleAiRouterProbeRequest,
@@ -247,6 +248,7 @@ async function handleInternalCrmAgentDrain(request, env) {
 
 export default {
   async fetch(request, env, ctx) {
+    if (isGeoImportPath(request)) return handleGeoImportCandidate(request, env);
     if (isCreativeObservationPath(request)) return handleCreativeObservationRequest(request, env);
     if (isMarketingSpendIncidentPath(request)) {
       return handleMarketingSpendIncident(request, env, account =>
