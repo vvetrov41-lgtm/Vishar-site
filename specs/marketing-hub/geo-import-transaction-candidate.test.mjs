@@ -19,13 +19,13 @@ const rpc=async(name,p)=>{
   const added=p.p_entries.length-entries.length;
   const replaced=p.p_entries.filter(e=>e.replaced_by && !entries.find(old=>old.record.run_id===e.record.run_id)?.replaced_by).length;
   entries=structuredClone(p.p_entries);if(added||replaced)generation++;
-  return {generation:String(generation),added_rows:added,superseded_rows:replaced};
+  return {property:p.p_property,generation_before:p.p_generation,generation:String(generation),added_rows:added,superseded_rows:replaced};
 };
 const invoke=d=>importGeoCandidate(JSON.stringify(d),{actorId,artistId,rpc,now:()=>Date.parse('2026-12-27T12:00:00Z')});
-assert.deepEqual(await invoke(base),{added:1,same:0,replaced:0});
-assert.deepEqual(await invoke(base),{added:0,same:1,replaced:0});
+assert.deepEqual(await invoke(base),{added:1,same:0,replaced:0,property:base.property,generation:'1'});
+assert.deepEqual(await invoke(base),{added:0,same:1,replaced:0,property:base.property,generation:'1'});
 assert.equal(generation,1);
-assert.deepEqual(await invoke(correction),{added:0,same:0,replaced:1});
+assert.deepEqual(await invoke(correction),{added:0,same:0,replaced:1,property:base.property,generation:'2'});
 assert.equal(entries.length,2);assert.equal(generation,2);
 const foreign=structuredClone(base);foreign.records[0].domains=['wrong.example.org'];foreign.records[0].digest=await geoDigest(foreign.records[0]);foreign.digest=await geoDigest(foreign);
 let before=commits;await assert.rejects(invoke(foreign),/not_admitted/);assert.equal(commits,before);

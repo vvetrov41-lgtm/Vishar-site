@@ -29,6 +29,9 @@ export async function importGeoCandidate(input,{actorId,artistId,rpc,now=Date.no
   // Always make one CAS call, including a replay; it rechecks actor and property under lock.
   // Never automatically retry an uncertain commit; exact resend is safe after readback.
   const result=await rpc('marketing_geo_commit_candidate',{...scope,p_generation:snapshot.generation,p_entries:[...next.values()]});
-  need(result&&result.added_rows===counts.added+counts.replaced&&result.superseded_rows===counts.replaced,'commit_unconfirmed');
-  return counts;
+  const generation=(BigInt(snapshot.generation)+BigInt(counts.added+counts.replaced>0?1:0)).toString();
+  need(result&&same(Object.keys(result).sort(),['added_rows','generation','generation_before','property','superseded_rows'])
+    &&result.property===document.property&&result.generation_before===snapshot.generation&&result.generation===generation
+    &&result.added_rows===counts.added+counts.replaced&&result.superseded_rows===counts.replaced,'commit_unconfirmed');
+  return {...counts,property:document.property,generation};
 }
