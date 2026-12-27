@@ -15,7 +15,7 @@ No other pending migration or source tree is admitted.
 1. Normal independent review and exact canonical source CI. Protected owner
    first-attempt dry run from the dedicated GEO dry-run ref, `geo_only=true`,
    deploy false. It verifies prior manifest, exact ledger, new schema absent
-   and the single exact preview. No database write.
+   and the single exact preview. The expected postgres migration owner must exist; global and crm_private table default ACLs must have no unexpected nonowner grantee beyond the explicitly revoked roles. No database write.
 2. Pin exact successful dry-run run ID/source in the same canonical branch;
    verify unchanged approved source paths, normal exact canonical CI.
 3. Existing owner-authorized encrypted VPS→Mac backup route from exactly that
@@ -26,7 +26,7 @@ No other pending migration or source tree is admitted.
    Existing backup verifier checks actual signed receipt/source, restore and live
    ledger before the single production push and second exact dry-run preview.
 5. Readback even on failure: exact 474/full manifest, new private tables empty,
-   RLS enabled, no API role table grants and four narrow public wrapper ACLs.
+   RLS enabled, postgres ownership, no direct nonowner or effective API role table grants, and four narrow public wrapper ACLs.
    If absent or inconsistent, stop without retry or activation; preserve
    backup and prior working versions. No automatic destructive rollback.
 6. Separate protected owner admission for real artist/project/domain mapping;

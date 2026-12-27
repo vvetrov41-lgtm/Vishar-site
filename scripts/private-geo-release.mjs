@@ -89,14 +89,28 @@ async function verifyManifest(after){
  need(actual.length===expected.length&&actual.every((v,i)=>v===expected[i]),'Function manifest drift; stop');
 }
 const tables=['marketing_geo_property_candidate','marketing_geo_evidence_candidate','marketing_geo_record_candidate'];
+export function verifyPrivateTableState(row,after){
+ need(row.owner_roles===1&&row.default_unexpected===0,'Unexpected GEO table owner/default ACL; stop');
+ need(row.objects===(after?3:0)&&row.rls===(after?3:0)&&row.role_grants===0
+ &&row.owned_by_postgres===(after?3:0)&&row.direct_nonowner_grants===0,'GEO private table ACL/RLS differs');
+}
 async function verifyState(after){
  const row=one(await query(`select count(*)::int objects,
  count(*) filter(where relrowsecurity)::int rls,
+ count(*) filter(where c.relowner=(select oid from pg_roles where rolname='postgres'))::int owned_by_postgres,
+ count(*) filter(where exists(select 1 from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a
+ where a.grantee<>c.relowner))::int direct_nonowner_grants,
+ (select count(*)::int from pg_roles where rolname='postgres') owner_roles,
+ (select count(*)::int from pg_default_acl d cross join lateral aclexplode(d.defaclacl) a
+ where d.defaclrole=(select oid from pg_roles where rolname='postgres') and d.defaclobjtype='r'
+ and (d.defaclnamespace=0 or d.defaclnamespace=(select oid from pg_namespace where nspname='crm_private'))
+ and a.grantee<>d.defaclrole and a.grantee<>0
+ and not exists(select 1 from pg_roles r where r.oid=a.grantee and r.rolname in ('anon','authenticated','service_role'))) default_unexpected,
  count(*) filter(where exists(select 1 from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator')
  and has_table_privilege(r.oid,c.oid,'select,insert,update,delete,truncate,references,trigger')))::int role_grants
  from pg_class c join pg_namespace n on n.oid=c.relnamespace
  where n.nspname='crm_private' and c.relkind='r' and c.relname in (${tables.map(v=>"'"+v+"'").join(',')})`));
- need(row.objects===(after?3:0)&&row.rls===(after?3:0)&&row.role_grants===0,'GEO private table ACL/RLS differs');
+ verifyPrivateTableState(row,after);
  if(after){
    const counts=one(await query('select '+tables.map((t,i)=>`(select count(*)::int from crm_private.${t}) as c${i}`).join(',')));
    need(Object.values(counts).length===3&&Object.values(counts).every(v=>v===0),'GEO registry/measurements must remain empty');
