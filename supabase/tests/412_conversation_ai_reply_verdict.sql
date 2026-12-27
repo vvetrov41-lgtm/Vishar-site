@@ -77,6 +77,8 @@ create function pg_temp.claim(p_job uuid) returns void language sql as $$
     where id = p_job;
   update public.crm_agent_jobs set status = 'succeeded', lease_token = null, lease_until = null where id = p_job;
 $$;
+-- A job counts only if created since the admission last changed.
+update public.crm_agent_jobs set created_at = clock_timestamp() where id = 'f4081111-1111-4111-8111-111111111111';
 select pg_temp.claim('f4081111-1111-4111-8111-111111111111');
 delete from crm_private.client_reply_marks where client_id = 'f4011111-1111-4111-8111-111111111111';
 
