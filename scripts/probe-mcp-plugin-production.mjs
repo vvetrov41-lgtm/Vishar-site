@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { isDeepStrictEqual } from 'node:util';
 import { PLUGIN_MCP_TOOLS } from '../workers/lib/generated/mcp-plugin-tools.js';
 import { marketingMcpTools } from '../workers/lib/mcp-marketing.js';
-import { READ_TIMING_TOOL } from '../workers/lib/mcp-plugin-server.js';
+import { READ_TIMING_TOOL, PRIVATE_IMAGE_TOOL, PRIVATE_CONVERSATION_IMAGES_TOOL } from '../workers/lib/mcp-plugin-server.js';
 
 const origin = 'https://mcp.vishartattoo.com';
 const issuer = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co/auth/v1';
@@ -55,6 +55,7 @@ if (process.env.MCP_EXPECT_MARKETING_TOOLS === 'true') {
   expectedTools.push(...marketingMcpTools({ MCP_MARKETING_READS_ENABLED: 'true' }).map(tool => tool.definition));
 }
 if (process.env.MCP_EXPECT_TIMING_TOOL === 'true') expectedTools.push(READ_TIMING_TOOL);
+if (process.env.MCP_EXPECT_PRIVATE_IMAGE_TOOLS === 'true') expectedTools.push(PRIVATE_IMAGE_TOOL, PRIVATE_CONVERSATION_IMAGES_TOOL);
 // The first-reply release alone may classify the EXACT reviewed predecessor
 // as temporarily stale. Never accept it, and never retry any other mismatch.
 // Offline release admission proves that removing this one definition yields
@@ -100,5 +101,11 @@ if (process.env.MCP_EXPECT_TIMING_TOOL === 'true') {
   assert.equal(denied.result.isError,true);
   assert.equal(JSON.parse(denied.result.content[0].text).error,'authentication_required');
   console.log('PASS diagnostic tool discovery and unauthenticated denial');
+}
+if (process.env.MCP_EXPECT_PRIVATE_IMAGE_TOOLS === 'true') {
+  const denied = await rpc('tools/call',{name:PRIVATE_IMAGE_TOOL.name,arguments:{source:'enquiry',parent_id:'00000000-0000-4000-8000-000000000001',image_id:'00000000-0000-4000-8000-000000000002'}});
+  assert.equal(denied.result.isError,true);
+  assert.equal(JSON.parse(denied.result.content[0].text).error,'authentication_required');
+  console.log('PASS original-image unauthenticated denial');
 }
 console.log('Read-only bootstrap acceptance passed. Authenticated capability acceptance remains pending.');

@@ -1028,6 +1028,10 @@ insert into expected_function_acl values
   ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
 
+  -- Private image reads: actor JWT and source-specific authorization only.
+  ('public.gpt_resolve_private_image(text,uuid,uuid)', false, true, false),
+  ('public.gpt_list_conversation_images(uuid,integer)', false, true, false),
+
   -- Browser check-in cancellation is dormant: no API role until activation.
   ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, false, false),
 
