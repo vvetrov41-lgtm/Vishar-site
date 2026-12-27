@@ -291,6 +291,29 @@ function messagesIn(change) {
     + (Array.isArray(value?.message_echoes) ? value.message_echoes.length : 0);
 }
 
+// The reaction with its target and emoji (no emoji means removed). Null until
+// the database has the function, so the plain receipt is still recorded.
+async function recordReaction(supabase, route, event, contactWaId, providerMessageId, providerTimestamp, direction) {
+  const target = typeof event?.reaction?.message_id === 'string' ? event.reaction.message_id.trim() : '';
+  const emoji = typeof event?.reaction?.emoji === 'string' ? event.reaction.emoji.trim() : '';
+  try {
+    return await supabase.rpc('service_record_whatsapp_reaction', {
+      p_artist_id: route.artistId,
+      p_integration_key: route.integrationKey,
+      p_contact_wa_id: contactWaId,
+      p_provider_message_id: providerMessageId,
+      p_provider_timestamp: providerTimestamp,
+      p_direction: direction,
+      p_target_provider_message_id: MESSAGE_ID.test(target) ? target : null,
+      p_emoji: emoji || null,
+    });
+  } catch (error) {
+    // PostgREST answers 404 for a function it does not have.
+    if (error?.status !== 404) throw error;
+    return null;
+  }
+}
+
 async function ingestMessages(value, route, supabase, accounting) {
   const messages = Array.isArray(value?.messages) ? value.messages : [];
   for (const message of messages) {
@@ -364,7 +387,10 @@ async function ingestMessages(value, route, supabase, accounting) {
     const mediaCaption = (messageType === 'video' || messageType === 'document')
       ? boundedMediaCaption(message?.[messageType]) : null;
 
-    const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
+    const reaction = messageType === 'reaction'
+      ? await recordReaction(supabase, route, message, contactWaId, providerMessageId, providerTimestamp, 'inbound')
+      : null;
+    const receipt = reaction ?? await supabase.rpc('record_whatsapp_inbound_message', {
       p_artist_id: route.artistId,
       p_integration_key: route.integrationKey,
       p_contact_wa_id: contactWaId,
@@ -493,7 +519,11 @@ async function ingestEchoes(value, route, supabase, accounting) {
       countNotStored(accounting, 'echo_unreadable');
       continue;
     }
-    const echoReceipt = await supabase.rpc('record_communication_outbound_echo', {
+    const reaction = normalised.messageType === 'reaction'
+      ? await recordReaction(supabase, route, echo, normalised.contactWaId,
+        normalised.providerMessageId, normalised.providerTimestamp, 'outbound')
+      : null;
+    const echoReceipt = reaction ?? await supabase.rpc('record_communication_outbound_echo', {
       p_artist_id: route.artistId,
       p_channel: 'whatsapp',
       p_integration_key: route.integrationKey,

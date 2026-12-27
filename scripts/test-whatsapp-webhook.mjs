@@ -655,6 +655,31 @@ await test('a Business app reply (smb_message_echoes) is recorded as a provider-
   }]);
 });
 
+await test('a reaction keeps its target and removal, and still records on an older database', async () => {
+  const reaction = (id, extra) => ({ from: '447700900001', id, timestamp: TS, type: 'reaction',
+    reaction: { message_id: 'wamid.SYNTHETICTARGET0001', ...extra } });
+  const db = fakeSupabase();
+  await handleWhatsappWebhook(postRequest(payloadFor({
+    messages: [reaction('wamid.SYNTHETICREACTION01', { emoji: '\u{1F44D}' })] }), V_SECRET), env(), db);
+  const echo = { ...reaction('wamid.SYNTHETICREACTION02', {}), to: '447700900001' };
+  await handleWhatsappWebhook(postRequest(payloadFor({ field: 'smb_message_echoes', messageEchoes: [echo] }), V_SECRET), env(), db);
+  assert.deepEqual(db.calls.map((c) => [c.name, c.args.p_direction, c.args.p_target_provider_message_id, c.args.p_emoji]), [
+    ['service_record_whatsapp_reaction', 'inbound', 'wamid.SYNTHETICTARGET0001', '\u{1F44D}'],
+    ['service_record_whatsapp_reaction', 'outbound', 'wamid.SYNTHETICTARGET0001', null],
+  ]);
+
+  const names = [];
+  const older = { async rpc(name) {
+    names.push(name);
+    if (name === 'service_record_whatsapp_reaction') throw Object.assign(new Error('missing'), { status: 404 });
+    return inboundReceipt();
+  } };
+  const response = await handleWhatsappWebhook(postRequest(payloadFor({
+    messages: [reaction('wamid.SYNTHETICREACTION03', {})] }), V_SECRET), env(), older);
+  assert.equal(response.status, 200);
+  assert.deepEqual(names, ['service_record_whatsapp_reaction', 'record_whatsapp_inbound_message']);
+});
+
 await test('a media echo carries no body or caption', async () => {
   const db = fakeSupabase();
   const image = {
