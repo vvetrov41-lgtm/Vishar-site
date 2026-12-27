@@ -151,9 +151,9 @@ const backup = workflow.slice(workflow.indexOf('\n  backup-transfer:')).split('\
 const transfer = change => spawnSync('bash', ['-c', backup], { env: { ...base, GITHUB_REPOSITORY: 'vvetrov41-lgtm/Vishar-site',
   GITHUB_REPOSITORY_OWNER: 'vvetrov41-lgtm', GITHUB_ACTOR: 'vvetrov41-lgtm', GITHUB_TRIGGERING_ACTOR: 'vvetrov41-lgtm',
   GITHUB_REF: 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup', DEPLOY: 'false', SNAPSHOT: 'false',
-  CHECKIN_SNAPSHOT: 'false', ATTENTION_IMAGE_ONLY: 'false', BACKUP_ONLY: 'true', PROBE_ONLY: 'false', PHRASE: 'BACKUP_PRIVATE_CRM_VPS_ONLY',
+  CHECKIN_SNAPSHOT: 'false', ATTENTION_IMAGE_ONLY: 'false', GEO_ONLY: 'false', BACKUP_ONLY: 'true', PROBE_ONLY: 'false', PHRASE: 'BACKUP_PRIVATE_CRM_VPS_ONLY',
   BACKUP_APPROVED_SHA: source, BACKUP_ENABLED: 'true', ...change } }).status === 0;
 assert.ok(transfer({}), 'ordinary backup');
-assert.ok(!transfer({ CHECKIN_SNAPSHOT: 'true' }) && !transfer({ SNAPSHOT: 'true' }) && !transfer({ ATTENTION_IMAGE_ONLY: 'true' }), 'mixed stage and backup');
+assert.ok(!transfer({ CHECKIN_SNAPSHOT: 'true' }) && !transfer({ SNAPSHOT: 'true' }) && !transfer({ ATTENTION_IMAGE_ONLY: 'true' }) && !transfer({ GEO_ONLY: 'true' }), 'mixed stage and backup');
 
 console.log('Check-in 102841 release gate: exact stage, approval, backup and refs PASS');

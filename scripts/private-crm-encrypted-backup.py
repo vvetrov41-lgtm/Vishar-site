@@ -19,9 +19,9 @@ import warnings
 
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
 # Production after the dormant check-in apply (#1589); backup before the next ordered batch.
-LEDGER_COUNT = 470
-LEDGER_HEAD = "20261223102841"
-LEDGER_SHA = "0003f439a3b99aeef2783ec8f901243712eec7e8f3322900b260e4be7c914983"
+LEDGER_COUNT = 473
+LEDGER_HEAD = "20261227100500"
+LEDGER_SHA = "bae8ca5d68556790ca50a5b53eaa5c000d8cd040ed1225337d9bf3136cd72d4b"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"
 BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")

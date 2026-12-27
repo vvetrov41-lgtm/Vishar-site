@@ -4,6 +4,8 @@ import { readGeoProperties } from '../lib/geo-read-client-candidate';
 import type { GeoProperty,GeoRpc } from '../lib/geo-read-client-candidate';
 import { GeoReadPanelCandidate } from './GeoReadPanelCandidate';
 
+// Import remains separately disabled until its protected registry/backend release.
+const GEO_IMPORT_ENABLED = import.meta.env.VITE_CRM_SURFACE === 'internal' && import.meta.env.VITE_MARKETING_GEO_IMPORT_ENABLED === 'true';
 type Label=(ru:string,en:string)=>string;
 function priorWeek(){
   const now=new Date();const monday=new Date(Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate()-(now.getUTCDay()+6)%7-7));
@@ -61,7 +63,7 @@ function GeoSelected({selected,since,until,actor,owner,api,rpc,label}:{selected:
   const alive=useRef(true),busy=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const send=async()=>{
-    if(!owner||!file||busy.current||status==='unconfirmed')return;
+    if(!GEO_IMPORT_ENABLED||!owner||!file||busy.current||status==='unconfirmed')return;
     busy.current=true;setStatus('busy');
     try{
       await api.importGeoMeasurement(selected.artistId,selected.property,since,actor,file);
@@ -71,7 +73,7 @@ function GeoSelected({selected,since,until,actor,owner,api,rpc,label}:{selected:
     }finally{busy.current=false;}
   };
   return <>
-    {owner&&<section aria-label={label('Импорт GEO','Import GEO')}>
+    {GEO_IMPORT_ENABLED&&owner&&<section aria-label={label('Импорт GEO','Import GEO')}>
       <label>{label('Файл агрегированных измерений GEO','Aggregate GEO export file')}<input type="file" accept=".json,application/json" disabled={status==='busy'||status==='unconfirmed'}
         onChange={e=>{setFile(e.target.files?.[0]??null);setStatus('idle');}}/></label>
       <button type="button" disabled={!file||status==='busy'||status==='unconfirmed'} onClick={()=>void send()}>{label('Импортировать выбранный файл','Import selected file')}</button>
