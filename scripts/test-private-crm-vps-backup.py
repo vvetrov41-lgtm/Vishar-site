@@ -34,6 +34,21 @@ class TransportTest(unittest.TestCase):
             self.assertIn(restore.IMAGE,args)
         with patch.object(restore,'run',return_value=type('Result',(),{'stdout':versions.replace(b'17.6',b'16.6')})()):
             with self.assertRaises(RuntimeError): restore.verify_image_toolchain()
+    def test_memory_only_restore_isolation(self):
+        self.assertEqual(restore.RESTORE_MEMORY, 2 * 1024**3)
+        self.assertEqual(set(restore.RESTORE_TMPFS), {'/tmp','/run','/var/lib/postgresql/data','/etc/postgresql-custom'})
+        info = {'HostConfig': {'Memory':restore.RESTORE_MEMORY,'MemorySwap':restore.RESTORE_MEMORY,
+                 'Tmpfs':dict(restore.RESTORE_TMPFS),'Binds':None,'Mounts':None}, 'Mounts': []}
+        self.assertTrue(restore.memory_only_config(info))
+        self.assertFalse(restore.memory_only_config({**info,'Mounts':[{'Type':'volume','Destination':'/var/lib/postgresql/data'}]}))
+        self.assertFalse(restore.memory_only_config({**info,'HostConfig':{**info['HostConfig'],'MemorySwap':0}}))
+        self.assertFalse(restore.memory_only_config({**info,'HostConfig':{**info['HostConfig'],'Binds':['/host:/var/lib/postgresql/data']}}))
+        result = type('Result',(),{'stdout':b'0\ntmpfs\ntmpfs\ntmpfs\ntmpfs\n'})()
+        with patch.object(restore,'run',return_value=result) as command:
+            restore.verify_memory_runtime('synthetic')
+            self.assertIn('memory.swap.max',command.call_args.args[0][-1])
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':b'max\ntmpfs\ntmpfs\ntmpfs\ntmpfs\n'})()):
+            with self.assertRaises(RuntimeError): restore.verify_memory_runtime('synthetic')
     def test_receiver_one_use_cap_and_hash(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d); data=b'age-encryption.org/v1\n'+b'x'*2048

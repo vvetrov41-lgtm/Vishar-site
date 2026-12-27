@@ -25,6 +25,15 @@ IMAGE = "supabase/postgres@sha256:9c09909e66c4da304b3fa280216670408ed76c7587d6c3
 # This pinned Supabase image is Nix-based, not Debian's PGDG package layout.
 PGBIN = "/nix/var/nix/profiles/default/bin/"
 PG_TOOLS = ("initdb", "pg_restore", "psql", "pg_isready", "postgres")
+# Exact pinned image's postgres UID/GID and bounded memory-only runtime.
+# No Docker disk/host bind receives restored plaintext; cgroup swap is disabled.
+RESTORE_MEMORY = 2 * 1024**3
+RESTORE_TMPFS = {
+    "/tmp": "rw,nosuid,nodev,size=64m",
+    "/run": "rw,nosuid,nodev,size=16m",
+    "/var/lib/postgresql/data": "rw,nosuid,nodev,noexec,size=1g,mode=0700,uid=100,gid=101",
+    "/etc/postgresql-custom": "rw,nosuid,nodev,noexec,size=1m,mode=0700,uid=100,gid=101",
+}
 RESTORE_PHASE = "preflight"
 SCRIPTS = {
     "backup_script_sha256": "scripts/private-crm-encrypted-backup.py",
@@ -153,11 +162,29 @@ def verify_image_toolchain():
     output = run(["docker", "run", "--rm", "--pull=never", "--network", "none", "--log-driver", "none",
          "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
          "--entrypoint", "/bin/sh", IMAGE, "-ec",
-         'id postgres >/dev/null; for tool in initdb pg_restore psql pg_isready postgres; do '
+         'test "$(id -u postgres)" = 100; test "$(id -g postgres)" = 101; for tool in initdb pg_restore psql pg_isready postgres; do '
          'test -x "$1$tool"; "$1$tool" --version; done', "toolchain", PGBIN],
         stdout=subprocess.PIPE).stdout.decode().splitlines()
     need(len(output) == len(PG_TOOLS) and all(pg17_version(tool, value) for tool, value in zip(PG_TOOLS, output)),
          "Expected exact pinned PG17 toolchain")
+
+
+def memory_only_config(info):
+    host = info["HostConfig"]
+    return (host["Memory"] == host["MemorySwap"] == RESTORE_MEMORY
+            and host["Tmpfs"] == RESTORE_TMPFS and not host.get("Binds")
+            and not host.get("Mounts")
+            and all(m["Type"] == "tmpfs" and m["Destination"] in RESTORE_TMPFS for m in info["Mounts"]))
+
+
+def verify_memory_runtime(tag):
+    # Validate the running Linux kernel, not only requested Docker flags,
+    # before streaming any real SQL or archive bytes into the container.
+    command = ('cat /sys/fs/cgroup/memory.swap.max; '
+               + '; '.join("awk '$2==\"" + path + "\" {print $3}' /proc/mounts" for path in RESTORE_TMPFS)
+               + '; test -s /etc/postgresql-custom/pgsodium_root.key')
+    actual = run(["docker", "exec", tag, "/bin/sh", "-ec", command], stdout=subprocess.PIPE).stdout.decode().splitlines()
+    need(actual == ["0"] + ["tmpfs"] * len(RESTORE_TMPFS), "Memory-only restore runtime not confirmed")
 
 
 def main():
@@ -292,15 +319,16 @@ def main():
         roles, removed = re.subn(r'^CREATE ROLE (?:"supabase_admin"|supabase_admin);\s*$', "", roles, flags=re.MULTILINE)
         need(removed == 1, "Unexpected bootstrap-role statement")
         roles_path.write_text(roles)
-        data = mount / "pgdata"
-        data.mkdir(mode=0o777)
-        data.chmod(0o777)  # container postgres user initializes this disposable directory
+        # The host encrypted APFS mount remains the private archive workspace.
+        # Docker Desktop cannot share nested APFS mounts reliably; PGDATA and
+        # the Vault bootstrap key are instead exclusively bounded RAM tmpfs.
         RESTORE_PHASE = "container_start"
+        memory_mounts = [part for path, options in RESTORE_TMPFS.items() for part in ("--tmpfs", path + ":" + options)]
         run(["docker", "run", "--rm", "-d", "--pull=never", "--name", tag, "--network", "none",
              "--log-driver", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
-             "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
-             "--memory", "2g", "--cpus", "2", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
-             "--user", "postgres", "-v", str(data)+":/var/lib/postgresql/data",
+             *memory_mounts, "--memory", "2g", "--memory-swap", "2g", "--cpus", "2",
+             "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
+             "--user", "postgres",
              "--entrypoint", "/bin/sh", IMAGE, "-ec",
              f"export PATH={PGBIN}:$PATH; "
              f"{PGBIN}initdb --pgdata=/var/lib/postgresql/data --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
@@ -315,11 +343,7 @@ def main():
              and info["Config"]["Labels"]["io.vishar.crm.restore-only"] == receipt["local_run_id"]
              and info["HostConfig"]["LogConfig"]["Type"] == "none"
              and info["HostConfig"]["ReadonlyRootfs"] is True
-             and set(info["HostConfig"]["Tmpfs"]) == {"/tmp","/run"}
-             and info["HostConfig"]["Tmpfs"]["/tmp"] == "rw,nosuid,nodev,size=64m"
-             and info["HostConfig"]["Tmpfs"]["/run"] == "rw,nosuid,nodev,size=16m"
-             and [(m["Source"],m["Destination"]) for m in info["Mounts"] if m["Type"] == "bind"] == [(str(data),"/var/lib/postgresql/data")]
-             and all(m["Type"] == "bind" or (m["Type"] == "tmpfs" and m["Destination"] in ("/tmp","/run")) for m in info["Mounts"]),
+             and memory_only_config(info),
              "Restore runtime isolation not proven")
         RESTORE_PHASE = "database_readiness"
         pgbin = PGBIN
@@ -330,6 +354,8 @@ def main():
             time.sleep(2)
         else:
             raise RuntimeError("Isolated PG17 did not start")
+        RESTORE_PHASE = "memory_isolation"
+        verify_memory_runtime(tag)
         RESTORE_PHASE = "roles_restore"
         with roles_path.open("rb") as role_input:
             run(psql + ["--single-transaction"], stdin=role_input, stdout=subprocess.DEVNULL)
