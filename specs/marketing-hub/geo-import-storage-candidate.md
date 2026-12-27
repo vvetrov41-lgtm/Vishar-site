@@ -63,3 +63,18 @@ CAS/auth checks and normal Admin build/CI; reviewed grants only to the two authe
 read wrappers and two service write wrappers after protected CRM release. Register only
 explicit real owner-approved project/artist/domain bindings (no TattooGuide artist guess).
 Then one actual existing closed-week export import→exact replay→Marketing Hub readback.
+
+## Forward migration preparation (not released)
+The exact reviewed SQL body is staged as forward migration
+`20261227113000_marketing_geo_aggregate_hub.sql` with only bounded DDL settings and
+four exact public-wrapper grants. All private helpers/tables remain revoked; zero
+registry seeds. Actual canonical integration basis `417d8dd368cd1c5d16e59646e068c0c84ba00335`,
+prior source ledger 473, manifest 1220. The temporary draft-only existing CRM validation
+job checks exact head/base, starts its unique local PG17 Supabase stack with no linked
+project, resets to prior canonical migrations, applies the candidate once, uses actual
+canonical Auth and membership helpers, then verifies a real two-session lock wait with
+stale 40001 and exact authorized readback. It emits only 10 function signature/hash lines
+if every prior manifest entry is unchanged. Temporary private admission permission is
+restored before manifest emission, only in disposable stack. The job and SQL are source
+preparation, not production permission. Remove temporary preparation job when actual
+1230-entry manifest is committed; the existing normal CI gate remains unchanged.

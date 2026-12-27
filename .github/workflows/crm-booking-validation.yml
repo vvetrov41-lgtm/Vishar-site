@@ -322,6 +322,7 @@ jobs:
           node scripts/test-production-migration-ledger.mjs
           node scripts/check-production-db-release-paths.mjs
           node scripts/test-private-checkin-release.mjs
+          node scripts/test-private-attention-image-batch.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
           if [ -n "$BASE_REF" ]; then
@@ -482,3 +483,119 @@ jobs:
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup
+
+  # Temporary #1738 draft-only preparation lane. The ordinary Supabase/manifest
+  # job above is unchanged; this emits real PG17 hashes before that normal gate.
+  # Remove this lane with the final generated manifest in the same draft.
+  geo_pg17_prepare:
+    name: GEO Marketing Hub actual PG17 preparation
+    if: github.event_name == 'pull_request' && github.event.pull_request.number == 1738 && github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.base_ref == 'agent/platform-telegram-self-service'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout exact draft head
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact canonical base and local-only stack
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha }}
+          EXPECTED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          test "$EXPECTED_BASE" = 417d8dd368cd1c5d16e59646e068c0c84ba00335
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git merge-base --is-ancestor "$EXPECTED_BASE" HEAD
+          test ! -e supabase/.temp/project-ref
+          docker context inspect --format '{{.Endpoints.docker.Host}}' | grep -q '^unix://'
+          test -z "$(docker ps -a --filter name=vishar-geo-1738-local-ci --format '{{.Names}}')"
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('supabase/config.toml')
+          text=p.read_text()
+          assert text.count('project_id = "vishar-crm-local"')==1
+          assert text.count('major_version = 15')==1
+          p.write_text(text.replace('project_id = "vishar-crm-local"','project_id = "vishar-geo-1738-local-ci"').replace('major_version = 15','major_version = 17'))
+          PY
+          git show "$EXPECTED_BASE:supabase/function-manifest.tsv" > "$RUNNER_TEMP/geo-base-manifest.tsv"
+          test "$(wc -l < "$RUNNER_TEMP/geo-base-manifest.tsv")" -eq 1220
+          # Start/reset only the canonical prior migrations; the fixture installs GEO once.
+          test "$(sha256sum supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql | cut -d' ' -f1)" = eeefbea2c80ca41de2fac308a2aa1b24223e22081c53b1624e750fc1fce6149c
+          mv supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql "$RUNNER_TEMP/geo-forward.sql"
+      - name: Install existing pinned Supabase CLI
+        uses: supabase/setup-cli@45a513f8c64c0bc8e0e3dfe572b5c95be85f6359
+        with:
+          version: 2.110.0
+      - name: Start existing local canonical stack in PG17 mode
+        shell: bash
+        run: |
+          set -uo pipefail
+          registries=(docker.io ghcr.io public.ecr.aws)
+          for registry in "${registries[@]}"; do
+            export SUPABASE_INTERNAL_IMAGE_REGISTRY="$registry"
+            if supabase start -x studio,edge-runtime,imgproxy,logflare,vector,mailpit,supavisor,kong,postgrest,postgres-meta; then
+              echo "SUPABASE_INTERNAL_IMAGE_REGISTRY=$registry" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            supabase stop --no-backup || true
+          done
+          exit 1
+      - name: Actual canonical authenticated import and concurrent readback (one fixture)
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: '54322'
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: postgres
+        run: |
+          set -euo pipefail
+          test ! -e supabase/.temp/project-ref
+          supabase db reset --local --no-seed --version 20261227100500
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'select max(version) from supabase_migrations.schema_migrations')" = 20261227100500
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c 'select count(*) from supabase_migrations.schema_migrations')" = 473
+          test "$(psql -XqAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int / 10000")" = 17
+          mv "$RUNNER_TEMP/geo-forward.sql" supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql
+          test "$(sha256sum supabase/migrations/20261227113000_marketing_geo_aggregate_hub.sql | cut -d' ' -f1)" = eeefbea2c80ca41de2fac308a2aa1b24223e22081c53b1624e750fc1fce6149c
+          export GEO_MANIFEST_OUT="$RUNNER_TEMP/geo-new-manifest.tsv"
+          bash specs/marketing-hub/run-geo-authenticated-flow-candidate.sh
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,re
+          root=Path(os.environ['RUNNER_TEMP'])
+          def manifest(path):
+              out={}
+              for line in path.read_text().splitlines():
+                  fields=line.split('\t')
+                  assert len(fields)==2 and re.fullmatch('[0-9a-f]{64}',fields[1]) and fields[0] not in out
+                  out[fields[0]]=fields[1]
+              return out
+          old=manifest(root/'geo-base-manifest.tsv')
+          new=manifest(root/'geo-new-manifest.tsv')
+          assert set(old)<=set(new)
+          changed=[k for k in old if new[k]!=old[k]]
+          if changed:
+              print('HOLD pre-existing function definition drift:',len(changed),sorted(changed)[:10])
+              raise SystemExit(1)
+          added=sorted(set(new)-set(old))
+          names={k.split('(')[0] for k in added}
+          assert names=={'crm_private.marketing_geo_owner_candidate','crm_private.marketing_geo_admit_property_candidate',
+              'crm_private.marketing_geo_snapshot_candidate','crm_private.marketing_geo_commit_candidate',
+              'crm_private.marketing_geo_read_candidate','crm_private.marketing_geo_list_candidate',
+              'public.marketing_geo_list_candidate','public.marketing_geo_read_candidate',
+              'public.service_marketing_geo_snapshot_candidate','public.service_marketing_geo_commit_candidate'}
+          assert len(added)==10 and len(new)==1230
+          for k in added: print('GEO_MANIFEST_ENTRY '+k+'\t'+new[k])
+          print('GEO_MANIFEST_PASS 1220 unchanged + 10 exact PG17 signatures')
+          PY
+      - name: Stop exact disposable local stack
+        if: always()
+        shell: bash
+        run: |
+          if grep -qx 'project_id = "vishar-geo-1738-local-ci"' supabase/config.toml && test ! -e supabase/.temp/project-ref; then
+            supabase stop --no-backup
+            test -z "$(docker ps -a --filter name=vishar-geo-1738-local-ci --format '{{.Names}}')"
+          fi

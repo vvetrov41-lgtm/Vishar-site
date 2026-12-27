@@ -1,8 +1,8 @@
 -- Canonical pgTAP regression. All synthetic records and metadata roll back.
 -- Runs after 1835_gpt_foundation_restore.sql, which restores the migrated
 -- authenticated GPT grants revoked by 045_legacy_gpt_fixture_compat.sql.
--- The migration grants these two functions to no role; assert that first. The
--- grant further down exists only inside this rolled-back transaction.
+-- The later activation migration grants precisely authenticated EXECUTE; this
+-- rolled-back test proves the same actor/artist/source fences on real grants.
 begin;
 -- DISPOSABLE LOCAL DATABASE ONLY. All IDs, names and image data are synthetic.
 
@@ -67,11 +67,8 @@ select ok(not has_function_privilege('anon','public.gpt_resolve_private_image(te
 select ok(not has_function_privilege('service_role','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE'),'resolver denies service role');
 select ok(not has_function_privilege('anon','public.gpt_list_conversation_images(uuid,integer)','EXECUTE'),'discovery denies anon');
 select ok(not has_function_privilege('service_role','public.gpt_list_conversation_images(uuid,integer)','EXECUTE'),'discovery denies service role');
-select ok(not has_function_privilege('authenticated','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE'),'resolver is dormant for actors');
-select ok(not has_function_privilege('authenticated','public.gpt_list_conversation_images(uuid,integer)','EXECUTE'),'discovery is dormant for actors');
--- Behaviour is proven with a grant that only this rolled-back test holds.
-grant execute on function public.gpt_resolve_private_image(text,uuid,uuid) to authenticated;
-grant execute on function public.gpt_list_conversation_images(uuid,integer) to authenticated;
+select ok(has_function_privilege('authenticated','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE'),'resolver granted only to actor role');
+select ok(has_function_privilege('authenticated','public.gpt_list_conversation_images(uuid,integer)','EXECUTE'),'discovery granted only to actor role');
 set local role authenticated;
 select set_config('request.jwt.claims','{"role":"authenticated","sub":"f1636000-0000-4000-8000-000000000001","client_id":"oauth-image-synthetic"}',true);
 select is(public.gpt_artist_context('a1111111-1111-4111-8111-111111111111')->>'active_artist_id','a1111111-1111-4111-8111-111111111111','actor selects artist A');

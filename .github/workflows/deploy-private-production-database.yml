@@ -25,6 +25,11 @@ on:
         required: false
         default: false
         type: boolean
+      attention_image_only:
+        description: Explicit owner-only ordered 120000/100000 OFF plus 100500 image grants (default off)
+        required: false
+        default: false
+        type: boolean
       backup_only:
         description: One owner-authorized encrypted VPS backup only (never applies migrations)
         required: false
@@ -77,17 +82,38 @@ jobs:
           CHECKIN_SNAPSHOT_ONLY: ${{ inputs.checkin_snapshot_only }}
           # Unset until the owner records the decision for one exact commit.
           CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
         run: |
           set -euo pipefail
           required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
+          if [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] && { [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one database stage may be selected.' >&2; exit 1
+          fi
           if [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] && [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
             echo 'Only one snapshot stage may be selected.' >&2
             exit 1
           fi
 
           # The one 20261223102841 apply. No push trigger names this ref.
-          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1589-backend-auth-checkin-apply' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-attention-image-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${ATTENTION_IMAGE_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ -z "${ATTENTION_IMAGE_APPLY_APPROVAL:-}" ]; then
+              echo 'The attention/image apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_ATTENTION_IMAGE_ORDERED_BATCH_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-attention-image-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${ATTENTION_IMAGE_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The attention/image dry-run ref requires first-attempt owner dispatch and deploy=false.' >&2; exit 1
+            fi
+          elif [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-attention-image-* ]]; then
+            echo 'Attention/image stage and its two exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1589-backend-auth-checkin-apply' ]]; then
             if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" != 'true' ] \
               || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
               || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
@@ -224,7 +250,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -275,6 +301,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
         run: node scripts/private-checkin-release.mjs --evidence
+
+      - name: Verify owner approval and the pinned attention image dry run
+        if: inputs.attention_image_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
+        run: node scripts/private-attention-image-batch.mjs --evidence
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -409,8 +442,15 @@ jobs:
           set -euo pipefail
           [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
           node scripts/private-checkin-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/checkin-stage"
+      - name: Verify exact attention image batch ledger
+        if: inputs.attention_image_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-attention-image-batch.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only
         shell: bash
         run: |
           set -euo pipefail
@@ -419,7 +459,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only
         shell: bash
         run: |
           set -euo pipefail
@@ -431,7 +471,16 @@ jobs:
           fi
 
       - name: Dry-run production migrations without seed
+        if: ${{ !inputs.attention_image_only }}
         run: supabase db push --dry-run
+
+      - name: Verify exact attention image batch dry run
+        if: inputs.attention_image_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/attention-image-preview.txt"
+          node scripts/private-attention-image-batch.mjs --preview "$RUNNER_TEMP/attention-image-preview.txt"
 
       - name: Verify production state before the image apply
         if: inputs.image_snapshot_only && inputs.deploy
@@ -471,12 +520,32 @@ jobs:
           CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
         run: node scripts/private-checkin-release.mjs --preflight
 
+      - name: Verify production state before the attention image batch apply
+        if: inputs.attention_image_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
+        run: node scripts/private-attention-image-batch.mjs --preflight
+
       - name: Apply production migrations without seed
         if: github.event_name == 'push' || inputs.deploy
         shell: bash
         env:
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
           CHECKIN_SNAPSHOT_ONLY: ${{ inputs.checkin_snapshot_only }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
         run: |
           set -euo pipefail
           [ "$(git ls-remote origin "refs/heads/agent/platform-telegram-self-service" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
@@ -491,6 +560,10 @@ jobs:
             [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/checkin-before-push.txt" | sort -u)" \
               = '20261223102841_scheduled_checkin_browser_dormant.sql' ]
           fi
+          if [ "$ATTENTION_IMAGE_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/attention-image-before-push.txt"
+            node scripts/private-attention-image-batch.mjs --preview "$RUNNER_TEMP/attention-image-before-push.txt"
+          fi
           supabase db push
 
       # Runs after a failed or cancelled push too, and names the outcome.
@@ -501,6 +574,10 @@ jobs:
       - name: Read back the check-in apply
         if: always() && inputs.checkin_snapshot_only && inputs.deploy
         run: node scripts/private-checkin-release.mjs --readback
+
+      - name: Read back the attention image batch apply
+        if: always() && inputs.attention_image_only && inputs.deploy
+        run: node scripts/private-attention-image-batch.mjs --readback
 
       - name: Show migration state after production deploy
         if: github.event_name == 'push' || inputs.deploy
@@ -599,6 +676,7 @@ jobs:
           DEPLOY: ${{ inputs.deploy }}
           SNAPSHOT: ${{ inputs.image_snapshot_only }}
           CHECKIN_SNAPSHOT: ${{ inputs.checkin_snapshot_only }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
           PHRASE: ${{ inputs.approval_phrase }}
           BACKUP_ONLY: ${{ inputs.backup_only }}
           PROBE_ONLY: ${{ inputs.backup_probe_only }}
@@ -613,6 +691,7 @@ jobs:
           test "$DEPLOY" = false
           test "$SNAPSHOT" = false
           test "$CHECKIN_SNAPSHOT" = false
+          test "$ATTENTION_IMAGE_ONLY" = false
           if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
             test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
           elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then

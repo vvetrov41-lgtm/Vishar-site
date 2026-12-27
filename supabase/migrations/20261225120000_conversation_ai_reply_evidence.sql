@@ -20,6 +20,9 @@
 -- Additive. Rollback: restore the two functions from 20260924040000 and
 -- 20261004180000, drop the two triggers and their functions, then the tables.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+
 create table crm_private.conversation_reply_evidence (
   conversation_id uuid primary key references public.communication_conversations(id) on delete cascade,
   artist_id uuid not null references public.artists(id) on delete cascade,

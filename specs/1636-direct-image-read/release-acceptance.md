@@ -35,3 +35,58 @@ Before activation:
 
 No additional paid resources. No claim of native connector acceptance or
 independent approval from CI alone.
+
+## Scoped owner decision and forward activation candidate (27 December)
+
+Production 20261223084100 was installed dormant and independently read back;
+20261223102841 is now the production ledger head (470), with its gate OFF.
+The owner approved existing original-image access only for the authorized active
+artist's enquiry/project/stored WhatsApp or Instagram message IDs, and revised
+acceptance to one genuine permitted enquiry photo in ordinary ChatGPT after
+protected activation. No production synthetic client, new OAuth endpoint,
+public URL, Gmail attachment, or cross-artist test. Prior disposable current
+schema/actual PostgREST and Storage 24/24 actor/artist/byte proof is retained;
+the actual ChatGPT native-image capacity is not yet measured. This is not a
+claim of completed acceptance.
+
+The new `20261227100500_activate_mcp_private_image_read.sql` is a forward-only
+ACL change for the two installed image RPCs, authenticated EXECUTE only. Exact
+previous owner-only and expected granted function hashes were derived from the
+actual production metadata; the migration verifies both before/after and rejects
+unanticipated role inheritance. No policy, body, object path, or provider change.
+It must **not** be released ahead of `20261225120000` (dormant; separate exact
+protected release) or by out-of-order history repair. Any previously queued
+but unapplied earlier migration must be reconciled in normal source chronology.
+The existing one-image and check-in apply routes are retired, not repurposed.
+A new exact protected ordered database transition, dry-run, verified fresh
+source-bound backup/restore and scoped owner decision are still mandatory.
+
+The existing reusable MCP catalogue rollout admits only the exact two appended
+image definitions, preserving every previous definition/order. Initial raw image
+cap is 1,048,576 bytes, a conservative candidate setting, not a measured client
+limit. Native image transport is separately bounded at 8 MiB; enquiry/project
+resolver ceiling 4 MiB, stored WA/IG ceiling 8 MiB. No resizing or conversion.
+Out-of-cap originals return `image_too_large` transparently; a successful
+feature is not disabled merely because a larger image is unsupported.
+
+Actual predecessor: MCP version `042f0ea7-fd8d-4465-9215-8b1623ccd84e`, source
+`ef59770019c97de83f341c3885ba3d1e61cd7c5e`; existing Action Worker version
+`9707d1c8-6b4f-4d3c-a679-a9f74308c8b8` at the same source. The image-specific
+rollout must retain this exact Action Worker and unchanged existing 214 tool
+contracts, because image calls use the actor's JWT directly against Supabase.
+The generic catalogue route's Action Worker admission is unchanged for other
+deltas. Readiness requires recorded migrations and the exact two granted ACLs
+and definitions; the runtime flag/cap exist only on the accepted candidate,
+never on the predecessor. No blanket flag, broad role or new service binding.
+
+After guarded deploy and exact catalogue/unauthenticated-denial readback, refresh
+the existing ordinary CRM connector and make one allowed own-artist call with
+an existing enquiry/image ID and original <= the initial cap. Verify actual
+native visual content, not prior analysis, no external forwarding or logging.
+Leave enabled on actual success; if the photo is oversized, report the exact
+limit rather than claiming the feature is broken. On actual security/transport
+failure, restore only the pinned 100% previous MCP version after checking the
+active candidate identity (no force); verify the prior exact catalogue and flags.
+The separate existing emergency revoke script is reserved for a real incident
+with owner authorization; normal ACL reversal is a reviewed forward migration.
+No other runtime, customer record, or metadata is modified.
