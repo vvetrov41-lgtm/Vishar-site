@@ -13,8 +13,12 @@
 -- replay of an older job never does. consumer_enabled: the read returns nulls
 -- until it is true. Turning either on is a separate reviewed step.
 --
+-- The context watermark does not cover the studio account, so the account of
+-- every message the model can read is bound to the job when it is claimed. A
+-- delayed answer leaves evidence only if that binding still holds.
+--
 -- Additive. Rollback: restore the two functions from 20260924040000 and
--- 20261004180000, then drop both tables.
+-- 20261004180000, drop the two triggers and their functions, then the tables.
 
 create table crm_private.conversation_reply_evidence (
   conversation_id uuid primary key references public.communication_conversations(id) on delete cascade,
@@ -38,6 +42,75 @@ create table crm_private.conversation_reply_evidence_admission (
 insert into crm_private.conversation_reply_evidence_admission default values;
 alter table crm_private.conversation_reply_evidence_admission enable row level security;
 revoke all on crm_private.conversation_reply_evidence_admission from public, anon, authenticated, service_role;
+
+create table crm_private.conversation_reply_evidence_claim (
+  job_id uuid not null references public.crm_agent_jobs(id) on delete cascade,
+  message_id uuid not null,
+  conversation_id uuid not null,
+  channel text not null,
+  integration_key text not null,
+  primary key (job_id, message_id)
+);
+alter table crm_private.conversation_reply_evidence_claim enable row level security;
+revoke all on crm_private.conversation_reply_evidence_claim from public, anon, authenticated, service_role;
+
+create function crm_private.bind_reply_evidence_claim()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  if not exists (
+    select 1 from crm_private.conversation_reply_evidence_admission a
+    where a.writer_since is not null and new.created_at >= a.writer_since) then
+    return null;
+  end if;
+  -- Each claim is a new read: the binding of an earlier attempt goes.
+  delete from crm_private.conversation_reply_evidence_claim where job_id = new.id;
+  insert into crm_private.conversation_reply_evidence_claim
+    (job_id, message_id, conversation_id, channel, integration_key)
+  select new.id, m.id, c.id, c.channel::text, c.integration_key
+  from public.communication_messages m
+  join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
+  where c.client_id = new.client_id and m.artist_id = new.artist_id
+    and m.id in (
+      select t.source_id from crm_private.client_timeline_items(new.artist_id, new.client_id) t
+      order by t.occurred_at desc, t.source_id desc
+      limit 3);
+  return null;
+end;
+$$;
+revoke all on function crm_private.bind_reply_evidence_claim() from public, anon, authenticated, service_role;
+create trigger bind_reply_evidence_claim
+after insert or update of lease_token on public.crm_agent_jobs
+for each row when (new.status = 'processing' and new.lease_token is not null
+  and new.job_type = 'refresh_client_ai_state')
+execute function crm_private.bind_reply_evidence_claim();
+
+-- A claim holds this client's lock from before it reads until it commits, so
+-- an account change cannot land between the read and the binding.
+create function crm_private.serialize_reply_evidence_account_change()
+returns trigger
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  if exists (select 1 from crm_private.conversation_reply_evidence_admission a where a.writer_since is not null)
+     and old.client_id is not null then
+    perform pg_advisory_xact_lock(
+      hashtextextended('crm-agent:' || old.artist_id::text || ':' || old.client_id::text, 0));
+  end if;
+  return new;
+end;
+$$;
+revoke all on function crm_private.serialize_reply_evidence_account_change()
+  from public, anon, authenticated, service_role;
+create trigger serialize_reply_evidence_account_change
+before update of integration_key, channel on public.communication_conversations
+for each row when (old.integration_key is distinct from new.integration_key or old.channel is distinct from new.channel)
+execute function crm_private.serialize_reply_evidence_account_change();
 
 create or replace function public.service_record_client_reply_state(p_job_id uuid, p_reply_state text)
 returns jsonb
@@ -96,6 +169,10 @@ begin
       select 1 from crm_private.conversation_reply_evidence_admission a
       where a.writer_since is not null and v_job.created_at >= a.writer_since)
     and m.artist_id = v_job.artist_id
+    and exists (
+      select 1 from crm_private.conversation_reply_evidence_claim k
+      where k.job_id = v_job.id and k.message_id = m.id and k.conversation_id = c.id
+        and k.channel = c.channel::text and k.integration_key = c.integration_key)
     and m.direction = 'inbound'
     and m.message_type = 'text'
     and btrim(coalesce(m.body, '')) <> ''
