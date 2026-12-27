@@ -115,6 +115,33 @@ export interface MarketingAdSpendReport {
 
 export function createLeadMagnetsApi(client: CrmClient) {
   return {
+    async importGeoMeasurement(artistId:string,property:string,week:string,actorId:string,file:File) {
+      if (!file || file.size<1 || file.size>1_000_000) throw Error('invalid_export');
+      const session=await client.auth.getSession();
+      const auth=session.data?.session;
+      if(session.error||!auth?.access_token||auth.user?.id!==actorId)throw Error('access_denied');
+      // Raw export bytes preserve duplicate-key detection by the server parser.
+      // Only this exact existing API origin/path receives the owner token.
+      const response=await fetch('https://api.vishartattoo.com/crm/marketing-geo-import',{
+        method:'POST',redirect:'error',cache:'no-store',
+        headers:{'Content-Type':'application/json',Authorization:'Bearer '+auth.access_token,
+          'X-Vishar-Artist':artistId,'X-Vishar-Property':property,'X-Vishar-Week':week},body:file,
+      }).catch(()=>{throw Error('commit_unconfirmed');});
+      if(!response.ok){
+        const e=await response.json().catch(()=>null);
+        throw Error(e?.error==='invalid_export'||e?.error==='access_denied'||e?.error==='authentication_required'
+          ?e.error:'commit_unconfirmed');
+      }
+      const r=await response.json().catch(()=>null);
+      if(!r||r.status!=='confirmed'||r.property!==property||typeof r.generation!=='string'
+        ||!/^\d{1,19}$/.test(r.generation)||!['added','same','replaced'].every(k=>Number.isSafeInteger(r[k])&&r[k]>=0&&r[k]<=100))
+        throw Error('commit_unconfirmed');
+      return {added:r.added as number,same:r.same as number,replaced:r.replaced as number};
+    },
+    listGeoProperties(artistId:string) { return client.rpc('marketing_geo_list_candidate',{p_artist:artistId}); },
+    readGeoMeasurements(args:{p_artist:string;p_property:string;p_since:string;p_until:string;p_after:string|null;p_limit:number}) {
+      return client.rpc('marketing_geo_read_candidate',args);
+    },
     async loadCreativeObservations(artistId: string, scope: CreativeObservationScope): Promise<unknown> {
       const {data,error} = await client.rpc('get_marketing_creative_observations', {
         p_artist_id: artistId, p_account_id: scope.account_id, p_ad_id: scope.ad_id,

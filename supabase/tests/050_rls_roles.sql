@@ -836,6 +836,10 @@ insert into expected_function_acl values
   ('public.service_marketing_creative_observation_identity(text,uuid)', false, false, true),
   ('public.service_store_marketing_creative_observations(jsonb,text,timestamptz,uuid)', false, false, true),
   ('public.get_marketing_creative_observations(uuid,text,text,date,date)', false, true, false),
+  ('public.marketing_geo_list_candidate(uuid)', false, true, false),
+  ('public.marketing_geo_read_candidate(uuid,text,date,date,text,integer)', false, true, false),
+  ('public.service_marketing_geo_snapshot_candidate(uuid,uuid,text,text,jsonb)', false, false, true),
+  ('public.service_marketing_geo_commit_candidate(uuid,uuid,text,bigint,jsonb)', false, false, true),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.

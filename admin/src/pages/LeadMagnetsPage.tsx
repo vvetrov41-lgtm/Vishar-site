@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { CreativeObservationTimeline } from '../components/CreativeObservationTimeline';
+import { GeoMarketingTabCandidate } from '../components/GeoMarketingTabCandidate';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useApi } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
@@ -9,6 +10,7 @@ import { useLanguage } from '../lib/i18n';
 import type { MarketingFilters, MarketingReport } from '../lib/lead-magnets-api';
 import './LeadMagnetsPage.css';
 
+const GEO_ENABLED = import.meta.env.VITE_MARKETING_GEO_ENABLED === 'true';
 const TABS = [
   ['overview', 'Обзор', 'Overview'],
   ['guides', 'Гайды', 'Guides'],
@@ -249,7 +251,7 @@ export function MarketingSpendPanel({ artistId, start, end, campaign, label, loc
 
 function MarketingContent({ artistId, label, locale }: { artistId: string | null; label: Labels; locale: string }) {
   const api = useApi();
-  const [tab, setTab] = useState<typeof TABS[number][0]>('overview');
+  const [tab, setTab] = useState<typeof TABS[number][0] | 'geo'>('overview');
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [guideId, setGuideId] = useState('');
@@ -284,7 +286,9 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
     <nav className="marketing-tabs" aria-label={label('Маркетинг', 'Marketing')}>
       {TABS.map(([key, ru, en]) => <button key={key} type="button" aria-pressed={tab === key}
         onClick={() => { setTab(key); setContact(null); }}>{label(ru, en)}</button>)}
+      {GEO_ENABLED&&<button type="button" aria-pressed={tab==='geo'} onClick={()=>setTab('geo')}>{label('GEO','GEO')}</button>}
     </nav>
+    {tab==='geo'&&GEO_ENABLED?<GeoMarketingTabCandidate artistId={artistId} label={label}/>:<>
     <div className="marketing-filters">
       <label>{label('С даты', 'From')}<input type="date" value={start} max={end || undefined}
         onChange={event => { setStart(event.target.value); resetPage(); }} /></label>
@@ -380,6 +384,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
             </li>)}
         </ul>}
       </Section>}
+    </>}
     </>}
   </div>;
 }
