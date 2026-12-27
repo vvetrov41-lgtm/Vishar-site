@@ -28,6 +28,9 @@
 -- lease a bound job, and the new one carries on syncing if these functions are
 -- not there yet.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+
 create table crm_private.calendar_attempt_receipts (
   id uuid primary key default gen_random_uuid(),
   outbox_id uuid not null references public.integration_outbox(id) on delete cascade,
