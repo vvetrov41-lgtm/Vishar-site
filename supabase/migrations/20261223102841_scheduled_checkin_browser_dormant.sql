@@ -1,4 +1,11 @@
 -- #1590 browser-only dormant migration. No plugin or reply-aware activation.
+-- Release is prohibited until the "do not apply" marker below is resolved by a
+-- reviewed decision. This header does not lift it.
+-- DDL takes writer-blocking locks on automation_jobs, automation_rules, sessions
+-- and artists: fail fast. supabase db push already runs this file and its history
+-- row in one transaction, so no BEGIN/COMMIT here; apply it no other way.
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
 create table crm_private.checkin_browser_activation (
  singleton boolean primary key default true check(singleton),
  enabled boolean not null default false,
@@ -925,7 +932,7 @@ end
 $browser$;
 revoke all on function public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)
  from public,anon,authenticated,service_role;
-grant execute on function public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid) to authenticated;
+-- No EXECUTE grant while dormant. The reviewed activation migration grants it.
 
 
 -- Initial migration is dormant. Future activation must enable ALL writer
