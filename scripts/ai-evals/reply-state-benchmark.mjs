@@ -47,9 +47,12 @@ const STATES = new Set(REPLY_STATES);
 const QUESTIONS = Object.freeze({ reply_needed: {type:'noul',instructions:RULE + ' Is a substantive reply clearly required? Answer yes only when clearly required.'},
   closure: {type:'noul',instructions:RULE + ' Is this clearly courtesy or a closed message with no substantive reply owed? Answer yes only for clear closure.'} });
 const probability = (p) => typeof p === 'number' && Number.isFinite(p) && p >= 0 && p <= 1;
-export function normalizeClef(result) {
+export function normalizeClef(result, expectedModel) {
+  if (!DECISION.has(expectedModel) ||
+      ![expectedModel,expectedModel.split('/').at(-1)].includes(result?.model)) return null;
   const a = result?.answers;
   if (!a || Object.keys(a).sort().join(',') !== 'closure,reply_needed') return null;
+  if (a.reply_needed?.type!=='noul'||a.closure?.type!=='noul') return null;
   const r=a.reply_needed?.noul, c=a.closure?.noul;
   if (!probability(r)||!probability(c)) return null;
   // No assumption of independence; do not multiply scores.
@@ -88,7 +91,7 @@ export async function compareBatch(caseId,{binding,allowFree,pace,now=Date.now})
     try {
       if (DECISION.has(model)) {
         const result=await binding.run(model,{model:model.split('/').at(-1),state:fixture.state,questions:QUESTIONS});
-        verdict=normalizeClef(result); usage=result?.usage;
+        verdict=normalizeClef(result,model); usage=result?.usage;
       } else {
         let capturedUsage=null;
         const isolated={run:async(id,request)=>{const result=await binding.run(id,request);capturedUsage=result?.usage; return result;}};
