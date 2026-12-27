@@ -339,6 +339,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
     // Template maintenance is backend-only and provider credentials stay in Worker bindings.
     'service_claim_booking_card_template_targets',
     // Photos and remaining voice notes (specs/messages-media), private leased queue.
+    'service_claim_calendar_recovery_outbox',
     'service_claim_communication_media',
     'service_claim_lifecycle_whatsapp_template_targets',
     'service_claim_video_booking_template_targets',
@@ -352,6 +353,8 @@ test('the RPC allow-list is exactly the intake surface', () => {
     'service_queue_communication_media',
     'service_queue_whatsapp_audio_transcription',
     'service_record_booking_card_template_status',
+    // Issue #1596: attempt receipt and bounded requeue after a Google reconnect.
+    'service_record_calendar_attempt',
     'service_record_lifecycle_whatsapp_template_failure',
     'service_record_lifecycle_whatsapp_template_status',
     'service_record_video_booking_template_status',
@@ -362,6 +365,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
     // Leased, backend-only structured payloads for booking and lifecycle Utility templates.
     'service_resolve_whatsapp_booking_card_payload',
     'service_resolve_whatsapp_lifecycle_payload',
+    'service_run_calendar_oauth_recovery',
   ]);
 });
 
