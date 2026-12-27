@@ -7,7 +7,12 @@ import { CAPTION_HISTORY } from './verify-today-db-release.mjs';
 import * as gate from './private-attention-image-batch.mjs';
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const version=f=>f.split('_',1)[0];
-const files=execFileSync('git',['ls-tree','--name-only','HEAD:supabase/migrations'],{encoding:'utf8'}).trim().split('\n').concat(CAPTION_HISTORY.file).sort();
+const files=execFileSync('git',['ls-tree','--name-only','HEAD:supabase/migrations'],{encoding:'utf8'}).trim().split('\n')
+ // Historical immutable batch: later migrations are not part of this released stage.
+ .filter(f=>version(f)<=version(gate.FILES.at(-1))).concat(CAPTION_HISTORY.file).sort();
+// The reviewed batch source, as recorded by its successful dry run.
+const batch=JSON.parse(readFileSync('scripts/private-attention-image-batch-dry-run.json','utf8')).sha;
+assert.match(batch,/^[0-9a-f]{40}$/);
 const versions=files.map(version);
 const ledger=(n)=>versions.map((v,i)=>`${v} | ${i<n?v:''} | t`).join('\n');
 assert.deepEqual(gate.validateLedger(ledger(470),files),versions);
@@ -20,8 +25,8 @@ gate.verifyPreview(gate.FILES.join('\n'));
 for(const invalid of [gate.FILES.slice(0,-1),[...gate.FILES,'20261227110000_unrelated.sql'],[...gate.FILES].reverse()])assert.throws(()=>gate.verifyPreview(invalid.join('\n')));
 assert.throws(()=>gate.checkedSourcePin({migrations_tree:null,manifest_sha256:null,sql_sha256:{}}));
 const source=gate.checkedSourcePin(JSON.parse(readFileSync(gate.SOURCE_PIN,'utf8')));
-assert.equal(source.migrations_tree,execFileSync('git',['rev-parse','HEAD:supabase/migrations'],{encoding:'utf8'}).trim());
-assert.equal(source.manifest_sha256,sha(execFileSync('git',['show','HEAD:supabase/function-manifest.tsv'])));
+assert.equal(source.migrations_tree,execFileSync('git',['rev-parse',batch+':supabase/migrations'],{encoding:'utf8'}).trim());
+assert.equal(source.manifest_sha256,sha(execFileSync('git',['show',batch+':supabase/function-manifest.tsv'])));
 for(const f of gate.FILES)assert.equal(source.sql_sha256[f],sha(execFileSync('git',['show','HEAD:supabase/migrations/'+f])));
 for(const f of ['scripts/private-crm-encrypted-backup.py','scripts/private-crm-local-restore.py']){
  const code=readFileSync(f,'utf8');for(const v of Object.values(gate.PRIOR))assert.ok(code.includes(String(v)),f);
