@@ -554,6 +554,10 @@ insert into expected_function_acl values
   ('public.record_calendar_sync_result(uuid,integer,boolean,public.calendar_provider,text,text)', false, false, true),
   ('public.claim_calendar_outbox(text,integer,integer)', false, false, true),
   ('public.record_calendar_outbox_result(uuid,text,integer,boolean,text,text)', false, false, true),
+  -- #1596: backend-only calendar recovery after a verified reconnect.
+  ('public.service_record_calendar_attempt(uuid,text,integer,text,text,text)', false, false, true),
+  ('public.service_run_calendar_oauth_recovery(integer)', false, false, true),
+  ('public.service_claim_calendar_recovery_outbox(text,integer,integer)', false, false, true),
   ('public.claim_calendar_availability_outbox(text,integer,integer)', false, false, true),
   ('public.record_calendar_availability_outbox_result(uuid,text,integer,boolean,text,text)', false, false, true),
   ('public.set_calendar_connection_metadata(uuid,text,text,boolean)', false, false, true),
