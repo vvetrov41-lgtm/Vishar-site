@@ -13,7 +13,7 @@ trap cleanup EXIT
 : "${GEO_MANIFEST_OUT:?manifest output path in isolated runner required}"
 # The existing CI stack exposes only its loopback local DB, not a linked project.
 # Guard the exact dedicated job and container before connecting to its conventional
-# postgres database name, otherwise allow only the explicit disposable database.
+# postgres database name. No name-only standalone fallback.
 if [[ "${PGDATABASE:-}" == postgres ]]; then
   [[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_WORKFLOW:-}" == 'CRM and booking validation' &&
     "${GITHUB_JOB:-}" == geo_pg17_prepare && "${PGHOST:-}" == 127.0.0.1 && "${PGPORT:-}" == 54322 &&
@@ -23,11 +23,11 @@ if [[ "${PGDATABASE:-}" == postgres ]]; then
   grep -qx 'project_id = "vishar-geo-1738-local-ci"' "$here/../../supabase/config.toml"
   docker inspect --format '{{.State.Running}}' supabase_db_vishar-geo-1738-local-ci | grep -qx true
   export PGOPTIONS='-c geo.candidate_ci=1738-local'
-elif [[ ! "${PGDATABASE:-}" =~ ^geo_candidate_[a-z0-9_]+$ ]]; then
+else
   echo 'HOLD no explicitly disposable database';exit 1
 fi
 db="$(psql -XqAt -v ON_ERROR_STOP=1 -c "select current_database() || ':' || current_setting('server_version_num')")"
-[[ "$db" =~ ^geo_candidate_[a-z0-9_]+:17[0-9]{4}$ || ( "$db" =~ ^postgres:17[0-9]{4}$ && "${PGOPTIONS:-}" == "-c geo.candidate_ci=1738-local" ) ]] || { echo 'HOLD disposable PG17 required'; exit 1; }
+[[ "$db" =~ ^postgres:17[0-9]{4}$ && "${PGOPTIONS:-}" == "-c geo.candidate_ci=1738-local" ]] || { echo 'HOLD disposable PG17 required'; exit 1; }
 # This same actual test creates fixture rows only inside the disposable DB.
 psql -X -v ON_ERROR_STOP=1 -v geo_concurrency=1 -v "geo_manifest_out=$GEO_MANIFEST_OUT" -f "$here/test-geo-authenticated-flow-candidate.sql"
 # Exclude receipt generation from the concurrent payload; both sessions use

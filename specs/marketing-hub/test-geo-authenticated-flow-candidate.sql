@@ -3,7 +3,7 @@
 -- canonical Supabase CRM migrations and seeded synthetic artist fixtures. Never production.
 begin;
 do $$begin
- if (current_database() !~ '^geo_candidate_[a-z0-9_]+$' and not (current_database()='postgres' and coalesce(current_setting('geo.candidate_ci',true),'')='1738-local'))
+ if not (current_database()='postgres' and coalesce(current_setting('geo.candidate_ci',true),'')='1738-local')
     or current_setting('server_version_num')::integer not between 170000 and 179999
  then raise exception 'disposable_pg17_required'; end if;
 end$$;

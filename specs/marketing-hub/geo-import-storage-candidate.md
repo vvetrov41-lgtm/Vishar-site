@@ -70,11 +70,15 @@ The exact reviewed SQL body is staged as forward migration
 four exact public-wrapper grants. All private helpers/tables remain revoked; zero
 registry seeds. Actual canonical integration basis `417d8dd368cd1c5d16e59646e068c0c84ba00335`,
 prior production ledger 473, exact local canonical source ledger 472 (private historical caption migration separately custodied), manifest 1220. The temporary draft-only existing CRM validation
-job checks exact head/base, starts its unique local PG17 Supabase stack with no linked
+job checked exact head/base, starts its unique local PG17 Supabase stack with no linked
 project, resets to prior canonical migrations, applies the candidate once, uses actual
 canonical Auth and membership helpers, then verifies a real two-session lock wait with
 stale 40001 and exact authorized readback. It emits only 10 function signature/hash lines
 if every prior manifest entry is unchanged. Temporary private admission permission is
-restored before manifest emission, only in disposable stack. The job and SQL are source
-preparation, not production permission. Remove temporary preparation job when actual
-1230-entry manifest is committed; the existing normal CI gate remains unchanged.
+restored before manifest emission, only in disposable stack. Actual hosted run 52107072403/job 161121211854 at 12:17:52 UTC
+confirmed canonical PG17 auth, exact registry/import/replay/readback and observed concurrent
+lock wait/stale 40001, final authorized readback; every old 1220 manifest entry byte-identical
+and 10 new signatures emitted. The committed 1230-entry manifest SHA-256 is
+632d2cfa072ddbea57a63cbe1183fb87dafc4c304f0b9dc66cdfea5d76ea8147. The temporary lane
+is removed; ordinary CI remains unchanged. This is disposable proof, not production permission.
+Current production must still go through protected exact release and real owner registration/activation.
