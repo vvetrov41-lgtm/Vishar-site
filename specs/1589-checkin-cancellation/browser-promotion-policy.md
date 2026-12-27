@@ -16,7 +16,7 @@
 ### Gate before any apply
 1. `20261223084100` applied and read back (production ledger 469).
 2. A recorded decision to release `20261223102841` dormant, replacing the "do not apply" marker.
-3. A new immutable snapshot and release transition that admit `102841` alone, with `20261225120000` deferred, then a `deploy=false` dry run. The existing image-only route does not admit it.
+3. A new immutable snapshot and release transition that admit `102841` alone, with `20261225120000` deferred, then a `deploy=false` dry run. The existing image-only route does not admit it. The route that does is described in `release-102841.md`.
 4. Separate permission to apply, in a quiet window.
 5. Readback: ledger 470, gate false, epoch 0, five triggers disabled, `authenticated` cannot execute `manage_scheduled_checkin_cancellation`.
 
