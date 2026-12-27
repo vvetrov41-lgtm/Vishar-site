@@ -226,3 +226,14 @@ still uses the same pinned image, exact source-bound receipt, encrypted APFS
 volume and post-restore metadata; only fixed failure phase labels are emitted.
 A prior source-bound encrypted archive is retained, never relabeled as a newer
 source or accepted as a restore proof without its exact reviewed contract.
+
+Docker Desktop cannot reliably bind a nested encrypted APFS volume. The host
+archive still decrypts only inside its private encrypted APFS workspace, but
+PostgreSQL PGDATA is a bounded 1 GiB RAM tmpfs, not any Docker disk or host bind.
+The pinned image generates its local Vault bootstrap key only in a 1 MiB private
+RAM tmpfs. The 2 GiB container has equal memory/swap limits, and actual Linux
+cgroup swap limit zero plus all four tmpfs mounts are verified before streaming
+archive/role SQL via stdin. Root filesystem remains read-only, network disabled,
+no persistent volume or container log. Source-bound receipts and verification
+criteria remain unchanged; the original provider key is not exported or tested
+for secret decryption by this structural logical-restore proof.
