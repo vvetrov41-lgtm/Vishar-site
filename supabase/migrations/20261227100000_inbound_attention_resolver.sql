@@ -36,10 +36,14 @@ as $$
       jsonb_array_length(l.attachments) > 0 or nullif(btrim(l.body), '') is null as unseen,
       (select count(*) from inbound i where i.at > coalesce(s.at, '-infinity'::timestamptz)) > 1 as earlier,
       s.at is null as first_contact,
-      crm_private.conversation_awaiting_reply_since(c.id) is null or exists (
+      -- The shared helper judges the newest message only (a short "thanks",
+      -- a reaction, a booking), so it cannot settle an earlier one.
+      exists (
         select 1 from public.attention_acknowledgements k
         where k.artist_id = c.artist_id and k.item_kind = 'conversation_reply'
-          and k.entity_id = c.id and k.observed_at >= l.at) as handled,
+          and k.entity_id = c.id and k.observed_at >= l.at)
+      or (crm_private.conversation_awaiting_reply_since(c.id) is null
+        and (select count(*) from inbound i where i.at > coalesce(s.at, '-infinity'::timestamptz)) <= 1) as handled,
       (select e.reply_state from crm_private.conversation_reply_evidence e
         where e.conversation_id = c.id and e.message_id = l.id
           and e.artist_id = c.artist_id and e.client_id = c.client_id
@@ -101,14 +105,11 @@ begin
     where c.artist_id = p_artist_id and c.state = 'open' and r.state <> 'no_reply_needed'
     union all
     -- Gmail keeps one row per client: no message or thread identity, so no
-    -- verdict can be bound to it. It is listed for review, never as overdue.
+    -- verdict or client-wide acknowledgement can be bound to it. It is listed
+    -- for review, never as overdue.
     select 'gmail', null, g.client_id, null, g.last_message_at, 'needs_review', 'gmail_identity_unavailable'
     from public.gmail_client_metadata_snapshots g
     where g.artist_id = p_artist_id and g.direction = 'inbound' and g.last_message_at is not null
-      and not exists (
-        select 1 from public.attention_acknowledgements k
-        where k.artist_id = g.artist_id and k.item_kind = 'gmail_reply'
-          and k.entity_id = g.client_id and k.observed_at >= g.last_message_at)
   ), page as (
     select * from items
     order by (state = 'reply_required') desc, event_at, conversation_id, client_id

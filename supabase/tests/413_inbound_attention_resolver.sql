@@ -116,6 +116,19 @@ values ('a1111111-1111-4111-8111-111111111111', 'f4011111-1111-4111-8111-1111111
 select is((select x->>'state' || '/' || (x->>'reason') from jsonb_array_elements(pg_temp.call()->'items') x where x->>'channel' = 'gmail'),
   'needs_review/gmail_identity_unavailable', 'Gmail is review only, whatever the subject says');
 
+insert into public.attention_acknowledgements (artist_id, item_kind, entity_id, observed_at)
+values ('a1111111-1111-4111-8111-111111111111', 'gmail_reply', 'f4011111-1111-4111-8111-111111111111', now());
+select is((select count(*) from jsonb_array_elements(pg_temp.call()->'items') x where x->>'channel' = 'gmail'),
+  1::bigint, 'a client-wide Gmail acknowledgement does not prove this thread was handled');
+
+-- A short thanks after an unanswered question does not settle the question.
+select pg_temp.message('f4071111-1111-4111-8111-111111111116', 'outbound', 'Saturday works.', interval '15 minutes');
+select pg_temp.message('f4071111-1111-4111-8111-111111111117', 'inbound', 'What should I bring?', interval '10 minutes');
+select pg_temp.message('f4071111-1111-4111-8111-111111111118', 'inbound', 'Thanks!', interval '5 minutes');
+select is(pg_temp.item(), 'needs_review/earlier_unanswered', 'the earlier question stays visible');
+select pg_temp.message('f4071111-1111-4111-8111-11111111111a', 'outbound', 'Just some water.', interval '1 minute');
+select is(pg_temp.item(), null, 'a later studio reply clears it');
+
 select throws_ok($$select pg_temp.call(gen_random_uuid())$$, '23503', 'artist was not found', 'an unknown artist is refused');
 select ok(not has_function_privilege('anon', 'public.get_inbound_attention(uuid,integer)', 'execute'), 'anon cannot read the list');
 select ok(not has_function_privilege('authenticated', 'crm_private.resolve_conversation_attention(uuid)', 'execute'), 'the resolver is private');
