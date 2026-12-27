@@ -217,3 +217,12 @@ identifier, driver errors, role names or connection values are printed. Backend
 SSL remains a required independent check, even when the client TLS handshake
 has verified the pooler's certificate. Any failure stays closed; it does not
 approve a retry, a backup receipt, or a migration.
+
+The pinned Supabase ARM64 PostgreSQL image uses the Nix profile at
+`/nix/var/nix/profiles/default/bin/`, not Ubuntu's `/usr/lib/postgresql/17/bin`.
+Restore preflight verifies all five exact PG17 binaries and the `postgres` role
+in a network-isolated, no-data container before opening the ciphertext. Restore
+still uses the same pinned image, exact source-bound receipt, encrypted APFS
+volume and post-restore metadata; only fixed failure phase labels are emitted.
+A prior source-bound encrypted archive is retained, never relabeled as a newer
+source or accepted as a restore proof without its exact reviewed contract.

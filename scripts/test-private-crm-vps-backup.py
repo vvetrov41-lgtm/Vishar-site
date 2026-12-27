@@ -23,6 +23,17 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(probe.outcome(0,b'connected\nprivate value\n',b''),('snapshot','unexpected_output'))
         self.assertEqual(probe.outcome(0,passed+b'private value\n',b''),('complete','unexpected_output'))
         self.assertEqual(probe.outcome(2,b'',b'unrecognized raw private details'),('authentication_or_connection','unknown_failure'))
+    def test_pinned_nix_pg17_toolchain(self):
+        self.assertEqual(restore.PGBIN, '/nix/var/nix/profiles/default/bin/')
+        versions = '\n'.join(f'{tool} (PostgreSQL) 17.6' for tool in restore.PG_TOOLS).encode()
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':versions})()) as command:
+            restore.verify_image_toolchain()
+            args = command.call_args.args[0]
+            self.assertIn('--network',args); self.assertIn('none',args); self.assertIn('--pull=never',args)
+            self.assertEqual(args[-1],restore.PGBIN)
+            self.assertIn(restore.IMAGE,args)
+        with patch.object(restore,'run',return_value=type('Result',(),{'stdout':versions.replace(b'17.6',b'16.6')})()):
+            with self.assertRaises(RuntimeError): restore.verify_image_toolchain()
     def test_receiver_one_use_cap_and_hash(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d); data=b'age-encryption.org/v1\n'+b'x'*2048
