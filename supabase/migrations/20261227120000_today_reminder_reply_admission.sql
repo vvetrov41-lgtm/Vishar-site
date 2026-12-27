@@ -15,6 +15,9 @@
 -- Rollback: set reminder_today_enabled back to false. A queued reminder already
 -- cancelled at claim is not recreated.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+
 alter table crm_private.conversation_reply_evidence_admission
   add column reminder_today_enabled boolean not null default false;
 
