@@ -73,7 +73,15 @@ const store = {
   transact: async (_keys, apply) => { stored = await apply(stored); },
 };
 assert.deepEqual(await importGeoHubExport(firstText, store), { added: 1, same: 0, replaced: 0 });
-await refuses('not_admitted', importGeoHubExport(firstText, { ...store, artistId: B }));
+// A refused admission never reaches the store: nothing is read or locked.
+let reached = 0;
+const spy = { ...store, transact: async () => { reached += 1; } };
+for (const wrong of [
+  { artistId: B },
+  { admissionFor: async () => undefined },
+  { admissionFor: async () => ({ ...admission, project: 'p1' }) },
+]) await refuses('not_admitted', importGeoHubExport(firstText, { ...spy, ...wrong }));
+assert.equal(reached, 0);
 assert.equal(stored.size, 1);
 
 console.log('marketing geo import tests passed');

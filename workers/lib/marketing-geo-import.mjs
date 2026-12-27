@@ -166,6 +166,11 @@ export async function parseGeoHubExport(input) {
   return checkGeoHubExport(parseStrict(input));
 }
 
+// The file's claim against what the server holds.
+const needAdmission = (document, artistId, admission) =>
+  need(text(artistId, UUID) && admission && admission.property === document.property
+    && admission.project === document.profile && admission.artist_id === artistId, 'not_admitted');
+
 const keyOf = (property, source, id) => JSON.stringify([property, source, id]);
 
 /**
@@ -176,8 +181,7 @@ const keyOf = (property, source, id) => JSON.stringify([property, source, id]);
  */
 export async function mergeGeoHubExport(held, document, { artistId, admission }) {
   await checkGeoHubExport(document);
-  need(text(artistId, UUID) && admission && admission.property === document.property
-    && admission.project === document.profile && admission.artist_id === artistId, 'not_admitted');
+  needAdmission(document, artistId, admission);
   const owner = (entry) => entry.artist_id === artistId && entry.property === document.property
     && entry.profile === document.profile;
   const out = new Map(held);
@@ -223,6 +227,8 @@ export async function mergeGeoHubExport(held, document, { artistId, admission })
 export async function importGeoHubExport(input, { artistId, admissionFor, transact }) {
   const document = await parseGeoHubExport(input);
   const admission = await admissionFor(document.property);
+  // Refused here, so that an unadmitted file never reads or locks held entries.
+  needAdmission(document, artistId, admission);
   let counts;
   await transact(
     { property: document.property, evidence: document.records.map((record) => record.evidence) },
