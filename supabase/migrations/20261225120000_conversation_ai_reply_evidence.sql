@@ -5,22 +5,39 @@
 -- classifier result is also kept here with the conversation, the message and
 -- the context it was made from. get_conversation_attention returns it only
 -- while that context is unchanged. Display only: no predicate, Today row,
--- reminder or claim reads this table.
+-- reminder or claim reads this table, so it filters nothing.
+--
+-- Dormant as installed. The Worker already calls the writer, so writing and
+-- reading have separate admissions, both off, in a table no API role can
+-- touch. writer_since: only jobs created at or after it leave evidence, so a
+-- replay of an older job never does. consumer_enabled: the read returns nulls
+-- until it is true. Turning either on is a separate reviewed step.
 --
 -- Additive. Rollback: restore the two functions from 20260924040000 and
--- 20261004180000, then drop the table.
+-- 20261004180000, then drop both tables.
 
 create table crm_private.conversation_reply_evidence (
   conversation_id uuid primary key references public.communication_conversations(id) on delete cascade,
   artist_id uuid not null references public.artists(id) on delete cascade,
   client_id uuid not null references public.clients(id) on delete cascade,
   message_id uuid not null references public.communication_messages(id) on delete cascade,
+  -- The studio account the thread arrived on.
+  integration_key text not null,
   context_watermark text not null check (context_watermark ~ '^[a-f0-9]{64}$'),
   reply_state text not null check (reply_state in ('reply_required', 'no_reply_needed')),
   recorded_at timestamptz not null default clock_timestamp()
 );
 alter table crm_private.conversation_reply_evidence enable row level security;
 revoke all on crm_private.conversation_reply_evidence from public, anon, authenticated, service_role;
+
+create table crm_private.conversation_reply_evidence_admission (
+  singleton boolean primary key default true check (singleton),
+  writer_since timestamptz,
+  consumer_enabled boolean not null default false
+);
+insert into crm_private.conversation_reply_evidence_admission default values;
+alter table crm_private.conversation_reply_evidence_admission enable row level security;
+revoke all on crm_private.conversation_reply_evidence_admission from public, anon, authenticated, service_role;
 
 create or replace function public.service_record_client_reply_state(p_job_id uuid, p_reply_state text)
 returns jsonb
@@ -59,6 +76,8 @@ begin
     return jsonb_build_object('status', 'no_inbound');
   end if;
 
+  -- Writer admission. While it is off, or for a job older than it, the call
+  -- only records the client mark below, exactly as before.
   -- Bind the verdict to a message only when the model provably read all of it
   -- and nothing else arrived at that instant; otherwise leave no evidence.
   --  * The worker always keeps the three newest timeline items, each cut at no
@@ -68,11 +87,14 @@ begin
   -- The first result for one message in one context stands: a replayed job
   -- cannot contradict it, while a changed context may replace it.
   insert into crm_private.conversation_reply_evidence as e
-    (conversation_id, artist_id, client_id, message_id, context_watermark, reply_state)
-  select m.conversation_id, v_job.artist_id, v_job.client_id, m.id, v_job.snapshot_hash, p_reply_state
+    (conversation_id, artist_id, client_id, message_id, integration_key, context_watermark, reply_state)
+  select m.conversation_id, v_job.artist_id, v_job.client_id, m.id, c.integration_key, v_job.snapshot_hash, p_reply_state
   from public.communication_messages m
   join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
   where c.client_id = v_job.client_id
+    and exists (
+      select 1 from crm_private.conversation_reply_evidence_admission a
+      where a.writer_since is not null and v_job.created_at >= a.writer_since)
     and m.artist_id = v_job.artist_id
     and m.direction = 'inbound'
     and m.message_type = 'text'
@@ -89,7 +111,8 @@ begin
         and t.source in ('communication', 'email', 'gmail', 'gmail_thread', 'enquiry')) = 1
   on conflict (conversation_id) do update
     set artist_id = excluded.artist_id, client_id = excluded.client_id,
-        message_id = excluded.message_id, context_watermark = excluded.context_watermark,
+        message_id = excluded.message_id, integration_key = excluded.integration_key,
+        context_watermark = excluded.context_watermark,
         reply_state = excluded.reply_state, recorded_at = clock_timestamp()
     where (e.message_id, e.context_watermark)
       is distinct from (excluded.message_id, excluded.context_watermark);
@@ -148,6 +171,9 @@ begin
   from crm_private.conversation_reply_evidence e
   join public.communication_messages m on m.id = e.message_id and m.conversation_id = e.conversation_id
   where e.conversation_id = v_conversation.id
+    and exists (
+      select 1 from crm_private.conversation_reply_evidence_admission g where g.consumer_enabled)
+    and e.integration_key is not distinct from v_conversation.integration_key
     and e.artist_id = v_conversation.artist_id
     and e.client_id = v_conversation.client_id
     and e.context_watermark = crm_private.client_ai_watermark(e.artist_id, e.client_id)

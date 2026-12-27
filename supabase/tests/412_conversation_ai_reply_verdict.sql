@@ -53,10 +53,34 @@ begin
 end;
 $$;
 
+create function pg_temp.evidence() returns bigint language sql security definer as
+  'select count(*) from crm_private.conversation_reply_evidence';
+create function pg_temp.answer() returns text language sql as $$
+  select public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111111', 'no_reply_needed') ->> 'status';
+$$;
+
+-- Dormant: the mark is recorded as before, no evidence is left or shown.
+select is(pg_temp.answer(), 'recorded', 'off: the client mark is recorded as before');
+select is(pg_temp.answer(), 'already_recorded', 'off: a replay records nothing new');
+select is(pg_temp.evidence(), 0::bigint, 'off: no evidence is written');
+-- Admission after the job: replaying that older job still leaves nothing.
+update crm_private.conversation_reply_evidence_admission set writer_since = clock_timestamp() + interval '1 second';
+select is(pg_temp.answer(), 'already_recorded', 'a replayed older job answers as before');
+select is(pg_temp.evidence(), 0::bigint, 'a job older than the admission writes no evidence');
+update crm_private.conversation_reply_evidence_admission set writer_since = now() - interval '1 day';
+delete from crm_private.client_reply_marks where client_id = 'f4011111-1111-4111-8111-111111111111';
+
 select is(pg_temp.verdict(), null, 'no verdict before the classifier answers');
 select is(public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111111', 'no_reply_needed') ->> 'status',
   'recorded', 'the classifier result is recorded');
+select is(pg_temp.verdict(), null, 'the writer admission alone shows nothing');
+update crm_private.conversation_reply_evidence_admission set consumer_enabled = true;
 select is(pg_temp.verdict(), 'no_reply_needed', 'the conversation reads the verdict for its message');
+update public.communication_conversations set integration_key = 'other-account-412'
+  where id = 'f4061111-1111-4111-8111-111111111111';
+select is(pg_temp.verdict(), null, 'evidence from another studio account is not shown');
+update public.communication_conversations set integration_key = 'vladimir-production'
+  where id = 'f4061111-1111-4111-8111-111111111111';
 select is(public.service_record_client_reply_state('f4081111-1111-4111-8111-111111111111', 'reply_required') ->> 'status',
   'already_recorded', 'a contradicting replay records nothing');
 select is(pg_temp.verdict(), 'no_reply_needed', 'the first answer for that context stands');
@@ -123,6 +147,8 @@ from generate_series(1, 3) n;
 select pg_temp.classify('f4081111-1111-4111-8111-111111111116');
 select is(pg_temp.verdict(), null, 'a message outside the three newest items gets none');
 
+select ok(not has_table_privilege('service_role', 'crm_private.conversation_reply_evidence_admission',
+  'select,insert,update,delete'), 'no API role can turn either admission on');
 select ok(not has_table_privilege('authenticated', 'crm_private.conversation_reply_evidence', 'select')
   and not has_table_privilege('service_role', 'crm_private.conversation_reply_evidence', 'insert'),
   'the evidence is reachable only through the two functions');
