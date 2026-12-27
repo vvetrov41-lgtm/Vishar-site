@@ -97,7 +97,7 @@ export function verifyCalendarState(row,prefix){
  const present=prefix>0;
  need(row.tables===(present?3:0)&&row.rls===(present?3:0)&&row.view_count===(present?1:0)
  &&row.owner_objects===(present?4:0)&&row.api_grants===0&&row.nonowner_grants===0&&row.column_count===(present?1:0)
- &&row.triggers===(present?2:0),'Calendar schema or ACL differs; stop');
+ &&row.triggers===(present?2:0)&&row.owner_members===0&&row.unexpected_defaults===0,'Calendar schema, default ACL or owner membership differs; stop');
  if(present)need(row.receipts===0&&row.proofs===0&&row.bound_jobs===0,'Calendar recovery activity unexpected before Worker release');
 }
 async function verifyState(prefix){
@@ -115,6 +115,12 @@ async function verifyState(prefix){
  count(*) filter(where c.relowner=(select oid from pg_roles where rolname='postgres'))::int owner_objects,
  count(*) filter(where exists(select 1 from aclexplode(coalesce(c.relacl,acldefault('r',c.relowner))) a where a.grantee<>c.relowner))::int nonowner_grants,
  count(*) filter(where exists(select 1 from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator') and has_table_privilege(r.oid,c.oid,'select,insert,update,delete,truncate,references,trigger')))::int api_grants,
+ (select count(*)::int from pg_default_acl d cross join lateral aclexplode(d.defaclacl) a left join pg_roles r on r.oid=a.grantee
+ where d.defaclrole='postgres'::regrole and a.grantee<>d.defaclrole
+ and ((d.defaclobjtype='f' and d.defaclnamespace in (0,'public'::regnamespace,'crm_private'::regnamespace))
+ or (d.defaclobjtype='r' and d.defaclnamespace in (0,'crm_private'::regnamespace)))
+ and coalesce(r.rolname,'PUBLIC') not in ('PUBLIC','anon','authenticated','service_role')) unexpected_defaults,
+ (select count(*)::int from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator') and pg_has_role(r.oid,'postgres','member')) owner_members,
  (select count(*)::int from pg_attribute where attrelid='public.integration_outbox'::regclass and not attisdropped and attname='calendar_recovery_receipt_id' and atttypid='uuid'::regtype and not attnotnull) column_count,
  (select count(*)::int from pg_trigger t join pg_class x on x.oid=t.tgrelid join pg_namespace y on y.oid=x.relnamespace where not t.tgisinternal and t.tgenabled='O' and ((y.nspname='crm_private' and x.relname='calendar_attempt_receipts' and t.tgname='calendar_attempt_receipts_immutable') or (y.nspname='public' and x.relname='integration_outbox' and t.tgname='integration_outbox_calendar_oauth_dead_proof'))) triggers
  from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='crm_private' and c.relname in ('calendar_attempt_receipts','calendar_oauth_dead_proofs','calendar_oauth_recovery_sweeps','calendar_oauth_recoverable')`));

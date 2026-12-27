@@ -26,8 +26,9 @@ assert.equal(sha(execFileSync('git',['show',basis+':supabase/function-manifest.t
 const writer={rows:1,writer_only:true,objects:3,rls:3,api_grants:0,nonowner_grants:0,owner_objects:3};
 gate.verifyAdmissionState(writer);
 for(const change of [{writer_only:false},{api_grants:1},{nonowner_grants:1}])assert.throws(()=>gate.verifyAdmissionState({...writer,...change}));
-const before={tables:0,rls:0,view_count:0,owner_objects:0,api_grants:0,nonowner_grants:0,column_count:0,triggers:0};
+const before={tables:0,rls:0,view_count:0,owner_objects:0,api_grants:0,nonowner_grants:0,column_count:0,triggers:0,owner_members:0,unexpected_defaults:0};
 gate.verifyCalendarState(before,0);
+for(const change of [{unexpected_defaults:1},{owner_members:1}])assert.throws(()=>gate.verifyCalendarState({...before,...change},0));
 const after={...before,tables:3,rls:3,view_count:1,owner_objects:4,column_count:1,triggers:2,receipts:0,proofs:0,bound_jobs:0};
 for(const prefix of [1,2])gate.verifyCalendarState(after,prefix);
 for(const change of [{bound_jobs:1},{api_grants:1},{nonowner_grants:1},{triggers:1}])assert.throws(()=>gate.verifyCalendarState({...after,...change},2));
