@@ -10,8 +10,10 @@ export async function readGuidePdf(root, built=false) {
 }
 
 const REWORK_ASSETS=Object.freeze({
-  'assets/lead-magnets/cover-up-email-sleeve-before.jpg': [130367,'30ce5fbe746de3865f862f7f5f215970dbe13d0a0d4b7c027bd15ca921facc80'],
-  'assets/lead-magnets/cover-up-email-sleeve-healed.jpg': [132243,'0677ca5443462b89ae80bebac76ad0f183fc0a82446294b6f7219f577e6b213a'],
+  'assets/lead-magnets/cover-up-email-alien-upper-before.jpg': [101731,'9417cda3bf980d70b02db204a4f3bd0ee3c3367331393256c26f761b8cb0c8ab'],
+  'assets/lead-magnets/cover-up-email-alien-upper-fresh.jpg': [48845,'078507b83aacbfae01c5055001ddc37fb0c73b9b1f1deac2547f46af769def04'],
+  'assets/lead-magnets/cover-up-email-alien-forearm-before.jpg': [52108,'b85ba9df90385d4292e438278194dbf03dd7014b279be4fccfec44a6d9becffa'],
+  'assets/lead-magnets/cover-up-email-alien-forearm-fresh.jpg': [43258,'c25adc6e94b30906268af149aef92d58504b3bf5e292db73e750db9aeac05957'],
   'assets/lead-magnets/tattoo-rework-guide-v3.pdf': [3917860,'d3302e7e2ddda7f3540c4ee9b3cf8fffa66d8325b11596c774759c9f337903e3'],
   'assets/lead-magnets/cover-up-email-dark-ink.jpg': [194237,'866ea5bd0f621fc82080a75a1d2eb51e1b0aaf47f49113526a9c2f00801b2a22'],
   'assets/lead-magnets/cover-up-email-warrior-after.jpg': [115515,'4865b1912c81e5223076ccbcb23cfb7f7a2318d13504a366881a8ac341d84ff5'],
