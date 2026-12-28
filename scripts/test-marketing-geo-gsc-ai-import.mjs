@@ -1,17 +1,20 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  currentGeoGscAiRecords, importGeoGscAiExport, mergeGeoGscAiExport, parseGeoGscAiExport,
+  currentGeoGscAiRecords, mergeGeoGscAiExport, parseGeoGscAiExport,
 } from '../workers/lib/marketing-geo-gsc-ai-import.mjs';
 import { geoDigest, parseGeoHubExport } from '../workers/lib/marketing-geo-import.mjs';
 
-// The first two files were written by the real exporter (Vishar-GEO-Operations
-// geo_gsc_ai_export.py at 2e632d0d) from made-up counts for an invented project;
-// the second is its correction of the first.
+// The four fixtures were written by the real exporter (Vishar-GEO-Operations
+// geo_gsc_ai_export.py: v1 at 2e632d0d, v2 at candidate a6ec4831) from the same
+// made-up counts for an invented project; each correction revises its first file.
 const read = (name) => readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8');
 const firstText = read('geo-hub-gsc-ai-export-v1.synthetic');
 const first = await parseGeoGscAiExport(firstText);
 const second = await parseGeoGscAiExport(read('geo-hub-gsc-ai-export-v1.correction'));
+const firstV2 = await parseGeoGscAiExport(read('geo-hub-gsc-ai-export-v2.synthetic'));
+const secondV2 = await parseGeoGscAiExport(read('geo-hub-gsc-ai-export-v2.correction'));
+assert.deepEqual([firstV2.records, secondV2.records], [first.records, second.records], 'records carry no timezone');
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const admission = { property: 'studio-1', project: 'p0', gsc_property: 'sc-domain:studio.example', artist_id: A };
@@ -53,12 +56,32 @@ for (const bad of [{ artistId: B, admission }, { artistId: A, admission: { ...ad
   await refuses('not_admitted', mergeGeoGscAiExport(new Map(), first, bad));
 }
 
+// Coercion may not stand in for the exact strings, however well the file is sealed.
+for (const change of [{ not_measured: [['pages'], ['queries']] }, { not_measured: ['queries', 'pages'] },
+  { not_measured: ['pages,queries'] }, { schema: ['geo-hub-gsc-ai-export-v2'] }]) {
+  await assert.rejects(parseGeoGscAiExport(JSON.stringify(await seal({ ...first, ...change }))),
+    (error) => ['file_altered', 'file_shape'].includes(error.code));
+}
+for (const unknown of [{ 'gbr,worldwide': 'missing' }, { gbr: 'missing' }, { gbr: ['missing'], worldwide: 'missing' }]) {
+  await refuses('file_scopes', parseGeoGscAiExport(JSON.stringify(await seal({ ...first, records: [], unknown }))));
+}
+
+// Only the three exact schema and timezone triples.
+for (const [document, zone] of [[first, 'America/Los_Angeles'], [firstV2, 'UTC']]) {
+  await refuses('file_period', mergeGeoGscAiExport(new Map(),
+    await seal({ ...document, period: { ...document.period, timezone: zone } }), allowed));
+}
+
 let store = new Map();
-const transact = async (_, apply) => { store = await apply(store); };
-const load = (text) => importGeoGscAiExport(text, { artistId: A, admissionFor: async () => admission, transact });
+const load = async (text) => {
+  const { held, ...done } = await mergeGeoGscAiExport(store, await parseGeoGscAiExport(text), allowed);
+  store = held;
+  return done;
+};
 
 const added = await load(firstText);
-assert.deepEqual(added, { added: 2, same: 0, replaced: 0, file_digest: first.digest, unknown: {} });
+assert.deepEqual(added, { added: 2, same: 0, replaced: 0 });
+assert.ok([...store.values()].every((entry) => entry.file_digest === first.digest && !entry.seen_v2));
 assert.deepEqual(await load(firstText), { ...added, added: 0, same: 2 }, 'an exact resend changes nothing');
 assert.equal((await load(read('geo-hub-gsc-ai-export-v1.correction'))).replaced, 2);
 assert.equal(store.size, 4, 'history is kept');
@@ -80,6 +103,26 @@ await refuses('held_scope_now_unknown', mergeGeoGscAiExport(store, await only(th
 const nextWeek = await seal({ ...first, period: { ...first.period, start: '2026-12-28', end: '2027-01-03' },
   records: await Promise.all(first.records.map((record) => seal({ ...record, run_id: `2026-12-28.${record.scope}` }))) });
 await refuses('evidence_of_another_scope', mergeGeoGscAiExport(store, nextWeek, allowed));
+
+// v1 then v2 of the same reading: nothing is counted again, and from then on the
+// legacy form can replay what is held but cannot change it.
+const load2 = async (held, document) => mergeGeoGscAiExport(held, document, allowed);
+let mixed = (await load2(new Map(), first)).held;
+const crossed = await load2(mixed, firstV2);
+assert.deepEqual([crossed.added, crossed.same, crossed.replaced], [0, 2, 0]);
+mixed = crossed.held;
+assert.ok([...mixed.values()].every((entry) => entry.seen_v2 && entry.file_digest === first.digest));
+assert.equal((await load2(mixed, first)).same, 2);
+await refuses('legacy_after_v2', load2(mixed, second));
+mixed = (await load2(mixed, secondV2)).held;
+assert.equal(mixed.size, 4, 'history is kept');
+assert.equal((await load2(mixed, second)).same, 2, 'an exact legacy replay stays a no-op');
+const later = await edit(second, 'worldwide',
+  { revision: 3, run_id: '2026-12-21.worldwide.r3', supersedes: '2026-12-21.worldwide.r2', impressions: 99 });
+await refuses('legacy_after_v2', load2(mixed, later));
+// A v2 sighting of an older record marks the current one too.
+const marked = (await load2((await load2((await load2(new Map(), first)).held, second)).held, firstV2)).held;
+await refuses('legacy_after_v2', load2(marked, later));
 
 // Unknown stays unknown: no record, and never a zero.
 const gap = await mergeGeoGscAiExport(new Map(), await only(first, 'gbr', 'no_gbr_row'), allowed);

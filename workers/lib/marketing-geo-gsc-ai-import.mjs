@@ -1,4 +1,4 @@
-// Marketing Hub consumer of the offline `geo-hub-gsc-ai-export-v1` file: Search
+// Marketing Hub consumer of the offline `geo-hub-gsc-ai-export` v1/v2 file: Search
 // Console generative AI totals for one project and one Monday-to-Sunday Pacific
 // week. Contract and reference check/merge: Vishar-GEO-Operations
 // `import-contract.md` and `geo_gsc_ai_export.py`.
@@ -10,10 +10,15 @@
 
 import { GeoImportError, geoDigest, parseStrict } from './marketing-geo-import.mjs';
 
-const SCHEMA = 'geo-hub-gsc-ai-export-v1';
+// The one accepted `period.timezone` of each schema. v1 wrote "UTC" over Pacific
+// date labels; v2 says Pacific. Dates are read as they are, never converted.
+const CURRENT = 'geo-hub-gsc-ai-export-v2';
+const PERIOD_ZONE = Object.freeze({
+  'geo-hub-gsc-ai-export-v1': 'UTC', [CURRENT]: 'America/Los_Angeles',
+});
 const MAX_BYTES = 20_000;
 const FIXED_VALUES = Object.freeze({
-  schema: SCHEMA, source: 'gsc', surface: 'generative_ai', timezone: 'America/Los_Angeles',
+  source: 'gsc', surface: 'generative_ai', timezone: 'America/Los_Angeles',
   provenance: 'owner_saved_connector_reply', data_state: 'final_requested_and_declared_not_verified',
 });
 // Nothing that was saved establishes any of these.
@@ -22,7 +27,7 @@ const SCOPES = ['worldwide', 'gbr'];
 const BASES = { worldwide: ['request_totals'], gbr: ['request_totals', 'country_row_of_unfiltered_request'] };
 const REASONS = ['source_disabled', 'missing', 'no_totals', 'no_gbr_row'];
 const FILE = [...Object.keys(FIXED_VALUES), ...ALWAYS_NULL,
-  'property', 'profile', 'gsc_property', 'period', 'records', 'unknown', 'not_measured', 'digest'];
+  'schema', 'property', 'profile', 'gsc_property', 'period', 'records', 'unknown', 'not_measured', 'digest'];
 const RECORD = ['run_id', 'revision', 'supersedes', 'scope', 'basis', 'clicks', 'impressions', 'country_rows',
   'evidence', 'digest'];
 const SHORT_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$/;
@@ -59,24 +64,27 @@ async function checkRecord(record, start) {
 
 /** Strict: a field the contract does not name is refused. */
 export async function checkGeoGscAiExport(document) {
-  need(exact(document, FILE) && document.schema === SCHEMA && document.digest === await geoDigest(document), 'file_altered');
+  need(exact(document, FILE) && typeof document.schema === 'string' && Object.hasOwn(PERIOD_ZONE, document.schema)
+    && document.digest === await geoDigest(document), 'file_altered');
   need(Object.entries(FIXED_VALUES).every(([key, value]) => document[key] === value)
     && ALWAYS_NULL.every((key) => document[key] === null)
     && text(document.property) && text(document.profile) && !document.profile.toLowerCase().startsWith('audit-')
     && (text(document.gsc_property, DOMAIN_PROPERTY) || text(document.gsc_property, PREFIX_PROPERTY))
-    && Array.isArray(document.not_measured) && document.not_measured.join() === 'pages,queries'
+    && Array.isArray(document.not_measured) && document.not_measured.length === 2
+    && document.not_measured[0] === 'pages' && document.not_measured[1] === 'queries'
     && Array.isArray(document.records) && document.records.length <= SCOPES.length, 'file_shape');
-  // The exporter labels the date pair "UTC"; the days are Pacific, as `timezone` says.
   const period = document.period;
-  need(exact(period, ['start', 'end', 'timezone', 'days']) && period.timezone === 'UTC' && period.days === 7
+  need(exact(period, ['start', 'end', 'timezone', 'days']) && period.timezone === PERIOD_ZONE[document.schema] && period.days === 7
     && day(period.start) && day(period.end) && new Date(`${period.start}T00:00:00Z`).getUTCDay() === 1
     && Date.parse(period.end) - Date.parse(period.start) === 6 * 86_400_000, 'file_period');
   for (const record of document.records) await checkRecord(record, period.start);
   const unknown = document.unknown;
   need(unknown !== null && typeof unknown === 'object' && !Array.isArray(unknown)
-    && Object.values(unknown).every((reason) => REASONS.includes(reason))
-    && [...document.records.map((record) => record.scope), ...Object.keys(unknown)].sort().join()
-      === [...SCOPES].sort().join(), 'file_scopes');
+    && Object.entries(unknown).every(([scope, reason]) => SCOPES.includes(scope) && REASONS.includes(reason)),
+  'file_scopes');
+  // Each scope exactly once: measured or unknown, compared one by one.
+  const covered = [...document.records.map((record) => record.scope), ...Object.keys(unknown)];
+  need(covered.length === SCOPES.length && SCOPES.every((scope) => covered.includes(scope)), 'file_scopes');
   notAbove(document.records);
   return document;
 }
@@ -93,8 +101,8 @@ const needAdmission = (document, artistId, admission) =>
     && admission.artist_id === artistId, 'not_admitted');
 
 /**
- * Held is a Map of entries; it is never changed, and no entry is ever rewritten
- * except to name its successor. All of a file or nothing. The store must pass in
+ * Held is a Map of entries; it is never changed, and an entry only ever gains its
+ * successor or the v2 mark. All of a file or nothing. The store must pass in
  * every entry under this property and every entry with one of the file's
  * evidence references.
  */
@@ -111,19 +119,30 @@ export async function mergeGeoGscAiExport(held, document, { artistId, admission 
   const out = new Map(held);
   const done = { added: 0, same: 0, replaced: 0 };
   const inWeek = (entry) => sameProperty(entry) && entry.period.start === week.start;
+  const v2 = document.schema === CURRENT;
+  // Once a week and scope has been seen in v2, a v1 file can no longer change it.
+  const currentKey = (scope) => [...out].find(([, entry]) => inWeek(entry)
+    && entry.record.scope === scope && entry.replaced_by === null)?.[0];
   for (const record of document.records) {
     need([...out.values()].every((entry) => entry.record.evidence !== record.evidence || inWeek(entry)),
       'evidence_of_another_scope');
     const key = JSON.stringify([property, source, surface, record.run_id]);
     if (out.has(key)) {
       need(out.get(key).record.digest === record.digest, 'changed_without_revision');
+      if (v2) {
+        const latest = currentKey(record.scope);
+        out.set(latest, { ...out.get(latest), seen_v2: true });
+      }
       done.same += 1;
       continue;
     }
+    let seenV2 = v2;
     if (record.revision > 1) {
       const oldKey = JSON.stringify([property, source, surface, record.supersedes]);
       const old = out.get(oldKey);
       need(old && old.replaced_by === null, 'missing_lineage');
+      need(v2 || !old.seen_v2, 'legacy_after_v2');
+      seenV2 = v2 || old.seen_v2;
       out.set(oldKey, { ...old, replaced_by: record.run_id });
       done.replaced += 1;
     } else {
@@ -131,7 +150,7 @@ export async function mergeGeoGscAiExport(held, document, { artistId, admission 
     }
     out.set(key, {
       artist_id: artistId, property, profile, gsc_property: gscProperty, source, surface, period: week,
-      record, file_digest: document.digest, replaced_by: null,
+      record, file_digest: document.digest, replaced_by: null, seen_v2: seenV2,
     });
   }
   if (done.added + done.replaced > 0) {
@@ -143,28 +162,6 @@ export async function mergeGeoGscAiExport(held, document, { artistId, admission 
     notAbove(current);
   }
   return { held: out, ...done };
-}
-
-/**
- * The seam for a store that does not exist yet: see
- * specs/marketing-hub/geo-gsc-ai-import.md. `transact({ property, evidence }, apply)`
- * must run `apply(held)` and save the returned Map in one serialised transaction.
- */
-export async function importGeoGscAiExport(input, { artistId, admissionFor, transact }) {
-  const document = await parseGeoGscAiExport(input);
-  const admission = await admissionFor(document.property);
-  needAdmission(document, artistId, admission);
-  let counts;
-  await transact(
-    { property: document.property, evidence: [...new Set(document.records.map((record) => record.evidence))] },
-    async (held) => {
-      const { held: next, ...done } = await mergeGeoGscAiExport(held, document, { artistId, admission });
-      counts = done;
-      return next;
-    },
-  );
-  // Unknown scopes are reported as unknown, never stored as zero.
-  return { ...counts, file_digest: document.digest, unknown: { ...document.unknown } };
 }
 
 /** Current records of one property, one per week and scope. Scopes are never added together. */
