@@ -3,13 +3,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, chmodSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
 import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
-import { readManifest, readinessSql, DELTAS } from './mcp-catalogue-delta.mjs';
+import { readManifest, readinessSql, DELTAS, verifyCatalogueDelta } from './mcp-catalogue-delta.mjs';
+import { assertAuthOnlyCompiledEquivalence, collectCompiledModules, FORBIDDEN_COMPILED_DRIFT } from './verify-mcp-auth-only-bundle.mjs';
+import { assertReviewedOverlay, withoutReviewedGuidance, REVIEWED_GUIDANCE_ADDITION } from './verify-mcp-photo-dormant-bundle.mjs';
 
 const manifest = readManifest(fileURLToPath(new URL('..', import.meta.url)));
 const previous = manifest.previous_version;
@@ -45,11 +47,16 @@ function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
   return { hooks, status: () => ({ active, restored, deployed }) };
 }
 
-test('manifest predecessor is the live MCP v41 source, not a first-reply pin', () => {
+test('manifest predecessor is the live MCP v42 source, not a first-reply pin', () => {
   assert.equal(manifest.worker, WORKER);
   assert.notEqual(previous, FIRST_REPLY_VERSION);
-  assert.equal(manifest.delta, 'private-image-read');
-  assert.equal(DELTAS.get(manifest.delta).imageMaxBytes,1048576);
+  assert.equal(manifest.delta, 'photo-preview-dormant');
+  assert.equal(manifest.previous_version, '4a8698e7-b691-426c-9ee4-48046823da19');
+  assert.equal(manifest.previous_source, 'f2f12b328dd4c13f2b9c464d9302c103ceb86fbd');
+  assert.equal(DELTAS.get(manifest.delta).imageMaxBytes, 1048576);
+  assert.equal(DELTAS.get(manifest.delta).previousActionVersion, '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8');
+  // The historical auth-only predecessor stays pinned for when it is selected.
+  assert.equal(DELTAS.get('auth-lookup-status').previousMcpVersion, 'd5b9e1c2-0b0f-446c-81fe-ea4b8496cd4a');
 });
 test('success with manifest predecessor', async () => {
   const f = fixture();
@@ -101,9 +108,10 @@ function extractChecker(file) {
   assert.equal(matches.length, 1);
   return matches[0][1];
 }
-test('legacy identity checker remains byte-identical, with exact image-only additions', () => {
+test('legacy identity checker remains byte-identical, with exact image-only and auth-only additions', () => {
   const current = extractChecker('mcp-production-catalogue-rollout.yml');
-  assert.match(current,/if \(after && process.env.CATALOGUE_DELTA==='private-image-read'\) \{/);
+  assert.match(current,/if \(\(after && process\.env\.CATALOGUE_DELTA==='private-image-read'\) \|\| process\.env\.CATALOGUE_DELTA==='auth-lookup-status' \|\| process\.env\.CATALOGUE_DELTA==='photo-preview-dormant'\) \{/);
+  assert.match(current,/if \(after && process\.env\.CATALOGUE_DELTA==='photo-preview-dormant'\) vars\.MCP_PRIVATE_IMAGE_PREVIEW_ENABLED='false';/);
   assert.match(current,/assert.equal\(active.versions\[0\].version_id,process.env.IMAGE_ACTION_VERSION\)/);
   assert.match(current,/assert.equal\(actionVersion.annotations\?\.\['workers\/message'\],'Vishar GPT Worker rollout '\+process.env.REVIEWED_RUNTIME\)/);
   const old = current.replace(/          \/\/ The image delta alone adds these two bindings;[\s\S]*?          \}\n/, '')
@@ -192,4 +200,82 @@ test('probe classifies only the exact manifest predecessor catalogue as stale', 
     assert.equal(status('exact', ['--classify-predecessor', fileURLToPath(root)]), 1);
     assert.equal(status('exact', ['--classify-predecessor']), 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('auth-lookup-status guard preserves full catalogue and fails closed on compiled drift', () => {
+  const b64 = s => Buffer.from(s, 'utf8').toString('base64');
+  const oldMods = { 'index.js': b64('export const auth = () => null;') };
+  const expectedMods = { 'index.js': b64('export const auth = () => { throw new Error("unavailable"); };') };
+  const proof = assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { ...expectedMods });
+  assert.equal(proof.expectedSha256, proof.candidateSha256);
+  assert.notEqual(proof.oldSha256, proof.candidateSha256);
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { 'index.js': b64('export const auth = () => "/tmp/cand-root/secret";') }),
+    /drifted outside auth-only delta/,
+  );
+  const rootLiteralMod = { 'index.js': b64('export const p = "/tmp/cand-root/workers/lib/mcp-plugin-server.js";') };
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, rootLiteralMod, { ...rootLiteralMod }, { forbiddenRootLiterals: ['/tmp/cand-root'] }),
+    /contains absolute root literal/,
+  );
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { ...expectedMods, 'extra.js': b64('export const x = 1;') }),
+    /compiled module file list differs/,
+  );
+  const leaky = b64(`export const r = "${FORBIDDEN_COMPILED_DRIFT[0]}";`);
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, { 'index.js': leaky }, { 'index.js': leaky }),
+    /retained unrelated drift symbol/,
+  );
+  const out = mkdtempSync(join(tmpdir(), 'mcp-outdir-inv-'));
+  try {
+    writeFileSync(join(out, 'index.js'), 'export default {};');
+    writeFileSync(join(out, 'index.js.map'), '{"version":3}');
+    assert.throws(() => collectCompiledModules(out), /missing expected wrangler outdir README\.md/);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "vishar-mcp-production" generated at 2026-12-28T19:51:00.000Z.');
+    assert.deepEqual(Object.keys(collectCompiledModules(out)), ['index.js']);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "other-worker" generated at 2026-12-28T19:51:00.000Z.');
+    assert.throws(() => collectCompiledModules(out), /unexpected or tampered wrangler outdir README\.md/);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "vishar-mcp-production" generated at 2026-12-28T19:51:00.000Z.');
+    writeFileSync(join(out, 'orphan.js.map'), '{"version":3}');
+    assert.throws(() => collectCompiledModules(out), /orphan source map sidecar/);
+    rmSync(join(out, 'orphan.js.map'));
+    symlinkSync(join(out, 'index.js'), join(out, 'linked.js'));
+    assert.throws(() => collectCompiledModules(out), /non-regular file or symlink/);
+    rmSync(join(out, 'linked.js'));
+    writeFileSync(join(out, 'unexpected.json'), '{}');
+    assert.throws(() => collectCompiledModules(out), /unexpected output artifact/);
+  } finally { rmSync(out, { recursive: true, force: true }); }
+  assert.throws(() => verifyCatalogueDelta('auth-lookup-status', [{ name: 'only_one' }], [{ name: 'only_one' }]), /broad Plugin surface/);
+});
+
+test('photo-preview-dormant refuses runtime, flag, dependency and mode drift', () => {
+  const root = mkdtempSync(join(tmpdir(), 'mcp-photo-overlay-'));
+  const overlay = DELTAS.get('photo-preview-dormant').overlay;
+  const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
+  try {
+    git('init', '-q');
+    for (const [path] of overlay) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), 'reviewed ' + path);
+    }
+    const pins = overlay.map(([path, mode]) => [path, mode, git('hash-object', '-w', path)]);
+    assertReviewedOverlay(root, pins);
+    for (const path of ['workers/lib/mcp-plugin-server.js', 'wrangler.mcp.production.toml', 'package-lock.json']) {
+      writeFileSync(join(root, path), 'drifted');
+      assert.throws(() => assertReviewedOverlay(root, pins), /differs from the reviewed blob/);
+      writeFileSync(join(root, path), 'reviewed ' + path);
+    }
+    chmodSync(join(root, 'workers/vishar-mcp.js'), 0o755);
+    assert.throws(() => assertReviewedOverlay(root, pins), /mode differs/);
+    rmSync(join(root, 'workers/vishar-mcp.js'));
+    symlinkSync(join(root, 'package.json'), join(root, 'workers/vishar-mcp.js'));
+    assert.throws(() => assertReviewedOverlay(root, pins), /not a regular file/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const discover = (body) => [{ method: 'server/discover', body }];
+  assert.deepEqual(withoutReviewedGuidance(discover('base' + REVIEWED_GUIDANCE_ADDITION), discover('base')), discover('base'));
+  assert.throws(() => withoutReviewedGuidance(discover('base changed'), discover('base')), /exactly once/);
+  assert.notDeepEqual(withoutReviewedGuidance(discover('base more' + REVIEWED_GUIDANCE_ADDITION), discover('base')), discover('base'));
+  assert.match(readFileSync(new URL('../wrangler.mcp.production.toml', import.meta.url), 'utf8'),
+    /^MCP_PRIVATE_IMAGE_PREVIEW_ENABLED = "false"$/m);
 });
