@@ -159,7 +159,7 @@ test('the tool previews only when switched on and only for the unchanged authori
   assert.deepEqual(await offered(env()), PRIVATE_IMAGE_PREVIEW_TOOL);
 });
 
-test('one large image per isolate: the second is refused before any download', async () => {
+test('one large image per isolate: the second is refused before any download', async (t) => {
   const large = await noise(1400, 1000, 3).png().toBuffer();
   const small = await flat(40, 20, { r: 1, g: 2, b: 3 }).png().toBuffer();
   const gate = () => { let open; const wait = new Promise(resolve => { open = resolve; }); return { wait, open }; };
@@ -192,6 +192,9 @@ test('one large image per isolate: the second is refused before any download', a
     return made;
   } });
   await started.wait;
+  // Age alone never frees a holder that is still working.
+  const now = Date.now();
+  t.mock.method(Date, 'now', () => now + 2 * 60_000);
   const second = run(large);
   const refusal = await second.result;
   assert.equal(code(refusal), 'image_busy');

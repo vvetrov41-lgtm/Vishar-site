@@ -9,24 +9,24 @@ const SOURCES = new Set(['enquiry','project','message']);
 const KEYS = ['bucket','path','mime_type','byte_size','object_id','updated_at','version'];
 function unavailable() { return new McpImageContentError('image_unavailable'); }
 
-// Single flight for large images, per isolate: no queue and no waiting. A holder
-// whose request the runtime dropped never reaches `finally`, so its hold expires
-// well after the fetch timeouts below.
+// Single flight for large images, per isolate: no queue and no waiting. Only the
+// holder's own `finally` frees it: elapsed time does not prove that its buffers
+// are gone. A request the runtime drops without `finally` leaves large images
+// busy until the isolate is evicted.
 const SMALL_ORIGINAL = 1024 * 1024;
 const FETCH_MS = 30_000;
-const HOLD_MS = 90_000;
 let holder = null;
 
 export function createImageLease() {
   let token = null;
   return {
     acquire() {
-      if (holder && Date.now() - holder.since < HOLD_MS) throw new McpImageContentError('image_busy');
-      holder = token = { since: Date.now() };
+      if (holder) throw new McpImageContentError('image_busy');
+      holder = token = {};
     },
     get held() { return token !== null; },
     release() {
-      // Never free a hold that a later request took over.
+      // A refused or already released lease must not free another holder.
       if (token && holder === token) holder = null;
       token = null;
     },
