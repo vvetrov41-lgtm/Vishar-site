@@ -34,6 +34,7 @@ import { EnquiryConsultationPanel } from '../components/EnquiryConsultationPanel
 import { EnquiryContactConflict } from '../components/EnquiryContactConflict';
 import { EnquiryArchiveAction, EnquiryEditPanel } from '../components/EnquiryEditPanel';
 import { EnquiryReferenceActions } from '../components/EnquiryReferenceActions';
+import { GmailPhotoReferences } from '../components/GmailPhotoReferences';
 import { BookingPanel } from '../components/BookingPanel';
 import { EnquiryWhatsAppPanel } from '../components/EnquiryWhatsAppPanel';
 import { EnquiryReplyEvidence } from '../components/EnquiryReplyEvidence';
@@ -535,6 +536,11 @@ export function EnquiryDetailPage({ enquiryId }: { enquiryId: string }) {
           {/* No standing notice about expiring links: a thumbnail that fails
               to load or open says so itself, with the same advice. */}
           <EnquiryReferenceActions enquiryId={enquiry.id} files={files} role={role} api={api} language={language} onChanged={reload} />
+          <GmailPhotoReferences
+            target={{ enquiryId: enquiry.id, artistId: enquiry.artist_id, clientId: enquiry.client_id }}
+            language={language}
+            onAdded={reload}
+          />
         </Section>
       ) : null}
 

@@ -232,7 +232,19 @@ jobs:
 
       - name: Verify private CRM artifact contains no staging endpoints or privileged credentials
         working-directory: .
-        run: node scripts/check-private-crm-artifact.mjs admin/dist
+        run: |
+          node scripts/check-private-crm-artifact.mjs admin/dist
+          node scripts/check-marketing-geo-artifact.mjs --self-test
+          node scripts/check-marketing-geo-artifact.mjs admin/dist false
+
+      - name: Build and verify the protected GEO read-only operator artifact
+        env:
+          VITE_CRM_SURFACE: internal
+          VITE_MARKETING_GEO_ENABLED: "true"
+          VITE_MARKETING_GEO_IMPORT_ENABLED: "false"
+        run: |
+          npm run build
+          node ../scripts/check-marketing-geo-artifact.mjs dist true
 
   admin:
     name: Private CRM
@@ -321,6 +333,11 @@ jobs:
           node scripts/check-migration-order.mjs --self-test
           node scripts/test-production-migration-ledger.mjs
           node scripts/check-production-db-release-paths.mjs
+          node scripts/test-private-checkin-release.mjs
+          node scripts/test-private-attention-image-batch.mjs
+          node scripts/test-private-geo-release.mjs
+          node scripts/test-private-t07-release.mjs
+          node scripts/test-private-calendar-t09-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
           if [ -n "$BASE_REF" ]; then
@@ -477,6 +494,16 @@ jobs:
         if: github.event_name == 'pull_request' && github.event.pull_request.number == 1539 && github.base_ref == 'agent/platform-telegram-self-service'
         shell: bash
         run: bash specs/marketing-hub/muse-joint-migration-ci.sh
+
+      # Last on purpose: it commits synthetic rows to the disposable database.
+      - name: Exercise calendar reconnect recovery across two sessions
+        shell: bash
+        env:
+          CALENDAR_RECOVERY_DISPOSABLE: '1'
+          # Local Supabase stack's well-known development login, not a secret.
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
+        run: timeout 300 bash scripts/test-calendar-recovery-concurrency.sh
 
       - name: Stop local Supabase stack
         if: always()

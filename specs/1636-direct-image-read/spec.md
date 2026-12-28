@@ -1,0 +1,10 @@
+# Direct CRM image viewing (#1636)
+
+R1. For design, placement, cover-up and estimate work, an authorized GPT operator can explicitly inspect one original image from an enquiry, project, client reference or linked conversation. Do not require upload/promotion of an existing message image.
+R2. Preserve the existing automatic enquiry vision summaries, as hints only. The original and client text take precedence; distinguish unavailable, not viewed and actually viewed. No new background model, paid provider, mandatory resizing or compression.
+R3. Resolve the source from stable CRM identifiers, current active artist and current actor permissions server-side. No arbitrary paths, URLs, provider fetch, public links or service credentials. Cross-artist, wrong-link, revoked and missing/expired reads fail closed without exposing other records. No writes, messages or logs of bytes.
+R4. Return a native MCP image content item, not a textual base64 description. Preserve the original bytes. Validate declared MIME and matching signature, enforce bounded streaming and the per-source limit. Explicitly reject unsupported or over-limit originals; establish real connector limits before mounting.
+R5. Expose attachment identity and availability for accessible messages, not just counts. WhatsApp and Instagram stored media first; Gmail only when its actual authorized byte retrieval is verified. No implied support for media that is not stored.
+R6. Keep text tools, current limits, permissions and normal response behavior unchanged. Feature is default-off until separately authorized; no production activation in the initial slice.
+
+Acceptance: synthetic native MCP visual recognition before reading oracle; exact-byte round-trip; unavailable, incorrect MIME/signature, oversized and truncated response errors; source/artist/role/revocation regressions; each advertised source verified end-to-end using actual CRM connector; existing text regressions; independent exact-head review and separate release/readback.

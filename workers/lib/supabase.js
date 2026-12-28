@@ -26,6 +26,10 @@ export const ALLOWED_RPCS = new Set([
   'record_telegram_outbox_result',
   'claim_calendar_outbox',
   'record_calendar_outbox_result',
+  // Issue #1596: attempt receipt and the bounded requeue after a reconnect.
+  'service_record_calendar_attempt',
+  'service_run_calendar_oauth_recovery',
+  'service_claim_calendar_recovery_outbox',
   'claim_google_contact_outbox',
   'record_google_contact_outbox_result',
   'claim_calendar_availability_outbox',
@@ -33,6 +37,9 @@ export const ALLOWED_RPCS = new Set([
   'claim_whatsapp_outbox',
   'claim_whatsapp_outbox_by_id',
   'record_whatsapp_inbound_message',
+  // Only the signed WhatsApp webhook may request bounded video/document caption
+  // retention, under the same service-role/artist-bound RPC authorization.
+  'service_record_whatsapp_media_caption',
   // Private, artist-bound audio queue. No generic media or storage access.
   'service_queue_whatsapp_audio_transcription',
   'service_claim_whatsapp_audio_transcriptions',

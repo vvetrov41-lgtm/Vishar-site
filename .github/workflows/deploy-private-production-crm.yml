@@ -46,6 +46,8 @@ jobs:
       # Saying `public` explicitly rather than relying on the fail-closed
       # default keeps the intent legible next to the assertion below.
       VITE_CRM_SURFACE: public
+      VITE_MARKETING_GEO_ENABLED: "false"
+      VITE_MARKETING_GEO_IMPORT_ENABLED: "false"
       # Preserve the protected history read setting on every production build.
       VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED: ${{ vars.CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED || 'false' }}
       VITE_SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
@@ -296,6 +298,7 @@ jobs:
           fi
           node scripts/check-private-crm-artifact.mjs admin/dist
           node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"
+          node scripts/check-marketing-geo-artifact.mjs admin/dist false
           test -f admin/functions/api/whatsapp/embedded-signup/provision.js
 
       - name: Install pinned root deployment tooling

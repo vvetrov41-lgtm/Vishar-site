@@ -21,7 +21,7 @@ import {
 } from '../workers/lib/calendar-oauth-security.js';
 import { __testing as workerTesting } from '../workers/calendar-oauth.js';
 import { __testing as publicTesting } from '../workers/calendar-public-oauth.js';
-import { drainRetiredContactsCredentials } from '../workers/lib/google-contacts-connection.js';
+import { drainRetiredContactsCredentials, reconcileReservedContactsCredentials } from '../workers/lib/google-contacts-connection.js';
 
 let passes = 0;
 let failures = 0;
@@ -658,6 +658,8 @@ async function contactsCallbackFixture(options = {}) {
         if(key.includes(':contacts:')){
           calls.push('kv-put');
           assert.equal(stage?.state,'reserved');
+          const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+          assert.equal(stage.envelopeSha256,digest);
           tokens.set(key,value);
           if(options.lostPut)throw Error('synthetic lost KV reply');
         }else tokens.set(key,value);
@@ -679,7 +681,8 @@ async function contactsCallbackFixture(options = {}) {
         assert.equal(args.p_expected_previous_generation,null);
         assert.ok(!tokens.has('artist:'+VLADIMIR_ID+':contacts:'+args.p_generation));
         if(options.reserveRejected)return Response.json({}, {status:409});
-        stage={artistId:VLADIMIR_ID,generation:args.p_generation,state:'reserved'};
+        assert.match(args.p_envelope_sha256,/^[a-f0-9]{64}$/);
+        stage={artistId:VLADIMIR_ID,generation:args.p_generation,state:'reserved',envelopeSha256:args.p_envelope_sha256};
         return Response.json(stage);
       }
       if(name==='record_google_contacts_credential_written'){
@@ -749,7 +752,8 @@ await test('gated OAuth callback commits one generation then verifies and recove
   assert.equal(f.stage().state,'committed');
   assert.ok(f.calls.indexOf('people-read')<f.calls.indexOf('recover_google_contacts_after_oauth'));
   assert.equal(f.calls.filter(x=>x==='recover_google_contacts_after_oauth').length,1);
-  assert.equal(f.tokens.size,2);
+  assert.equal(f.tokens.size,1);
+  assert.ok(!f.tokens.has('artist:'+VLADIMIR_ID));
 });
 
 await test('stale callback CAS never overwrites mutable Calendar token or recovers',async()=>{
@@ -766,7 +770,8 @@ await test('failed People probe leaves connected Calendar and reports recovery p
   assert.equal(response.status,302);
   assert.equal(new URL(response.headers.get('location')).searchParams.get('contacts_recovery'),'pending');
   assert.ok(!f.calls.includes('recover_google_contacts_after_oauth'));
-  assert.equal(f.tokens.size,2);
+  assert.equal(f.tokens.size,1);
+  assert.ok(!f.tokens.has('artist:'+VLADIMIR_ID));
 });
 
 
@@ -996,6 +1001,30 @@ await test('staged cleanup uses only the scoped abandoned receipt and preserves 
   assert.deepEqual(deleted,['artist:'+row.artistId+':contacts:'+row.generation]);
   assert.deepEqual(calls,['claim_abandoned_google_contacts_credentials','ack_abandoned_google_contacts_credential']);
   assert.deepEqual(result,{claimed:1,deleted:1,failed:0,unrecorded:0});
+});
+
+await test('unknown write reconciliation only positively observes the exact reserved ciphertext',async()=>{
+  const ciphertext='synthetic immutable encrypted bytes';
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(ciphertext))),b=>b.toString(16).padStart(2,'0')).join('');
+  const row={artistId:VLADIMIR_ID,generation:'d1111111-1111-4111-8111-111111111111',envelopeSha256:digest};
+  for(const mode of ['positive','missing','different','error','off','rpc-refusal']){
+    const calls=[],reads=[];
+    const e={...env,GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED:mode==='off'?'false':'true',
+      CALENDAR_OAUTH_TOKENS:{get:async key=>{reads.push(key);if(mode==='error')throw Error('synthetic');return mode==='missing'?null:mode==='different'?'other':ciphertext;},
+        put:async()=>assert.fail('no write'),delete:async()=>assert.fail('no delete')}};
+    const f=async(url,init)=>{
+      const name=String(url).split('/').pop();calls.push(name);
+      if(name==='claim_reserved_google_contacts_credentials')return Response.json([row]);
+      assert.equal(name,'record_observed_google_contacts_credential');
+      assert.deepEqual(JSON.parse(init.body),{p_artist_id:row.artistId,p_generation:row.generation,p_envelope_sha256:digest});
+      return Response.json(mode!=='rpc-refusal');
+    };
+    const r=await reconcileReservedContactsCredentials(e,{fetchImpl:f});
+    assert.equal(r.observed,mode==='positive'?1:0);
+    assert.equal(r.unresolved,mode==='positive'||mode==='off'?0:1);
+    assert.deepEqual(reads,mode==='off'?[]:['artist:'+row.artistId+':contacts:'+row.generation]);
+    assert.equal(calls.length,mode==='off'?0:['positive','rpc-refusal'].includes(mode)?2:1);
+  }
 });
 
 if (failures) {

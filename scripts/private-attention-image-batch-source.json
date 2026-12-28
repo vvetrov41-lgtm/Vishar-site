@@ -1,0 +1,9 @@
+{
+  "migrations_tree": "fdb5e75c1600deaacedb53b4cd609cc0a17e86a8",
+  "manifest_sha256": "6271ba35c3d478651e9ec7ec5805fa0ce8b00adba54e8f48094a92ee216b722a",
+  "sql_sha256": {
+    "20261225120000_conversation_ai_reply_evidence.sql": "556ca498ace0e72478a5f8b8ec405e29c9568056143aeba8f4dee88791fa295b",
+    "20261227100000_inbound_attention_resolver.sql": "680a9a2c5e4a4d8309137493315f3d6714f8d7aa8e358969f0be6bf7a1111f6b",
+    "20261227100500_activate_mcp_private_image_read.sql": "fb1664af1e383bca4d3ba41571fc6068cef3edd9e552f62dff90d11f7472e008"
+  }
+}

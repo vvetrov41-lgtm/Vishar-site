@@ -10,6 +10,9 @@ on:
       - 'workers/vishar-mcp.js'
       - 'scripts/build-mcp-plugin-tools.mjs'
       - 'scripts/test-mcp-plugin-tools.mjs'
+      - 'scripts/test-mcp-image-content.mjs'
+      - 'scripts/test-mcp-private-image-read.mjs'
+      - 'scripts/test-mcp-private-image-tool.mjs'
       - 'scripts/test-mcp-enquiry-reference-analyses.mjs'
       - 'scripts/build-mcp-plugin-parity.mjs'
       - 'scripts/probe-mcp-plugin-production.mjs'
@@ -82,6 +85,7 @@ jobs:
       - name: Plugin MCP contracts
         run: |
           node scripts/test-mcp-plugin-tools.mjs
+          node --test scripts/test-mcp-image-content.mjs scripts/test-mcp-private-image-read.mjs scripts/test-mcp-private-image-tool.mjs
           node scripts/test-mcp-enquiry-reference-analyses.mjs
           node scripts/test-mcp-plugin-client-activation.mjs
       - name: Plugin package and operation parity

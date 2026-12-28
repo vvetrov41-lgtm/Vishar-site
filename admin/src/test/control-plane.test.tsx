@@ -182,7 +182,12 @@ describe('organizations', () => {
   it('offers a real, keyboard-reachable route from the list to the management screen', async () => {
     renderWithSession(<App />, { ...studioSession(), path: '/workspaces' });
 
-    const manage = await screen.findByRole('link', { name: 'Manage' });
+    // Wait for the list with a text query, then ask by role once. A role query
+    // computes accessibility for the whole app shell, and polled while the list
+    // is still loading it blocks the loading it waits for: on a busy CI runner
+    // that used up findByRole's one-second budget (release gates, 2026-12-22).
+    await screen.findByText('Ink Collective');
+    const manage = screen.getByRole('link', { name: 'Manage' });
     expect(manage).toHaveAttribute('href', `#/workspaces/${STUDIO_WORKSPACE_ID}`);
 
     // The organization name is the other way in, and both land in one place.

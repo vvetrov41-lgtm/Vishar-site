@@ -312,6 +312,22 @@ export function createInvoiceApi(client: CrmClient) {
       );
     },
 
+    /** Reads back what a money attempt wrote, by its idempotency key. */
+    async findMoneyRecord(
+      kind: 'payment' | 'credit',
+      invoiceId: string,
+      idempotencyKey: string
+    ): Promise<{ amount: number } | null> {
+      const result = await client
+        .from(kind === 'payment' ? 'payment_requests' : 'credit_notes')
+        .select('amount')
+        .eq('invoice_id', invoiceId)
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+      if (result.error) throw new ApiError(friendlyMessage(result.error, 'load that invoice'), result.error);
+      return result.data ? { amount: money(result.data.amount) } : null;
+    },
+
     async createCreditNote(input: {
       invoiceId: string;
       amount: number;

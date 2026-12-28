@@ -1,0 +1,48 @@
+// Focused pure boundary fixture for the exact one-file protected T07 gate.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {CAPTION_HISTORY} from './verify-today-db-release.mjs';
+import * as gate from './private-t07-release.mjs';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const version=f=>f.split('_',1)[0];
+const pin=JSON.parse(readFileSync(gate.DRY_PIN,'utf8'));
+assert.ok((pin.id===null&&pin.sha===null)||(/^[1-9][0-9]{0,19}$/.test(pin.id??'')&&/^[0-9a-f]{40}$/.test(pin.sha??'')));
+const basis=pin.sha??'HEAD';
+if(basis!=='HEAD'){assert.match(basis,/^[0-9a-f]{40}$/);execFileSync('git',['merge-base','--is-ancestor',basis,'HEAD']);}
+const files=execFileSync('git',['ls-tree','--name-only',basis+':supabase/migrations'],{encoding:'utf8'}).trim().split('\n').concat(CAPTION_HISTORY.file).sort();
+const versions=files.map(version);
+const ledger=n=>versions.map((v,i)=>`${v} | ${i<n?v:''} | t`).join('\n');
+assert.deepEqual(gate.validateLedger(ledger(474),files),versions);
+for(const n of [473,475])assert.throws(()=>gate.validateLedger(ledger(n),files));
+assert.throws(()=>gate.validateLedger(ledger(474),[...files,'20261227120100_unrelated.sql']));
+assert.equal(sha(versions.join(',')),gate.AFTER.ledger_sha256);
+assert.equal(sha(versions.slice(0,-1).join(',')),gate.PRIOR.ledger_sha256);
+assert.equal(execFileSync('git',['rev-parse',basis+':supabase/migrations'],{encoding:'utf8'}).trim(),gate.TREE);
+assert.equal(sha(execFileSync('git',['show',basis+':supabase/migrations/'+gate.FILE])),gate.SQL_SHA);
+assert.equal(sha(execFileSync('git',['show',basis+':supabase/function-manifest.tsv'])),gate.MANIFEST);
+const before={rows:1,dormant:true,evidence:0,claims:0,objects:3,rls:3,api_grants:0,nonowner_grants:0,owner_objects:3,columns:0,stamp_trigger:0};
+gate.verifyAdmissionState(before,false);
+const after={...before,columns:2,stamp_trigger:1};
+gate.verifyAdmissionState(after,true);
+for(const change of [{dormant:false},{claims:1},{api_grants:1},{nonowner_grants:1},{stamp_trigger:0}])assert.throws(()=>gate.verifyAdmissionState({...after,...change},true));
+gate.verifyPreview(gate.FILE);
+for(const list of ['',gate.FILE+'\n20261227120100_unrelated.sql','20261227120100_unrelated.sql'])assert.throws(()=>gate.verifyPreview(list));
+const source='a'.repeat(40),p={id:'9',sha:source};
+const run={id:9,head_sha:source,head_branch:gate.REFS.dryRun,path:gate.WORKFLOW,event:'workflow_dispatch',status:'completed',conclusion:'success',run_attempt:1,actor:{login:'owner'},triggering_actor:{login:'owner'}};
+const jobs=apply=>({jobs:[{name:'Private CRM production database gate',conclusion:'success',steps:[{name:'Verify exact T07 migration ledger',conclusion:'success'},{name:'Verify exact T07 migration dry run',conclusion:'success'},{name:'Apply production migrations without seed',conclusion:apply}]}]});
+gate.verifyDryRunEvidence(p,run,jobs('skipped'),'owner');
+assert.throws(()=>gate.verifyDryRunEvidence({id:null,sha:null},run,jobs('skipped'),'owner'));
+assert.throws(()=>gate.verifyDryRunEvidence(p,{...run,run_attempt:2},jobs('skipped'),'owner'));
+assert.throws(()=>gate.verifyDryRunEvidence(p,run,jobs('success'),'owner'));
+const workflow=readFileSync(gate.WORKFLOW,'utf8');
+const guard=workflow.split('\n        run: |\n')[1].split('\n      - name: ')[0].replace(/^ {10}/gm,'');
+const env={GITHUB_REF_NAME:gate.REFS.dryRun,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_REPOSITORY_OWNER:'owner',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,APPROVED_SHA:source,DEPLOY_REQUESTED:'false',DEPLOY_ENABLED:'true',APPROVAL_PHRASE:'',IMAGE_SNAPSHOT_ONLY:'false',CHECKIN_SNAPSHOT_ONLY:'false',ATTENTION_IMAGE_ONLY:'false',T07_ONLY:'true',T07_APPLY_APPROVAL:'',GEO_ONLY:'false',CHECKIN_APPLY_APPROVAL:'',ATTENTION_IMAGE_APPLY_APPROVAL:'',IMAGE_APPLY_APPROVED_SHA:''};
+const passes=change=>spawnSync('bash',['-c',guard],{env:{...process.env,...env,...change}}).status===0;
+assert.ok(passes({}));
+for(const change of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_TRIGGERING_ACTOR:'other'},{DEPLOY_REQUESTED:'true'},
+ {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{T07_ONLY:'false'},{GEO_ONLY:'true'}])assert.ok(!passes(change),JSON.stringify(change));
+const apply={GITHUB_REF_NAME:gate.REFS.apply,DEPLOY_REQUESTED:'true',APPROVAL_PHRASE:'APPLY_T07_DORMANT_ONLY',T07_APPLY_APPROVAL:gate.approvalText(source)};
+assert.ok(passes(apply));assert.ok(!passes({...apply,T07_APPLY_APPROVAL:''}));
+console.log('Exact T07 protected ledger/preview/owner dry-run and apply source gate PASS');

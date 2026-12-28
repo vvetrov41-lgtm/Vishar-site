@@ -14,24 +14,28 @@ export function EnquiryReferenceActions({
   enquiryId: string;
   files: EnquiryFile[];
   role: CrmRole | null | undefined;
-  api: Pick<RecordEditApi, 'addEnquiryReference' | 'finalizeEnquiryReference'>;
+  api: Pick<RecordEditApi, 'addEnquiryReference' | 'finalizeEnquiryReference' | 'cancelEnquiryReferenceUpload'>;
   language: 'en' | 'ru';
   onChanged: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Rows that would not finish: their file may never have arrived.
+  const [unfinished, setUnfinished] = useState<string[]>([]);
   const MAX_REFERENCE_IMAGES = 6;
   const canAdd = can(role, 'manageEnquiryFiles') && files.length < MAX_REFERENCE_IMAGES;
 
   const copy = language === 'ru' ? {
     add: 'Добавить референсы',
     retry: 'Завершить загрузку',
+    discard: 'Убрать незавершённую загрузку',
     hint: 'До 6 изображений, JPG/PNG/WebP, максимум 4 MB каждое.',
     failed: 'Не удалось изменить референсы.',
   } : {
     add: 'Add references',
     retry: 'Finish upload',
+    discard: 'Remove unfinished upload',
     hint: 'Up to 6 images, JPG/PNG/WebP, maximum 4 MB each.',
     failed: 'Could not change the reference images.',
   };
@@ -61,6 +65,20 @@ export function EnquiryReferenceActions({
     setError(null);
     try {
       await api.finalizeEnquiryReference(fileId);
+      onChanged();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : copy.failed);
+      setUnfinished((ids) => [...ids, fileId]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function discard(fileId: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.cancelEnquiryReferenceUpload(fileId);
       onChanged();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : copy.failed);
@@ -98,6 +116,9 @@ export function EnquiryReferenceActions({
               <div className="title">{file.original_filename ?? `Reference ${file.ordinal + 1}`}</div>
               <div className="meta">
                 <button type="button" disabled={busy} onClick={() => { void finish(file.id); }}>{copy.retry}</button>
+                {unfinished.includes(file.id) ? (
+                  <button type="button" disabled={busy} onClick={() => { void discard(file.id); }}>{copy.discard}</button>
+                ) : null}
               </div>
             </div>
           ))}

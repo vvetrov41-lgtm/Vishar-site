@@ -134,3 +134,6 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 - [x] Confirm 84240aee native installed disconnect/cleanup and 4/4 real overlapping transaction proofs; 8010/8010 full pgTAP. Shared Vite audit remains a separate release blocker.
 - [x] Candidate pre-write journal, acknowledged write, atomic finalization, terminal abandoned-key cleanup and staged-generation cascade tombstone; both OAuth entrypoints tested (137 Worker cases total).
 - [ ] Run native installed-schema stage fixture and independent review/concurrency proof; address findings. Unknown KV results remain held; implement positive reconciliation, pre-journal erasure, bounded retention/non-reuse, rollback-safe legacy projection and actual account-deletion acceptance before promotion/activation.
+
+- [x] Candidate exact ciphertext-bound positive unknown-write observation, pre-journal registered-generation integration-erasure capture, erased-reservation late acknowledgement fence, bounded identifying-tombstone compaction, no mutable legacy projection from fenced callback.
+- [ ] Verify exact revised candidate SQL/ACLs on disposable installed schema, overlap races including erasure, whole-artist deletion without integration row, all-route readiness and exclusive rollback protocol. No migration promotion/activation/provider action.

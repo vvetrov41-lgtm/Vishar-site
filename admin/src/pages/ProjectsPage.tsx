@@ -4,16 +4,39 @@ import { useApi } from '../lib/session';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { Link, useQueryState } from '../lib/router';
-import { formatDateTime } from '../lib/format';
-import { useLanguage } from '../lib/i18n';
+import { formatDate } from '../lib/format';
+import { useLanguage, type Language } from '../lib/i18n';
 import type { Project } from '../lib/types';
 import { useArtistScope } from '../lib/artist-scope';
+
+type ProjectFilter = 'all' | 'active' | 'deposit';
+
+/** Asked for and not yet received, on work that is still going ahead. */
+const depositDue = (project: Project) => project.deposit_status === 'requested'
+  && project.status !== 'cancelled' && project.status !== 'completed';
+
+const FILTERS: Record<ProjectFilter, (project: Project) => boolean> = {
+  all: () => true,
+  active: (project) => project.status === 'active',
+  deposit: depositDue,
+};
+
+const FILTER_LABELS: Record<Language, Record<ProjectFilter, string>> = {
+  en: { all: 'All', active: 'Active', deposit: 'Deposit requested' },
+  ru: { all: 'Все', active: 'Активные', deposit: 'Ждут депозит' },
+};
+
+function depositTone(project: Project): string {
+  if (project.deposit_status === 'paid') return 'tone-ok';
+  return depositDue(project) ? 'tone-warn' : '';
+}
 
 export function ProjectsPage() {
   const api = useApi();
   const { t, label, language } = useLanguage();
   const { selectedArtistId } = useArtistScope();
   const [search, setSearch] = useQueryState('q');
+  const [show, setShow] = useQueryState('show');
   const { data: loaded, loading, error, reload } = useAsync<{
     artistId: string | null;
     projects: Project[];
@@ -36,13 +59,15 @@ export function ProjectsPage() {
   // Projects are already fetched with a bounded list. Filter the loaded rows
   // locally so typing does not trigger extra Supabase requests.
   const term = search.trim().toLocaleLowerCase();
-  const matchingProjects = (data?.projects ?? []).filter((project) =>
+  const found = (data?.projects ?? []).filter((project) =>
     !term || [project.title, project.description, data?.clientNames.get(project.client_id)]
       .some((value) => value?.toLocaleLowerCase().includes(term))
   );
+  const filter: ProjectFilter = show === 'active' || show === 'deposit' ? show : 'all';
+  const matchingProjects = found.filter(FILTERS[filter]);
   const searchField = (
-    <div className="card">
-      <label htmlFor="project-search">
+    <div className="list-search">
+      <label htmlFor="project-search" className="visually-hidden">
         {language === 'ru' ? 'Поиск проектов' : 'Search projects'}
       </label>
       <input
@@ -84,7 +109,16 @@ export function ProjectsPage() {
 
   return (
     <>
+      <div className="list-tools">
       {searchField}
+      <div className="list-filter" role="group" aria-label={language === 'ru' ? 'Показать' : 'Show'}>
+        {(Object.keys(FILTERS) as ProjectFilter[]).map((value) => (
+          <button key={value} type="button" aria-pressed={filter === value} onClick={() => setShow(value === 'all' ? '' : value)}>
+            {FILTER_LABELS[language][value]}<span>{found.filter(FILTERS[value]).length}</span>
+          </button>
+        ))}
+      </div>
+      </div>
       {matchingProjects.length === 0 ? (
         <EmptyState
           title={language === 'ru' ? 'Проекты не найдены' : 'No matching projects'}
@@ -95,18 +129,20 @@ export function ProjectsPage() {
         {matchingProjects.map((project) => (
           <RecordRow
             key={project.id}
+            plain
+            columns
             to={`/projects/${project.id}`}
             title={data.clientNames.get(project.client_id) ?? project.title}
             summary={<>
-              <span className="badge">{label('projectStatus', project.status)}</span>{' '}
-              <span className="badge">
+              <span>{project.title}</span>{' · '}
+              <span className="badge">{label('projectStatus', project.status)}</span>{' · '}
+              <span className={depositTone(project)}>
                 {t('common.deposit')}: {label('depositStatus', project.deposit_status)}
-              </span>{' '}
-              {t('common.updated', { date: formatDateTime(project.updated_at, language) })}
+              </span>
             </>}
             context={<>
-              <span>{project.title}</span>{' '}
-              <ArtistRelationship artistIds={[project.artist_id]} showEmpty />
+              <ArtistRelationship artistIds={[project.artist_id]} showEmpty bare />
+              <span className="record-date">{' · '}{t('common.updated', { date: formatDate(project.updated_at, language) })}</span>
             </>}
           />
         ))}

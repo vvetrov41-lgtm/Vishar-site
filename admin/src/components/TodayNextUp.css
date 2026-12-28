@@ -1,0 +1,61 @@
+/* The name is the headline of the day, at the scale the studio's own site uses. */
+.next-up { display: grid; gap: 24px; margin: 0 0 28px; }
+.next-up-main { display: block; min-width: 0; color: inherit; text-decoration: none; }
+.next-up-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; font-size: 1rem; }
+.next-up-label { color: var(--muted); }
+.next-up-time { color: var(--accent); font-weight: 500; font-variant-numeric: tabular-nums; }
+.next-up-client {
+  display: block;
+  margin: 6px 0 10px;
+  font-size: clamp(2.7rem, 1.8rem + 3.4vw, 4.8rem);
+  line-height: .98;
+  font-weight: 600;
+  letter-spacing: -.055em;
+  overflow-wrap: anywhere;
+  transition: color .2s var(--ease);
+}
+.next-up-facts { display: block; color: var(--muted); font-size: 1rem; }
+.next-up-later { margin: 0; color: var(--muted); font-size: .92rem; }
+
+/* The whole day on one line: length is duration, the rule is now. */
+.day-line { min-width: 0; }
+.day-line-hours { position: relative; height: 22px; color: var(--faint); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.day-line-hours span { position: absolute; top: 0; }
+.day-line-lanes {
+  position: relative;
+  height: calc(var(--lanes) * 52px - 4px);
+  border-radius: 16px;
+  background: repeating-linear-gradient(90deg, var(--surface) 0 1px, transparent 1px 12.5%);
+}
+.day-line-block {
+  position: absolute;
+  top: calc(var(--lane) * 52px);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 48px;
+  overflow: hidden;
+  padding: 0 9px;
+  border: 2px solid var(--bg);
+  border-radius: 16px;
+  background: var(--surface-overlay);
+  color: var(--text);
+  font-size: .82rem;
+  line-height: 1.25;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.day-line-block > * { overflow: hidden; text-overflow: ellipsis; }
+.day-line-time { overflow: visible; color: var(--muted); font-size: .74rem; font-variant-numeric: tabular-nums; }
+.day-line-name { font-weight: 500; }
+.day-line-block.is-next { background: var(--text); color: #000; }
+.day-line-block.is-next .day-line-time { color: #45433f; }
+.day-line-block.is-past { background: var(--surface); color: var(--muted); }
+.day-line-now { position: absolute; top: -5px; bottom: -5px; width: 2px; margin-left: -1px; border-radius: 2px; background: var(--accent); pointer-events: none; }
+@media (hover: hover) {
+  .next-up-main:hover .next-up-client { color: var(--accent); }
+  .day-line-block[href]:hover { background: var(--border-strong); color: var(--text); }
+}
+@media (min-width: 1100px) {
+  .next-up { grid-template-columns: minmax(0, 1fr) minmax(400px, .75fr); align-items: end; gap: 48px; margin: 4px 0 40px; }
+}

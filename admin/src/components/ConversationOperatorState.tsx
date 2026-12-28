@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { ConversationAttention } from '../lib/communications-api';
 import { formatDateTime } from '../lib/format';
 
@@ -49,6 +49,8 @@ export function ConversationOperatorState({
   api,
   language,
   onChange,
+  hint,
+  revision,
 }: {
   conversationId: string;
   linked: boolean;
@@ -56,6 +58,10 @@ export function ConversationOperatorState({
   api: StateApi;
   language: 'en' | 'ru';
   onChange?: () => void;
+  /** Read-only extra line under the CRM's own answer, told what that answer is. */
+  hint?: (handledOutsideCrm: boolean) => ReactNode;
+  /** Changes when the newest message does: the CRM's answer is read again. */
+  revision?: string;
 }) {
   const copy = COPY[language];
   const [state, setState] = useState<ConversationAttention | null>(null);
@@ -69,7 +75,7 @@ export function ConversationOperatorState({
       .then((value) => { if (live) setState(value); })
       .catch(() => { if (live) setState(null); });
     return () => { live = false; };
-  }, [api, conversationId, linked]);
+  }, [api, conversationId, linked, revision]);
 
   if (!state) return null;
   const current = state;
@@ -99,6 +105,7 @@ export function ConversationOperatorState({
     <section className="card conversation-operator-state">
       <h3>{copy.title}</h3>
       <p className="notice">{summary}</p>
+      {notCrmApplies ? null : hint?.(Boolean(current.handled_outside_crm_at))}
       {mayAct ? (
         <div className="actions">
           {current.handled_outside_crm_at ? (

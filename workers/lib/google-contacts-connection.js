@@ -7,6 +7,12 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const changed = () => new CalendarConnectorError('google_contacts_recovery_binding_changed');
 const account = value => typeof value === 'string' ? value.trim().toLowerCase() : '';
 const timestamp = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+const SHA256 = /^[a-f0-9]{64}$/;
+async function envelopeDigest(value) {
+  if(typeof value!=='string'||value.length===0||value.length>65536)throw changed();
+  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
 
 export function googleContactsCredentialKey(artistId, generation) {
   if (!UUID.test(artistId || '') || !UUID.test(generation || '')) throw changed();
@@ -42,11 +48,12 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         || (result.accountEmail!==null && typeof result.accountEmail!=='string')) throw changed();
       return result;
     },
-    async reserveCredential(expected,before) {
+    async reserveCredential(expected,before,envelopeSha256) {
+      if(!SHA256.test(envelopeSha256||''))throw changed();
       const result=await call('reserve_google_contacts_credential',{
         ...identity(expected),p_account_label:expected.accountEmail,p_generation:expected.generation,
         p_expected_integration_id:before.integrationId,p_expected_binding_updated_at:before.bindingUpdatedAt,
-        p_expected_previous_generation:before.generation,
+        p_expected_previous_generation:before.generation,p_envelope_sha256:envelopeSha256,
       });
       if(!result || result.state!=='reserved' || result.artistId!==expected.artistId
         || result.generation!==expected.generation) throw changed();
@@ -56,6 +63,20 @@ export function createContactsConnectionBackend(env, fetchImpl = fetch) {
         p_artist_id:expected.artistId,p_generation:expected.generation,
       });
       if(result!==true) throw changed();
+    },
+    async claimReservedCredentials(limit=2) {
+      if(!Number.isSafeInteger(limit)||limit<1||limit>4)throw changed();
+      const rows=await call('claim_reserved_google_contacts_credentials',{p_limit:limit});
+      if(!Array.isArray(rows)||rows.length>limit||rows.some(row=>!row||Object.keys(row).sort().join(',')!=='artistId,envelopeSha256,generation'
+        ||!UUID.test(row.artistId||'')||!UUID.test(row.generation||'')||!SHA256.test(row.envelopeSha256||''))
+        ||new Set(rows.map(row=>row.generation)).size!==rows.length)throw changed();
+      return rows;
+    },
+    async recordObservedCredential(row,observedSha256) {
+      if(!SHA256.test(observedSha256||'')||observedSha256!==row.envelopeSha256)throw changed();
+      const result=await call('record_observed_google_contacts_credential',{p_artist_id:row.artistId,p_generation:row.generation,p_envelope_sha256:observedSha256});
+      if(typeof result!=='boolean')throw changed();
+      return result;
     },
     async connect(expected,before) {
       return call('finalize_google_contacts_credential',{
@@ -165,6 +186,16 @@ export async function verifyContactsConsentBinding(backend, identity, stored, er
   return current;
 }
 
+export async function prepareVersionedContactsCredential(env,expected,record) {
+  googleContactsCredentialKey(expected.artistId,expected.generation);
+  const envelope=await encryptTokenRecord({...record,oauthGeneration:expected.generation},env.CALENDAR_TOKEN_ENCRYPTION_KEY);
+  return {envelope,envelopeSha256:await envelopeDigest(envelope)};
+}
+export async function writePreparedContactsCredential(env,expected,prepared) {
+  if(!prepared||await envelopeDigest(prepared.envelope)!==prepared.envelopeSha256)throw changed();
+  await env.CALENDAR_OAUTH_TOKENS.put(googleContactsCredentialKey(expected.artistId,expected.generation),prepared.envelope);
+}
+
 export async function storeVersionedContactsCredential(env,expected,record) {
   const key=googleContactsCredentialKey(expected.artistId,expected.generation);
   const envelope=await encryptTokenRecord({...record,oauthGeneration:expected.generation},
@@ -241,6 +272,29 @@ export async function drainRetiredContactsCredentials(env,{fetchImpl=fetch,limit
     } catch {
       result.unrecorded++;
     }
+  }
+  return result;
+}
+
+// Dormant reconciliation seam. Exact ciphertext digest is reserved before the
+// one original put. A positive matching read proves only key presence, never
+// authorizes a fresh connection, finalization, delete, legacy write or revoke.
+// Missing/stale reads, wrong digest or errors leave the reservation fenced.
+export async function reconcileReservedContactsCredentials(env,{fetchImpl=fetch,limit=2}={}) {
+  const result={claimed:0,observed:0,unresolved:0};
+  if(env.GOOGLE_CONTACTS_DURABLE_FENCE_ENABLED!=='true')return result;
+  const backend=createContactsConnectionBackend(env,fetchImpl);
+  const rows=await backend.claimReservedCredentials(limit);
+  result.claimed=rows.length;
+  for(const row of rows){
+    try {
+      const ciphertext=await env.CALENDAR_OAUTH_TOKENS.get(googleContactsCredentialKey(row.artistId,row.generation));
+      const observedSha256=await envelopeDigest(ciphertext);
+      if(observedSha256!==row.envelopeSha256||!await backend.recordObservedCredential(row,observedSha256)){
+        result.unresolved++;continue;
+      }
+      result.observed++;
+    }catch{result.unresolved++;}
   }
   return result;
 }

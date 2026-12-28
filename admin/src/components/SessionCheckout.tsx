@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
+import { ApiError } from '../lib/api';
 import { formatMoney } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
+import {
+  clearMoneyIntent,
+  moneyIntentSlot,
+  readMoneyIntent,
+  refusedByDatabase,
+  sendMoneyIntent,
+  wasSentOnce,
+} from '../lib/money-intent';
 import { canAccess } from '../lib/permissions';
 import { Link } from '../lib/router';
 import type { CheckoutWarning } from '../lib/session-checkout';
@@ -13,6 +22,8 @@ import type { PaymentMethod } from '../lib/visit-outcome-api';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 
 const RECEIPT_METHODS: PaymentMethod[] = ['cash', 'studio_direct', 'bank_transfer', 'card', 'other'];
+const PURPOSES = ['deposit', 'session_balance'] as const;
+type Purpose = (typeof PURPOSES)[number];
 
 interface CheckoutData {
   price: number | null;
@@ -66,6 +77,10 @@ const CHECKOUT_COPY = {
     noPrice: 'Введи корректную цену сеанса до £100,000.',
     success: 'Оплата внесена в CRM.',
     priceSaved: 'Цена сеанса подтверждена.',
+    alreadyRecorded: 'Это уже записано предыдущей попыткой. Дубля нет.',
+    earlierRecorded: 'Предыдущая попытка уже записана с другими данными. Ничего нового не добавлено. Проверь остаток, прежде чем вводить снова.',
+    recovered: 'Предыдущая попытка записана: {amount}. Повторно не вводи.',
+    unconfirmed: 'Предыдущая попытка записать полученные деньги не подтверждена. Проверь финансы проекта; повторный ввод не запишет их дважды.',
     warning: {
       unallocated_deposit: 'Есть оплаченный депозит без привязки к конкретному сеансу.',
       unlinked_invoice: 'В проекте есть счёт без точной привязки к сеансу.',
@@ -115,6 +130,10 @@ const CHECKOUT_COPY = {
     noPrice: 'Enter a valid session price up to £100,000.',
     success: 'Payment recorded in the CRM.',
     priceSaved: 'Session price saved.',
+    alreadyRecorded: 'This was already recorded by the earlier attempt. Nothing was added twice.',
+    earlierRecorded: 'The earlier attempt was already recorded with different details. Nothing new was added. Check what is still due before entering it again.',
+    recovered: 'Your earlier attempt was recorded: {amount}. Do not enter it again.',
+    unconfirmed: 'Your earlier attempt to record money received was not confirmed. Check Project finances; entering it again will not record it twice.',
     warning: {
       unallocated_deposit: 'A paid deposit is not allocated to a specific session.',
       unlinked_invoice: 'A project invoice does not have a definite session link.',
@@ -126,6 +145,13 @@ const CHECKOUT_COPY = {
     },
   },
 };
+
+/** The database's refusal of an id that already stands for another receipt. */
+function idAlreadyUsed(cause: unknown): boolean {
+  if (!(cause instanceof ApiError) || !cause.cause || typeof cause.cause !== 'object') return false;
+  const { code, message } = cause.cause as { code?: unknown; message?: unknown };
+  return code === '22023' && message === 'receipt id was reused with different terms';
+}
 
 function parseAmount(raw: string): number | null {
   const value = raw.trim().replace(',', '.');
@@ -181,8 +207,13 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
   const [depositDate, setDepositDate] = useState('');
   const today = new Intl.DateTimeFormat('en-CA').format(new Date());
   const [refresh, setRefresh] = useState(0);
-  const paymentAttempt = useRef<{ key: string; scope: string } | null>(null);
-  const depositAttempt = useRef<{ key: string; scope: string } | null>(null);
+  // Kept apart from the loading error, which every reread clears.
+  const [receiptError, setReceiptError] = useState<string | null>(null);
+  // Unanswered receipts found again on opening. null: no record of that attempt.
+  const [recovered, setRecovered] = useState<Partial<Record<Purpose, number | null>>>({});
+  // Purposes recorded from this form since it opened: that answer decides, so a
+  // read-back must not retire the key under them.
+  const sentHere = useRef(new Set<Purpose>());
 
   const scopedMemberships = memberships.filter((member) => member.artist_id === appointment.artist_id);
   const canView = canAccess(profile?.role, 'viewFinance', scopedMemberships);
@@ -277,6 +308,35 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
     setPaymentInput(due != null && due > 0 ? String(due) : '');
   }, [due]);
 
+  const intentSlot = (purpose: Purpose) =>
+    moneyIntentSlot(profile?.id ?? '', appointment.artist_id, appointment.id, `receipt-${purpose}`);
+
+  /** null where this session's receipt cannot be established, a failed read included. */
+  const findReceipt = (purpose: Purpose, requestId: string) => api.findSessionReceipt(requestId, {
+    artistId: appointment.artist_id, projectId: projectId ?? '', sessionId: appointment.id, purpose,
+  }).catch(() => null);
+
+  useEffect(() => {
+    if (!canView) return;
+    let cancelled = false;
+    setRecovered({});
+    for (const purpose of PURPOSES) {
+      const slot = intentSlot(purpose);
+      const requestId = readMoneyIntent(slot);
+      if (!requestId) continue;
+      void findReceipt(purpose, requestId)
+        .then((found) => {
+          if (cancelled || sentHere.current.has(purpose)) return;
+          setRecovered((all) => ({ ...all, [purpose]: found?.amount ?? null }));
+          if (!found) return;
+          clearMoneyIntent(slot, requestId);
+          setRefresh((value) => value + 1);
+          onChanged?.();
+        });
+    }
+    return () => { cancelled = true; };
+  }, [api, canView, profile?.id, appointment.id, appointment.artist_id]); // eslint-disable-line react-hooks/exhaustive-deps
+
   async function confirmPrice() {
     const price = parseAmount(priceInput);
     if (price == null) { setError(copy.noPrice); return; }
@@ -301,11 +361,6 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
     }
   }
 
-  function idempotencyKey(ref: typeof paymentAttempt, scope: string): string {
-    if (ref.current?.scope !== scope) ref.current = { scope, key: crypto.randomUUID() };
-    return ref.current.key;
-  }
-
   async function recordReceived(purpose: 'deposit' | 'session_balance') {
     const isDeposit = purpose === 'deposit';
     const amount = parseAmount(isDeposit ? depositInput : paymentInput);
@@ -323,14 +378,19 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
     setBusy(true);
     setError(null);
     setNotice(null);
-    const attempt = isDeposit ? depositAttempt : paymentAttempt;
+    setReceiptError(null);
+    // One id until the server answers, whatever is retyped meanwhile: the
+    // database then refuses different details if the first attempt landed.
+    const slot = intentSlot(purpose);
+    const requestId = sendMoneyIntent(slot);
+    sentHere.current.add(purpose);
+    setRecovered(({ [purpose]: _, ...others }) => others);
     try {
       const receipt = await api.recordSessionReceipt({
-        sessionId: appointment.id, purpose, method: receiptMethod, amount, occurredAt,
-        requestId: idempotencyKey(attempt, `${appointment.id}:${purpose}:${amount}:${receiptMethod}:${occurredAt ?? ''}`),
+        sessionId: appointment.id, purpose, method: receiptMethod, amount, occurredAt, requestId,
       });
       if (!receipt.confirmed) throw new Error(copy.failed);
-      attempt.current = null;
+      clearMoneyIntent(slot, requestId);
       if (isDeposit) {
         setDepositInput('');
         setDepositMethod('');
@@ -340,11 +400,24 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
         setMethod('');
         setReceiptDate('');
       }
-      setNotice(copy.success);
+      setNotice(receipt.replayed ? copy.alreadyRecorded : copy.success);
       setRefresh((value) => value + 1);
       onChanged?.();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : copy.failed);
+      // "Already used" alone does not show that this session's money arrived.
+      const reused = idAlreadyUsed(reason);
+      const landed = reused && await findReceipt(purpose, requestId) !== null;
+      // An id sent once and otherwise refused wrote nothing and never will.
+      if (landed || (!reused && refusedByDatabase(reason) && wasSentOnce(requestId))) {
+        clearMoneyIntent(slot, requestId);
+      }
+      setReceiptError(landed ? copy.earlierRecorded : reused ? copy.unconfirmed
+        : reason instanceof Error ? reason.message : copy.failed);
+      // A lost connection keeps the form as it is; only a known record rereads.
+      if (landed) {
+        setRefresh((value) => value + 1);
+        onChanged?.();
+      }
     } finally {
       setBusy(false);
     }
@@ -374,7 +447,19 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
           <strong>{copy.title}</strong>
           {loading ? <p className="meta" role="status">{copy.loading}</p> : null}
           {error ? <p className="notice warn" role="alert">{error}</p> : null}
+          {receiptError ? <p className="notice warn" role="alert">{receiptError}</p> : null}
           {notice ? <p className="notice ok" role="status">{notice}</p> : null}
+          {canManage ? PURPOSES.map((purpose) => {
+            const amount = recovered[purpose];
+            if (amount === undefined) return null;
+            return (
+              <p key={purpose} className={amount === null ? 'notice warn' : 'notice'} role="status">
+                {amount === null
+                  ? copy.unconfirmed
+                  : copy.recovered.replace('{amount}', formatMoney(amount, appointment.currency, language))}
+              </p>
+            );
+          }) : null}
           {data ? (
             <>
               {data.price == null ? (

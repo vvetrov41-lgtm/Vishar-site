@@ -67,7 +67,7 @@ describe('payment row identity', () => {
     const rows = within(panel).getAllByText('Fixture Client');
     expect(rows).toHaveLength(2);
     // The date survives as supporting detail rather than the row's identity.
-    expect(panel.textContent).toContain('01/09/2026');
+    expect(panel.textContent).toContain('1 Sept 2026');
   });
 
   it('names the client when selecting sessions for a combined deposit', async () => {

@@ -2,7 +2,7 @@ import { drainCalendarOutbox } from './lib/calendar-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainCalendarAvailabilityOutbox } from './lib/calendar-availability-drain.js';
 import { drainGoogleContactsOutbox } from './lib/google-contacts-drain.js';
-import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend, storeVersionedContactsCredential, drainRetiredContactsCredentials } from './lib/google-contacts-connection.js';
+import { captureContactsConsentBinding, verifyContactsConsentBinding, createContactsConnectionBackend, prepareVersionedContactsCredential, writePreparedContactsCredential, drainRetiredContactsCredentials } from './lib/google-contacts-connection.js';
 import { recoverVerifiedGoogleContacts, drainGoogleContactsRecoveryChecks } from './lib/google-contacts-recovery.js';
 import {
   decryptTokenRecord,
@@ -354,15 +354,16 @@ export async function persistCalendarConnection({config,actorEmail,tokens,accoun
     await authorizeCalendarActor(config, actorEmail, env, fetchImpl);
     // Reserve before the single immutable KV put. Only a confirmed put can
     // be marked written. An unknown response must not trigger delete/retry.
-    await contactsBackend.reserveCredential(expected,before);
-    const envelope = await storeVersionedContactsCredential(env, expected, record);
+    const prepared=await prepareVersionedContactsCredential(env,expected,record);
+    await contactsBackend.reserveCredential(expected,before,prepared.envelopeSha256);
+    await writePreparedContactsCredential(env,expected,prepared);
     await contactsBackend.recordCredentialWritten(expected);
     await contactsBackend.connect(expected, before);
     await contactsBackend.readBinding(expected);
-    // Preserve the existing Calendar reader contract. Contacts uses only the
-    // versioned token and authoritative DB generation. Calendar/disconnect
-    // lifecycle race tests and cleanup remain rollout prerequisites.
-    await env.CALENDAR_OAUTH_TOKENS.put(tokenKey, envelope);
+    // No mutable legacy projection after a fenced CAS: a delayed callback
+    // could overwrite a newer generation. Preserve the old key untouched.
+    // All readers must use the authoritative versioned binding before
+    // activation; flag-off rollback requires separate quiesced reconciliation.
     try {
       await recoverVerifiedGoogleContacts({
         env, expected, readBinding: contactsBackend.readBinding,

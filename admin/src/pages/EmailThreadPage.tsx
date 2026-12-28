@@ -6,6 +6,8 @@
 // creates a human draft; the existing review -> confirm -> approve path and
 // the protected outbox remain the only way an email leaves.
 
+import { InboxSplit } from '../components/InboxSplit';
+import { InboxList } from './InboxPage';
 import { useBlockingLoad } from '../lib/detail-loading';
 import { reveal, useChatChrome } from '../lib/use-chat-chrome';
 import './Inbox.css';
@@ -25,6 +27,7 @@ import {
 import type { OutgoingReviewIssue } from '../lib/outgoing-review-api';
 import { formatDateTime } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
+import { GmailPhotoReferences } from '../components/GmailPhotoReferences';
 import { can } from '../lib/permissions';
 import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
@@ -44,7 +47,11 @@ interface ThreadView {
   liveGmailError: string | null;
 }
 
-export function EmailThreadPage({ threadKey }: { threadKey: string }) {
+export function EmailThreadPage(props: { threadKey: string }) {
+  return <InboxSplit list={<InboxList />}><EmailThreadView {...props} /></InboxSplit>;
+}
+
+function EmailThreadView({ threadKey }: { threadKey: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();
@@ -259,6 +266,12 @@ export function EmailThreadPage({ threadKey }: { threadKey: string }) {
           <EmptyState title={copy.noHistory} hint={liveGmail ? copy.noLiveHistoryHint : copy.noHistoryHint} compact />
         ) : null}
         <EmailTimeline entries={timeline} language={language} clientId={thread.client_id} />
+        {thread.enquiry_id && thread.client_id && thread.artist_id ? (
+          <GmailPhotoReferences
+            target={{ enquiryId: thread.enquiry_id, artistId: thread.artist_id, clientId: thread.client_id }}
+            language={language}
+          />
+        ) : null}
       </section>
 
       {actionable && (thread.state === 'send_failed' || actionable.created_by_kind === 'human') ? (

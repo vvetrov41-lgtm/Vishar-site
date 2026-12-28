@@ -1,0 +1,116 @@
+/* Today: what needs you on the left, the day itself on the right. On a phone
+   the two columns are one, in the same order. */
+.today-grid { display: grid; gap: 12px; min-width: 0; }
+.today-grid > * { min-width: 0; }
+@media (min-width: 1100px) {
+  .today-grid { grid-template-columns: minmax(0, 1.7fr) minmax(320px, 1fr); gap: 20px; align-items: start; }
+}
+
+.today-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.today-filter button {
+  position: relative;
+  min-height: 36px;
+  padding: 0 13px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+/* 36px to look at, 44px to hit. */
+.today-filter button::after { content: ''; position: absolute; inset: -4px 0; }
+.today-filter button[aria-pressed='true'] { border-color: transparent; background: var(--text); color: #000; }
+.today-filter-count { margin-left: 5px; font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) {
+  .today-filter { gap: 5px; }
+  .today-filter button { padding: 0 9px; font-size: 0.8rem; }
+  .today-filter-count { margin-left: 4px; }
+}
+
+.list .row.today-attention-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding: 0; }
+.list > .row.waiting-on-client-row { padding: 12px 0; }
+.today-attention-row .today-attention-main { padding: 12px 0; }
+.waiting-on-client-row .today-attention-main { padding: 0; }
+.today-attention-main.has-verb {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.today-attention-main.has-verb > * { min-width: 0; }
+
+/* What is wanted is text, not three pills in a row: colour marks the reason,
+   the rest of the line stays quiet. */
+.today-attention-main .meta .badge {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: inherit;
+}
+.today-attention-main .meta .badge:not(:last-child)::after { content: ' ·'; color: var(--faint); }
+.today-attention-main .meta { font-size: 0.86rem; }
+.today-when { font-variant-numeric: tabular-nums; }
+
+.today-verb {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  font-size: 0.84rem;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color .18s var(--ease), color .18s var(--ease);
+}
+.is-lead .today-verb { border-color: transparent; background: var(--text); color: #000; }
+@media (hover: hover) {
+  .today-attention-main:hover .today-verb { border-color: transparent; background: #dedbd6; color: #000; }
+}
+.today-attention-row .today-dismiss {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  min-height: var(--tap);
+  padding: 0;
+  border-color: transparent;
+  color: var(--faint);
+  font-size: 1.3rem;
+  font-weight: 400;
+  line-height: 1;
+}
+.today-attention-row .today-dismiss:hover { color: var(--text); }
+.today-no-dismiss { width: 36px; }
+
+/* The list is the page, not a box on it. */
+.today-grid > :first-child > .card { padding: 0; background: none; }
+.today-grid > :first-child > .card h2 { font-size: 1.5rem; letter-spacing: -.04em; }
+.today-attention-row .title { font-size: 1.06rem; }
+.today-attention-row .today-attention-main { padding: 14px 0; }
+/* A second matter about the same client continues the first. */
+.today-group > .row.today-attention-row { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.today-attention-row.is-continued .today-attention-main { padding-top: 0; margin-top: -4px; }
+.today-attention-row.is-continued .meta { margin-top: 0; }
+.today-attention-row.is-continued .today-dismiss { margin-top: -18px; }
+.today-verb { transition: background-color .18s var(--ease), color .18s var(--ease), transform .18s var(--ease); }
+.today-attention-main:active .today-verb { transform: scale(.95); }
+@media (max-width: 639px) {
+  .today-attention-row .today-verb { min-width: 74px; justify-content: center; }
+}
+
+/* One client is one block: a rule between clients, none between their matters. */
+.today-group { border-bottom: 0; }
+.today-group + .today-group, .today-group + .row, .list > .row + .today-group { border-top: 1px solid var(--border); }
+.today-rest { justify-self: start; min-height: var(--tap); margin: -8px 0 4px; padding: 0; border: 0; background: none; color: var(--accent); font-size: .86rem; text-align: left; }
+.today-more { width: 100%; margin-top: 10px; }
+
+.today-fold summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; min-height: var(--tap); align-content: center; cursor: pointer; list-style: none; }
+.today-fold summary::-webkit-details-marker { display: none; }
+.today-fold summary::after { content: '+'; margin-left: auto; color: var(--muted); font-size: 1.3rem; line-height: 1; }
+.today-fold details[open] summary::after { content: '−'; }
+.today-fold summary h2 { margin: 0; }
+.today-fold-hint { flex: 1 1 0; min-width: 0; color: var(--muted); font-size: .86rem; }
+.today-fold details > .today-link { display: inline-flex; align-items: center; min-height: var(--tap); margin-top: 8px; padding: 0 16px; }

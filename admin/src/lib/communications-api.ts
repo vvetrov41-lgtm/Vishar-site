@@ -53,6 +53,15 @@ export interface ConversationAttention {
   not_crm_at: string | null;
   handled_outside_crm_at: string | null;
   needs_reply: boolean;
+  /**
+   * The AI verdict on this conversation's latest client message, only while
+   * nothing it read has changed. Display only. Absent before the migration.
+   */
+  ai_reply_state?: 'reply_required' | 'no_reply_needed' | null;
+  /** The message the verdict is about, its text, and the context revision. */
+  ai_reply_message_id?: string | null;
+  ai_reply_message_body?: string | null;
+  ai_reply_revision?: string | null;
 }
 
 export interface ConversationDetail {
