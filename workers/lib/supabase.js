@@ -37,6 +37,8 @@ export const ALLOWED_RPCS = new Set([
   'claim_whatsapp_outbox',
   'claim_whatsapp_outbox_by_id',
   'record_whatsapp_inbound_message',
+  // A reaction with the message it was put on; same backend-only ingestion.
+  'service_record_whatsapp_reaction',
   // Only the signed WhatsApp webhook may request bounded video/document caption
   // retention, under the same service-role/artist-bound RPC authorization.
   'service_record_whatsapp_media_caption',
@@ -125,6 +127,8 @@ export const CRM_AGENT_RPCS = new Set([
   'service_converge_client_ai_briefs',
   // Phase 3: bounded classifier result for the latest client message.
   'service_record_client_reply_state',
+  'service_reserve_clef_reply_shadow',
+  'service_record_clef_reply_shadow',
   'service_telegram_today_pulse',
 ]);
 
