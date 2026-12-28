@@ -23,7 +23,20 @@ tell "not requested" (null) from "waived" (0) and is never returned.
 
 Refused with an error: unknown collection or field, duplicate identity, a
 reference that does not resolve within the same artist, a record with no target,
-two projects for one enquiry.
+two projects for one enquiry. `seen_ids`, attested and settled ids must name
+exactly one message or enquiry of the same artist and the same client (or, for an
+unknown sender, the same conversation).
+
+## Exact targets
+
+A message carries `integration_key`, `provider_account` and `channel` **as it was
+received**; S2 must not fill them from the conversation row. A reaction closes
+only when its own three values and `conversation_id` match the message, and the
+conversation still has that identity and is fresh. A CRM `seen_ids` record needs
+the same of both messages. Otherwise the message stays open with
+`missing = account_binding`. An attestation closes only on the message's
+conversation or current unit; a booking settlement names `enquiry_id` or
+`project_id` and closes only on that unit.
 
 Output: `units[]` (`primary`, every surviving `obligations[]`, `candidates`,
 `restricted`, `decision_version`, `valid_until`) and `rows[]` (one per artist and
@@ -39,6 +52,7 @@ kind and, where proof is absent, `missing[]`.
 | `has_question`, `closing` | message text; `closing` = `crm_private.is_closing_message` |
 | `short_ack` | the existing 24-hour short-acknowledgement rule |
 | `bare_agreement` | a fixed agreement-word list; **not yet a SQL function** |
+| message and reaction identity | captured at receipt; unknown is NULL |
 | `seen_ids`, turn records, scope/price versions | not stored yet: send NULL |
 | `source_state` | `ok` only when positively fresh |
 | `finance_access`, override `author_role` | the caller's verified capabilities |

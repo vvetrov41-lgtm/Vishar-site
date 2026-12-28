@@ -22,11 +22,13 @@ create type pg_temp.na_conversation as (artist_id text, id text, client_id text,
 create type pg_temp.na_message as (artist_id text, id text, conversation_id text, direction text,
   at timestamptz, received_at timestamptz, content text,
   has_question boolean, closing boolean, short_ack boolean, bare_agreement boolean, no_reply_needed boolean,
-  origin text, delivery text, sent_at timestamptz, seen_ids text[]);
+  origin text, delivery text, sent_at timestamptz, seen_ids text[],
+  integration_key text, provider_account text, channel text);  -- as received, never re-derived
 create type pg_temp.na_reaction as (artist_id text, id text, message_id text, actor text,
-  integration_key text, removed_at timestamptz);
+  integration_key text, removed_at timestamptz, provider_account text, channel text, conversation_id text);
 create type pg_temp.na_ack as (artist_id text, id text, conversation_id text, observed_at timestamptz);
-create type pg_temp.na_settlement as (artist_id text, id text, message_id text);
+create type pg_temp.na_settlement as (artist_id text, id text, message_id text, enquiry_id text,
+  project_id text);
 create type pg_temp.na_session as (artist_id text, id text, project_id text, enquiry_id text, kind text,
   status text, starts_at timestamptz, version text, accepted_version text, reschedule_version text,
   sent_version text, outcome text, next_needed boolean, outcome_deferred boolean, changed_at timestamptz);
@@ -142,6 +144,45 @@ begin
     or exists (select 1 from jsonb_array_elements(coalesce(f->'turns','[]')) x
       where x->>'conversation_id' is null and x->>'project_id' is null and x->>'enquiry_id' is null)
   then raise exception 'unresolved target identity'; end if;
+  -- seen, attested and settled references: exactly one same-artist target, same client
+  with u as (select * from pg_temp.na_units(f)),
+  conv as (select * from jsonb_populate_recordset(null::pg_temp.na_conversation, coalesce(f->'conversations','[]'))),
+  msg as (select * from jsonb_populate_recordset(null::pg_temp.na_message, coalesce(f->'messages','[]'))),
+  target as (  -- everything a reference may name
+    select m.artist_id, m.id, c.client_id, m.conversation_id
+      from msg m join conv c on c.artist_id = m.artist_id and c.id = m.conversation_id
+    union all
+    select u.artist_id, u.enquiry_id, u.client_id, null from u where u.enquiry_id is not null),
+  ref as (  -- which record refers, on whose behalf, to what
+    select 'm' || m.id src, m.artist_id, x.id, c.client_id, m.conversation_id
+      from msg m join conv c on c.artist_id = m.artist_id and c.id = m.conversation_id, unnest(m.seen_ids) x(id)
+    union all
+    select concat_ws('/', 'o', o.unit_kind, o.unit_id, o.seq), o.artist_id, x.id,
+      case o.unit_kind when 'conversation' then c.client_id when 'gmail' then o.unit_id else u.client_id end,
+      case o.unit_kind when 'conversation' then c.id end
+    from jsonb_populate_recordset(null::pg_temp.na_override, coalesce(f->'overrides','[]')) o
+    left join conv c on o.unit_kind = 'conversation' and c.artist_id = o.artist_id and c.id = o.unit_id
+    left join u on u.artist_id = o.artist_id and u.unit_kind = o.unit_kind and u.unit_id = o.unit_id,
+    unnest(o.message_ids) x(id)
+    union all
+    select 's' || s.id, s.artist_id, s.message_id, u.client_id, null
+    from jsonb_populate_recordset(null::pg_temp.na_settlement, coalesce(f->'settlements','[]')) s
+    left join u on u.artist_id = s.artist_id and (u.project_id = s.project_id or u.enquiry_id = s.enquiry_id)),
+  checked as (
+    select count(t.id) hits,
+      bool_and(r.client_id = t.client_id or r.conversation_id = t.conversation_id) same_scope
+    from ref r left join target t on t.artist_id = r.artist_id and t.id = r.id
+    group by r.src, r.artist_id, r.id, r.client_id, r.conversation_id)
+  select case when hits = 0 then 'unresolved target identity'
+              when hits > 1 then 'ambiguous target identity'
+              else 'cross-client reference' end
+    into bad from checked where hits <> 1 or same_scope is not true order by 1 desc limit 1;
+  if bad is not null then raise exception '%', bad; end if;
+  if exists (select 1 from jsonb_array_elements(coalesce(f->'settlements','[]')) x
+    where x->>'message_id' is null or not exists (
+      select 1 from pg_temp.na_units(f) u where u.artist_id = x->>'artist_id'
+        and (u.project_id = x->>'project_id' or u.enquiry_id = x->>'enquiry_id')))
+  then raise exception 'unresolved target identity'; end if;
   if exists (select 1 from jsonb_array_elements(coalesce(f->'projects','[]')) x where x->>'enquiry_id' is not null
     group by x->>'artist_id', x->>'enquiry_id' having count(*) > 1)
   then raise exception 'two projects for one enquiry'; end if;
@@ -214,7 +255,7 @@ returns table (artist_id text, id text, conversation_id text, unit_kind text, un
   client_id text, candidates text[], integration_key text, provider_account text, channel text,
   direction text, at timestamptz, received_at timestamptz, content text, human boolean,
   question boolean, routine boolean, actionable boolean, closed boolean, bad_time text,
-  personal_at timestamptz, fresh boolean, first_contact boolean, unproven boolean)
+  personal_at timestamptz, fresh boolean, first_contact boolean, unproven boolean, bound boolean)
 language sql stable as $$
   with c as (select * from pg_temp.na_convs(f)),
   m0 as (select * from jsonb_populate_recordset(null::pg_temp.na_message, coalesce(f->'messages','[]'))),
@@ -223,8 +264,14 @@ language sql stable as $$
   s as (select * from jsonb_populate_recordset(null::pg_temp.na_settlement, coalesce(f->'settlements','[]'))),
   o as (select * from jsonb_populate_recordset(null::pg_temp.na_override, coalesce(f->'overrides','[]'))),
   m as (
-    select m0.*, c.unit_kind, c.unit_id, c.client_id, c.candidates, c.integration_key,
-      c.provider_account, c.channel, c.personal_at, c.fresh,
+    select m0.artist_id, m0.id, m0.conversation_id, m0.direction, m0.at, m0.received_at, m0.content,
+      m0.has_question, m0.closing, m0.short_ack, m0.bare_agreement, m0.no_reply_needed, m0.origin,
+      m0.delivery, m0.sent_at, m0.seen_ids, m0.integration_key, m0.provider_account,
+      m0.channel as own_channel, c.channel, c.unit_kind, c.unit_id, c.client_id, c.candidates,
+      c.personal_at, c.fresh,
+      -- missing, rebound or stale identity is not bound
+      coalesce(c.fresh and m0.integration_key = c.integration_key
+        and m0.provider_account = c.provider_account and m0.channel = c.channel, false) as bound,
       coalesce(m0.direction = 'outbound' and m0.origin in ('crm','provider_app')
         and m0.delivery = 'accepted', false) as human,
       coalesce(m0.has_question and m0.content = 'text', false) as question
@@ -253,26 +300,36 @@ language sql stable as $$
     j.human, j.question, j.routine,
     j.direction = 'inbound' and j.content is distinct from 'reaction' and not j.routine,
     j.routine
-    -- studio reaction on the exact message and account; never closes a question
-    or (j.content is not null and j.has_question is false and (j.closing or j.no_reply_needed) is true and exists (
+    -- studio reaction on the exact message, account, channel and conversation; never closes a question
+    or (j.bound and j.content is not null and j.has_question is false and (j.closing or j.no_reply_needed) is true and exists (
           select 1 from r where r.artist_id = j.artist_id and r.message_id = j.id and r.actor = 'studio'
-            and r.integration_key = j.integration_key and r.removed_at is null))
-    or exists (select 1 from m y where y.artist_id = j.artist_id and y.conversation_id = j.conversation_id
-          and y.human and y.origin = 'crm' and j.id = any (y.seen_ids))
+            and r.conversation_id = j.conversation_id and r.integration_key = j.integration_key
+            and r.provider_account = j.provider_account and r.channel = j.own_channel
+            and r.removed_at is null))
+    or (j.bound and exists (select 1 from m y where y.artist_id = j.artist_id
+          and y.conversation_id = j.conversation_id and y.bound
+          and y.human and y.origin = 'crm' and j.id = any (y.seen_ids)))
     or exists (select 1 from o where o.artist_id = j.artist_id and o.kind = 'attest_answered'
           and j.id = any (o.message_ids)
+          -- made on this conversation or on the unit the message is on now
+          and (o.unit_kind = 'conversation' and o.unit_id = j.conversation_id
+            or o.unit_kind = j.unit_kind and o.unit_id = j.unit_id)
           and not exists (select 1 from o v where v.kind = 'revoke' and v.artist_id = o.artist_id
             and v.unit_kind = o.unit_kind and v.unit_id = o.unit_id and v.revokes_seq = o.seq))
     or exists (select 1 from k where k.artist_id = j.artist_id and k.conversation_id = j.conversation_id
           and j.at <= k.observed_at and j.received_at <= k.observed_at)
-    or exists (select 1 from s where s.artist_id = j.artist_id and s.message_id = j.id),
+    or exists (select 1 from s join pg_temp.na_units(f) u on u.artist_id = s.artist_id
+          and (u.project_id = s.project_id or u.enquiry_id = s.enquiry_id)
+          where s.artist_id = j.artist_id and s.message_id = j.id
+            and u.unit_kind = j.unit_kind and u.unit_id = j.unit_id),
     j.bad_time, j.personal_at, j.fresh,
     j.client_id is null and not exists (select 1 from m p where p.artist_id = j.artist_id
       and p.conversation_id = j.conversation_id and p.human and p.at < j.at),
     -- a later human reply with no record of what its author had on screen
     j.bad_time is null and exists (select 1 from m y where y.artist_id = j.artist_id and y.human
       and y.seen_ids is null and y.sent_at >= j.received_at and y.at > j.at
-      and (y.conversation_id = j.conversation_id or y.client_id = j.client_id))
+      and (y.conversation_id = j.conversation_id or y.client_id = j.client_id)),
+    j.bound
   from j
 $$;
 
@@ -358,9 +415,11 @@ returns setof pg_temp.na_obligation language sql stable as $$
     from u join e on e.artist_id = u.artist_id and e.id = u.enquiry_id
     where not u.terminal and e.intake_complete is not false and e.status in ('new','reviewing')
       and not exists (select 1 from live_o o where o.artist_id = e.artist_id
-        and o.kind = 'attest_answered' and e.id = any (o.message_ids))
-      and not exists (select 1 from m0 y where y.artist_id = e.artist_id and y.direction = 'outbound'
-        and y.origin = 'crm' and y.delivery = 'accepted' and e.id = any (y.seen_ids))),
+        and o.kind = 'attest_answered' and o.unit_kind = u.unit_kind and o.unit_id = u.unit_id
+        and e.id = any (o.message_ids))
+      and not exists (select 1 from i y join m0 z on z.artist_id = y.artist_id and z.id = y.id
+        where y.artist_id = e.artist_id and y.client_id = e.client_id and y.bound and y.direction = 'outbound'
+          and z.origin = 'crm' and z.delivery = 'accepted' and e.id = any (z.seen_ids))),
   -- everything that can end an earlier wait or turn record; an unknown time ends it
   ev as (
     select i.artist_id, i.unit_kind, i.unit_id, 'inbound' what, coalesce(i.received_at, 'infinity') ts
@@ -415,7 +474,8 @@ returns setof pg_temp.na_obligation language sql stable as $$
       mr.at basis_at, null::text basis_version, mr.integration_key, mr.provider_account,
       'provider' evidence, array[mr.id] message_ids, 1 message_count, mr.at oldest_at,
       null::text silence_stage,
-      case when mr.bad_time is not null then array[mr.bad_time] end missing
+      nullif(array_remove(array[mr.bad_time, case when not mr.bound then 'account_binding' end], null),
+        '{}') missing
     from mr where mr.rule in ('reply_required','message_unclear')
     union all  -- one per conversation: possible new request, or unproven answers
     select mr.artist_id, mr.unit_kind, mr.unit_id, min(mr.client_id), null, mr.rule, null, null,
@@ -788,14 +848,17 @@ create function pg_temp.conv(id text, client text default null, x jsonb default 
 create function pg_temp.msg_in(id text, conv text, h numeric, x jsonb default '{}') returns jsonb language sql stable as
   $$ select pg_temp.one('messages', jsonb_build_object('artist_id','A','id',id,'conversation_id',conv,
   'direction','inbound','at',pg_temp.t(h),'received_at',pg_temp.t(h),'content','text','has_question',false,
-  'closing',false,'short_ack',false,'bare_agreement',false,'no_reply_needed',false) || x) $$;
+  'closing',false,'short_ack',false,'bare_agreement',false,'no_reply_needed',false,
+  'integration_key','int-1','provider_account','acc-1','channel','whatsapp') || x) $$;
 create function pg_temp.msg_out(id text, conv text, h numeric, x jsonb default '{}') returns jsonb language sql stable as
   $$ select pg_temp.one('messages', jsonb_build_object('artist_id','A','id',id,'conversation_id',conv,
   'direction','outbound','at',pg_temp.t(h),'received_at',pg_temp.t(h),'sent_at',pg_temp.t(h),'content','text',
-  'has_question',false,'origin','provider_app','delivery','accepted') || x) $$;
+  'has_question',false,'origin','provider_app','delivery','accepted',
+  'integration_key','int-1','provider_account','acc-1','channel','whatsapp') || x) $$;
 create function pg_temp.react(id text, message text, x jsonb default '{}') returns jsonb language sql stable as
   $$ select pg_temp.one('reactions', jsonb_build_object('artist_id','A','id',id,'message_id',message,
-  'actor','studio','integration_key','int-1') || x) $$;
+  'actor','studio','integration_key','int-1','provider_account','acc-1','channel','whatsapp',
+  'conversation_id','c1') || x) $$;
 create function pg_temp.sess(id text, project text, h numeric, x jsonb default '{}') returns jsonb language sql stable as
   $$ select pg_temp.one('sessions', jsonb_build_object('artist_id','A','id',id,'project_id',project,'kind','tattoo',
   'status','confirmed','starts_at',pg_temp.t(h),'version','v1','changed_at',pg_temp.t(-900)) || x) $$;
@@ -923,7 +986,7 @@ select is((pg_temp.row1('C14')->>'block') || ' ' || (pg_temp.ob('C14','answer_un
   ((pg_temp.ob('C14','answer_unproven')->>'oldest_at')::timestamptz = pg_temp.t(-9000))::text,
   'to_confirm 2 true', 'C14 one To confirm item with count and oldest date');
 select pg_temp.def('C15', pg_temp.conv('c1','k1'), pg_temp.conv('c2','k1','{"channel":"instagram"}'),
-  pg_temp.msg_in('m1','c1',-3,'{"has_question":true}'), pg_temp.msg_out('o1','c2',-2));
+  pg_temp.msg_in('m1','c1',-3,'{"has_question":true}'), pg_temp.msg_out('o1','c2',-2,'{"channel":"instagram"}'));
 select is(pg_temp.ob('C15','answer_unproven')->'message_ids', '["m1"]', 'C15 reply in another channel');
 select pg_temp.def('C16', pg_temp.conv('c1'), pg_temp.msg_in('m1','c1',-4), pg_temp.msg_in('m2','c1',-1,'{"has_question":true}'),
   pg_temp.ovr('attest_answered','conversation','c1',1,-2,'{"message_ids":["m1"]}'));
@@ -1057,6 +1120,46 @@ select pg_temp.def('bind_ended', pg_temp.prj('p1'), pg_temp.prj('p2','k1', jsonb
 select ok(pg_temp.has('bind_ended','message_unclear') and pg_temp.r('bind_ended')->'units' @> '[{"unit_key":"conversation:c1"}]',
   'a binding ends when another unit becomes active');
 
+-- Exact original target: rebinding the conversation from account A to B.
+select pg_temp.def('rebind_b_reaction', pg_temp.conv('c1', null, '{"integration_key":"int-2","provider_account":"acc-2"}'),
+  pg_temp.msg_in('m1','c1',-2,'{"no_reply_needed":true}'),
+  pg_temp.react('r1','m1','{"integration_key":"int-2","provider_account":"acc-2"}'));
+select is(pg_temp.codes('rebind_b_reaction') || ' ' || (pg_temp.ob('rebind_b_reaction','reply_required')->>'provider_account')
+  || ' ' || (pg_temp.ob('rebind_b_reaction','reply_required')->>'missing'),
+  'conversation:c1=reply_required acc-1 ["account_binding"]', 'a B reaction never closes the A target');
+select pg_temp.def('rebind_seen', pg_temp.conv('c1', null, '{"provider_account":"acc-2"}'),
+  pg_temp.msg_in('m1','c1',-2,'{"has_question":true}'),
+  pg_temp.msg_out('o1','c1',-1,'{"origin":"crm","provider_account":"acc-2","seen_ids":["m1"]}'));
+select is(pg_temp.codes('rebind_seen'), 'conversation:c1=reply_required', 'a B reply record never closes the A target');
+select pg_temp.def('no_account', pg_temp.conv('c1'), pg_temp.msg_in('m1','c1',-2,'{"no_reply_needed":true,"provider_account":null}'),
+  pg_temp.react('r1','m1'));
+select is(pg_temp.codes('no_account'), 'conversation:c1=reply_required', 'a missing account stays open');
+
+-- A reference to another client, to nothing, or to two things is refused.
+create function pg_temp.refused(variadic parts jsonb[]) returns text language plpgsql as $$
+begin
+  perform pg_temp.na_resolve(pg_temp.fx(variadic parts || pg_temp.art() || pg_temp.conv('c1','k1')
+    || pg_temp.conv('c2','k2') || pg_temp.enq('e2','k2') || pg_temp.msg_in('m2','c2',-3)), pg_temp.t(0));
+  return 'accepted';
+exception when raise_exception then return sqlerrm;
+end $$;
+select is(pg_temp.refused(pg_temp.msg_out('o1','c1',-1,'{"origin":"crm","seen_ids":["m2"]}')),
+  'cross-client reference', 'seen_ids: another client''s message');
+select is(pg_temp.refused(pg_temp.msg_out('o1','c1',-1,'{"origin":"crm","seen_ids":["e2"]}')),
+  'cross-client reference', 'seen_ids: another client''s enquiry');
+select is(pg_temp.refused(pg_temp.msg_out('o1','c1',-1,'{"origin":"crm","seen_ids":["nothing"]}')),
+  'unresolved target identity', 'seen_ids: unknown target');
+select is(pg_temp.refused(pg_temp.ovr('attest_answered','conversation','c1',1,-1,'{"message_ids":["m2"]}')),
+  'cross-client reference', 'attestation: another client''s message');
+select is(pg_temp.refused(pg_temp.one('settlements', '{"artist_id":"A","id":"x","message_id":"m2","enquiry_id":"e1"}'),
+  pg_temp.enq('e1','k1')), 'cross-client reference', 'settlement: another client''s message');
+select is(pg_temp.refused(pg_temp.enq('m2','k2'), pg_temp.ovr('attest_answered','conversation','c2',1,-1,'{"message_ids":["m2"]}')),
+  'ambiguous target identity', 'an id naming two targets is refused');
+-- Same client, but not the unit or conversation the message is on: stays open.
+select pg_temp.def('wrong_unit', pg_temp.enq('e1'), pg_temp.enq('e3','k1','closed'), pg_temp.conv('c1','k1'),
+  pg_temp.msg_in('m1','c1',-2), pg_temp.ovr('attest_answered','enquiry','e3',1,-1,'{"message_ids":["m1"]}'));
+select ok(pg_temp.has('wrong_unit','message_unclear'), 'attestation on another unit of the client closes nothing');
+
 -- ---------------------------------------------------------------------------
 -- Every rule: one fixture where it fires and one near miss where it does not.
 -- ---------------------------------------------------------------------------
@@ -1147,13 +1250,14 @@ create temp table na_variant on commit drop as
 with whole(coll) as (values ('reactions'),('acknowledgements'),('settlements'),('receipts'),('turns'),('overrides')),
 field(coll, key) as (
   select 'messages', unnest(array['at','received_at','sent_at','content','has_question','closing','short_ack',
-    'bare_agreement','no_reply_needed','origin','delivery','seen_ids'])
+    'bare_agreement','no_reply_needed','origin','delivery','seen_ids','integration_key',
+    'provider_account','channel'])
   union all select 'sessions', unnest(array['status','starts_at','version','accepted_version','sent_version','changed_at'])
   union all select 'projects', unnest(array['status_changed_at','scope_version','price_version','activated_at'])
   union all select 'enquiries', unnest(array['status_changed_at','received_at','intake_complete'])
   union all select 'deposits', unnest(array['status','version','changed_at'])
   union all select 'receipts', unnest(array['status','at'])
-  union all select 'reactions', unnest(array['integration_key','actor'])
+  union all select 'reactions', unnest(array['integration_key','actor','provider_account','channel','conversation_id'])
   union all select 'turns', unnest(array['at','last_message_id','override_seq'])
   union all select 'overrides', unnest(array['author_role','scope_version','price_version','deposit_version','message_ids'])
   union all select 'conversations', 'source_state')
