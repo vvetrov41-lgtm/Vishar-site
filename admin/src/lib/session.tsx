@@ -58,6 +58,7 @@ import {createScheduledCheckinHost,type CheckinHostFactory} from './scheduled-ch
 import {discoverDueScheduledCheckins,type CheckinDueReader} from './scheduled-checkin-cancellation';
 import { createPlatformApi, type PlatformApi } from './platform-api';
 import { createSignupApi, type BootstrapResult, type SignupApi } from './signup-api';
+import { createFinanceGoalsApi, type FinanceGoalsApi } from './finance-goals-api';
 import { createStatisticsApi, type StatisticsApi } from './statistics-api';
 import { createLeadMagnetsApi, type LeadMagnetsApi } from './lead-magnets-api';
 import { createTelegramConnectionsApi, type TelegramConnectionsApi } from './telegram-connections-api';
@@ -92,7 +93,7 @@ export type AccessState =
   | 'active'
   | 'unconfigured'; // the build has no Supabase URL or anon key
 
-export type CrmApi = Api & AccountApi & AppointmentApi & AvailabilityApi & CalendarConnectionsApi & OAuthConsentApi & ManualIntakeApi & PaymentApi & InvoiceApi & ProjectOperationsApi & RecordEditApi & WhatsAppConnectionsApi & CommunicationsApi & EmailApi & OutgoingReviewApi & ReplyDraftApi & MessageTranslateApi & GmailMetadataApi & SchedulingApi & InstagramConnectionsApi & PlatformApi & TelegramConnectionsApi & ControlPlaneApi & LifecycleApi & SignupApi & StatisticsApi & LeadMagnetsApi & AiIntakeApi & AttentionApi & TodayPulseApi & SessionPricingApi & VisitOutcomeApi & ReviewRequestsApi & CancelledSlotApi;
+export type CrmApi = Api & AccountApi & AppointmentApi & AvailabilityApi & CalendarConnectionsApi & OAuthConsentApi & ManualIntakeApi & PaymentApi & InvoiceApi & ProjectOperationsApi & RecordEditApi & WhatsAppConnectionsApi & CommunicationsApi & EmailApi & OutgoingReviewApi & ReplyDraftApi & MessageTranslateApi & GmailMetadataApi & SchedulingApi & InstagramConnectionsApi & PlatformApi & TelegramConnectionsApi & ControlPlaneApi & LifecycleApi & SignupApi & StatisticsApi & FinanceGoalsApi & LeadMagnetsApi & AiIntakeApi & AttentionApi & TodayPulseApi & SessionPricingApi & VisitOutcomeApi & ReviewRequestsApi & CancelledSlotApi;
 
 type PasswordUpdateAuth = CrmClient['auth'] & {
   updateUser: (attributes: { password: string }) => Promise<{ data: unknown; error: unknown }>;
@@ -210,6 +211,7 @@ export function SessionProvider({
       createLifecycleApi(client),
       createSignupApi(client),
       createStatisticsApi(client),
+      createFinanceGoalsApi(client),
       createLeadMagnetsApi(client),
       createSessionPricingApi(client),
     );

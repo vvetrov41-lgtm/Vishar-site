@@ -18,10 +18,10 @@ import zipfile
 import warnings
 
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
-# Production after T07 (#1741); backup before Calendar/T09 ordered install.
-LEDGER_COUNT = 475
-LEDGER_HEAD = "20261227120000"
-LEDGER_SHA = "b2912b9b37d590f471a5bc02b0d57b1e4518a1a2303832a3a16117347c073cbc"
+# Production after Calendar/T09; backup before exact four-file Clef/finance install.
+LEDGER_COUNT = 477
+LEDGER_HEAD = "20261227140000"
+LEDGER_SHA = "8f0c949cfc44331bbc9eea858abe1d11e6b9631cebd4e5aea173e30805dadda6"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"
 BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")

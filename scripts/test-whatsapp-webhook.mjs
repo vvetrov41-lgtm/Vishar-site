@@ -655,6 +655,42 @@ await test('a Business app reply (smb_message_echoes) is recorded as a provider-
   }]);
 });
 
+await test('a reaction keeps its target and removal, and is never recorded unbound', async () => {
+  const reaction = (id, extra) => ({ from: '447700900001', id, timestamp: TS, type: 'reaction',
+    reaction: { message_id: 'wamid.SYNTHETICTARGET0001', ...extra } });
+  const db = fakeSupabase();
+  await handleWhatsappWebhook(postRequest(payloadFor({
+    messages: [reaction('wamid.SYNTHETICREACTION01', { emoji: '\u{1F44D}' })] }), V_SECRET), env(), db);
+  const echo = { ...reaction('wamid.SYNTHETICREACTION02', {}), to: '447700900001' };
+  await handleWhatsappWebhook(postRequest(payloadFor({ field: 'smb_message_echoes', messageEchoes: [echo] }), V_SECRET), env(), db);
+  assert.deepEqual(db.calls.map((c) => [c.name, c.args.p_direction, c.args.p_target_provider_message_id, c.args.p_emoji]), [
+    ['service_record_whatsapp_reaction', 'inbound', 'wamid.SYNTHETICTARGET0001', '\u{1F44D}'],
+    ['service_record_whatsapp_reaction', 'outbound', 'wamid.SYNTHETICTARGET0001', null],
+  ]);
+
+  const names = [];
+  const older = { async rpc(name) {
+    names.push(name);
+    throw Object.assign(new Error('missing'), { status: 404 });
+  } };
+  const response = await handleWhatsappWebhook(postRequest(payloadFor({
+    messages: [reaction('wamid.SYNTHETICREACTION03', {})] }), V_SECRET), env(), older);
+  assert.ok(response.status >= 500);
+  assert.deepEqual(names, ['service_record_whatsapp_reaction']);
+
+  // A missing or malformed receipt fails closed, in both directions.
+  for (const receipt of [null, undefined, {}, { changed: true }]) {
+    for (const body of [{ messages: [reaction('wamid.SYNTHETICREACTION04', {})] },
+      { field: 'smb_message_echoes', messageEchoes: [echo] }]) {
+      names.length = 0;
+      const broken = { async rpc(name) { names.push(name); return receipt; } };
+      const refused = await handleWhatsappWebhook(postRequest(payloadFor(body), V_SECRET), env(), broken);
+      assert.ok(refused.status >= 500);
+      assert.deepEqual(names, ['service_record_whatsapp_reaction']);
+    }
+  }
+});
+
 await test('a media echo carries no body or caption', async () => {
   const db = fakeSupabase();
   const image = {
