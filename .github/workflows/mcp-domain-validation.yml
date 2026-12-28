@@ -14,6 +14,7 @@ on:
       - 'workers/vishar-mcp.js'
       - 'scripts/build-mcp-plugin-tools.mjs'
       - 'scripts/test-mcp-plugin-tools.mjs'
+      - 'scripts/test-mcp-plugin-auth-lookup-status.mjs'
       - 'scripts/test-mcp-domain-contracts.mjs'
       - 'scripts/test-mcp-meta-domain.mjs'
       - 'wrangler.mcp.toml'
@@ -54,6 +55,7 @@ jobs:
         run: |
           node scripts/build-mcp-plugin-tools.mjs
           node scripts/test-mcp-plugin-tools.mjs
+          node scripts/test-mcp-plugin-auth-lookup-status.mjs
 
       - name: Test MCP domain contracts
         run: node scripts/test-mcp-domain-contracts.mjs

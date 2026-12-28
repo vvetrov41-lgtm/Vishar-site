@@ -73,8 +73,9 @@ async function recordResult(supabase, job, workerId, result) {
 
 // Proof of the destination this attempt is about to use, so that a later
 // reconnect cannot mistake it for whatever the route says by then. For an
-// ordinary job it is best effort: without it the job stays dead if the grant has
-// expired, and sync goes on. For a requeued job it is the permission to proceed.
+// ordinary job the first one is best effort: without it the job stays dead if the
+// grant has expired, and sync goes on. For a requeued job, and for any create
+// about to write, it is the permission to proceed.
 async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId) {
   try {
     return await supabase.rpc('service_record_calendar_attempt', {
@@ -91,15 +92,16 @@ async function recordAttemptReceipt(supabase, job, workerId, artist, calendarId)
   }
 }
 
-// A requeued job proceeds only on an explicit yes. Returns the outcome to report
-// when the database has closed the job itself, or null when admitted.
-async function admitRequeued(supabase, job, workerId, artist, calendarId) {
+// Proceeds only on an explicit yes. Returns the outcome to report when the
+// database has closed the job itself, or null when admitted. A thrown refusal is
+// recorded as a failure and retried.
+async function admit(supabase, job, workerId, artist, calendarId) {
   const receipt = await recordAttemptReceipt(supabase, job, workerId, artist, calendarId);
   if (receipt?.recorded === true) return null;
   if (receipt?.held === true) {
     return { outboxId: job.outbox_id, outcome: 'failed', errorCode: 'calendar_recovery_route_changed' };
   }
-  throw new CalendarConnectorError('calendar_recovery_unverified');
+  throw new CalendarConnectorError(job.requeued ? 'calendar_recovery_unverified' : 'calendar_admission_unverified');
 }
 
 // Requeues jobs that died on an expired grant, after a verified reconnect. The
@@ -194,7 +196,7 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
   } = calendarProjectionForAppointment(claimed, validatedRoute, tokenRecord);
   // Before the token request: a moved route costs no call to Google at all.
   if (claimed.requeued) {
-    const refused = await admitRequeued(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+    const refused = await admit(supabase, claimed, workerId, validatedRoute.artist, calendarId);
     if (refused) return refused;
   } else {
     await recordAttemptReceipt(supabase, claimed, workerId, validatedRoute.artist, calendarId);
@@ -207,8 +209,10 @@ async function processJob(job, env, supabase, workerId, fetchImpl) {
   // The route, appointment or lease can change while Google answers, so ask
   // again with the same calendar and account, right before the write. A change
   // after this answer cannot be caught: there is no transaction with Google.
-  if (claimed.requeued) {
-    const refused = await admitRequeued(supabase, claimed, workerId, validatedRoute.artist, calendarId);
+  // A create also asks when it is not a requeued job: an event written for a
+  // cancelled appointment has no later job to remove it.
+  if (claimed.requeued || claimed.kind === 'calendar_create') {
+    const refused = await admit(supabase, claimed, workerId, validatedRoute.artist, calendarId);
     if (refused) return refused;
   }
   const provider = createGoogleCalendarProvider({

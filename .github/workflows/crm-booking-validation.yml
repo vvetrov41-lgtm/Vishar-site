@@ -338,6 +338,11 @@ jobs:
           node scripts/test-private-geo-release.mjs
           node scripts/test-private-t07-release.mjs
           node scripts/test-private-calendar-t09-release.mjs
+          node scripts/test-private-clef-finance-release.mjs
+          node scripts/test-private-day21-release.mjs
+          node scripts/test-private-day30-release.mjs
+          node scripts/test-private-arrival-release.mjs
+          node scripts/test-private-clef-goals-paid-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
           if [ -n "$BASE_REF" ]; then
@@ -504,6 +509,14 @@ jobs:
           PGPASSWORD: postgres
           DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
         run: timeout 300 bash scripts/test-calendar-recovery-concurrency.sh
+
+      - name: Exercise the Clef shadow reservation across two sessions
+        shell: bash
+        env:
+          CLEF_RESERVE_DISPOSABLE: '1'
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
+        run: timeout 120 bash scripts/test-clef-reserve-concurrency.sh
 
       - name: Stop local Supabase stack
         if: always()

@@ -17,6 +17,7 @@ import { useMemo, useState } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { DiscoverySourceSection } from '../components/DiscoverySourceSection';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { StatisticsFinanceGoals } from '../components/StatisticsFinanceGoals';
 import { formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can, canAccess } from '../lib/permissions';
@@ -258,6 +259,9 @@ export function StatisticsPage() {
       </Section>
 
       <DiscoverySourceSection counts={current.discovery} language={language} locale={locale} />
+
+      {/* Its own London month, not the period above. Nothing unless configured. */}
+      <StatisticsFinanceGoals />
 
       {current.finance ? (
         <Section title={t('stats.finance')}>

@@ -1,0 +1,9 @@
+# EXAMPLE ONLY. No Wrangler config includes this file.
+# The native Analytics SQL binding (Wrangler >= 4.145; this repository pins 4.153.0):
+#   https://developers.cloudflare.com/analytics/sql-api/workers-binding/
+# Adding it needs no token or key. It does not turn anything on: the reading is
+# sampled, so the strict 'shadow' guard still refuses it, and the 'pilot' mode
+# does not read it. To mount, copy the two lines into the reviewed Worker config.
+#
+# [analytics]
+# binding = "ANALYTICS_SQL"

@@ -8,6 +8,7 @@ import { useArtistScope } from '../lib/artist-scope';
 import { DEFAULT_TIMEZONE, zonedTimestamp } from '../lib/calendar-week';
 import { useLanguage } from '../lib/i18n';
 import type { MarketingFilters, MarketingReport } from '../lib/lead-magnets-api';
+import coverUpSequence from '../../../workers/lib/lead-magnets/sequence.json';
 import './LeadMagnetsPage.css';
 
 const GEO_ENABLED = import.meta.env.VITE_CRM_SURFACE === 'internal' && import.meta.env.VITE_MARKETING_GEO_ENABLED === 'true';
@@ -18,7 +19,7 @@ const TABS = [
   ['email', 'Рассылки', 'Email sequences'],
   ['ads', 'Реклама', 'Ads'],
 ] as const;
-const STEPS = [0, 3, 7, 14];
+const STEPS = [0, 3, 7, 14, 21, 30];
 const PAGE_SIZE = 25;
 type Labels = (russian: string, english: string) => string;
 
@@ -280,7 +281,12 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
     [label('Записи на тату', 'Tattoo bookings'), data.metrics.bookings],
     [label('Завершённые тату-сеансы', 'Completed tattoo visits'), data.metrics.completed_tattoo],
   ];
-  const nurtureEnabled = data?.guides.some(guide => (!guideId || guide.id === guideId) && guide.nurture_enabled);
+  const selectedGuides = data?.guides.filter(guide => !guideId || guide.id === guideId) ?? [];
+  const nurtureEnabled = selectedGuides.some(guide => guide.nurture_enabled);
+  // The deployed Cover-up Guide templates are canonical Worker source. Do not
+  // attach their subjects to an aggregate containing another guide.
+  const showCoverUpSequence = selectedGuides.length > 0 && selectedGuides.every(guide => guide.slug === coverUpSequence.campaign);
+  const emailSteps = showCoverUpSequence ? coverUpSequence.schedule.map(template => template.step) : STEPS;
 
   return <div className="lead-magnets-page">
     <nav className="marketing-tabs" aria-label={label('Маркетинг', 'Marketing')}>
@@ -365,12 +371,27 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
 
       {tab === 'email' && <Section title={label('Цепочка писем', 'Email sequence')}>
         {!nurtureEnabled && <p>{label('Последующие письма выключены.', 'Follow-up emails are disabled.')}</p>}
+        <p>{label('«Отправлено» означает, что почтовый провайдер принял письмо, а не подтверждение его получения.', 'Sent means the mail provider accepted the email, not confirmed inbox delivery.')}</p>
         <ul className="marketing-list">
-          {STEPS.map(step => <li key={step}>
-            <strong>{label('День', 'Day')} {step}{step === 0 && ` · ${label('Гайд', 'Guide')}`}</strong>
-            <span>{data.sequence.filter(item => item.step === step).map(item =>
-              `${statusLabel(item.status, label)} ${item.count}`).join(' · ') || label('Нет записей об отправке', 'No email jobs')}</span>
-          </li>)}
+          {emailSteps.map((step, index) => {
+            const template = showCoverUpSequence ? coverUpSequence.schedule.find(item => item.step === step) : undefined;
+            return <li key={step}>
+              <strong>{label('День', 'Day')} {step}{step === 0 && ` · ${label('Гайд', 'Guide')}`}</strong>
+              {template && <>
+                <span className="marketing-email-subject">{step > 0 && `${label('Письмо', 'Email')} ${index} · `}{template.subject}</span>
+                {step === 21 && <span>{label('Через 7 дней после фактической отправки письма за день 14.', '7 days after the Day 14 email was actually sent.')}</span>}
+                {step === 30 && <span>{label('Через 9 дней после фактической отправки письма за день 21.', '9 days after the Day 21 email was actually sent.')}</span>}
+                {template.preheader && <span>{template.preheader}</span>}
+                <details className="marketing-email-preview">
+                  <summary>{label('Текст письма', 'Email text')}</summary>
+                  <p>{label('Шаблон, без подстановки данных получателя.', 'Template, without recipient personalisation.')}</p>
+                  <p className="marketing-email-body">{template.body}</p>
+                </details>
+              </>}
+              <span>{data.sequence.filter(item => item.step === step).map(item =>
+                `${statusLabel(item.status, label)} ${item.count}`).join(' · ') || label('Нет записей об отправке', 'No email jobs')}</span>
+            </li>;
+          })}
         </ul>
       </Section>}
 
