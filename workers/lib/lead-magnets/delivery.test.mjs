@@ -6,7 +6,7 @@ function setup(overrides={}){const calls=[];let x={db:{claim:async()=>{calls.pus
 const enabled={LEAD_MAGNET_DELIVERY_ENABLED:'true'};
 test('disabled worker never claims or sends',async()=>{const {calls,x}=setup();assert.equal((await drainLeadMagnetJobs({},x)).skipped,true);assert.deepEqual(calls,[])});
 test('D0 service email includes full PDF, no unsubscribe marketing copy',()=>{const msg=buildLeadMagnetMessage(job,seq);assert.match(msg.body,/cover-up-guide-v7\.pdf/);assert.doesNotMatch(msg.body,/unsubscribe/i);assert.equal(msg.emailMessageId,id)});
-test('each marketing email contains the opaque opt-out link',()=>{for(const step of [3,7,14,21])assert.match(buildLeadMagnetMessage({...job,step,unsubscribe_token:unsub},seq).body,new RegExp(unsub))});
+test('each marketing email contains the opaque opt-out link',()=>{for(const step of [3,7,14,21,30])assert.match(buildLeadMagnetMessage({...job,step,unsubscribe_token:unsub},seq).body,new RegExp(unsub))});
 test('send only after two authorizations and matching sender',async()=>{const {calls,x}=setup();const r=await drainLeadMagnetJobs(enabled,x);assert.equal(r.results[0].outcome,'sent');assert.deepEqual(calls.slice(0,3),['claim','authorize','authorize']);assert.equal(calls[3][0],'send')});
 test('consent revoked between authorizations: no send',async()=>{const {calls,x}=setup();let count=0;x.db.authorize=async()=>++count===1?{...job,step:3,unsubscribe_token:unsub}:null;assert.equal((await drainLeadMagnetJobs(enabled,x)).results[0].outcome,'cancelled');assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'))});
 test('cross-artist sender is rejected before provider call',async()=>{const {calls,x}=setup({resolveSender:async()=>({artistId:lease,mailboxEmail:'wrong@example.invalid',accessToken:'fake'})});assert.equal((await drainLeadMagnetJobs(enabled,x)).results[0].outcome,'retry_before_send');assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'))});
@@ -43,7 +43,7 @@ test('production owner marketing requires explicit pilot flag and both live DB a
 
 test('explicit public production delivery preserves both DB authorizations and supports non-owner recipients',async()=>{
  const publicEnv={...enabled,VISHAR_ENVIRONMENT:'production',LEAD_MAGNET_PUBLIC_ENABLED:'true'};
- for(const candidate of [job,{...job,step:3,unsubscribe_token:unsub},{...job,step:7,unsubscribe_token:unsub},{...job,step:14,unsubscribe_token:unsub},{...job,step:21,unsubscribe_token:unsub}]){
+ for(const candidate of [job,{...job,step:3,unsubscribe_token:unsub},{...job,step:7,unsubscribe_token:unsub},{...job,step:14,unsubscribe_token:unsub},{...job,step:21,unsubscribe_token:unsub},{...job,step:30,unsubscribe_token:unsub}]){
   const {calls,x}=setup();let count=0;x.db.authorize=async()=>{count++;return candidate};
   assert.equal((await drainLeadMagnetJobs(publicEnv,x)).results[0].outcome,'sent');assert.equal(count,2);assert.equal(calls.filter(c=>Array.isArray(c)&&c[0]==='send').length,1);
  }
@@ -71,4 +71,20 @@ test('D21 uses approved before/fresh pairs, current prices and distinct tracked 
  assert.match(msg.html,/mid-January/);
  for(const format of [msg.body,msg.html])assert.match(format,/In my next email, I’ll show you both of these cover-ups again/);
  assert.throws(()=>buildLeadMagnetMessage({...job,step:21},seq));
+});
+
+
+test('D30 renders the six approved comparison images, real opt-out and tracked CTA',()=>{
+ const msg=buildLeadMagnetMessage({...job,step:30,unsubscribe_token:unsub,first_name:'<img src=x>&"\''},seq);
+ assert.equal(msg.subject,'Will my old tattoo show through again?');
+ assert.match(msg.html,/&lt;img src=x&gt;&amp;&quot;&#39;/);
+ assert.doesNotMatch(msg.html,/<img src=x>|data:image|#preview-unsubscribe|\{\{[a-z_]+\}\}/);
+ assert.ok(msg.html.includes('href="https://api.vishartattoo.com/api/lead-magnets/unsubscribe?t='+unsub+'"'));
+ assert.match(msg.body,new RegExp(unsub));
+ assert.ok(msg.html.includes('day30_assessment')&&msg.body.includes('day30_assessment'));
+ assert.match(msg.html,/<meta content="width=device-width,initial-scale=1" name="viewport"/);
+ assert.match(msg.html,/<table[^>]+role="presentation"/);
+ const srcs=[...msg.html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(srcs,['full-before','full-healed','upper-before','upper-healed','forearm-before','forearm-healed'].map(x=>'https://vishartattoo.com/assets/lead-magnets/cover-up-email-day30-alien-'+x+'.jpg'));
+ assert.throws(()=>buildLeadMagnetMessage({...job,step:30},seq));
 });

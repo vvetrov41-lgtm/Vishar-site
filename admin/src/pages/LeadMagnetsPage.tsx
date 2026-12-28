@@ -19,7 +19,7 @@ const TABS = [
   ['email', 'Рассылки', 'Email sequences'],
   ['ads', 'Реклама', 'Ads'],
 ] as const;
-const STEPS = [0, 3, 7, 14, 21];
+const STEPS = [0, 3, 7, 14, 21, 30];
 const PAGE_SIZE = 25;
 type Labels = (russian: string, english: string) => string;
 
@@ -380,6 +380,7 @@ function MarketingContent({ artistId, label, locale }: { artistId: string | null
               {template && <>
                 <span className="marketing-email-subject">{step > 0 && `${label('Письмо', 'Email')} ${index} · `}{template.subject}</span>
                 {step === 21 && <span>{label('Через 7 дней после фактической отправки письма за день 14.', '7 days after the Day 14 email was actually sent.')}</span>}
+                {step === 30 && <span>{label('Через 9 дней после фактической отправки письма за день 21.', '9 days after the Day 21 email was actually sent.')}</span>}
                 {template.preheader && <span>{template.preheader}</span>}
                 <details className="marketing-email-preview">
                   <summary>{label('Текст письма', 'Email text')}</summary>
