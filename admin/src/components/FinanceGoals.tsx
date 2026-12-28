@@ -12,14 +12,19 @@ import {
   goalMonthAt,
   goalMonthWindow,
   goalPercent,
+  goalProgress,
   goalsInForce,
   monthIndex,
   parseGoalVersions,
+  sameAdmission,
   shiftGoalMonth,
   type ArtistGoal,
   type CombinedGoal,
-  type FinanceGoalsVersion,
+  type FinanceGoalsView,
+  type GoalMonth,
   type MonthForecast,
+  type PlanTotals,
+  type SharedGoals,
 } from '../lib/finance-goals';
 import { financeGoalsCopy, type FinanceGoalsCopy } from '../lib/finance-goals-copy';
 import { readReserve, type ReserveDeclaration, type ReserveEvent, type ReservePlan, type ReserveState } from '../lib/rent-reserve-plan';
@@ -46,18 +51,76 @@ export interface FinanceGoalsProps {
   now?: number;
 }
 
-export function FinanceGoals({ versions, now = Date.now(), ...rest }: FinanceGoalsProps) {
+export function FinanceGoals({ versions, scope, load, reservePlan, onReserveEvent, now = Date.now() }: FinanceGoalsProps) {
   const goals = parseGoalVersions(versions);
   if (!goals || !goalsInForce(goals, goalMonthAt(now))
-    || !goals[0].participants.every((one) => rest.scope.some((artist) => artist.id === one.artistId))) return null;
-  return <GoalsCard versions={goals} now={now} {...rest} />;
+    || !goals[0].participants.every((one) => scope.some((artist) => artist.id === one.artistId))) return null;
+  const ids = goals[0].participants.map((one) => one.artistId);
+  return (
+    <GoalsCard
+      firstMonth={goals[0].from}
+      lastMonth={goalMonthAt(now)}
+      read={(month) => load(goalMonthWindow(month), ids)}
+      readAgainOn={ids.join()}
+      show={(answer, month) => {
+        const view = buildFinanceGoals(goalsInForce(goals, month) ?? goals[0], answer.statistics, goalMonthWindow(month), answer.forecasts);
+        const reserves = view && readReserve(reservePlan, view, month);
+        return view && {
+          view, reserves,
+          // Earned figures stay as they are; a plan in review has no amount.
+          plans: (reserves ?? []).map((state) => ({
+            artistId: state.artistId,
+            allocated: state.status === 'ready' ? state.allocated : state.allocations.length > 0 ? null : 0,
+            debt: state.debt?.outstanding ?? 0,
+          })),
+          names: Object.fromEntries(scope.map((artist) => [artist.id, artist.name])),
+        };
+      }}
+      onReserveEvent={onReserveEvent}
+    />
+  );
+}
+
+/** The same card for a participant the owner has named: server totals, read-only. */
+export function SharedFinanceGoals({ current, load }: {
+  /** The current month, as just read. A newer read replaces the one on screen. */
+  current: SharedGoals;
+  load: (month: GoalMonth) => Promise<SharedGoals | null>;
+}) {
+  const { language } = useLanguage();
+  return (
+    <GoalsCard
+      firstMonth={current.firstMonth}
+      lastMonth={current.month}
+      read={async (month) => {
+        const answer = monthIndex(month) === monthIndex(current.month) ? current : await load(month);
+        if (!answer || !sameAdmission(answer, current)) throw new Error(financeGoalsCopy[language].unavailable);
+        return answer;
+      }}
+      readAgainOn={current}
+      show={(answer, month) => (monthIndex(answer.month) === monthIndex(month) && sameAdmission(answer, current) ? { ...answer, reserves: null } : null)}
+    />
+  );
 }
 
 type RingKey = 'combined' | 0 | 1;
 
-function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: Omit<FinanceGoalsProps, 'versions' | 'now'> & {
-  versions: FinanceGoalsVersion[];
-  now: number;
+interface ShownMonth {
+  view: FinanceGoalsView;
+  names: Record<string, string>;
+  plans: readonly PlanTotals[];
+  /** The full plan with its form; null in the shared view. */
+  reserves: ReserveState[] | null;
+}
+
+function GoalsCard<Answer extends object>({ firstMonth, lastMonth, read, readAgainOn, show, onReserveEvent }: {
+  firstMonth: GoalMonth;
+  lastMonth: GoalMonth;
+  read: (month: GoalMonth) => Promise<Answer>;
+  readAgainOn: unknown;
+  /** Null when the answer is not for this month. */
+  show: (answer: Answer, month: GoalMonth) => ShownMonth | null;
+  onReserveEvent?: (event: ReserveEvent | ReserveDeclaration) => Promise<void>;
 }) {
   const { language, locale } = useLanguage();
   const copy = financeGoalsCopy[language];
@@ -67,23 +130,22 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
   const [withForecast, setWithForecast] = useState(false);
   const [refusals, setRefusals] = useState(0);
 
-  const month = shiftGoalMonth(goalMonthAt(now), -back);
-  const first = monthIndex(versions[0].from) >= monthIndex(month);
-  const config = goalsInForce(versions, month) ?? versions[0];
-  const window = goalMonthWindow(month);
-  const ids = config.participants.map((one) => one.artistId);
-  const { data, loading, reload } = useAsync(
+  const month = shiftGoalMonth(lastMonth, -back);
+  const first = monthIndex(firstMonth) >= monthIndex(month);
+  const { data, loading, reload } = useAsync<{ answer: Answer } | { failed: string }>(
     // A failure replaces the previous figures, so a retry cannot bring them back.
-    () => load(window, ids).catch((cause: unknown) => ({ failed: cause instanceof Error ? cause.message : copy.unavailable })),
-    [window.from, window.to, ids.join(), refusals],
+    () => read(month).then((answer) => ({ answer }),
+      (cause: unknown) => ({ failed: cause instanceof Error ? cause.message : copy.unavailable })),
+    [monthIndex(month), readAgainOn, refusals],
   );
-  // While another month loads, useAsync still holds the previous answer.
-  // buildFinanceGoals refuses it, so one month never wears another's name.
-  const view = data && 'statistics' in data ? buildFinanceGoals(config, data.statistics, window, data.forecasts) : null;
+  // While another month loads, useAsync still holds the previous answer. `show`
+  // refuses it, so one month never wears another's name.
+  const shown = data && 'answer' in data ? show(data.answer, month) : null;
+  const view = shown?.view ?? null;
+  const reserves = shown?.reserves ?? null;
+  const plans = shown?.plans ?? [];
 
-  const reserves = view ? readReserve(reservePlan, view, month) : null;
-
-  const nameOf = (artistId: string) => scope.find((artist) => artist.id === artistId)?.name ?? '';
+  const nameOf = (artistId: string) => shown?.names[artistId] ?? '';
   const monthName = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' })
     .format(Date.UTC(month.year, month.month - 1, 1));
   const hasForecast = view !== null
@@ -107,7 +169,7 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
       controls={`${id}-detail`}
       name={name}
       goal={goal}
-      planned={plannedOf(reserves, goal)}
+      planned={plannedOf(plans, goal)}
       open={open === key}
       onToggle={() => setOpen(open === key ? null : key)}
       showForecast={showForecast}
@@ -143,10 +205,10 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
               role="group"
               aria-labelledby={`${id}-ring-${open}`}
             >
-              <GoalDetail goal={opened} artists={view.artists} nameOf={nameOf} showForecast={showForecast} reserves={reserves} copy={copy} language={language} />
+              <GoalDetail goal={opened} artists={view.artists} nameOf={nameOf} showForecast={showForecast} plans={plans} totalsOnly={reserves === null} copy={copy} language={language} />
               {openedReserve ? (
                 <RentReservePlan
-                  key={`${openedReserve.artistId} ${window.from}`}
+                  key={`${openedReserve.artistId} ${monthIndex(month)}`}
                   state={openedReserve}
                   month={month}
                   current={back === 0}
@@ -172,10 +234,8 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
 }
 
 /** Planned progress of one artist. The combined ring stays earned net only. */
-function plannedOf(reserves: ReserveState[] | null, goal: ArtistGoal | CombinedGoal): number {
-  if (!('artistId' in goal)) return 0;
-  const state = reserves?.find((one) => one.artistId === goal.artistId);
-  return state?.status === 'ready' ? state.allocated : 0;
+function plannedOf(plans: readonly PlanTotals[], goal: ArtistGoal | CombinedGoal): number {
+  return ('artistId' in goal && plans.find((one) => one.artistId === goal.artistId)?.allocated) || 0;
 }
 
 const money = (value: number, language: Language) =>
@@ -221,7 +281,7 @@ function GoalRing({ id, controls, name, goal, planned, open, onToggle, showForec
           )) : null}
           {ahead > 0 ? <circle className="ahead" cx="50" cy="50" r="42" pathLength="100" strokeDasharray={`0 ${own + credit + plan} ${ahead} 100`} /> : null}
         </svg>
-        <span className="finance-goal-percent">{ready ? `${goalPercent(goal.net, goal.goal)}%` : '—'}</span>
+        <span className="finance-goal-percent">{ready ? `${goalPercent(goalProgress(goal), goal.goal)}%` : '—'}</span>
       </span>
       {ready ? (
         <>
@@ -243,12 +303,14 @@ function segments(start: number, length: number): string {
   return parts.join(' ');
 }
 
-function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, language }: {
+function GoalDetail({ goal, artists, nameOf, showForecast, plans, totalsOnly, copy, language }: {
   goal: ArtistGoal | CombinedGoal;
   artists: readonly ArtistGoal[];
   nameOf: (artistId: string) => string;
   showForecast: boolean;
-  reserves: ReserveState[] | null;
+  plans: readonly PlanTotals[];
+  /** No reserve plan panel below, so its totals are listed here. */
+  totalsOnly: boolean;
   copy: FinanceGoalsCopy;
   language: Language;
 }) {
@@ -256,7 +318,7 @@ function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, langu
   if (goal.status !== 'ready') {
     return (
       <>
-        <p>{goal.status === 'incomplete' ? copy.incomplete(goal.incompleteSessions) : copy.unavailable}</p>
+        <p>{goal.status === 'unavailable' ? copy.unavailable : goal.incompleteSessions > 0 ? copy.incomplete(goal.incompleteSessions) : copy.monthIncomplete}</p>
         {isArtist ? null : <p>{copy.combinedIncomplete}</p>}
         {goal.unpaidSessions > 0 ? <p>{copy.unpaid}: {goal.unpaidSessions}</p> : null}
       </>
@@ -271,12 +333,11 @@ function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, langu
   const other = isArtist ? nameOf(artists.find((artist) => artist.artistId !== goal.artistId)?.artistId ?? '') : '';
 
   const rows: [string, string | number, string?][] = [
-    [copy.gross, amount(goal.gross)],
-    [copy.rent, `−${amount(goal.rent)}`],
     [copy.net, amount(goal.net), 'is-total'],
     [copy.goal, amount(goal.goal)],
     goal.shortfall > 0 ? [copy.shortfall, amount(goal.shortfall)] : [copy.surplus, amount(goal.surplus)],
   ];
+  if (goal.gross !== null && goal.rent !== null) rows.unshift([copy.gross, amount(goal.gross)], [copy.rent, `−${amount(goal.rent)}`]);
   if ('contributions' in goal) {
     if (bothKnown) goal.contributions.forEach((one) => rows.push([copy.share(nameOf(one.artistId)), `${amount(one.net)} · ${share(one.net)}`]));
   } else {
@@ -286,10 +347,12 @@ function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, langu
     if (goal.creditedOut > 0) rows.push([copy.creditedTo(other), amount(goal.creditedOut), 'is-credited']);
     if (bothKnown) rows.push([copy.shareOwn, share(goal.net)]);
   }
-  const planned = (reserves ?? []).reduce((sum, state) => sum + (state.status === 'ready' ? state.allocated : 0), 0);
-  const planInReview = (reserves ?? []).some((state) => state.status === 'review' && state.allocations.length > 0);
-  if (!isArtist && planned > 0 && !planInReview) rows.push([copy.reserve.allocated, amount(planned), 'is-planned']);
-  rows.push([copy.paid, goal.paidSessions]);
+  const own = isArtist ? plans.find((plan) => plan.artistId === goal.artistId) : undefined;
+  const planned = isArtist ? (totalsOnly ? own?.allocated ?? 0 : 0) : plans.reduce((sum, plan) => sum + (plan.allocated ?? 0), 0);
+  const planInReview = isArtist ? totalsOnly && own?.allocated === null : plans.some((plan) => plan.allocated === null);
+  if (planned > 0 && !planInReview) rows.push([copy.reserve.allocated, amount(planned), 'is-planned']);
+  if (totalsOnly && own && own.debt > 0) rows.push([copy.reserve.debt, amount(own.debt)]);
+  if (goal.paidSessions !== null) rows.push([copy.paid, goal.paidSessions]);
   if (goal.unpaidSessions > 0) rows.push([copy.unpaid, goal.unpaidSessions]);
   if (showForecast && goal.forecast) rows.push([copy.forecast, amount(goal.forecast.net), 'is-ahead']);
 
@@ -301,7 +364,8 @@ function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, langu
         ))}
       </dl>
       {isArtist && (goal.creditedIn > 0 || goal.creditedOut > 0) ? <p>{copy.creditNote}</p> : null}
-      {!isArtist && planInReview ? <p>{copy.reserve.combinedReview}</p> : null}
+      {planInReview ? <p>{isArtist ? copy.reserve.needsReview : copy.reserve.combinedReview}</p> : null}
+      {totalsOnly && own && (planned > 0 || own.debt > 0) ? <p>{copy.reserve.notMoney}</p> : null}
       {goal.unpaidSessions > 0 ? <p>{copy.unpaidNote}</p> : null}
       {showForecast && goal.forecast ? <p>{copy.forecastNote(goal.forecast.sessions, goal.forecast.unpricedSessions)}</p> : null}
     </>

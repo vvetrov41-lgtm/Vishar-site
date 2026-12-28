@@ -1,9 +1,11 @@
 // Shadow-only Clef 2 observation beside the current client-state writer.
 //
-// Off unless CLEF_REPLY_SHADOW is exactly 'shadow', a fresh reading of the
-// shared account's Neuron usage leaves room, and the database reserves the
-// event against its own day and month budget. There is no usage reader yet
-// (clef-account-usage.js), so no call is made. One call, no retry, no fallback.
+// Off unless CLEF_REPLY_SHADOW is exactly 'shadow' or 'pilot'. 'shadow' also
+// needs a proven reading of the shared account's Neuron usage, which does not
+// exist yet (clef-account-usage.js), so it makes no call. 'pilot' needs no
+// reading: the owner's separate, finite database admission caps it instead.
+// Either way the database reserves the event first. One call, no retry, no
+// fallback.
 // It returns nothing to the caller and never throws: the job's own result cannot
 // depend on it.
 
@@ -16,11 +18,12 @@ import { accountNeuronReader, hasNeuronHeadroom } from './clef-account-usage.js'
 const TIMEOUT_MS = 3000;
 // Published price (Workers AI pricing page, read 2026-12-28).
 const NEURONS_PER_M_INPUT = 21818;
-// The serialized request, plus a margin for the model's own template. A byte is
-// counted as a whole token. An estimate, not a measured bill; the database
-// reserves the same number before the call.
+// The request size is our own bound; it is not what the vendor caps billing at.
+// The worst case per call is the published context window, output being free,
+// and the database reserves the same number before the call.
 export const MAX_REQUEST_BYTES = 16_384;
-export const MAX_CALL_NEURONS = Math.ceil((MAX_REQUEST_BYTES + 1024) * NEURONS_PER_M_INPUT / 1e6);
+const CONTEXT_TOKENS = 65_536;
+export const MAX_CALL_NEURONS = Math.ceil(CONTEXT_TOKENS * NEURONS_PER_M_INPUT / 1e6);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RELATIONSHIPS = new Set(['new_contact', 'known_client', 'unknown']);
 
@@ -36,15 +39,19 @@ const validReservation = (claim) => claim?.status === 'reserved'
   && claim.turns.at(-1).speaker === 'client';
 
 export async function runClefReplyShadow(env, job, supabase, facts,
-  { readNeuronHeadroom = accountNeuronReader(), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
-  if (env?.CLEF_REPLY_SHADOW !== 'shadow' || typeof env?.AI?.run !== 'function') return;
+  { readNeuronHeadroom = accountNeuronReader(env), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
+  const pilot = env?.CLEF_REPLY_SHADOW === 'pilot';
+  if ((!pilot && env?.CLEF_REPLY_SHADOW !== 'shadow') || typeof env?.AI?.run !== 'function') return;
   try {
     // Before the reservation, so a refusal spends neither the event nor the cap.
-    if (typeof readNeuronHeadroom !== 'function') return;
-    if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
+    if (!pilot) {
+      if (typeof readNeuronHeadroom !== 'function') return;
+      if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
+    }
     // Measured from before the request, so it cannot outlast the database's own.
     const asked = now();
-    const claim = await supabase.rpc('service_reserve_clef_reply_shadow', {
+    const reserve = pilot ? 'service_reserve_clef_reply_shadow_residual' : 'service_reserve_clef_reply_shadow';
+    const claim = await supabase.rpc(reserve, {
       p_job_id: job.job_id, p_lease_token: job.lease_token,
     });
     if (!validReservation(claim)) return;

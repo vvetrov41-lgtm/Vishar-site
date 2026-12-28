@@ -56,6 +56,7 @@ const CHECKOUT_COPY = {
     paidOutside: 'Подтверждено вне CRM',
     due: 'Осталось взять с клиента',
     unknown: 'Нельзя безопасно рассчитать сумму. Проверь платежи в проекте.',
+    reconcile: 'Сеанс оплачен. Отдельно сверь старый депозит проекта.',
     received: 'Фактически получено, GBP',
     record: 'Записать полученную оплату',
     recording: 'Записываю…',
@@ -109,6 +110,7 @@ const CHECKOUT_COPY = {
     paidOutside: 'Confirmed outside CRM',
     due: 'Amount to collect now',
     unknown: 'Cannot safely calculate the balance. Review payments in this project.',
+    reconcile: 'This session is paid. Reconcile the old project deposit separately.',
     received: 'Money actually received, GBP',
     record: 'Record money received',
     recording: 'Recording…',
@@ -506,7 +508,7 @@ function SessionCheckoutDetails({ appointment, onChanged }: { appointment: Appoi
               </dl>
               {data.warnings.length ? (
                 <div className="notice warn" role="status">
-                  {copy.unknown}
+                  {due == null ? copy.unknown : copy.reconcile}
                   <ul style={{ marginBottom: 0 }}>
                     {data.warnings.map((warning: CheckoutWarning) => (
                       <li key={warning}>{copy.warning[warning]}</li>

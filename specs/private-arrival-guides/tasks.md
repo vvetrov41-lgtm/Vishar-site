@@ -7,6 +7,6 @@
 - [x] T05 Worker route, proxy and content contract, off (R5, R7).
 - [x] T06 `421_private_arrival_guides.sql` and `test-private-arrival-guide.mjs`.
 - [ ] T07 CI and an independent review on the exact head.
-- [ ] T08 Rebase after #1763 and #1766, regenerate the manifest, rerun CI.
+- [x] T08 Merge the base with #1771 and #1772, take `20261228200000`, regenerate the manifest.
 - [ ] T09 Owner: private content, preflight and cutover (`release.md`).
 - [ ] T10 Owner and Meta: templates with a personal link (`whatsapp-proposal.md`).

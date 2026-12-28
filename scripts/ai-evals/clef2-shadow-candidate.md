@@ -37,6 +37,21 @@ What never qualifies:
 
 The reservation takes its locks first and reads afterwards: one serialization lock, then share locks on both admission rows and the job until commit. A disable or a lower limit is either already visible or waits for that reservation. It returns `dispatch_within_ms` (at most 2000, never past the lease or the pilot expiry), and the Worker sends nothing after it; the reservation stays spent. This does not make the database and Cloudflare atomic: a call dispatched inside the window can finish after a disable, and its answer is then recorded as `stale`, with no retry.
 
+## Bounded pilot without a usage reading (`20261228120000`, off)
+
+The owner accepts a finite residual instead of a proven account reading, with at most US$0.10 of incremental spend. `CLEF_REPLY_SHADOW='pilot'` skips the headroom guard and reserves through `service_reserve_clef_reply_shadow_residual`: at most 6 attempts ever and 3 per UTC day, 7 days from the first enable, one artist, integration and channel, no spend on refusal. From the first enable only `enabled` can change, and the row cannot be deleted. `'shadow'` keeps the strict guard.
+
+Cost bound. [Clef 2](https://developers.cloudflare.com/workers-ai/models/clef-2/) is $0.24 per M input tokens with a 65,536-token window; Clef models [do not charge for output](https://developers.cloudflare.com/workers-ai/concepts/decision-models/) and truncate the text state to fit. So one attempt reserves 1,430 Neurons (about $0.0157, [pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)) and six are 8,580 (about $0.0944); a seventh would pass $0.10. The response carries `usage.input_tokens`, but nothing documents it as the billed quantity, so nothing is settled downward or refunded, whether the call succeeds, fails or times out. This bounds the shadow only, not the account's bill. The owner's 21-attempt allowance is not reachable without such a receipt and a later review.
+
+Account reader: `accountNeuronReader(env)` runs one static aggregate over `[UTC day start, now)` through the native [Analytics SQL binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/) (Wrangler 4.145+, pinned 4.153.0). `SUM` is [already sample-weighted](https://developers.cloudflare.com/analytics/sql-api/datasets/). It reports `sampling: 'adaptive'`, `completeThrough: null`, and the strict guard refuses it. Column names come from an account-specific catalog listing, not a public schema. No binding is configured; `clef2-analytics-binding.example.toml` is the unmounted example.
+
+Next owner gate, nothing here is active:
+
+1. Review, then release `20261228120000` through the protected database path (after `20261228060000`; re-check the order against canonical first).
+2. A separate reviewed change adds `CLEF_REPLY_SHADOW = "pilot"` to `wrangler.toml` `[vars]`, then the usual Worker release. The pilot needs no analytics binding.
+3. One owner-approved activation: writer admission `writer_since`; shadow admission with limits 3 / 4290 / 6 / 8580 and an expiry; residual row scope, `expires_at` (at most 7 days) and `enabled`. No activation workflow exists yet.
+4. Stop: set `enabled = false` (or remove the variable).
+
 ## Combined six-question batch, contract v1
 
 Source: run separately with the owner's authorisation and reported to this change on 2026-12-28; 15 synthetic cases, no real clients. It was not reproduced here and the raw outputs are not in this repository. It is new evidence about the combined request, and it is not the reply-only #1753 result (15/15), which stays as recorded for that request.
@@ -64,7 +79,7 @@ Reply misses: a standalone 👍 text was closed (expected unclear), and a future
 
 The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)).
 
-**Own spend, bounded in the database.** The serialized request is at most 16,384 bytes. With a 1,024 byte margin and every byte counted as a token, one call is reserved as 380 Neurons. This is an estimate, not a measured bill. `service_reserve_clef_reply_shadow` takes it before the provider is called, in an append-only ledger with no foreign key: no error, unknown outcome or erase returns it, and one event is reserved once. The pilot admission needs all of a budget name, day and month limits for calls and Neurons (all 0 as installed; at most 5,000 Neurons a day and 155,000 a month) and an expiry no more than 14 days after the last change. Spend is counted across budget names.
+**Own spend, bounded in the database.** The serialized request is at most 16,384 bytes, but that is our own bound, not the vendor's. From `20261228120000` one call is reserved as the published 65,536-token context window, 1,430 Neurons (380 before it, a byte estimate). `service_reserve_clef_reply_shadow` takes it before the provider is called, in an append-only ledger with no foreign key: no error, unknown outcome or erase returns it, and one event is reserved once. The pilot admission needs all of a budget name, day and month limits for calls and Neurons (all 0 as installed; at most 5,000 Neurons a day and 155,000 a month) and an expiry no more than 14 days after the last change. Spend is counted across budget names.
 
 **Account usage, HOLD.** `workers/lib/ai/clef-account-usage.js` defines what a reader must return: the account's UTC-day total from an unsampled aggregate, complete to within 60 s. It returns no reader, and no flag or variable can stand in for it. Checked 2026-12-28:
 

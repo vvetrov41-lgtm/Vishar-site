@@ -5,7 +5,8 @@ owner's approval, in this order.
 
 ## 1. Database and Worker, still off
 
-- [ ] #1763 and #1766 are merged or have taken later versions; manifest regenerated.
+- [ ] The protected #1771 batch, `20261228120000` to `20261228180000`, is applied first.
+      `20261228200000` is not part of it and needs its own gate.
 - [ ] Green CI and an independent review on the exact head.
 - [ ] Protected migration path, fresh backup, dry run listing only the approved files.
 - [ ] Worker and booking host deployed with `PRIVATE_ARRIVAL_GUIDE_ENABLED = "false"`.

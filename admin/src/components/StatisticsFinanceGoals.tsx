@@ -6,10 +6,10 @@
 
 import { useRef, useState } from 'react';
 import { useAsync } from './AsyncData';
-import { FinanceGoals } from './FinanceGoals';
+import { FinanceGoals, SharedFinanceGoals } from './FinanceGoals';
 import { ErrorState } from './StateViews';
 import { useArtistScope } from '../lib/artist-scope';
-import { parseGoalVersions } from '../lib/finance-goals';
+import { goalMonthAt, parseGoalVersions, sameAdmission, type GoalMonth, type SharedGoals } from '../lib/finance-goals';
 import type { FinanceGoalsAnswer } from '../lib/finance-goals-api';
 import { financeGoalsCopy } from '../lib/finance-goals-copy';
 import { useLanguage } from '../lib/i18n';
@@ -18,6 +18,8 @@ import { useApi, useSession } from '../lib/session';
 interface ScopedAnswer {
   viewer: string | null;
   answer: FinanceGoalsAnswer | null;
+  /** Totals only, for a participant without finance access to the other artist. */
+  shared?: SharedGoals | null;
   /** The read failed after this same viewer had seen the card. */
   lost?: boolean;
 }
@@ -27,8 +29,7 @@ export function StatisticsFinanceGoals() {
   const { language } = useLanguage();
   const { state, profile, email, memberships } = useSession();
   const { artists, selectedArtistId, loading, error } = useArtistScope();
-  // Two artists are needed, so a solo viewer costs no request.
-  const viewer = state === 'active' && profile?.is_active && !loading && !error && artists.length > 1
+  const viewer = state === 'active' && profile?.is_active && !loading && !error && artists.length > 0
     ? JSON.stringify([profile.id, profile.role, email, memberships.map((one) => JSON.stringify(one)).sort(), artists.map((one) => one.id)])
     : null;
   const seenBy = useRef<string | null>(null);
@@ -39,9 +40,12 @@ export function StatisticsFinanceGoals() {
     async () => {
       if (!viewer) return { viewer, answer: null };
       try {
-        const answer = await api.loadFinanceGoals();
-        seenBy.current = answer ? viewer : null;
-        return { viewer, answer };
+        // The full read needs both artists in scope. Nothing here ever asks
+        // Statistics for an artist outside it.
+        const answer = artists.length > 1 ? await api.loadFinanceGoals() : null;
+        const shared = answer ? null : await api.loadSharedFinanceGoals(goalMonthAt(Date.now()));
+        seenBy.current = answer || shared ? viewer : null;
+        return { viewer, answer, shared };
       } catch {
         return { viewer, answer: null, lost: seenBy.current === viewer };
       }
@@ -50,8 +54,12 @@ export function StatisticsFinanceGoals() {
     // reads again even when nothing about the viewer changed.
     [api, viewer, profile, reads],
   );
+  // A shared answer that a later read put in doubt is not drawn again, in any month.
+  const latest = useRef(data);
+  latest.current = data;
+  const [doubted, setDoubted] = useState<ScopedAnswer | null>(null);
   if (!viewer || data?.viewer !== viewer) return null;
-  if (data.lost) {
+  if (data.lost || data === doubted) {
     const copy = financeGoalsCopy[language];
     return (
       <section className="card finance-goals" aria-label={copy.title}>
@@ -59,7 +67,29 @@ export function StatisticsFinanceGoals() {
       </section>
     );
   }
-  const { answer } = data;
+  const { answer, shared } = data;
+  if (shared) {
+    const loadMonth = async (month: GoalMonth) => {
+      let failed = false;
+      const read = await api.loadSharedFinanceGoals(month).catch(() => { failed = true; return null; });
+      if (read && sameAdmission(read, shared)) return read;
+      // A late answer to a replaced card says nothing about the present one.
+      if (latest.current === data) {
+        setDoubted(data);
+        // Refused, or another group's: ask what this viewer may see now.
+        if (!failed) readAgain();
+      }
+      return null;
+    };
+    if (selectedArtistId && selectedArtistId !== shared.artistId) return null;
+    return (
+      <SharedFinanceGoals
+        key={JSON.stringify([viewer, shared.artistId, shared.admission])}
+        current={shared}
+        load={loadMonth}
+      />
+    );
+  }
   const people = parseGoalVersions(answer?.versions)?.[0].participants;
   // Choosing an artist outside the pair hides a card that is not about them.
   if (!answer || !people || (selectedArtistId && !people.some((one) => one.artistId === selectedArtistId))) return null;
