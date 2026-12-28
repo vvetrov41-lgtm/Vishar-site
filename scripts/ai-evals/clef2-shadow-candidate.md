@@ -23,3 +23,18 @@ The historical 15-case reply-only benchmark, decoder, questions and reported sco
 The new axis distinguishes explicit new enquiries (including existing clients starting a new project), actionable existing-project requests (not a new lead), potential enquiries, clearly routine/non-enquiry and review. Ambiguous, invalid, contradictory or missing evidence produces review; no reply score is re-scored. Verified provider reaction metadata is an upstream fact and does not admit a model call; standalone emoji text is still text. Unknown event kind is review, not a reaction. No decision changes incumbent reply handling, closes messages, creates cards/leads or invokes any runtime/provider. The source remains default off and only an exact current upstream claim can opt into shadow. The new enquiry output is evidence for a future separate review, not admission, business automation or an instruction to any writer.
 
 The authoritative relationship fact must travel with the exact event/admission in a future request: `new_contact` means a verified identity with no existing client relationship; `known_client` means a verified existing relationship; missing/untrusted relationship is `unknown`. This is not an inference from a greeting or from a missing client record. A simple greeting or general studio/work/location question from a new contact is potential enquiry; an ordinary greeting from a known client is not automatically a new enquiry; a location question for an existing booking is an existing request. Unknown relationship forces enquiry review independently of reply scoring; an unadmitted account/event receives no plan at all.
+
+## Shadow runtime (source only, off)
+
+`processClientStateJobV2` calls `runClefReplyShadow` while the job claim is still held. It does nothing unless all of these are on: Worker variable `CLEF_REPLY_SHADOW=shadow`, the reply-writer admission (`writer_since`), and `clef_reply_shadow_admission.daily_call_limit > 0` (0 to 200, default 0). Evidence lives in `crm_private.clef_reply_shadow_evidence` with its own model and contract; no consumer reads it, and the incumbent brief, `p_provider`, `p_model` and reply mark are unchanged.
+
+A message is eligible only if it is the latest inbound text, at most 2000 characters, bound by this job's writer claim, with the account recorded at ingestion. It is reserved once, before the call. One call, 3 s timeout, no retry or fallback; an invalid or late answer is stored as `unclear` / `review`.
+
+Before switching it on:
+1. Release 20261227150000 and 20261227160000 through the protected database path.
+2. Verify that the Neuron allowance covers the cap, or that the owner accepts paid overage. The daily cap limits calls, not money, and Workers Paid does not stop at the free allowance.
+3. Admit the writer, then set a small cap, then the Worker variable.
+
+Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and actual Neurons. A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
+
+Rollback: unset the variable, or set the cap to 0. No data the CRM shows depends on these tables.

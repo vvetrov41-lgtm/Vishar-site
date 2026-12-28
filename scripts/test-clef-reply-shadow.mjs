@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+// Synthetic only: the Clef shadow seam inside the v2 client-state job.
+import assert from 'node:assert/strict';
+import { processCrmAgentJob } from '../workers/lib/crm-agent.js';
+import { runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
+
+const JOB = {
+  job_id: '33333333-3333-4333-8333-333333333333', lease_token: '44444444-4444-4444-8444-444444444444',
+  job_type: 'refresh_client_ai_state',
+  input: {
+    client: { full_name: 'Synthetic Person' }, artist: { display_name: 'Studio' }, enquiries: [],
+    crm_facts: { projects: [], sessions: [] }, reference_images: [], previous_brief: null,
+    timeline: [{ source: 'communication', direction: 'inbound', text: 'Hi', occurred_at: '2026-09-23T10:00:00Z' }],
+    attention: {
+      last_speaker: 'client', reply_state: 'unknown', workflow_stage: 'new', deposit_state: 'none',
+      has_future_tattoo_session: false, has_future_consultation: false, next_session_at: null,
+      sla_state: 'ok', sla_reason: 'studio_reply_owed', waiting_on_candidate: 'artist',
+      allowed_actions: ['artist_review', 'no_action'], conflicts: [],
+    },
+  },
+};
+const MESSAGE = '55555555-5555-4555-8555-555555555555';
+const claim = { status: 'reserved', message_id: MESSAGE, relationship: 'new_contact',
+  has_upcoming_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
+const noul = (n) => ({ type: 'noul', noul: n });
+const answer = { model: '@cf/cloudflare/clef-2', answers: {
+  reply_needed: noul(0.95), closure: noul(0.05), new_enquiry: noul(0.05), existing_request: noul(0.05),
+  potential_enquiry: noul(0.95), no_new_enquiry: noul(0.05),
+} };
+
+function harness(reservation = claim) {
+  const calls = [];
+  return { calls, supabase: { async rpc(name, args) {
+    calls.push({ name, args });
+    if (name === 'service_reserve_clef_reply_shadow') return reservation;
+    return { status: name.includes('clef') ? 'recorded' : 'succeeded' };
+  } } };
+}
+const env = (run) => ({ CRM_AGENT_ENABLED: 'true', CRM_AGENT_CONTRACT: 'v2', CLEF_REPLY_SHADOW: 'shadow', AI: { run } });
+const runTask = async () => ({ ok: false, errorCode: 'all_providers_failed', attempts: [], routeSource: 'default', durationMs: 1 });
+
+// Switch off: no RPC and no model call at all.
+let h = harness();
+let modelCalls = 0;
+await runClefReplyShadow({ AI: { run: async () => { modelCalls += 1; } } }, JOB, h.supabase, {});
+assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
+
+// Not reserved, or a reservation that cannot be read: no model call.
+for (const reservation of [null, { status: 'off' }, { status: 'replayed' }, { ...claim, message_id: 'x' },
+  { ...claim, turns: [] }, { ...claim, turns: [{ speaker: 'studio', text: 'Hello' }] }]) {
+  h = harness(reservation);
+  await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {});
+  assert.deepEqual(h.calls.map((c) => c.name), ['service_reserve_clef_reply_shadow']);
+}
+assert.equal(modelCalls, 0);
+
+// One call, both axes, and only bounded context leaves.
+h = harness();
+const requests = [];
+await runClefReplyShadow(env(async (model, request) => { requests.push({ model, request }); return answer; }), JOB, h.supabase,
+  { workflow_stage: 'new', waiting_on_candidate: 'artist', client_id: 'must-not-leak' });
+assert.equal(requests.length, 1);
+assert.equal(requests[0].model, '@cf/cloudflare/clef-2');
+assert.equal(Object.keys(requests[0].request.questions).length, 6);
+assert.deepEqual(Object.keys(requests[0].request.state).sort(),
+  ['has_upcoming_booking', 'relationship', 'turns', 'waiting_on_candidate', 'workflow_stage']);
+assert.ok(!JSON.stringify(requests[0].request).includes('must-not-leak'));
+assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['reply_required', 'potential_enquiry']);
+
+// Invalid, thrown and slow answers never read as closed or routine, and are not retried.
+for (const run of [async () => ({ model: 'other' }), async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
+  h = harness();
+  let calls = 0;
+  await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { timeoutMs: 20 });
+  assert.equal(calls, 1);
+  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
+}
+
+// Inside the job: a failing shadow changes nothing in the incumbent outcome or its writes.
+const stateAnswer = {
+  summary: 'New contact said hello.',
+  brief: {
+    project_summary: 'No project yet.', placement: null, style: null, colour: null, size: null,
+    cover_up_context: null, constraints: [], decisions_made: [], open_questions: [], promises_to_client: [],
+    last_interaction: 'Said hello.',
+    discussed: Object.fromEntries(['session_estimate', 'price', 'deposit', 'candidate_dates', 'confirmed_dates']
+      .map((key) => [key, { value: null, status: 'not_discussed' }])),
+  },
+  reply_state: 'reply_required',
+  next_action: { action_type: 'artist_review', reason: 'Look at the greeting.', priority: 'normal', missing_information: [] },
+};
+const stateTask = async () => ({ ok: true, json: stateAnswer, provider: 'qwen', model: '@cf/qwen/qwen3.8-27b',
+  attempts: [], routeSource: 'default', durationMs: 1 });
+const writes = (calls) => calls.filter((c) => !c.name.includes('clef') && c.name !== 'service_record_ai_run');
+const plain = harness();
+const before = await processCrmAgentJob({ CRM_AGENT_ENABLED: 'true', CRM_AGENT_CONTRACT: 'v2' }, JOB,
+  { supabase: plain.supabase, runTask: stateTask });
+const shadowed = harness();
+const after = await processCrmAgentJob(env(async () => { throw new Error('down'); }), JOB,
+  { supabase: shadowed.supabase, runTask: stateTask });
+assert.equal(after.outcome, before.outcome);
+assert.deepEqual(writes(shadowed.calls), writes(plain.calls));
+assert.ok(shadowed.calls.some((c) => c.name === 'service_record_clef_reply_shadow'));
+await processCrmAgentJob(env(async () => answer), JOB, { supabase: harness().supabase, runTask });
+console.log('Clef reply shadow tests passed.');

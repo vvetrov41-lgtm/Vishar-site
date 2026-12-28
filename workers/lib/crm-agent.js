@@ -26,6 +26,7 @@ import {
   diagnoseReferenceImageAnalysis, normalizeReferenceImageAnalysis, validateReferenceImageAnalysis,
 } from './ai/reference-image-schema.js';
 import { buildAiRunRecord, recordAiRun } from './ai/telemetry.js';
+import { runClefReplyShadow } from './ai/clef-reply-shadow.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATE_TASK = 'crm_client_state';
@@ -359,6 +360,10 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
     runs.push(record(drafted, drafted?.ok ? 'succeeded' : 'failed',
       drafted?.ok ? null : drafted?.errorCode ?? 'draft_rejected', draftInput.length, DRAFT_TASK));
   }
+
+  // Separate observation while this claim is still held; off by default and
+  // it cannot change anything this job writes.
+  await runClefReplyShadow(env, job, supabase, facts);
 
   const applied = await supabase.rpc('service_complete_client_ai_state_job', {
     p_job_id: job.job_id,
