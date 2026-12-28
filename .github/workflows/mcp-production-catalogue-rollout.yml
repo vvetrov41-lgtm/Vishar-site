@@ -74,7 +74,7 @@ jobs:
             [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 6 ]
             sed -n 5p "$RUNNER_TEMP/manifest.env" | grep -Fxq 'IMAGE_MAX_BYTES=1048576'
             sed -n 6p "$RUNNER_TEMP/manifest.env" | grep -Fxq 'IMAGE_ACTION_VERSION=9707d1c8-6b4f-4d3c-a679-a9f74308c8b8'
-          elif [ "$(sed -n 3p "$RUNNER_TEMP/manifest.env")" = 'CATALOGUE_DELTA=auth-lookup-status' ]; then
+          elif sed -n 3p "$RUNNER_TEMP/manifest.env" | grep -Exq 'CATALOGUE_DELTA=(auth-lookup-status|photo-preview-dormant)'; then
             [ "$GITHUB_RUN_ATTEMPT" = 1 ]
             [ "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
             [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 7 ]
@@ -117,12 +117,14 @@ jobs:
             cd "$RUNNER_TEMP/mcp-previous"
             npm ci --ignore-scripts
             node scripts/build-mcp-plugin-tools.mjs
-            MCP_EXPECT_MARKETING_TOOLS=true MCP_EXPECT_TIMING_TOOL=true MCP_EXPECT_PRIVATE_IMAGE_TOOLS="$( [ "$CATALOGUE_DELTA" = 'auth-lookup-status' ] && echo true || echo false )" node scripts/probe-mcp-plugin-production.mjs
+            MCP_EXPECT_MARKETING_TOOLS=true MCP_EXPECT_TIMING_TOOL=true MCP_EXPECT_PRIVATE_IMAGE_TOOLS="$( case "$CATALOGUE_DELTA" in auth-lookup-status|photo-preview-dormant) echo true ;; *) echo false ;; esac )" node scripts/probe-mcp-plugin-production.mjs
           )
           node scripts/mcp-catalogue-delta.mjs --self-test
           node scripts/mcp-catalogue-delta.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           if [ "$CATALOGUE_DELTA" = 'auth-lookup-status' ]; then
             node scripts/verify-mcp-auth-only-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          elif [ "$CATALOGUE_DELTA" = 'photo-preview-dormant' ]; then
+            node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           fi
           node --test scripts/test-guard-mcp-catalogue-release.mjs
           # Retain the pinned previous checkout for rollback catalogue acceptance.
@@ -168,10 +170,12 @@ jobs:
           vars.MCP_MARKETING_READS_ENABLED='true';
           // The image delta alone adds these two bindings; predecessor/rollback
           // and every existing catalogue delta retain the exact old topology.
-          if ((after && process.env.CATALOGUE_DELTA==='private-image-read') || process.env.CATALOGUE_DELTA==='auth-lookup-status') {
+          if ((after && process.env.CATALOGUE_DELTA==='private-image-read') || process.env.CATALOGUE_DELTA==='auth-lookup-status' || process.env.CATALOGUE_DELTA==='photo-preview-dormant') {
             assert.equal(process.env.IMAGE_MAX_BYTES,'1048576');
             vars.MCP_PRIVATE_IMAGE_READ_ENABLED='true';
             vars.MCP_PRIVATE_IMAGE_MAX_BYTES=process.env.IMAGE_MAX_BYTES;
+            // Dormant preview: no binding before or after rollback, strictly "false" on the candidate.
+            if (after && process.env.CATALOGUE_DELTA==='photo-preview-dormant') vars.MCP_PRIVATE_IMAGE_PREVIEW_ENABLED='false';
           }
           const serviceNames=['GPT_ACTIONS_SERVICE','MCP_RATE_LIMIT','META_DIAGNOSTIC_SERVICE'];
           assert.deepEqual([...m.keys()].sort(),[...Object.keys(vars),...serviceNames].sort());
@@ -199,7 +203,7 @@ jobs:
             assert.equal(active.versions[0].version_id,process.env.IMAGE_ACTION_VERSION);
             assert.equal(actionVersion.id,process.env.IMAGE_ACTION_VERSION);
             assert.equal(actionVersion.annotations?.['workers/message'],'Vishar GPT Worker rollout '+process.env.REVIEWED_RUNTIME);
-          } else if (process.env.CATALOGUE_DELTA==='auth-lookup-status') {
+          } else if (process.env.CATALOGUE_DELTA==='auth-lookup-status' || process.env.CATALOGUE_DELTA==='photo-preview-dormant') {
             assert.equal(process.env.IMAGE_ACTION_VERSION,'9707d1c8-6b4f-4d3c-a679-a9f74308c8b8');
             assert.equal(active.versions[0].version_id,process.env.IMAGE_ACTION_VERSION);
             assert.equal(actionVersion.id,process.env.IMAGE_ACTION_VERSION);
@@ -226,9 +230,12 @@ jobs:
           [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
           export MCP_RELEASE_MESSAGE="MCP catalogue rollout $APPROVED_SHA run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
           image_args=()
-          if [ "$CATALOGUE_DELTA" = 'private-image-read' ] || [ "$CATALOGUE_DELTA" = 'auth-lookup-status' ]; then
+          if [ "$CATALOGUE_DELTA" != 'scoped-optional-email-intake' ]; then
             [ "$IMAGE_MAX_BYTES" = '1048576' ]
             image_args=(--var MCP_PRIVATE_IMAGE_READ_ENABLED:true --var MCP_PRIVATE_IMAGE_MAX_BYTES:"$IMAGE_MAX_BYTES")
+          fi
+          if [ "$CATALOGUE_DELTA" = 'photo-preview-dormant' ]; then
+            image_args+=(--var MCP_PRIVATE_IMAGE_PREVIEW_ENABLED:false)
           fi
           node scripts/guard-mcp-catalogue-release.mjs -- npx wrangler deploy --config wrangler.mcp.production.toml --name "$WORKER_NAME" --strict \
             --tag "$APPROVED_SHA" --message "$MCP_RELEASE_MESSAGE" \
