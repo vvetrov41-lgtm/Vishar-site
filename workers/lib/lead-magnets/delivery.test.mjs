@@ -51,7 +51,7 @@ test('explicit public production delivery preserves both DB authorizations and s
  assert.equal((await drainLeadMagnetJobs(publicEnv,x)).results[0].outcome,'cancelled');assert.ok(!calls.some(c=>Array.isArray(c)&&c[0]==='send'));
 });
 
-test('D21 uses approved healed case, current prices and distinct tracked links',()=>{
+test('D21 uses approved before/fresh pairs, current prices and distinct tracked links',()=>{
  const msg=buildLeadMagnetMessage({...job,step:21,unsubscribe_token:unsub},seq);
  for(const amount of ['£140','£980','£1,960','£3,920','£8,820']){
   assert.ok(msg.body.includes(amount));assert.ok(msg.html.includes(amount));
@@ -59,7 +59,16 @@ test('D21 uses approved healed case, current prices and distinct tracked links',
  for(const link of ['day21_calculator','day21_estimate']){
   assert.ok(msg.body.includes(link));assert.ok(msg.html.includes(link));
  }
- assert.match(msg.html,/cover-up-email-sleeve-before\.jpg/);
- assert.match(msg.html,/cover-up-email-sleeve-healed\.jpg/);
+ const srcs=[...msg.html.matchAll(/<img\b[^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
+ assert.deepEqual(srcs,[
+  'https://vishartattoo.com/assets/lead-magnets/cover-up-email-alien-upper-before.jpg',
+  'https://vishartattoo.com/assets/lead-magnets/cover-up-email-alien-upper-fresh.jpg',
+  'https://vishartattoo.com/assets/lead-magnets/cover-up-email-alien-forearm-before.jpg',
+  'https://vishartattoo.com/assets/lead-magnets/cover-up-email-alien-forearm-fresh.jpg',
+ ]);
+ assert.doesNotMatch(msg.html,/data:image|sleeve-healed|#preview-unsubscribe/);
+ assert.match(msg.html,/mid-December/);
+ assert.match(msg.html,/mid-January/);
+ for(const format of [msg.body,msg.html])assert.match(format,/In my next email, I’ll show you both of these cover-ups again/);
  assert.throws(()=>buildLeadMagnetMessage({...job,step:21},seq));
 });
