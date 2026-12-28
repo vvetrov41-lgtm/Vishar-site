@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { LeadMagnetsPage } from '../pages/LeadMagnetsPage';
+import coverUpSequence from '../../../workers/lib/lead-magnets/sequence.json';
 
 const fixtures = vi.hoisted(() => ({ language: 'en', loadMarketingHub: vi.fn() }));
 vi.mock('../lib/i18n', () => ({ useLanguage: () => ({ language: fixtures.language, t: (key: string) => key }) }));
@@ -43,5 +44,33 @@ it('shows day 21 as well as earlier sequence steps and its delivery counts', asy
   fireEvent.click(await screen.findByRole('button', { name: 'Email sequences' }));
   expect(await screen.findByText('Day 14')).toBeInTheDocument();
   const day21 = await screen.findByText('Day 21');
-  expect(within(day21.parentElement!).getByText('Queued 4')).toBeInTheDocument();
+  const day21Row = within(day21.parentElement!);
+  const template = coverUpSequence.schedule.find(item => item.step === 21)!;
+  expect(day21Row.getByText('Queued 4')).toBeInTheDocument();
+  expect(day21Row.getByText(`Email 4 · ${template.subject}`)).toBeInTheDocument();
+  expect(day21Row.getByText('7 days after the Day 14 email was actually sent.')).toBeInTheDocument();
+  expect(day21Row.getByText(template.preheader!)).toBeInTheDocument();
+  expect(day21Row.getByText('Email text').parentElement?.querySelector('.marketing-email-body')?.textContent).toBe(template.body);
+  expect(screen.getByText('Sent means the mail provider accepted the email, not confirmed inbox delivery.')).toBeInTheDocument();
+});
+
+
+it('does not label mixed guide counts as the Cover-up Guide sequence', async () => {
+  fixtures.language = 'en';
+  fixtures.loadMarketingHub.mockResolvedValue({
+    guides: [
+      { id: 'guide-fixture', slug: 'cover-up-guide', artist_name: 'Fixture artist', nurture_enabled: true },
+      { id: 'other-guide', slug: 'another-guide', artist_name: 'Fixture artist', nurture_enabled: true },
+    ],
+    sources: [],
+    metrics: { requests: 11, recipients: 11, subscribers: 9, sent: 11, pdf_issues: 0,
+      enquiries: 0, consultations: 0, bookings: 0, completed_tattoo: 0 },
+    sequence: [{ step: 21, status: 'pending', count: 4 }],
+  });
+  render(<LeadMagnetsPage />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Email sequences' }));
+  const row = within((await screen.findByText('Day 21')).parentElement!);
+  expect(row.getByText('Queued 4')).toBeInTheDocument();
+  expect(row.queryByText(/How much does a tattoo cover-up cost/)).not.toBeInTheDocument();
+  expect(row.queryByText('Email text')).not.toBeInTheDocument();
 });
