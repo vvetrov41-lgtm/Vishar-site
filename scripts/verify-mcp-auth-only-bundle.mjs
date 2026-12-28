@@ -31,14 +31,25 @@ export const FORBIDDEN_COMPILED_DRIFT = [
 ];
 
 const DEPLOYABLE_MODULE_RE = /\.(mjs|js|cjs|wasm|txt|bin)$/;
-const NON_DEPLOYABLE_ARTIFACT_RE = /\.(mjs|js|cjs)\.map$/;
+const SOURCEMAP_SIDECAR_RE = /\.(mjs|js|cjs)\.map$/;
+const WRANGLER_README_RE =
+  /^This folder contains the built output assets for the worker "vishar-mcp-production" generated at (\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z)\.$/;
 
 function sha256(content) {
   return createHash('sha256').update(content).digest('hex');
 }
 
-export function collectCompiledModules(outdir) {
+export function validateWranglerReadme(content) {
+  const match = WRANGLER_README_RE.exec(content);
+  assert.ok(match, 'unexpected or tampered wrangler outdir README.md');
+  assert.ok(!Number.isNaN(Date.parse(match[1])), 'invalid timestamp in wrangler outdir README.md');
+  return match[1];
+}
+
+export function collectCompiledModules(outdir, { requireReadme = true } = {}) {
   const entries = [];
+  const sidecars = [];
+  let readmeContent = null;
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
@@ -47,7 +58,17 @@ export function collectCompiledModules(outdir) {
         continue;
       }
       const rel = relative(outdir, full);
-      if (NON_DEPLOYABLE_ARTIFACT_RE.test(entry.name)) continue;
+      if (rel === 'README.md') {
+        readmeContent = readFileSync(full, 'utf8');
+        validateWranglerReadme(readmeContent);
+        continue;
+      }
+      if (SOURCEMAP_SIDECAR_RE.test(entry.name)) {
+        const parsed = JSON.parse(readFileSync(full, 'utf8'));
+        assert.equal(parsed?.version, 3, `invalid source map sidecar ${rel}`);
+        sidecars.push(rel);
+        continue;
+      }
       assert.match(
         entry.name,
         DEPLOYABLE_MODULE_RE,
@@ -57,9 +78,15 @@ export function collectCompiledModules(outdir) {
     }
   }
   walk(outdir);
+  if (requireReadme) assert.ok(readmeContent !== null, 'missing expected wrangler outdir README.md');
   entries.sort((a, b) => a[0].localeCompare(b[0]));
   assert.ok(entries.length > 0, 'wrangler dry-run produced no compiled modules in ' + outdir);
-  return Object.fromEntries(entries);
+  const modules = Object.fromEntries(entries);
+  for (const mapRel of sidecars) {
+    const targetRel = mapRel.slice(0, -4);
+    assert.ok(Object.hasOwn(modules, targetRel), `orphan source map sidecar without module: ${mapRel}`);
+  }
+  return modules;
 }
 
 export function assertAuthOnlyCompiledEquivalence(

@@ -226,8 +226,16 @@ test('auth-lookup-status guard preserves full catalogue and fails closed on comp
   const out = mkdtempSync(join(tmpdir(), 'mcp-outdir-inv-'));
   try {
     writeFileSync(join(out, 'index.js'), 'export default {};');
-    writeFileSync(join(out, 'index.js.map'), '{}');
+    writeFileSync(join(out, 'index.js.map'), '{"version":3}');
+    assert.throws(() => collectCompiledModules(out), /missing expected wrangler outdir README\.md/);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "vishar-mcp-production" generated at 2026-12-28T19:51:00.000Z.');
     assert.deepEqual(Object.keys(collectCompiledModules(out)), ['index.js']);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "other-worker" generated at 2026-12-28T19:51:00.000Z.');
+    assert.throws(() => collectCompiledModules(out), /unexpected or tampered wrangler outdir README\.md/);
+    writeFileSync(join(out, 'README.md'), 'This folder contains the built output assets for the worker "vishar-mcp-production" generated at 2026-12-28T19:51:00.000Z.');
+    writeFileSync(join(out, 'orphan.js.map'), '{"version":3}');
+    assert.throws(() => collectCompiledModules(out), /orphan source map sidecar/);
+    rmSync(join(out, 'orphan.js.map'));
     writeFileSync(join(out, 'unexpected.json'), '{}');
     assert.throws(() => collectCompiledModules(out), /unexpected output artifact/);
   } finally { rmSync(out, { recursive: true, force: true }); }
