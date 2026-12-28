@@ -12,7 +12,6 @@ export const syntheticScope = [{ id: A, name: 'Artist A' }, { id: B, name: 'Arti
 
 export const syntheticConfig: FinanceGoalsConfig = {
   currency: 'GBP',
-  combinedGoal: 7000,
   participants: [{ artistId: A, netGoal: 4000 }, { artistId: B, netGoal: 3000 }],
   surplusFrom: A,
 };
@@ -35,8 +34,8 @@ export function statistics(window: Period, a: StatisticsStudioShare | null, b: S
 
 export function forecasts(window: Period): MonthForecast[] {
   return [
-    { artistId: A, ...window, currency: 'GBP', net: 520, sessions: 1, unpricedSessions: 0 },
-    { artistId: B, ...window, currency: 'GBP', net: 350, sessions: 1, unpricedSessions: 1 },
+    { source: 'confirmed_month_net', artistId: A, ...window, currency: 'GBP', net: 520, sessions: 1, unpricedSessions: 0 },
+    { source: 'confirmed_month_net', artistId: B, ...window, currency: 'GBP', net: 350, sessions: 1, unpricedSessions: 1 },
   ];
 }
 

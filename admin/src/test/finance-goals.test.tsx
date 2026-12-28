@@ -32,7 +32,7 @@ describe('goal configuration', () => {
     const [a, b] = syntheticConfig.participants;
     expect(parseFinanceGoalsConfig(syntheticConfig)).toEqual(syntheticConfig);
     for (const bad of [
-      null, undefined, {}, { ...syntheticConfig, combinedGoal: 0 }, { ...syntheticConfig, currency: 'EUR' },
+      null, undefined, {}, { ...syntheticConfig, currency: 'EUR' },
       { ...syntheticConfig, participants: [a] }, { ...syntheticConfig, participants: [a, b, b] },
       { ...syntheticConfig, participants: [a, a] }, { ...syntheticConfig, participants: [a, { ...b, netGoal: Number.NaN }] },
       { ...syntheticConfig, surplusFrom: 'someone-else' },
@@ -45,7 +45,7 @@ describe('goal figures', () => {
     const { artists: [a, b], combined } = build(shareA, shareB);
     expect(a).toMatchObject({ net: 468000, surplus: 68000, creditedOut: 68000, creditedIn: 0 });
     expect(b).toMatchObject({ net: 210000, shortfall: 90000, creditedIn: 68000, remaining: 22000 });
-    expect(combined).toMatchObject({ gross: 930000, rent: 252000, net: 678000, shortfall: 22000, unpaidSessions: 1 });
+    expect(combined).toMatchObject({ goal: 700000, gross: 930000, rent: 252000, net: 678000, shortfall: 22000, unpaidSessions: 1 });
   });
   it('never credits more than the other artist lacks', () => {
     const { artists: [a, b] } = build(shareA, share(8, 4000, 1200));
@@ -142,6 +142,46 @@ it('plans from a declared reserve within its cap, once per key, and carries the 
   // Earned net, credit and the combined total never change.
   expect(view).toEqual(untouched);
   expect(view.combined).toMatchObject({ net: 678000, shortfall: 22000 });
+});
+
+it('treats malformed server figures as unknown, never zero, and plans nothing from them', () => {
+  const october = { year: 2026, month: 10 };
+  const good = statistics(OCT, shareA, shareB);
+  const expectUnknown = (result: typeof good, name: string) => {
+    const view = buildFinanceGoals(syntheticConfig, result, OCT)!;
+    expect(view.artists[1], name).toMatchObject({ status: 'unavailable' });
+    expect(view.artists[1], name).not.toHaveProperty('net');
+    expect(view.combined, name).not.toHaveProperty('net');
+    expect(readReserve(syntheticPlan, view, october)![1], name).toMatchObject({ status: 'review', reason: 'figures' });
+    expect(recordReserveEvent(syntheticPlan, view, { key: 'k', artistId: B, month: october, kind: 'allocate', amount: 1 }), name)
+      .toEqual({ refused: 'figures' });
+  };
+  const zero = share(0, 0, 0);
+  expect(build(shareA, zero).artists[1]).toMatchObject({ status: 'ready', net: 0 });
+  for (const field of ['gross', 'studio_fee', 'artist_net', 'sessions', 'incomplete_sessions', 'unpaid_sessions'] as const) {
+    // A zero month is the case where a coerced blank would have passed as ready.
+    for (const value of [null, undefined, '', ' ', '0', false, [], Number.NaN, Infinity, 1e300, -1, 0.001]) {
+      expectUnknown(statistics(OCT, shareA, { ...zero, [field]: value } as unknown as StatisticsStudioShare), `${field}: ${String(value)}`);
+    }
+  }
+  expectUnknown(statistics(OCT, shareA, { ...shareB, artist_net: 2100.01 }), 'totals disagree');
+  expectUnknown(statistics(OCT, shareA, { ...shareB, sessions: 0 }), 'money without sessions');
+  const [a, b] = good.artists;
+  for (const artists of [[a, b, b], [b, b], [a, b, { ...b, artist_id: 'someone-else' }], [b], null]) {
+    expectUnknown({ ...good, artists } as unknown as typeof good, 'not exactly two');
+  }
+  expect(readReserve({ ...syntheticPlan, eligible: [...syntheticPlan.eligible, syntheticPlan.eligible[1]] }, build(shareA, shareB), october)![1])
+    .toMatchObject({ status: 'review', reason: 'conflict' });
+
+  // One bad, repeated or unknown entry hides the forecast and leaves net alone.
+  const [first, second] = forecasts(OCT);
+  for (const bad of [
+    { ...second, net: null }, { ...second, net: '' }, { ...second, sessions: 1.5 }, { ...second, unpricedSessions: null },
+    { ...second, source: undefined }, { ...second, currency: 'EUR' }, { ...second, to: '' },
+    { ...second, artistId: 'someone-else' }, first, null,
+  ]) {
+    expect(buildFinanceGoals(syntheticConfig, good, OCT, [first, bad] as typeof first[])).toEqual(build(shareA, shareB));
+  }
 });
 
 it('reads both artists in one get_statistics call', async () => {

@@ -9,7 +9,7 @@
 //
 // Input amounts are pounds, results whole pence. Contract: specs/finance-goal-rings.
 
-import type { ArtistGoal, FinanceGoalsView, GoalMonth } from './finance-goals';
+import { exactPence, type ArtistGoal, type FinanceGoalsView, type GoalMonth } from './finance-goals';
 
 export type ReserveEventKind =
   /** Counts reserve towards the month's goal and adds the same rent debt. */
@@ -40,7 +40,7 @@ export interface ReserveEvent {
 export interface ReservePlan {
   enabled: boolean;
   currency: 'GBP';
-  /** Months the owner opened for one artist. */
+  /** One artist's month the owner has opened to settle. Never opened by a date. */
   eligible: { artistId: string; month: GoalMonth }[];
   /** Owner's own statement for the month, before that month's allocations. */
   declarations: { artistId: string; month: GoalMonth; availableReserve: number; unpaidRent: number }[];
@@ -86,13 +86,6 @@ export type ReserveState = { artistId: string; allocations: { key: string; amoun
 const monthIndex = (month: GoalMonth) => month.year * 12 + month.month;
 const sameMonth = (a: GoalMonth, b: GoalMonth) => monthIndex(a) === monthIndex(b);
 
-/** Exact pence, or null: a third decimal is refused rather than rounded. */
-function exactPence(pounds: unknown): number | null {
-  if (typeof pounds !== 'number' || !Number.isFinite(pounds)) return null;
-  const value = Math.round(pounds * 100);
-  return Math.abs(pounds * 100 - value) < 1e-6 && Number.isSafeInteger(value) ? value : null;
-}
-
 /** A typed amount in pounds, or null. */
 export function parsePounds(text: string): number | null {
   return /^\d{1,7}([.,]\d{1,2})?$/.test(text.trim()) ? Number(text.trim().replace(',', '.')) : null;
@@ -101,13 +94,16 @@ export function parsePounds(text: string): number | null {
 const isMonth = (month: GoalMonth | undefined) =>
   !!month && Number.isInteger(month.year) && Number.isInteger(month.month) && month.month >= 1 && month.month <= 12;
 
+const isText = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+
 function validEvent(event: ReserveEvent): boolean {
+  if (!event) return false;
   const amount = exactPence(event.amount);
-  const noted = Boolean(event.note?.trim());
-  if (!event.key || !event.artistId || !isMonth(event.month) || amount === null) return false;
+  const noted = isText(event.note);
+  if (!isText(event.key) || !isText(event.artistId) || !isMonth(event.month) || amount === null) return false;
   switch (event.kind) {
     case 'allocate': case 'repay': return amount > 0;
-    case 'reverse': return amount > 0 && Boolean(event.reverses) && noted;
+    case 'reverse': return amount > 0 && isText(event.reverses) && noted;
     case 'adjust': return amount !== 0 && noted;
     default: return false;
   }
@@ -186,9 +182,11 @@ function readArtistReserve(plan: ReservePlan, view: FinanceGoalsView, artist: Ar
   const log = readLog(events, artistId, shown);
   if (!log) return review('conflict');
 
-  const here = (one: { artistId: string; month: GoalMonth }) => one.artistId === artistId && isMonth(one.month) && sameMonth(one.month, shown);
+  const here = (one: { artistId: string; month: GoalMonth }) => one?.artistId === artistId && isMonth(one.month) && sameMonth(one.month, shown);
   const allocated = log.allocations.reduce((sum, one) => sum + one.amount, 0);
-  if (!plan.eligible.some(here)) {
+  const opened = plan.eligible.filter(here).length;
+  if (opened > 1) return review('conflict', log);
+  if (!opened) {
     if (allocated > 0) return review('ineligible', log);
     return {
       artistId, status: 'ready', open: false, declaredReserve: 0, declaredUnpaid: 0, allocated: 0, available: 0,
@@ -220,7 +218,7 @@ function readArtistReserve(plan: ReservePlan, view: FinanceGoalsView, artist: Ar
  */
 export function recordReserveEvent(plan: ReservePlan, view: FinanceGoalsView, event: ReserveEvent):
   { plan: ReservePlan } | { refused: ReserveReview } {
-  if (!plan.enabled || !validEvent(event)) return { refused: 'invalid' };
+  if (plan.enabled !== true || !validEvent(event)) return { refused: 'invalid' };
   const earlier = plan.events.find((one) => one.key === event.key);
   if (earlier) return sameEvent(earlier, event) ? { plan } : { refused: 'conflict' };
   const next = { ...plan, events: [...plan.events, event] };

@@ -13,9 +13,7 @@ import type { StatisticsResult } from './statistics-api';
 
 export interface FinanceGoalsConfig {
   currency: 'GBP';
-  /** Set on its own, never derived from the two personal goals. Pounds. */
-  combinedGoal: number;
-  /** Net goals in pounds, in display order. */
+  /** Net goals in pounds, in display order. The combined goal is their sum. */
   participants: readonly [FinanceGoalParticipant, FinanceGoalParticipant];
   /** The one artist whose surplus may count towards the other; null for none. */
   surplusFrom: string | null;
@@ -38,11 +36,13 @@ export interface GoalMonth {
  * mixes in estimates and is before rent. Absent until the server returns it.
  */
 export interface MonthForecast {
+  /** Names the exact source; anything else is not this figure and is hidden. */
+  source: 'confirmed_month_net';
   artistId: string;
   from: string;
   to: string;
-  currency: string;
-  /** Pounds, only sessions with a saved price. */
+  currency: 'GBP';
+  /** Pounds, only sessions with a saved price, each counted once. */
   net: number;
   sessions: number;
   unpricedSessions: number;
@@ -102,14 +102,27 @@ export interface FinanceGoalsView {
 // Configuration: absent, malformed or partial means the feature is off
 // ---------------------------------------------------------------------------
 
-const pence = (pounds: number) => Math.round(pounds * 100);
-const isGoal = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && pence(value) > 0;
+/**
+ * Whole pence, or null. Only a real number that is exactly pounds and pence
+ * passes: null, a blank, text, NaN, an overflow or a third decimal is unknown,
+ * and unknown is never zero.
+ */
+export function exactPence(pounds: unknown): number | null {
+  if (typeof pounds !== 'number' || !Number.isFinite(pounds)) return null;
+  const value = Math.round(pounds * 100);
+  return Number.isSafeInteger(value) && value / 100 === pounds ? value : null;
+}
+const nonNegativePence = (value: unknown) => {
+  const amount = exactPence(value);
+  return amount !== null && amount >= 0 ? amount : null;
+};
+const count = (value: unknown) => (Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null);
+const isGoal = (value: unknown): value is number => (exactPence(value) ?? 0) > 0;
 
 export function parseFinanceGoalsConfig(value: unknown): FinanceGoalsConfig | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Partial<FinanceGoalsConfig>;
-  if (raw.currency !== 'GBP' || !isGoal(raw.combinedGoal)) return null;
+  if (raw.currency !== 'GBP') return null;
   const people: unknown = raw.participants;
   if (!Array.isArray(people) || people.length !== 2) return null;
   if (!people.every((one) => one && typeof one.artistId === 'string' && one.artistId && isGoal(one.netGoal))) return null;
@@ -119,7 +132,6 @@ export function parseFinanceGoalsConfig(value: unknown): FinanceGoalsConfig | nu
   if (surplusFrom !== null && surplusFrom !== first.artistId && surplusFrom !== second.artistId) return null;
   return {
     currency: 'GBP',
-    combinedGoal: raw.combinedGoal,
     participants: [
       { artistId: first.artistId, netGoal: first.netGoal },
       { artistId: second.artistId, netGoal: second.netGoal },
@@ -168,8 +180,14 @@ export function buildFinanceGoals(
 ): FinanceGoalsView | null {
   if (!coversWindow(result, window)) return null;
 
+  const ids = config.participants.map((participant) => participant.artistId);
+  // The answer must be for exactly these two, once each.
+  const answers: unknown = result.artists;
+  const exact = Array.isArray(answers) && answers.length === 2
+    && ids.every((id) => answers.some((artist) => artist?.artist_id === id));
+  const ahead = readForecasts(forecasts, ids, window);
   const [first, second] = config.participants.map((participant) =>
-    readArtist(participant, result, window, forecasts)) as [ArtistGoal, ArtistGoal];
+    readArtist(participant, exact ? result : null, ahead)) as [ArtistGoal, ArtistGoal];
 
   // One direction only, and capped twice: by the giver's surplus and by what
   // the other artist still lacks. It moves progress, never money.
@@ -182,54 +200,68 @@ export function buildFinanceGoals(
     taker.remaining = taker.shortfall - credit;
   }
 
-  return { combined: combine(pence(config.combinedGoal), first, second), artists: [first, second] };
+  return { combined: combine(first, second), artists: [first, second] };
 }
 
-function readArtist(
-  participant: FinanceGoalParticipant,
-  result: StatisticsResult,
-  window: Period,
-  forecasts: readonly MonthForecast[],
-): ArtistGoal {
-  const goal = pence(participant.netGoal);
+type Ahead = NonNullable<ReadyFigures['forecast']>;
+
+/** One bad, repeated or unknown entry hides the whole forecast. */
+function readForecasts(entries: readonly MonthForecast[], ids: readonly string[], window: Period): Map<string, Ahead> {
+  const read = new Map<string, Ahead>();
+  for (const entry of entries) {
+    const net = nonNegativePence(entry?.net);
+    const sessions = count(entry?.sessions);
+    const unpricedSessions = count(entry?.unpricedSessions);
+    if (
+      net === null || sessions === null || unpricedSessions === null || (sessions === 0 && net > 0)
+      || entry.source !== 'confirmed_month_net' || entry.currency !== 'GBP'
+      || !coversWindow(entry, window) || !ids.includes(entry.artistId) || read.has(entry.artistId)
+    ) return new Map();
+    read.set(entry.artistId, { net, sessions, unpricedSessions });
+  }
+  return read;
+}
+
+function readArtist(participant: FinanceGoalParticipant, result: StatisticsResult | null, ahead: Map<string, Ahead>): ArtistGoal {
+  const goal = exactPence(participant.netGoal)!;
   const artistId = participant.artistId;
   const missing = (status: MissingFigures['status'], incompleteSessions = 0, unpaidSessions = 0): ArtistGoal =>
     ({ artistId, status, goal, incompleteSessions, unpaidSessions });
 
-  const answers = result.artists.filter((artist) => artist.artist_id === artistId);
-  const share = answers.length === 1 && answers[0].finance ? answers[0].current.finance?.studio_share : undefined;
-  if (!share) return missing('unavailable');
+  const answer = result?.artists.find((artist) => artist.artist_id === artistId);
+  const share = answer?.finance === true ? answer.current?.finance?.studio_share : undefined;
+  if (!share || typeof share.currency !== 'string') return missing('unavailable');
 
-  const incomplete = Number(share.incomplete_sessions);
-  const unpaid = Number(share.unpaid_sessions);
+  const paid = count(share.sessions);
+  const incomplete = count(share.incomplete_sessions);
+  const unpaid = count(share.unpaid_sessions);
+  if (paid === null || incomplete === null || unpaid === null) return missing('unavailable');
   if (share.currency !== 'GBP' || incomplete > 0) return missing('incomplete', incomplete, unpaid);
 
-  const gross = pence(Number(share.gross));
-  const rent = pence(Number(share.studio_fee));
-  const net = pence(Number(share.artist_net));
-  // Consistency check on the server's own figures, not a second rent rule.
-  // The comparison is also false for a NaN from a missing field.
-  if (!(incomplete === 0 && unpaid >= 0 && rent >= 0 && net >= 0 && gross - rent === net)) return missing('unavailable');
+  const gross = nonNegativePence(share.gross);
+  const rent = nonNegativePence(share.studio_fee);
+  const net = nonNegativePence(share.artist_net);
+  // The server's own figures must agree. This is not a second rent rule.
+  if (gross === null || rent === null || net === null || gross - rent !== net || (paid === 0 && gross > 0)) {
+    return missing('unavailable');
+  }
 
-  const ahead = forecasts.find((entry) =>
-    entry.artistId === artistId && entry.currency === 'GBP' && coversWindow(entry, window) && entry.net >= 0);
   const shortfall = Math.max(0, goal - net);
   return {
     artistId, status: 'ready', goal, gross, rent, net,
     surplus: Math.max(0, net - goal),
     shortfall,
-    paidSessions: Number(share.sessions),
+    paidSessions: paid,
     unpaidSessions: unpaid,
-    forecast: ahead
-      ? { net: pence(ahead.net), sessions: ahead.sessions, unpricedSessions: ahead.unpricedSessions }
-      : null,
+    forecast: ahead.get(artistId) ?? null,
     creditedIn: 0,
     creditedOut: 0,
     remaining: shortfall,
   };
 }
 
-function combine(goal: number, first: ArtistGoal, second: ArtistGoal): CombinedGoal {
+function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
+  const goal = first.goal + second.goal;
   if (first.status !== 'ready' || second.status !== 'ready') {
     const either = [first, second];
     return {

@@ -26,14 +26,21 @@ Rent is calculated, not proof of a transfer. Deposits and receipts are not read.
    what that artist still lacks. One direction only; `surplusFrom: null` turns it off.
 2. Credit is progress. Neither net changes, and the two are shown on separate lines.
 3. The combined ring adds the two nets. Credit is never added: it is already in the
-   giver's net. The combined goal is configured on its own, not summed.
+   giver's net. The combined goal is the sum of the two private goals.
 4. If either artist is incomplete, unauthorized or in another currency, there is no
    combined total and no credit. A complete artist still shows their own ring.
 5. An answer for another month is refused, so a slow reply cannot appear under a new
    month's name.
 6. Confirmed future work is an optional thin arc, off at first, never part of net.
+   One bad, repeated or unknown entry, or another source, hides it whole.
 7. No configuration, a malformed one, or a participant outside the viewer's artist
    scope: the card does not render and nothing is read.
+
+Server figures are taken as they are or not at all. Amounts must be real numbers in exact
+pounds and pence, counts whole and not negative, value less rent equal to net, and the
+answer for exactly the two artists, once each. A missing, blank, null or contradictory
+field makes that artist unavailable. It is never read as zero, and nothing can be planned
+from it. The figures are aggregates, so counting each session once is the server's part.
 
 ## What the server cannot answer yet
 
@@ -53,9 +60,11 @@ never marks rent as paid. Statistics calculates studio rent; it does not show th
 reserve exists or that rent is unpaid. Both amounts come only from the owner's
 declaration, and neither is ever derived.
 
-8. Off without an enabled private plan. An artist and month must be opened by the owner,
-   with one declaration for that month: reserve available and rent unpaid. A reserve
-   above the unpaid rent is refused.
+8. Off without an enabled private plan. The owner opens one artist's month to settle it,
+   when they decide: no calendar cutoff, since the last working day can come before the
+   month ends, and nothing opens or applies itself. It takes one
+   declaration for that month: reserve available and rent unpaid. A reserve above the
+   unpaid rent is refused.
 9. A month's planned total is at most the smaller of the goal shortfall **after credit**
    and the declared reserve. Every amount is typed and submitted by a person.
 10. Net, credited progress and planned progress are three separate lines. The percent

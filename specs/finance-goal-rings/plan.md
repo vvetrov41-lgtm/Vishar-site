@@ -22,7 +22,8 @@ A migration is needed. A build variable would put the goals in the public CRM bu
 and browser storage is neither private nor shared between devices.
 
 - One table in `crm_private`, no API grants, no seed rows, `enabled` false by default:
-  the two artists, two net goals, combined goal, giver, first month in force.
+  exactly two artists, their net goals, giver, first month in force. The combined goal
+  is their sum and is not stored.
 - One read function, `get_finance_goals(p_month)`, for `authenticated`. It returns
   `FinanceGoalsConfig` only when enabled, the caller is on the owner's explicit viewer
   list, and `has_artist_capability(artist, 'view_finance')` holds for **both** artists.
@@ -47,13 +48,17 @@ the Monzo ledger. Tables in `crm_private`, RLS on, no grants to any API role:
   returns the stored event for a repeated key with the same content and refuses other
   content, then rechecks rules 8 to 14 against `get_statistics` figures read in the same
   transaction. The browser check is a convenience, not the gate.
+- An allocation is accepted only from the owner, inside a month they have opened to
+  settle, for the exact artist and month. It carries the shortfall and reserve the owner
+  saw; if either differs from the server's reading, it is refused and shown again. No
+  schedule, trigger or date creates one. The preview may be tried on any day.
 - Author and time are set by the server. Changing a declaration writes an audit row.
 - pgTAP: two concurrent allocations, repeated key, cap, reversal once, repayment above
   debt, one artist only, no change in any payment, receipt or session row.
 
 ## 3. Month forecast: optional, separate proposal
 
-Per artist: confirmed sessions from now to the end of the month, saved GBP price only,
+Per artist, tagged `confirmed_month_net`: distinct confirmed sessions from now to the end of the month, saved GBP price only,
 less `studio_fee_for_price` with the guest rate, plus a count left out for no price.
 Skip it if the overlay is not worth a change to the statistics core.
 
@@ -65,8 +70,5 @@ section. Then exact-head CI, independent review and the usual release approval.
 ## Owner decisions
 
 1. Who is on the viewer list.
-2. Whether the combined goal equals the two personal goals or is its own number.
-3. Whether step 3 is wanted.
-4. From when a month may be planned. Today opening it is the only gate; there is no
-   fixed "last days of the month" rule.
-5. Whether viewers other than the owner may see the reserve and the debt.
+2. Whether step 3 is wanted.
+3. Whether viewers other than the owner may see the reserve and the debt.
