@@ -143,7 +143,7 @@ function ruledEnquiry({text,relationship,confirmedBooking,enquiry}) {
 // Combined response projection preserves the exact legacy reply decoder and
 // thresholds even if enquiry fields are malformed/missing. Unknown keys make
 // the new axis invalid, not permission to discard the independent reply.
-export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,candidateResult=null}={}) {
+export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,contextComplete=true,candidateResult=null}={}) {
   const writerReplyState=states.has(incumbentReplyState)?incumbentReplyState:'unclear';
   if(mode!=='shadow'||admitted!==true||currentExactEvent!==true)
     return Object.freeze({writerReplyState,shadow:null});
@@ -166,10 +166,18 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
   const heldReply=reply==='no_reply_needed'&&isEmojiOnlyText(text);
   const ruled=identityKnown?ruledEnquiry({text,relationship,confirmedBooking,enquiry}):null;
   const overruled=ruled!==null&&ruled!==enquiry;
+  let replyState=heldReply?'unclear':reply??'unclear';
+  let replyStatus=heldReply?'server_rule':reply===null?'invalid':reply==='unclear'?'abstained':'classified';
+  let enquiryState=overruled?ruled:enquiry??'review';
+  let enquiryStatus=!identityKnown?'upstream_unknown':overruled?'server_rule':enquiry===null?'invalid':enquiry==='review'?'abstained':'classified';
+  // With earlier turns missing, the model's reading closes nothing. A deterministic
+  // rule rests on the current text and server facts, so it stands.
+  if(contextComplete!==true){
+    if(replyState==='no_reply_needed'){ replyState='unclear'; replyStatus='server_rule'; }
+    if(ruled==='existing_request') enquiryStatus='server_rule';
+    else if(enquiryState==='no_new_enquiry'||enquiryState==='existing_request'){ enquiryState='review'; enquiryStatus='server_rule'; }
+  }
   return Object.freeze({writerReplyState,shadow:Object.freeze({
-    contract:CLEF_ENQUIRY_CONTRACT,model:CLEF_REPLY_MODEL,replyState:heldReply?'unclear':reply??'unclear',
-    replyStatus:heldReply?'server_rule':reply===null?'invalid':reply==='unclear'?'abstained':'classified',
-    enquiryState:overruled?ruled:enquiry??'review',
-    enquiryStatus:!identityKnown?'upstream_unknown':overruled?'server_rule':enquiry===null?'invalid':enquiry==='review'?'abstained':'classified',
+    contract:CLEF_ENQUIRY_CONTRACT,model:CLEF_REPLY_MODEL,replyState,replyStatus,enquiryState,enquiryStatus,
   })});
 }

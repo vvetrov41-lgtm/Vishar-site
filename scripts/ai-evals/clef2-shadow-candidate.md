@@ -19,9 +19,15 @@ The authoritative relationship fact must travel with the exact event/admission i
 
 ## Shadow runtime (source only, off)
 
-`processClientStateJobV2` calls `runClefReplyShadow` while the job claim is still held. A call needs all of these: Worker variable `CLEF_REPLY_SHADOW=shadow`, a fresh reading of the shared account's Neuron usage with room left, the reply-writer admission (`writer_since`) and `clef_reply_shadow_admission.daily_call_limit > 0` (0 to 200, default 0). Evidence lives in `crm_private.clef_reply_shadow_evidence` with its own model and contract; no consumer reads it, and the incumbent brief, `p_provider`, `p_model` and reply mark are unchanged.
+`processClientStateJobV2` calls `runClefReplyShadow` while the job claim is still held. A call needs all of these: Worker variable `CLEF_REPLY_SHADOW=shadow`, a fresh reading of the shared account's Neuron usage with room left, the reply-writer admission (`writer_since`) and a live pilot admission (see Budget). Evidence lives in `crm_private.clef_reply_shadow_evidence` with its own model and contract; no consumer reads it, and the incumbent brief, `p_provider`, `p_model` and reply mark are unchanged.
 
 A message is eligible only if it is the latest inbound text, at most 2000 characters, bound by this job's writer claim, with the account recorded at ingestion. It is reserved once, before the call. One call, 3 s timeout, no retry or fallback; an invalid or late answer is stored as `unclear` / `review`.
+
+### Context provenance
+
+Up to four earlier text turns go with the current one. An earlier turn is sent only if ingestion recorded both the same account and the same client for it (`communication_message_accounts`; the client is stamped by the database from `20261227170000` on, with no backfill). Anything else is omitted, never replaced by older history, and the context is marked incomplete. Turns dropped to fit the request size count the same way. The current message needs the recorded account; it is refused if it was recorded for another client. With incomplete context a model answer closes nothing: `no_reply_needed` becomes `unclear`, and `no_new_enquiry` or a model-read `existing_request` becomes `review`.
+
+Expect this often. CRM sends record no account, so a conversation the studio answered from the CRM is incomplete, and so is all history from before the migration. A new contact's first message can also miss the client stamp if it was linked after ingestion.
 
 ## Combined six-question batch, contract v1
 
@@ -48,22 +54,30 @@ Reply misses: a standalone 👍 text was closed (expected unclear), and a future
 
 ## Budget: blocked, so no call can be made
 
-The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)). A call cap limits calls, not Neurons: at about 47 Neurons per six-question request (from the combined batch below), the cap's maximum of 200 calls would take 9,400 of the 10,000 on their own.
+The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)).
 
-The guard in `clef-reply-shadow.js` asks for an account usage reading no older than 60 s from the same UTC day, and requires the used amount plus a worst-case call (byte count taken as tokens, 48,000 byte ceiling) plus a 5,000 reserve for other traffic to fit in 10,000. A missing, unreadable, stale or insufficient reading means no reservation and no call.
+**Own spend, bounded in the database.** The serialized request is at most 16,384 bytes. With a 1,024 byte margin and every byte counted as a token, one call is reserved as 380 Neurons. This is an estimate, not a measured bill. `service_reserve_clef_reply_shadow` takes it before the provider is called, in an append-only ledger with no foreign key: no error, unknown outcome or erase returns it, and one event is reserved once. The pilot admission needs all of a budget name, day and month limits for calls and Neurons (all 0 as installed; at most 5,000 Neurons a day and 155,000 a month) and an expiry no more than 14 days after the last change. Spend is counted across budget names.
 
-**Blocker:** this repository has no reader for account usage. The AI binding does not report it, the dashboard is for people, and an API reading would need a new credential. No caller supplies the reader, and no flag or variable can stand in for it. Even a reader would only be a snapshot: other traffic can spend the rest before the call is billed. Keep the variable unset and the limit at 0 until the account itself cannot charge (a confirmed Workers Free plan, or a hard account-side stop) and a separately reviewed reader exists. Shadow calls would still share the allowance the incumbent writer depends on.
+**Account usage, HOLD.** `workers/lib/ai/clef-account-usage.js` defines what a reader must return: the account's UTC-day total from an unsampled aggregate, complete to within 60 s. It returns no reader, and no flag or variable can stand in for it. Checked 2026-12-28:
+
+- The [Analytics SQL API](https://developers.cloudflare.com/analytics/sql-api/datasets/) documents no Workers AI dataset. Its catalog is per account and needs a token to list, so one may exist; its event datasets are often adaptively sampled.
+- The GraphQL dataset seen for Workers AI (`aiInferenceAdaptiveGroups.totalNeurons`, from a community post, not the documentation) is adaptive, and Cloudflare says [GraphQL analytics are not a billing measure](https://developers.cloudflare.com/analytics/graphql-api/).
+
+For a later, separately approved step: the narrowest grant is read-only Account Analytics, either an API token with only that permission on this account or the [Analytics SQL Worker binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/). Both can read every analytics dataset of the account, not only Workers AI. First use it to list the catalog; if no unsampled Neuron aggregate with a known completeness time is there, the HOLD stays.
+
+Even with a reader, a reading lags and other traffic runs in parallel, so on Workers Paid it cannot guarantee a zero bill. No paid remainder is approved. Keep the variable unset and the limits at 0 unless the account itself cannot charge (a confirmed Workers Free plan or a hard account-side stop) or the owner approves a residual. Shadow calls would still share the allowance the incumbent writer depends on.
 
 Model usage is not stored. Actual Neurons are read from the Workers AI dashboard, read only.
 
 ## Gates and acceptance
 
-1. Release 20261227150000 and 20261227160000 through the protected database path. Installed, they do nothing.
-2. Resolve the budget blocker above.
-3. Admit the writer, then set a small cap, then the Worker variable.
+1. Release 20261227150000, 160000 and 170000 through the protected database path. Installed, they do nothing. They must land before any later-numbered migration on the base branch, or be renumbered.
+2. Resolve the budget blocker above, with a reviewed reader.
+3. Verify on the live ledger that new inbound and echo messages record account and client.
+4. Admit the writer, then the pilot limits and expiry, then the Worker variable.
 
 Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and dashboard Neurons. Count two groups separately, outside those rates: `enquiry_status = 'upstream_unknown'` (relationship not established) and rows still `reserved` (a call was admitted and no response was recorded). Contract v2 (prompt and server rules) has not been measured against the live model; the offline vectors in `clef-reply-enquiry-contract.test.mjs` check decoding and rules only. Report `server_rule` rows separately: they are not model results.
 
 A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
 
-Rollback: unset the variable, or set the cap to 0. No data the CRM shows depends on these tables.
+Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new reservations, and a lowered limit makes an in-flight answer stale. Leave the tables. Never delete or edit ledger rows. No data the CRM shows depends on them.

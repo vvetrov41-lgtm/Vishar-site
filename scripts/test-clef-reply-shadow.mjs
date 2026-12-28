@@ -2,7 +2,8 @@
 // Synthetic only: the Clef shadow seam inside the v2 client-state job.
 import assert from 'node:assert/strict';
 import { processCrmAgentJob } from '../workers/lib/crm-agent.js';
-import { MAX_CALL_NEURONS, runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
+import { ACCOUNT_USAGE_HOLD, accountNeuronReader } from '../workers/lib/ai/clef-account-usage.js';
+import { MAX_CALL_NEURONS, MAX_REQUEST_BYTES, runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
 
 const JOB = {
   job_id: '33333333-3333-4333-8333-333333333333', lease_token: '44444444-4444-4444-8444-444444444444',
@@ -21,7 +22,7 @@ const JOB = {
 };
 const MESSAGE = '55555555-5555-4555-8555-555555555555';
 const claim = { status: 'reserved', message_id: MESSAGE, relationship: 'new_contact',
-  has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
+  context_complete: true, has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
 const noul = (n) => ({ type: 'noul', noul: n });
 const answer = { model: '@cf/cloudflare/clef-2', answers: {
   reply_needed: noul(0.95), closure: noul(0.05), new_enquiry: noul(0.05), existing_request: noul(0.05),
@@ -37,7 +38,9 @@ function harness(reservation = claim) {
   } } };
 }
 const env = (run) => ({ CRM_AGENT_ENABLED: 'true', CRM_AGENT_CONTRACT: 'v2', CLEF_REPLY_SHADOW: 'shadow', AI: { run } });
-const room = async () => ({ source: 'cloudflare_account_usage', usedNeurons: 0, observedAt: Date.now() });
+const snapshot = (at = Date.now(), over = {}) => ({ source: 'cloudflare_account_usage', aggregate: 'account_utc_day',
+  utcDate: new Date(at).toISOString().slice(0, 10), usedNeurons: 0, sampling: 'none', completeThrough: at, observedAt: at, ...over });
+const room = async () => snapshot();
 const deps = { readNeuronHeadroom: room };
 const runTask = async () => ({ ok: false, errorCode: 'all_providers_failed', attempts: [], routeSource: 'default', durationMs: 1 });
 
@@ -47,23 +50,28 @@ let modelCalls = 0;
 await runClefReplyShadow({ AI: { run: async () => { modelCalls += 1; } } }, JOB, h.supabase, {}, deps);
 assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
+// The reader is held: the repository supplies none, and the worst case is fixed.
+assert.deepEqual([accountNeuronReader(), ACCOUNT_USAGE_HOLD, MAX_REQUEST_BYTES, MAX_CALL_NEURONS],
+  [undefined, 'no_documented_exact_neuron_aggregate', 16384, 380]);
 // No proof of free room on the shared account: nothing is reserved or called.
 const at = Date.UTC(2026, 11, 28, 12);
-const proof = (over) => async () => ({ source: 'cloudflare_account_usage', usedNeurons: 0, observedAt: at, ...over });
+const proof = (over) => async () => snapshot(at, over);
 for (const readNeuronHeadroom of [
   undefined, async () => null, async () => { throw new Error('unreadable'); },
-  proof({ source: 'manual' }), proof({ usedNeurons: null }), proof({ usedNeurons: -1 }),
-  proof({ observedAt: at - 61_000 }), proof({ observedAt: at + 1 }),
+  proof({ source: 'manual' }), proof({ aggregate: 'requests' }), proof({ sampling: 'adaptive' }),
+  proof({ utcDate: '2026-12-27' }), proof({ usedNeurons: null }), proof({ usedNeurons: -1 }),
+  proof({ completeThrough: undefined }), proof({ completeThrough: at - 61_000 }),
+  proof({ observedAt: at - 61_000, completeThrough: at - 61_000 }), proof({ observedAt: at + 1 }),
   proof({ usedNeurons: 10000 - 5000 - MAX_CALL_NEURONS + 1 }),
 ]) {
   h = harness();
   await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {}, { readNeuronHeadroom, now: () => at });
   assert.deepEqual(h.calls, []);
 }
-// A reading from before midnight UTC says nothing about today's allocation.
+// A total from before midnight UTC says nothing about today's allocation.
 h = harness();
 await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {},
-  { readNeuronHeadroom: proof({ observedAt: Date.UTC(2026, 11, 27, 23, 59, 30) }), now: () => Date.UTC(2026, 11, 28, 0, 0, 10) });
+  { readNeuronHeadroom: async () => snapshot(Date.UTC(2026, 11, 27, 23, 59, 30)), now: () => Date.UTC(2026, 11, 28, 0, 0, 10) });
 assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
 // Not reserved, or a reservation that cannot be read: no model call.
@@ -87,6 +95,23 @@ assert.deepEqual(Object.keys(requests[0].request.state).sort(),
   ['has_upcoming_booking', 'relationship', 'turns', 'waiting_on_candidate', 'workflow_stage']);
 assert.ok(!JSON.stringify(requests[0].request).includes('must-not-leak'));
 assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['reply_required', 'potential_enquiry']);
+
+// Missing turns: a confident closing answer still closes nothing.
+const closing = { ...answer, answers: { ...answer.answers, reply_needed: noul(0.05), closure: noul(0.95),
+  potential_enquiry: noul(0.05), no_new_enquiry: noul(0.95) } };
+h = harness({ ...claim, context_complete: false, relationship: 'known_client', turns: [{ speaker: 'client', text: 'Thanks' }] });
+await runClefReplyShadow(env(async () => closing), JOB, h.supabase, {}, deps);
+assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
+
+// Over the size limit the oldest turns are dropped and the same hold applies.
+const long = (speaker) => ({ speaker, text: 'я'.repeat(600) });
+h = harness({ ...claim, relationship: 'known_client',
+  turns: [long('client'), long('studio'), long('client'), long('studio'), { speaker: 'client', text: 'я'.repeat(2000) }] });
+let sent;
+await runClefReplyShadow(env(async (_model, request) => { sent = request; return closing; }), JOB, h.supabase, {}, deps);
+assert.ok(new TextEncoder().encode(JSON.stringify(sent)).length <= MAX_REQUEST_BYTES);
+assert.ok(sent.state.turns.length < 5 && sent.state.turns.at(-1).text.length === 2000);
+assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
 
 // Invalid, thrown and slow answers never read as closed or routine, and are not retried.
 for (const run of [async () => ({ model: 'other' }), async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
