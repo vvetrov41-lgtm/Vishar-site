@@ -505,6 +505,14 @@ jobs:
           DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
         run: timeout 300 bash scripts/test-calendar-recovery-concurrency.sh
 
+      - name: Exercise the Clef shadow reservation across two sessions
+        shell: bash
+        env:
+          CLEF_RESERVE_DISPOSABLE: '1'
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
+        run: timeout 120 bash scripts/test-clef-reserve-concurrency.sh
+
       - name: Stop local Supabase stack
         if: always()
         run: supabase stop --no-backup

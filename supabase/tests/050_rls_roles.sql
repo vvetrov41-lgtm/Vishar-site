@@ -896,6 +896,8 @@ insert into expected_function_acl values
   ('public.service_converge_client_ai_briefs(integer)', false, false, true),
   -- Narrow client-state contract (20260924040000).
   ('public.service_record_client_reply_state(uuid,text)', false, false, true),
+  ('public.service_reserve_clef_reply_shadow(uuid,uuid)', false, false, true),
+  ('public.service_record_clef_reply_shadow(uuid,uuid,uuid,text,text,text,text,text,text)', false, false, true),
   ('public.service_contract_rule_summary(integer)', false, false, true),
   -- Today pulse (20260924050000). CRM read under the caller's capabilities;
   -- Telegram read for the backend only.
@@ -1010,6 +1012,7 @@ insert into expected_function_acl values
   ('public.service_finish_muse_gmail_page(uuid,bigint,bigint,text,text,text,text,jsonb)', false, false, true),
   ('public.service_record_muse_gmail_gap(uuid,bigint,bigint,text,text)', false, false, true),
   ('public.service_record_whatsapp_media_caption(uuid,text,text,text,text,text,text)', false, false, true),
+  ('public.service_record_whatsapp_reaction(uuid,text,text,text,timestamptz,text,text,text)', false, false, true),
 
   -- Inbound review counts are authenticated and artist-authorized; Meta capture is backend only.
   ('public.get_muse_inbound_review_snapshot(uuid)', false, true, false),

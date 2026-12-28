@@ -1,0 +1,91 @@
+# Clef 2 reply-state candidate, shadow source, off
+
+The exact approved synthetic benchmark (15 cases, all three models compared on the same cases) found:
+- Clef 2: 15/15, no false suppression or false unnecessary reply on 5 closure cases, 3 intended abstentions, p50 181 ms/p95 536 ms, 7615 input tokens/zero output.
+- GLM 4.7 Flash: 11/15, three unsafe suppressions (new details, ambiguity, standalone emoji), no abstentions.
+- Clef Flash: 5/15 correct, 13 abstentions, no unsafe suppression.
+- The actual first Gemma response used a different returned model identity and is not comparable. The current configured Llama alias had no current official REST schema/rate readback; no substitution was made.
+- Only 15 synthetic cases, not a production acceptance or validated real-message error rate. No model changes are authorized.
+
+The typed decision contract is a pure module. The synthetic evaluator imports the same literal policy, questions and strict decoder. The Worker now imports it through `workers/lib/ai/clef-reply-shadow.js`, which is off (see below). The existing CRM writer, brief, summary and draft pipeline is unchanged.
+
+## Additive enquiry/request candidate (not measured)
+
+The historical 15-case reply-only benchmark, decoder, questions and reported scores remain byte-for-byte unchanged. A separately versioned proposal returns a six-question plan (the original two reply questions alongside four new independent typed enquiry questions) for one future admitted text request. This combined prompt and enquiry thresholds are **not** validated by the historical result; offline fixtures only test the selection/decoding contract. Future combined-call accuracy and actual cost must be measured separately before rollout.
+
+The new axis distinguishes explicit new enquiries (including existing clients starting a new project), actionable existing-project requests (not a new lead), potential enquiries, clearly routine/non-enquiry and review. Ambiguous, invalid, contradictory or missing evidence produces review; no reply score is re-scored. Verified provider reaction metadata is an upstream fact and does not admit a model call; standalone emoji text is still text. Unknown event kind is review, not a reaction. No decision changes incumbent reply handling, closes messages or creates cards/leads. The source remains default off and only an exact current upstream claim can opt into shadow. The new enquiry output is evidence for a future separate review, not admission, business automation or an instruction to any writer.
+
+The authoritative relationship fact must travel with the exact event/admission in a future request: `new_contact` means a verified identity with no existing client relationship; `known_client` means a verified existing relationship; missing/untrusted relationship is `unknown`. This is not an inference from a greeting or from a missing client record. A simple greeting or general studio/work/location question from a new contact is potential enquiry; an ordinary greeting from a known client is not automatically a new enquiry; a location question for an existing booking is an existing request. Unknown relationship forces enquiry review independently of reply scoring; an unadmitted account/event receives no plan at all.
+
+## Shadow runtime (source only, off)
+
+`processClientStateJobV2` calls `runClefReplyShadow` while the job claim is still held. A call needs all of these: Worker variable `CLEF_REPLY_SHADOW=shadow`, a fresh reading of the shared account's Neuron usage with room left, the reply-writer admission (`writer_since`) and a live pilot admission (see Budget). Evidence lives in `crm_private.clef_reply_shadow_evidence` with its own model and contract; no consumer reads it, and the incumbent brief, `p_provider`, `p_model` and reply mark are unchanged.
+
+A message is eligible only if it is the latest inbound text, at most 2000 characters, bound by this job's writer claim, with the account recorded at ingestion. It is reserved once, before the call. One call, 3 s timeout, no retry or fallback; an invalid or late answer is stored as `unclear` / `review`.
+
+### Context provenance
+
+Provenance is what ingestion recorded for a message: account, and from `20261227170000` on the client, artist, conversation and channel, stamped by the database, never changed and never backfilled. The current message needs all of them to match, or there is no candidate and nothing is spent. Up to four earlier text turns go with it; one that does not match is omitted, never replaced by older history, and the context is marked incomplete. Turns dropped to fit the request size count the same way. With incomplete context a model answer closes nothing: `no_reply_needed` becomes `unclear`, and `no_new_enquiry` or a model-read `existing_request` becomes `review`.
+
+What never qualifies:
+
+- A message that arrived before its conversation was linked to a client. WhatsApp links a number at ingestion only when it matches exactly one client, so an unknown number does not qualify, and neither does an unlinked Instagram contact. Linking later does not change that message.
+- Anything received before the migration.
+- As context, CRM sends: they record no account, so a conversation the studio answered from the CRM is incomplete.
+
+### Reservation and dispatch
+
+The reservation takes its locks first and reads afterwards: one serialization lock, then share locks on both admission rows and the job until commit. A disable or a lower limit is either already visible or waits for that reservation. It returns `dispatch_within_ms` (at most 2000, never past the lease or the pilot expiry), and the Worker sends nothing after it; the reservation stays spent. This does not make the database and Cloudflare atomic: a call dispatched inside the window can finish after a disable, and its answer is then recorded as `stale`, with no retry.
+
+## Combined six-question batch, contract v1
+
+Source: run separately with the owner's authorisation and reported to this change on 2026-12-28; 15 synthetic cases, no real clients. It was not reproduced here and the raw outputs are not in this repository. It is new evidence about the combined request, and it is not the reply-only #1753 result (15/15), which stays as recorded for that request.
+
+| Measure | Result |
+|---|---|
+| Reply axis | 13/15; substantive replies 8/8 |
+| Enquiry axis | 9/15 |
+| Both axes | 8/15 |
+| New / existing / potential / routine / review | 3/4, 3/3, 0/4, 1/2, 2/2 |
+| Latency p50 / p95 | 204 ms / 404 ms |
+| Input tokens | 32,055, about 700 Neurons |
+
+Reply misses: a standalone 👍 text was closed (expected unclear), and a future-project message was left unclear where no reply was expected. All four potential enquiries came back as review, as did a known client's hello. No potential enquiry was called routine.
+
+## What contract v2 changes
+
+- Emoji-only text never yields `no_reply_needed`, and never `no_new_enquiry`: there is no established target for it. Provider reactions are a different, upstream path.
+- For a `new_contact`, a message that is only a greeting or only a whereabouts question (optionally after a greeting) is `potential_enquiry`.
+- For a `known_client` with a confirmed upcoming session, a message that is only a location or directions question is `existing_request`.
+- These are whole-message matches in English and Russian; anything else keeps the model's answer, and a clear `new_enquiry` is never overridden. Unknown relationship stays review.
+- The enquiry prompt now says the four answers are alternatives and places vague or future intent under potential. The reply questions are unchanged.
+
+## Budget: blocked, so no call can be made
+
+The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)).
+
+**Own spend, bounded in the database.** The serialized request is at most 16,384 bytes. With a 1,024 byte margin and every byte counted as a token, one call is reserved as 380 Neurons. This is an estimate, not a measured bill. `service_reserve_clef_reply_shadow` takes it before the provider is called, in an append-only ledger with no foreign key: no error, unknown outcome or erase returns it, and one event is reserved once. The pilot admission needs all of a budget name, day and month limits for calls and Neurons (all 0 as installed; at most 5,000 Neurons a day and 155,000 a month) and an expiry no more than 14 days after the last change. Spend is counted across budget names.
+
+**Account usage, HOLD.** `workers/lib/ai/clef-account-usage.js` defines what a reader must return: the account's UTC-day total from an unsampled aggregate, complete to within 60 s. It returns no reader, and no flag or variable can stand in for it. Checked 2026-12-28:
+
+- The [Analytics SQL API](https://developers.cloudflare.com/analytics/sql-api/datasets/) documents no Workers AI dataset. Its catalog is per account and needs a token to list, so one may exist; its event datasets are often adaptively sampled.
+- The GraphQL dataset seen for Workers AI (`aiInferenceAdaptiveGroups.totalNeurons`, from a community post, not the documentation) is adaptive, and Cloudflare says [GraphQL analytics are not a billing measure](https://developers.cloudflare.com/analytics/graphql-api/).
+
+For a later, separately approved step: the narrowest grant is read-only Account Analytics, either an API token with only that permission on this account or the [Analytics SQL Worker binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/). Both can read every analytics dataset of the account, not only Workers AI. First use it to list the catalog; if no unsampled Neuron aggregate with a known completeness time is there, the HOLD stays.
+
+Even with a reader, a reading lags and other traffic runs in parallel, so on Workers Paid it cannot guarantee a zero bill. No paid remainder is approved. Keep the variable unset and the limits at 0 unless the account itself cannot charge (a confirmed Workers Free plan or a hard account-side stop) or the owner approves a residual. Shadow calls would still share the allowance the incumbent writer depends on.
+
+Model usage is not stored. Actual Neurons are read from the Workers AI dashboard, read only.
+
+## Gates and acceptance
+
+1. Release 20261227150000, 160000 and 170000 through the protected database path. Installed, they do nothing. They must land before any later-numbered migration on the base branch, or be renumbered.
+2. Resolve the budget blocker above, with a reviewed reader.
+3. Verify on the live database that new inbound and echo messages record account, client, artist, conversation and channel, and count how many inbound texts qualify.
+4. Admit the writer, then the pilot limits and expiry, then the Worker variable.
+
+Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and dashboard Neurons. Count two groups separately, outside those rates: `enquiry_status = 'upstream_unknown'` (relationship not established) and rows still `reserved` (a call was admitted and no response was recorded). Contract v2 (prompt and server rules) has not been measured against the live model; the offline vectors in `clef-reply-enquiry-contract.test.mjs` check decoding and rules only. Report `server_rule` rows separately: they are not model results.
+
+A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
+
+Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new reservations, and a lowered limit makes an in-flight answer stale. Leave the tables. Never delete or edit ledger rows. No data the CRM shows depends on them.
