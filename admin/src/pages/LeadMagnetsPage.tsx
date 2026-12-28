@@ -18,7 +18,7 @@ const TABS = [
   ['email', 'Рассылки', 'Email sequences'],
   ['ads', 'Реклама', 'Ads'],
 ] as const;
-const STEPS = [0, 3, 7, 14];
+const STEPS = [0, 3, 7, 14, 21];
 const PAGE_SIZE = 25;
 type Labels = (russian: string, english: string) => string;
 
