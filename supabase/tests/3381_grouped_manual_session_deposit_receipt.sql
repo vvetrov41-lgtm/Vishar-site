@@ -45,7 +45,7 @@ insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,s
  date_trunc('day',now())+interval '81 days 18 hours',7,910,'GBP'),
  ('c7143333-3333-4333-8333-333333333333','c7121111-1111-4111-8111-111111111111',
  'c7131111-1111-4111-8111-111111111111','a1111111-1111-4111-8111-111111111111',
- 'tattoo_session','confirmed',date_trunc('day',now())+interval '82 days 11 hours',
+ 'tattoo_session','proposed',date_trunc('day',now())+interval '82 days 11 hours',
  date_trunc('day',now())+interval '82 days 18 hours',7,560,'GBP');
 
 select is((select count(*)::int from crm_private.booking_cards where
@@ -55,6 +55,28 @@ select is((select count(*)::int from crm_private.booking_cards where
 
 select set_config('request.jwt.claims',
  '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+-- An ordinary project-status update is not a grouped payment receipt.
+-- Requesting a deposit remains allowed; marking it paid would synthesize
+-- separate per-session confirmations without one ledger credit or group.
+select lives_ok($$select public.update_project_deposit(
+  'c7131111-1111-4111-8111-111111111111',300,'requested')$$,
+  'legacy request status remains available for a multi-session project');
+select throws_ok($$select public.update_project_deposit(
+  'c7131111-1111-4111-8111-111111111111',300,'paid')$$,
+  '23514','use one grouped session deposit receipt for multiple confirmed future tattoo sessions',
+  'legacy paid status cannot replace a grouped receipt');
+select is((select deposit_status::text from public.projects where
+  id='c7131111-1111-4111-8111-111111111111'),'requested',
+  'refused marker leaves project request unchanged');
+select is((select count(*)::int from crm_private.booking_cards where
+  project_id='c7131111-1111-4111-8111-111111111111'),0,
+  'refused marker creates no cards');
+
+-- Exactly two future confirmed dates above. Preserve the existing three-date
+-- grouped receipt coverage after confirming its third date.
+update public.sessions set status='confirmed'
+  where id='c7143333-3333-4333-8333-333333333333';
+
 select ok(has_function_privilege('authenticated','public.record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)','EXECUTE')
   and not has_function_privilege('anon','public.record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)','EXECUTE')
   and not has_function_privilege('service_role','public.record_grouped_session_deposit_receipt(uuid,jsonb,numeric,text,timestamptz)','EXECUTE'),
@@ -106,5 +128,24 @@ select ok((select m.body like '%deposit £100, due at this session £880%'
  and m.body like '%Remaining balance across the booked dates: £2,150%'
  from public.email_messages m join crm_private.booking_cards b on b.id=m.booking_card_id
  where b.project_id='c7131111-1111-4111-8111-111111111111'), 'one email lists exact amounts and aggregate remaining');
+-- A single future date still follows the established legacy path. No new
+-- payment ledger is written by this compatibility operation.
+insert into public.projects(id,client_id,artist_id,title,status,currency) values
+  ('c7132222-2222-4222-8222-222222222222','c7121111-1111-4111-8111-111111111111',
+   'a1111111-1111-4111-8111-111111111111','Synthetic single date','active','GBP');
+insert into public.sessions(id,client_id,project_id,artist_id,appointment_type,status,
+  start_at,end_at,duration_hours,price,currency) values
+  ('c7144444-4444-4444-8444-444444444444','c7121111-1111-4111-8111-111111111111',
+   'c7132222-2222-4222-8222-222222222222','a1111111-1111-4111-8111-111111111111',
+   'tattoo_session','confirmed',date_trunc('day',now())+interval '84 days 11 hours',
+   date_trunc('day',now())+interval '84 days 18 hours',7,980,'GBP');
+select set_config('request.jwt.claims',
+  '{"sub":"c7111111-1111-4111-8111-111111111111","role":"authenticated"}',true);
+select lives_ok($$select public.update_project_deposit(
+  'c7132222-2222-4222-8222-222222222222',250,'paid')$$,
+  'single-date legacy paid marker remains compatible');
+select is((select deposit_status::text from public.projects where
+  id='c7132222-2222-4222-8222-222222222222'),'paid',
+  'single-date project is marked paid');
 select * from finish();
 rollback;
