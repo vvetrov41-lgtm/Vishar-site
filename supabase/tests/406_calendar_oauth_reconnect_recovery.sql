@@ -700,6 +700,24 @@ select is(pg_temp.again(pg_temp.id('mid-lease')), false, 'and the first one stay
 select is(pg_temp.outcome(pg_temp.id('mid-lease')), 'leased', 'without closing the new lease');
 select pg_temp.retire(pg_temp.id('mid-lease'));
 
+-- 17. An ordinary create asks the same question before it writes. A refusal is an
+-- ordinary failure: the job waits and is retried, and nothing is marked synced.
+insert into s values ('waits', pg_temp.book(70));
+select pg_temp.claim();
+select pg_temp.studio('studio-b@example.test');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('waits'))).id, p_calendar => 'studio-a@example.test'),
+  false, 'route moved: no admission');
+select pg_temp.studio('studio-a@example.test');
+select pg_temp.finish((pg_temp.job(pg_temp.id('waits'))).id, 'calendar_admission_unverified');
+select is(pg_temp.outcome(pg_temp.id('waits')), 'failed calendar_admission_unverified', 'kept for retry, not dead');
+select ok((pg_temp.job(pg_temp.id('waits'))).next_attempt_at > now(), 'with a backoff');
+select is((select calendar_sync_status::text from public.sessions where id = pg_temp.id('waits')), 'failed',
+  'and the appointment does not look synced');
+update public.integration_outbox set next_attempt_at = now() where session_id = pg_temp.id('waits');
+select is(pg_temp.claim('calendar-worker-two'), 1, 'claimed again');
+select is(pg_temp.receipt((pg_temp.job(pg_temp.id('waits'))).id, 'calendar-worker-two'), true, 'admitted');
+select pg_temp.retire(pg_temp.id('waits'));
+
 -- 12. 121 jobs: bounded batches, and an interrupted batch loses nothing.
 create temporary table bulk as
   select pg_temp.book(100 + n) as id from generate_series(0, 120) as n;

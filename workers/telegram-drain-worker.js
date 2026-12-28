@@ -25,6 +25,10 @@ import {
   handleAppointmentClientActionRequest,
   isAppointmentClientActionPath,
 } from './routes/appointment-client-action.js';
+import {
+  handlePrivateArrivalGuideRequest,
+  isPrivateArrivalGuidePath,
+} from './routes/private-arrival-guide.js';
 
 const LINK_TOKEN = /^[A-Za-z0-9_-]{20,64}$/;
 const CHAT_ID = /^-?[0-9]{1,20}$/;
@@ -348,6 +352,11 @@ export default {
     // one-time token handled by the shared backend-only Supabase client.
     if (isAppointmentClientActionPath(request)) {
       return handleAppointmentClientActionRequest(request, env);
+    }
+    // Default OFF: without the flag and a private content binding every request
+    // in this namespace gets the same unavailable page.
+    if (isPrivateArrivalGuidePath(request)) {
+      return handlePrivateArrivalGuideRequest(request, env);
     }
     return handleLinkingWebhook(request, env);
   },
