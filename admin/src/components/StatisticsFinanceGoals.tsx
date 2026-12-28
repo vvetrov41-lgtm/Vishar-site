@@ -9,7 +9,7 @@ import { useAsync } from './AsyncData';
 import { FinanceGoals, SharedFinanceGoals } from './FinanceGoals';
 import { ErrorState } from './StateViews';
 import { useArtistScope } from '../lib/artist-scope';
-import { goalMonthAt, parseGoalVersions, type SharedGoals } from '../lib/finance-goals';
+import { goalMonthAt, parseGoalVersions, sameAdmission, type GoalMonth, type SharedGoals } from '../lib/finance-goals';
 import type { FinanceGoalsAnswer } from '../lib/finance-goals-api';
 import { financeGoalsCopy } from '../lib/finance-goals-copy';
 import { useLanguage } from '../lib/i18n';
@@ -54,8 +54,12 @@ export function StatisticsFinanceGoals() {
     // reads again even when nothing about the viewer changed.
     [api, viewer, profile, reads],
   );
+  // A shared answer that a later read put in doubt is not drawn again, in any month.
+  const latest = useRef(data);
+  latest.current = data;
+  const [doubted, setDoubted] = useState<ScopedAnswer | null>(null);
   if (!viewer || data?.viewer !== viewer) return null;
-  if (data.lost) {
+  if (data.lost || data === doubted) {
     const copy = financeGoalsCopy[language];
     return (
       <section className="card finance-goals" aria-label={copy.title}>
@@ -65,12 +69,24 @@ export function StatisticsFinanceGoals() {
   }
   const { answer, shared } = data;
   if (shared) {
+    const loadMonth = async (month: GoalMonth) => {
+      let failed = false;
+      const read = await api.loadSharedFinanceGoals(month).catch(() => { failed = true; return null; });
+      if (read && sameAdmission(read, shared)) return read;
+      // A late answer to a replaced card says nothing about the present one.
+      if (latest.current === data) {
+        setDoubted(data);
+        // Refused, or another group's: ask what this viewer may see now.
+        if (!failed) readAgain();
+      }
+      return null;
+    };
     if (selectedArtistId && selectedArtistId !== shared.artistId) return null;
     return (
       <SharedFinanceGoals
-        key={JSON.stringify([viewer, shared.artistId])}
+        key={JSON.stringify([viewer, shared.artistId, shared.admission])}
         current={shared}
-        load={(month) => api.loadSharedFinanceGoals(month)}
+        load={loadMonth}
       />
     );
   }

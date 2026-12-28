@@ -95,7 +95,7 @@ update crm_private.finance_goal_access set shared_goals = true where level = 'go
 -- ------------------------------------------- the participant: totals, no more
 
 set local role authenticated;
-select is(pg_temp.shared(2), (select jsonb_build_object(
+select is(pg_temp.shared(2) - 'admission', (select jsonb_build_object(
     'month', to_char(last_month, 'YYYY-MM-DD'), 'firstMonth', to_char(last_month, 'YYYY-MM-DD'), 'currency', 'GBP', 'status', 'ready',
     'artistId', '420a0000-0000-4000-8000-000000000002',
     'participants', jsonb_build_array(
@@ -165,6 +165,41 @@ insert into crm_private.finance_goal_groups (workspace_id, first_artist_id, firs
 select c.workspace_id, c.id, c.workspace_id, b.id, b.workspace_id, true from public.artists b, public.artists c where b.slug = 'synthetic-shared-2' and c.slug = 'synthetic-shared-3';
 insert into crm_private.finance_goal_access select workspace_id, '42000000-0000-4000-8000-000000000002', 'goals', true from public.artists where slug = 'synthetic-shared-3';
 select is(pg_temp.shared(2), null, 'nor a profile named in two groups');
+rollback to before_access;
+
+-- ------------------------------- one admission, one opaque name for the answer
+
+create temporary table admitted on commit drop as
+select pg_temp.shared(2) ->> 'admission' as a, null::text as b, null::text as again, null::text as moved;
+select matches((select a from admitted), '^[0-9a-f]{64}$', 'the answer carries an opaque name for the admission');
+select is((select public.get_shared_finance_goals(this_month) ->> 'admission' from t), (select a from admitted), 'the same one for every month');
+select ok(not exists (select 1 from crm_private.finance_goal_access x join crm_private.finance_goal_groups y using (workspace_id)
+  cross join lateral unnest(array[x.admission, x.profile_id, x.workspace_id, y.first_artist_id, y.second_artist_id]) id
+  where pg_temp.shared(2)::text like '%' || id || '%' and id <> '420a0000-0000-4000-8000-000000000002'),
+  'and no raw group, workspace, profile or other artist id');
+-- The owner withdraws group A and issues group B: artist C with the same own artist.
+delete from crm_private.finance_goal_access where profile_id = '42000000-0000-4000-8000-000000000002';
+select is(pg_temp.shared(2), null, 'withdrawn: nothing');
+insert into crm_private.finance_goal_groups (workspace_id, first_artist_id, first_workspace_id, second_artist_id, second_workspace_id, enabled)
+select c.workspace_id, c.id, c.workspace_id, b.id, b.workspace_id, true from public.artists b, public.artists c where b.slug = 'synthetic-shared-2' and c.slug = 'synthetic-shared-3';
+insert into crm_private.finance_goal_targets select c.workspace_id, last_month, 200000, 100000 from t, public.artists c where c.slug = 'synthetic-shared-3';
+insert into crm_private.finance_goal_access (workspace_id, profile_id, level, shared_goals)
+select workspace_id, '42000000-0000-4000-8000-000000000002', 'goals', true from public.artists where slug = 'synthetic-shared-3';
+set local role authenticated;
+select is((select (s ->> 'artistId', s #>> '{participants,0,name}')::text from pg_temp.shared(2) s),
+  '(420a0000-0000-4000-8000-000000000002,"Artist C")', 'the new group answers for the same own artist');
+reset role;
+update admitted set b = pg_temp.shared(2) ->> 'admission';
+-- Group A issued again, then the same row over a changed pair.
+delete from crm_private.finance_goal_access where profile_id = '42000000-0000-4000-8000-000000000002';
+insert into crm_private.finance_goal_access (workspace_id, profile_id, level, shared_goals)
+values (pg_temp.w(), '42000000-0000-4000-8000-000000000002', 'goals', true);
+update admitted set again = pg_temp.shared(2) ->> 'admission';
+update crm_private.finance_goal_groups g set first_artist_id = c.id, first_workspace_id = c.workspace_id, surplus_from = null
+from public.artists c where c.slug = 'synthetic-shared-3' and g.workspace_id = pg_temp.w();
+update admitted set moved = pg_temp.shared(2) ->> 'admission';
+select is((select count(distinct v)::int from admitted, unnest(array[a, b, again, moved]) v), 4,
+  'another group, a new admission and a changed pair each get another name');
 rollback to before_access;
 
 -- ------------------------------------------------------- the owner's side

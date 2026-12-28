@@ -359,6 +359,8 @@ export interface SharedGoals {
   firstMonth: GoalMonth;
   /** The viewer's own artist. The other one's id is not sent. */
   artistId: string;
+  /** The server's opaque name for this issued access to this pair. Never shown. */
+  admission: string;
   names: Record<string, string>;
   view: FinanceGoalsView;
   plans: PlanTotals[];
@@ -369,7 +371,8 @@ const OTHER = 'other';
 /** Null unless the whole answer is for this month and adds up. */
 export function parseSharedGoals(value: unknown, month: GoalMonth): SharedGoals | null {
   const raw = value as Record<string, unknown> | null;
-  if (!raw || typeof raw !== 'object' || raw.currency !== 'GBP' || typeof raw.artistId !== 'string' || !raw.artistId) return null;
+  if (!raw || typeof raw !== 'object' || raw.currency !== 'GBP' || typeof raw.artistId !== 'string' || !raw.artistId
+    || typeof raw.admission !== 'string' || !/^[0-9a-f]{64}$/.test(raw.admission)) return null;
   const shown = parseGoalMonth(raw.month);
   const firstMonth = parseGoalMonth(raw.firstMonth);
   if (!shown || !firstMonth || monthIndex(shown) !== monthIndex(month) || monthIndex(firstMonth) > monthIndex(month)) return null;
@@ -412,5 +415,8 @@ export function parseSharedGoals(value: unknown, month: GoalMonth): SharedGoals 
     second.creditedOut = first.creditedIn;
     if ([first, second].some((one) => one.remaining < 0 || one.creditedOut > one.surplus)) return null;
   }
-  return { month: shown, firstMonth, artistId: raw.artistId, names, plans, view: { combined: combine(first, second), artists: [first, second] } };
+  return { month: shown, firstMonth, artistId: raw.artistId, admission: raw.admission, names, plans, view: { combined: combine(first, second), artists: [first, second] } };
 }
+
+/** Both answers belong to one admission of one own artist. */
+export const sameAdmission = (a: SharedGoals, b: SharedGoals) => a.admission === b.admission && a.artistId === b.artistId;

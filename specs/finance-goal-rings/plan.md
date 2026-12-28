@@ -27,9 +27,9 @@ Release steps, acceptance and rollback: [release.md](release.md).
 
 ## Follow-up: the shared view
 
-A separate pull request on `36727abf`.
+A separate pull request on `6fb5b9f7`.
 
-- `supabase/migrations/20261228140000_shared_finance_goals.sql`: one column, off for every
+- `supabase/migrations/20261228140000_shared_finance_goals.sql`: two columns, sharing off for every
   existing row, and one read-only function. The released functions are not replaced.
 - `supabase/tests/420_shared_finance_goals.sql`: what the participant gets and who gets nothing.
 - The same card draws both reads. The shared one never calls `get_statistics` for the other artist.

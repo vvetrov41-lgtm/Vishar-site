@@ -88,6 +88,12 @@ value, rent, session, client, payment, declared reserve, planning event, note or
 of the other artist. If either month is incomplete, in another currency or not exact, neither net
 is returned. The same `statistics_studio_share` and the same credit rule supply every figure.
 
+The answer also carries `admission`, a hash that names this issued access to this exact pair. It
+is the same for every month and changes with the group, a new row, the pair or a pinned workspace.
+The hash includes a random value that never leaves the database, so it reveals no id. The card is
+bound to viewer, own artist and admission. A past month must repeat both the artist and the
+admission; if it is refused, fails or names another one, the whole card is hidden until a new read.
+
 It is read-only. From the totals the viewer does learn the other artist's monthly net: that is
 what sharing the rings means, and why it needs the owner's explicit row.
 

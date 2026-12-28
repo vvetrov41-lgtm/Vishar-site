@@ -59,7 +59,7 @@ export const syntheticPlan: ReservePlan = {
 
 /** The same October as shareA and shareB, as the server totals it for participant B. */
 export const sharedAnswer = {
-  month: '2026-10-01', firstMonth: '2026-08-01', currency: 'GBP', status: 'ready', artistId: B,
+  month: '2026-10-01', firstMonth: '2026-08-01', currency: 'GBP', status: 'ready', artistId: B, admission: 'a'.repeat(64),
   participants: [
     { self: false, name: 'Artist A', goal: 4000, net: 4680, creditedIn: 0, plan: { allocated: 0, debt: 0 } },
     { self: true, name: 'Artist B', goal: 3000, net: 2100, creditedIn: 680, plan: { allocated: 150, debt: 300 } },

@@ -16,6 +16,8 @@ set local statement_timeout = '15s';
 
 alter table crm_private.finance_goal_access
   add column shared_goals boolean not null default false,
+  -- Random per issued row. Only a hash that includes it ever leaves the database.
+  add column admission uuid not null default gen_random_uuid(),
   add constraint finance_goal_access_shared_is_goals_only check (not shared_goals or level = 'goals');
 
 create function public.get_shared_finance_goals(p_month date)
@@ -28,6 +30,7 @@ as $$
 declare
   v_groups uuid[];
   v_own uuid[];
+  v_admission text;
   g crm_private.finance_goal_groups;
   v_target crm_private.finance_goal_targets;
   v_first date;
@@ -75,6 +78,14 @@ begin
     return null;
   end if;
   select min(t.from_month) into v_first from crm_private.finance_goal_targets t where t.workspace_id = g.workspace_id;
+
+  -- Names this issued access to this exact pair, so a reader can tell one group
+  -- from another without learning either. Same row and pair, same value.
+  select encode(sha256(convert_to(concat_ws('|', a.admission, a.profile_id, g.workspace_id,
+      g.first_artist_id, g.first_workspace_id, g.second_artist_id, g.second_workspace_id), 'UTF8')), 'hex')
+  into v_admission
+  from crm_private.finance_goal_access a
+  where a.workspace_id = g.workspace_id and a.profile_id = auth.uid();
 
   -- finance_goal_shortfall holds the one-way credit rule and is null unless both
   -- months are complete, in GBP and exact. The credit is what it took off.
@@ -129,6 +140,7 @@ begin
     'currency', 'GBP',
     'status', case when v_ready then 'ready' else 'incomplete' end,
     'artistId', v_own[1],
+    'admission', v_admission,
     'participants', v_people);
 end;
 $$;

@@ -16,6 +16,7 @@ import {
   goalsInForce,
   monthIndex,
   parseGoalVersions,
+  sameAdmission,
   shiftGoalMonth,
   type ArtistGoal,
   type CombinedGoal,
@@ -93,11 +94,11 @@ export function SharedFinanceGoals({ current, load }: {
       lastMonth={current.month}
       read={async (month) => {
         const answer = monthIndex(month) === monthIndex(current.month) ? current : await load(month);
-        if (!answer) throw new Error(financeGoalsCopy[language].unavailable);
+        if (!answer || !sameAdmission(answer, current)) throw new Error(financeGoalsCopy[language].unavailable);
         return answer;
       }}
       readAgainOn={current}
-      show={(answer, month) => (monthIndex(answer.month) === monthIndex(month) ? { ...answer, reserves: null } : null)}
+      show={(answer, month) => (monthIndex(answer.month) === monthIndex(month) && sameAdmission(answer, current) ? { ...answer, reserves: null } : null)}
     />
   );
 }
