@@ -25,7 +25,9 @@ answer for each piece of work and says which event it rests on. The audit in
 project's follow-up or paid deposit can silence another project.
 
 Reply actionability (#1639) already gives an exact-message answer for a
-conversation. This ADR builds on it and does not replace it.
+conversation. This ADR builds on it and does not replace it. Two of its inputs are
+weaker than an authority needs: a reply is matched by time only, and a personal
+mark hides later messages.
 
 ## Decision
 
@@ -42,16 +44,21 @@ conversation. This ADR builds on it and does not replace it.
 5. **Every answer names its basis:** the exact message or record, its time,
    provider account, rule code and evidence kind. No basis means
    `needs_review`.
-6. **Uncertainty is visible.** Missing, ambiguous, stale or contradictory
+6. **Time order is not proof.** A later reply, an existing project, an `accepted`
+   status or a promise in a chat does not by itself close a message, make a unit
+   ready or pass the turn to the client. That takes exact evidence or a recorded
+   operator decision.
+7. **Uncertainty is visible.** Missing, ambiguous, stale or contradictory
    evidence gives `needs_review`. It never hides a unit, claims a client is
-   waiting, or sends a reminder.
-7. **Operator overrides are append-only and versioned.** Each has a reason,
+   waiting, or sends a reminder. A personal (`not_crm`) mark covers routine chat
+   only; a possible new request in that chat is shown for review.
+8. **Operator overrides are append-only and versioned.** Each has a reason,
    author, time and the basis it was made against. A superseding event ends it.
-8. **Computed at read time.** No stored state, job, trigger or notification.
+9. **Computed at read time.** No stored state, job, trigger or notification.
    Only overrides are stored.
-9. **Models stay in shadow.** Clef evidence may be compared with the answer. It
+10. **Models stay in shadow.** Model evidence may be compared with the answer. It
    is not an input, a tie-breaker or a reason to call a provider.
-10. **Today does not change** until the validation gate in
+11. **Today does not change** until the validation gate in
     `specs/next-action-authority/plan.md` passes and the owner approves it.
 
 ## Alternatives rejected
@@ -71,8 +78,11 @@ conversation. This ADR builds on it and does not replace it.
 
 - Separate projects for one client become separate answers. The client still
   occupies one row, with the rest behind a count.
-- `needs_review` will be common at first, because old messages have no exact
-  evidence. Its size is measured in shadow before anyone sees it.
+- `needs_review` will be common at first, because old replies have no exact
+  evidence and nobody recorded whose turn it was. These cases form a separate "To
+  confirm" group, one per conversation, and are measured in shadow first.
+- It stays common until CRM sends record what the author had seen and operators
+  record the next step. Provider-app replies will always need an attestation.
 - Today, the enquiry page and Telegram can later drop their own rules (S6).
 - The rule set needs a version, so that a rule change is never mistaken for a
   data change.
