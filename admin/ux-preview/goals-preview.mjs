@@ -58,7 +58,7 @@ try {
     await form.locator('button').click();
     if (!(await form.locator('[role=alert]').count())) problems.push(`${name}: an amount over the cap was accepted`);
     await shot('planned');
-    if (!/96%/.test(await ring.first().innerText()) || !/70%/.test(await ring.nth(2).innerText())) problems.push(`${name}: planning changed earned progress`);
+    if (!/96%/.test(await ring.first().innerText()) || !/92%/.test(await ring.nth(2).innerText())) problems.push(`${name}: planning changed earned progress`);
     await page.locator('.finance-goals-month button').first().click();
     await page.waitForTimeout(100);
     await shot('previous');
@@ -74,6 +74,10 @@ try {
       const box = await target.boundingBox();
       if (box.width < 44 || box.height < 44) problems.push(`${name}: a control is ${box.width}x${box.height}`);
     }
+    await page.locator('[data-case="shared"]').click();
+    await ring.nth(2).click();
+    await shot('shared');
+    if (!/92%/.test(await ring.nth(2).innerText()) || await page.locator('.rent-reserve').count()) problems.push(`${name}: the shared view differs`);
     await page.locator('[data-case="price"]').click();
     await ring.first().click();
     await shot('incomplete');

@@ -25,7 +25,17 @@ Release steps, acceptance and rollback: [release.md](release.md).
   sessions or the Monzo ledger.
 - Configuration has no screen and no write function. The owner enters it by hand.
 
-## Not in this pull request
+## Follow-up: the shared view
+
+A separate pull request on `698873ca`.
+
+- `supabase/migrations/20261228140000_shared_finance_goals.sql`: one column, off for every
+  existing row, and one read-only function. The released functions are not replaced.
+- `supabase/tests/420_shared_finance_goals.sql`: what the participant gets and who gets nothing.
+- The same card draws both reads. The shared one never calls `get_statistics` for the other artist.
+- The artist percent counts the credit received and stops at 100% for the giver, in both reads.
+
+## Not in these pull requests
 
 Month forecast, optional. Per artist, tagged `confirmed_month_net`: distinct confirmed
 sessions from now to the end of the month, saved GBP price only, less `studio_fee_for_price`

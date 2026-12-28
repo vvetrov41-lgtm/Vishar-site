@@ -908,6 +908,7 @@ insert into expected_function_acl values
   ('public.get_statistics(uuid[],timestamptz,timestamptz)', false, true, false),
   -- Net goal rings (20261228060000). Listing and view_finance on both artists checked inside.
   ('public.get_finance_goals()', false, true, false),
+  ('public.get_shared_finance_goals(date)', false, true, false),
   ('public.record_rent_reserve_event(uuid,uuid,uuid,date,text,bigint,bigint,bigint,uuid,text,bigint)', false, true, false),
   ('public.service_telegram_today_pulse(text,integer)', false, false, true),
   -- Unknown-sender triage (20260924060000). Read-only suggestion.
