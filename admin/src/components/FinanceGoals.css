@@ -1,0 +1,49 @@
+/* Net goal rings. Existing tokens only. The own arc is solid, the credited one
+ * is cut into strokes and the confirmed one is thin, so none relies on colour. */
+
+.finance-goals-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
+.finance-goals .finance-goals-head h2 { margin: 0; }
+.finance-goals-month { display: flex; align-items: center; gap: 2px; font-size: 0.85rem; color: var(--muted); }
+.finance-goals-month span { min-width: 8.5em; text-align: center; }
+.finance-goals-month button { width: var(--tap); min-height: var(--tap); padding: 0; border-color: transparent; background: none; font-size: 1.3rem; line-height: 1; }
+
+.finance-goals-rings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 10px; }
+.finance-goal {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 0; min-height: 0; padding: 12px 4px; border-radius: var(--radius);
+  border-color: transparent; background: none; color: var(--text); font-weight: 400; text-align: center;
+}
+.finance-goal[aria-expanded='true'] { background: var(--surface-raised); border-color: var(--border-strong); }
+.finance-goal-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.85rem; color: var(--muted); }
+.finance-goal-figure { position: relative; display: grid; place-items: center; width: min(100%, 132px); margin: 6px 0; }
+.finance-goal svg { display: block; width: 100%; transform: rotate(-90deg); }
+.finance-goal circle { fill: none; stroke-width: 9; transition: stroke-dasharray .45s var(--ease); }
+.finance-goal .track { stroke: var(--surface-overlay); }
+.finance-goal .track.is-missing { stroke: var(--border-strong); stroke-width: 2; stroke-dasharray: 2 2; }
+.finance-goal .own { stroke: var(--accent); }
+.finance-goal .credited { stroke: var(--text); }
+.finance-goal .ahead { stroke: var(--muted); stroke-width: 2.5; }
+.finance-goal-percent { position: absolute; font-size: 1.15rem; font-weight: 550; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.finance-goal-net { font-weight: 550; font-variant-numeric: tabular-nums; }
+.finance-goal-of, .finance-goal-credit { font-size: 0.78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.finance-goal-credit { color: var(--text); }
+
+.finance-goals-detail { margin-top: 8px; padding: 6px 14px 12px; border-radius: var(--radius); background: var(--surface-raised); }
+.finance-goals-detail dl { margin: 0; }
+.finance-goals-detail dl > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.finance-goals-detail dt { color: var(--muted); }
+.finance-goals-detail dd { margin: 0; flex: none; font-variant-numeric: tabular-nums; }
+.finance-goals-detail .is-total dt, .finance-goals-detail .is-total dd { color: var(--text); font-weight: 600; }
+.finance-goals-detail p { margin: 10px 0 0; font-size: 0.82rem; color: var(--muted); }
+.finance-goals-basis { margin: 10px 0 0; font-size: 0.78rem; color: var(--muted); }
+.finance-goals-toggle { display: flex; align-items: center; gap: 10px; min-height: var(--tap); margin: 4px 0 0; font-size: 0.85rem; }
+.finance-goals-toggle input { width: 20px; height: 20px; min-height: 0; margin: 0; flex: none; }
+
+@media (min-width: 720px) {
+  .finance-goals-rings { grid-template-columns: 1.3fr 1fr 1fr; }
+  /* One figure height, so names and amounts share their lines. */
+  .finance-goal-figure { min-height: 176px; }
+  .finance-goal:first-child .finance-goal-figure { width: min(100%, 176px); }
+  .finance-goal:first-child .finance-goal-percent { font-size: 1.6rem; }
+}
+@media (prefers-reduced-motion: reduce) { .finance-goal circle { transition: none; } }

@@ -1,0 +1,266 @@
+// Monthly net goals for exactly two artists: a pure view over get_statistics.
+//
+// Net is `studio_share.artist_net`: completed, paid tattoo sessions and
+// touch-ups by session date, less the rent crm_private.studio_fee_for_price
+// calculates per session (guest rates included). Nothing here knows the rent
+// rule, reads the payments ledger, or sees a client record.
+//
+// Every amount below is in whole pence. Contract: specs/finance-goal-rings.
+
+import { DEFAULT_TIMEZONE, zonedParts, zonedTimestamp } from './calendar-week';
+import type { Period } from './statistics';
+import type { StatisticsResult } from './statistics-api';
+
+export interface FinanceGoalsConfig {
+  currency: 'GBP';
+  /** Set on its own, never derived from the two personal goals. Pounds. */
+  combinedGoal: number;
+  /** Net goals in pounds, in display order. */
+  participants: readonly [FinanceGoalParticipant, FinanceGoalParticipant];
+  /** The one artist whose surplus may count towards the other; null for none. */
+  surplusFrom: string | null;
+}
+
+export interface FinanceGoalParticipant {
+  artistId: string;
+  netGoal: number;
+}
+
+/** A calendar month in Europe/London. `month` is 1 to 12. */
+export interface GoalMonth {
+  year: number;
+  month: number;
+}
+
+/**
+ * Confirmed work still ahead inside the shown month, after rent. The current
+ * `finance.forecast` cannot supply it: that block covers every future date,
+ * mixes in estimates and is before rent. Absent until the server returns it.
+ */
+export interface MonthForecast {
+  artistId: string;
+  from: string;
+  to: string;
+  currency: string;
+  /** Pounds, only sessions with a saved price. */
+  net: number;
+  sessions: number;
+  unpricedSessions: number;
+}
+
+export type GoalStatus =
+  | 'ready'
+  /** Paid work without a usable GBP price, or another currency. */
+  | 'incomplete'
+  /** No finance access, or no figure returned. */
+  | 'unavailable';
+
+interface ReadyFigures {
+  status: 'ready';
+  goal: number;
+  gross: number;
+  rent: number;
+  net: number;
+  /** Net above the goal; zero when short. */
+  surplus: number;
+  /** Goal not covered by the artist's own net. */
+  shortfall: number;
+  paidSessions: number;
+  unpaidSessions: number;
+  forecast: { net: number; sessions: number; unpricedSessions: number } | null;
+}
+
+interface MissingFigures {
+  status: 'incomplete' | 'unavailable';
+  goal: number;
+  incompleteSessions: number;
+  unpaidSessions: number;
+}
+
+export type ArtistGoal = { artistId: string } & (
+  | (ReadyFigures & {
+      /** Progress counted from the other artist's surplus. Not in `net`. */
+      creditedIn: number;
+      /** Surplus counted towards the other artist. `net` is not reduced. */
+      creditedOut: number;
+      /** Shortfall left after `creditedIn`. */
+      remaining: number;
+    })
+  | MissingFigures
+);
+
+export type CombinedGoal =
+  | (ReadyFigures & { contributions: { artistId: string; net: number }[] })
+  | MissingFigures;
+
+export interface FinanceGoalsView {
+  combined: CombinedGoal;
+  artists: [ArtistGoal, ArtistGoal];
+}
+
+// ---------------------------------------------------------------------------
+// Configuration: absent, malformed or partial means the feature is off
+// ---------------------------------------------------------------------------
+
+const pence = (pounds: number) => Math.round(pounds * 100);
+const isGoal = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && pence(value) > 0;
+
+export function parseFinanceGoalsConfig(value: unknown): FinanceGoalsConfig | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<FinanceGoalsConfig>;
+  if (raw.currency !== 'GBP' || !isGoal(raw.combinedGoal)) return null;
+  const people: unknown = raw.participants;
+  if (!Array.isArray(people) || people.length !== 2) return null;
+  if (!people.every((one) => one && typeof one.artistId === 'string' && one.artistId && isGoal(one.netGoal))) return null;
+  const [first, second] = people as [FinanceGoalParticipant, FinanceGoalParticipant];
+  if (first.artistId === second.artistId) return null;
+  const surplusFrom = raw.surplusFrom ?? null;
+  if (surplusFrom !== null && surplusFrom !== first.artistId && surplusFrom !== second.artistId) return null;
+  return {
+    currency: 'GBP',
+    combinedGoal: raw.combinedGoal,
+    participants: [
+      { artistId: first.artistId, netGoal: first.netGoal },
+      { artistId: second.artistId, netGoal: second.netGoal },
+    ],
+    surplusFrom,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Months
+// ---------------------------------------------------------------------------
+
+export function goalMonthAt(instant: number): GoalMonth {
+  const { year, month } = zonedParts(instant, DEFAULT_TIMEZONE);
+  return { year, month };
+}
+
+export function shiftGoalMonth({ year, month }: GoalMonth, by: number): GoalMonth {
+  const index = year * 12 + (month - 1) + by;
+  return { year: Math.floor(index / 12), month: (index % 12) + 1 };
+}
+
+/** [first midnight, next month's first midnight) in London, whatever the browser's zone. */
+export function goalMonthWindow(value: GoalMonth): Period {
+  const start = (at: GoalMonth) =>
+    new Date(zonedTimestamp({ ...at, day: 1 }, DEFAULT_TIMEZONE)).toISOString();
+  return { from: start(value), to: start(shiftGoalMonth(value, 1)) };
+}
+
+const sameInstant = (a: string, b: string) => Date.parse(a) === Date.parse(b);
+
+export function coversWindow(answer: { from: string; to: string }, window: Period): boolean {
+  return sameInstant(answer.from, window.from) && sameInstant(answer.to, window.to);
+}
+
+// ---------------------------------------------------------------------------
+// The view
+// ---------------------------------------------------------------------------
+
+/** Null when the answer is for another window than the one shown. */
+export function buildFinanceGoals(
+  config: FinanceGoalsConfig,
+  result: StatisticsResult,
+  window: Period,
+  forecasts: readonly MonthForecast[] = [],
+): FinanceGoalsView | null {
+  if (!coversWindow(result, window)) return null;
+
+  const [first, second] = config.participants.map((participant) =>
+    readArtist(participant, result, window, forecasts)) as [ArtistGoal, ArtistGoal];
+
+  // One direction only, and capped twice: by the giver's surplus and by what
+  // the other artist still lacks. It moves progress, never money.
+  const giver = [first, second].find((artist) => artist.artistId === config.surplusFrom);
+  const taker = giver === first ? second : first;
+  if (giver?.status === 'ready' && taker.status === 'ready') {
+    const credit = Math.min(giver.surplus, taker.shortfall);
+    giver.creditedOut = credit;
+    taker.creditedIn = credit;
+    taker.remaining = taker.shortfall - credit;
+  }
+
+  return { combined: combine(pence(config.combinedGoal), first, second), artists: [first, second] };
+}
+
+function readArtist(
+  participant: FinanceGoalParticipant,
+  result: StatisticsResult,
+  window: Period,
+  forecasts: readonly MonthForecast[],
+): ArtistGoal {
+  const goal = pence(participant.netGoal);
+  const artistId = participant.artistId;
+  const missing = (status: MissingFigures['status'], incompleteSessions = 0, unpaidSessions = 0): ArtistGoal =>
+    ({ artistId, status, goal, incompleteSessions, unpaidSessions });
+
+  const answers = result.artists.filter((artist) => artist.artist_id === artistId);
+  const share = answers.length === 1 && answers[0].finance ? answers[0].current.finance?.studio_share : undefined;
+  if (!share) return missing('unavailable');
+
+  const incomplete = Number(share.incomplete_sessions);
+  const unpaid = Number(share.unpaid_sessions);
+  if (share.currency !== 'GBP' || incomplete > 0) return missing('incomplete', incomplete, unpaid);
+
+  const gross = pence(Number(share.gross));
+  const rent = pence(Number(share.studio_fee));
+  const net = pence(Number(share.artist_net));
+  // Consistency check on the server's own figures, not a second rent rule.
+  // The comparison is also false for a NaN from a missing field.
+  if (!(incomplete === 0 && unpaid >= 0 && rent >= 0 && net >= 0 && gross - rent === net)) return missing('unavailable');
+
+  const ahead = forecasts.find((entry) =>
+    entry.artistId === artistId && entry.currency === 'GBP' && coversWindow(entry, window) && entry.net >= 0);
+  const shortfall = Math.max(0, goal - net);
+  return {
+    artistId, status: 'ready', goal, gross, rent, net,
+    surplus: Math.max(0, net - goal),
+    shortfall,
+    paidSessions: Number(share.sessions),
+    unpaidSessions: unpaid,
+    forecast: ahead
+      ? { net: pence(ahead.net), sessions: ahead.sessions, unpricedSessions: ahead.unpricedSessions }
+      : null,
+    creditedIn: 0,
+    creditedOut: 0,
+    remaining: shortfall,
+  };
+}
+
+function combine(goal: number, first: ArtistGoal, second: ArtistGoal): CombinedGoal {
+  if (first.status !== 'ready' || second.status !== 'ready') {
+    const either = [first, second];
+    return {
+      status: either.some((artist) => artist.status === 'unavailable') ? 'unavailable' : 'incomplete',
+      goal,
+      incompleteSessions: either.reduce((sum, artist) => sum + (artist.status === 'ready' ? 0 : artist.incompleteSessions), 0),
+      unpaidSessions: first.unpaidSessions + second.unpaidSessions,
+    };
+  }
+  // Own nets only. The credited surplus is already inside the giver's net.
+  const net = first.net + second.net;
+  return {
+    status: 'ready', goal, net,
+    gross: first.gross + second.gross,
+    rent: first.rent + second.rent,
+    surplus: Math.max(0, net - goal),
+    shortfall: Math.max(0, goal - net),
+    paidSessions: first.paidSessions + second.paidSessions,
+    unpaidSessions: first.unpaidSessions + second.unpaidSessions,
+    forecast: first.forecast && second.forecast
+      ? {
+          net: first.forecast.net + second.forecast.net,
+          sessions: first.forecast.sessions + second.forecast.sessions,
+          unpricedSessions: first.forecast.unpricedSessions + second.forecast.unpricedSessions,
+        }
+      : null,
+    contributions: [first, second].map((artist) => ({ artistId: artist.artistId, net: artist.net })),
+  };
+}
+
+/** Whole percent, rounded down so 99.9% never reads as reached. */
+export function goalPercent(value: number, goal: number): number {
+  return Math.floor((value * 100) / goal);
+}
