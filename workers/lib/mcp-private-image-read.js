@@ -1,6 +1,7 @@
 // Unmounted read adapter. The resolver and Storage must both use the
 // current actor's own JWT; the connector must never supply a Storage path.
-import { originalImageContent, McpImageContentError } from './mcp-image-content.js';
+import { readImageBytes, McpImageContentError } from './mcp-image-content.js';
+import { base64, displayedSize, parseImageHeader, McpPreviewError } from './mcp-image-preview.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MIME = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
 const LIMIT = 8 * 1024 * 1024;
@@ -57,7 +58,7 @@ function checkedLocator(value, source, parentId, imageId) {
 }
 
 export async function readPrivateMcpImage({
-  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes
+  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null
 }, fetchImpl = fetch) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
       typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
@@ -76,20 +77,47 @@ export async function readPrivateMcpImage({
   };
   try {
     const locator = await resolve();
-    if (locator.byte_size > maxBytes) throw new McpImageContentError('image_too_large');
+    const oversized = locator.byte_size > maxBytes;
+    if (oversized && !previewer) throw new McpImageContentError('image_too_large');
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
     const res = await fetchImpl(supabaseUrl+'/storage/v1/object/authenticated/'+locator.bucket+'/'+path,{
       method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store'
     });
-    const image = await originalImageContent(res,{maxBytes:Math.min(maxBytes,locator.byte_size)});
-    const size = image.data.length / 4 * 3 - (image.data.endsWith('==') ? 2 : image.data.endsWith('=') ? 1 : 0);
-    if (image.mimeType !== locator.mime_type || size !== locator.byte_size) throw unavailable();
+    // checkedLocator already holds byte_size to the 4 or 8 MiB source scope.
+    const {mimeType,bytes} = await readImageBytes(res,{maxBytes:locator.byte_size});
+    if (mimeType !== locator.mime_type || bytes.length !== locator.byte_size) throw unavailable();
+    const original = {mime_type:mimeType,byte_size:bytes.length};
+    let image, representation;
+    if (oversized) {
+      const made = await previewer(bytes,mimeType,{maxBytes});
+      image = made.image;
+      representation = {
+        representation:'preview',
+        source:{...original,...made.source},
+        preview:made.preview,
+        ...(made.alpha_flattened ? {alpha_flattened:made.alpha_flattened} : {}),
+        ...(made.color_profile ? {color_profile:made.color_profile} : {}),
+        note:'Reduced preview with metadata removed; fine detail may be lost. The stored original is unchanged.',
+      };
+    } else {
+      image = {type:'image',mimeType,data:base64(bytes)};
+      if (previewer) {
+        // Dimensions are reported only when the header parses cleanly.
+        let dimensions = {};
+        try {
+          const [width,height] = displayedSize(parseImageHeader(bytes,mimeType));
+          if (width && height) dimensions = {width,height};
+        } catch { /* the exact original is still returned */ }
+        representation = {representation:'original',source:{...original,...dimensions}};
+      }
+    }
     // Re-resolve with the actor after download to reject revoked scopes,
     // changed manifests/object versions and active Artist changes.
     const after = await resolve();
     if (!KEYS.every(k => locator[k] === after[k])) throw unavailable();
-    return image;
+    return previewer ? {image,representation} : image;
   } catch (error) {
+    if (error instanceof McpPreviewError) throw error;
     if (error instanceof McpImageContentError && error.code === 'image_too_large') throw error;
     throw unavailable();
   }

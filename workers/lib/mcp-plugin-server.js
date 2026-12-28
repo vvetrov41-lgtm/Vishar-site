@@ -310,6 +310,19 @@ export const PRIVATE_IMAGE_TOOL = Object.freeze({
   securitySchemes: [{ type: 'oauth2', scopes: ['email'] }],
 });
 
+// Offered in place of the original-only tool when previews are switched on.
+export const PRIVATE_IMAGE_PREVIEW_TOOL = Object.freeze({
+  ...PRIVATE_IMAGE_TOOL,
+  description: 'View one authorized image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns a text item saying what you received, then the image. representation "original" is the stored file; "preview" is a smaller JPEG copy made because the original exceeds the transport limit, so say you saw a reduced preview and do not judge fine detail from it. Set representation to "original" to refuse previews. If an image is unavailable, too large or cannot be previewed, explain that you could not view it. Does not support Gmail attachments or external URLs.',
+  inputSchema: {
+    ...PRIVATE_IMAGE_TOOL.inputSchema,
+    properties: {
+      ...PRIVATE_IMAGE_TOOL.inputSchema.properties,
+      representation: { type: 'string', enum: ['auto', 'original'] },
+    },
+  },
+});
+
 export const PRIVATE_CONVERSATION_IMAGES_TOOL = Object.freeze({
   name: 'crm_list_conversation_images',
   description: 'List up to 20 recent image messages in one authorized WhatsApp or Instagram conversation. Returns only message IDs, timestamps and stored/pending/not_ingested/unavailable states. Stored is not proof that bytes are readable: use crm_view_original_image with source message, parent_id equal to the conversation ID and image_id equal to the message ID. has_more means older image messages exist; do not claim the list is exhaustive. Gmail attachments are not supported.',
@@ -333,6 +346,16 @@ function privateImageByteCap(env) {
     || !/^[1-9][0-9]{0,6}$/.test(configuredCap)) return null;
   const cap = Number(configuredCap);
   return Number.isSafeInteger(cap) && cap <= 8 * 1024 * 1024 ? cap : null;
+}
+
+// Separate switch, off unless exactly "true"; it cannot expose image reads.
+function privateImagePreviewer(env, imagePreviewer) {
+  return env?.MCP_PRIVATE_IMAGE_PREVIEW_ENABLED === 'true' && privateImageByteCap(env) !== null
+    ? imagePreviewer ?? null : null;
+}
+
+function privateImageTool(env, imagePreviewer) {
+  return privateImagePreviewer(env, imagePreviewer) ? PRIVATE_IMAGE_PREVIEW_TOOL : PRIVATE_IMAGE_TOOL;
 }
 
 const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL.';
@@ -427,7 +450,7 @@ async function measureReadLatency(request, env, args, metrics) {
   };
 }
 
-async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
+async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, imagePreviewer = null) {
   if (body.method === 'server/discover') {
     if (exactKeys(body.params, ['_meta']).length) return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
     return rpcResult(body.id, discoverResult(env));
@@ -441,7 +464,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
       tools: [...pluginMcpToolDefinitions(), ...metaBookingDiagnosticTools(env),
         ...marketingMcpTools(env).map(tool => tool.definition),
         ...(env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? [READ_TIMING_TOOL] : []),
-        ...(privateImageByteCap(env) !== null ? [PRIVATE_IMAGE_TOOL, PRIVATE_CONVERSATION_IMAGES_TOOL] : [])],
+        ...(privateImageByteCap(env) !== null ? [privateImageTool(env, imagePreviewer), PRIVATE_CONVERSATION_IMAGES_TOOL] : [])],
       ttlMs: 300000,
       cacheScope: 'private',
       _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
@@ -485,8 +508,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
       if (maxBytes === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
       try {
         const args = body.params.arguments ?? {};
-        validateSchema(PRIVATE_IMAGE_TOOL.inputSchema, args);
-        const image = await readPrivateMcpImage({
+        validateSchema(privateImageTool(env, imagePreviewer).inputSchema, args);
+        const previewer = privateImagePreviewer(env, imagePreviewer);
+        const result = await readPrivateMcpImage({
           supabaseUrl: env.SUPABASE_URL,
           publishableKey: env.SUPABASE_PUBLISHABLE_KEY,
           accessToken: bearer(request),
@@ -494,10 +518,16 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
           parentId: args.parent_id,
           imageId: args.image_id,
           maxBytes,
+          previewer: args.representation === 'original' ? null : previewer,
         }, fetchImpl);
+        // With previews on, every success says which representation it carries.
+        const content = !previewer ? [result]
+          : args.representation === 'original'
+            ? [{ type: 'text', text: JSON.stringify({ representation: 'original' }) }, result]
+            : [{ type: 'text', text: JSON.stringify(result.representation) }, result.image];
         return rpcResult(body.id, {
           resultType: 'complete',
-          content: [image],
+          content,
           isError: false,
           _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
         });
@@ -505,6 +535,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
         if (error instanceof McpPluginActionError) {
           // Do not echo caller-supplied keys from image arguments.
           return rpcResult(body.id, toolResult({ error: 'invalid_argument', message: 'Use a supported source, parent ID and image ID only.' }, true));
+        }
+        if (error?.code === 'preview_unavailable') {
+          return rpcResult(body.id, toolResult({ error: 'preview_unavailable', reason: error.reason, message: 'The original exceeds the transport limit and no safe preview could be made. It was not viewed.' }, true));
         }
         if (error?.code === 'image_too_large') {
           return rpcResult(body.id, toolResult({ error: 'image_too_large', message: 'The original exceeds the configured image transport limit. It was not viewed.' }, true));
@@ -557,7 +590,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch) {
   return rpcError(body.id, -32601, 'Method not found.');
 }
 
-export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
+export async function handlePluginMcpRequest(request, env, fetchImpl = fetch, { imagePreviewer = null } = {}) {
   const started = env?.MCP_READ_TIMING_DIAGNOSTICS === 'true' ? performance.now() : null;
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -596,7 +629,7 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
   // Discovery and tool schemas contain no CRM data and must be available before
   // authentication so ChatGPT can inspect per-tool securitySchemes and start OAuth.
   if (body.method === 'server/discover' || body.method === 'tools/list') {
-    return dispatch(request, env, body);
+    return dispatch(request, env, body, null, fetchImpl, imagePreviewer);
   }
 
   if (body.method === 'tools/call') {
@@ -610,7 +643,7 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch) {
     const limited = await enforceRateLimit(env, token);
     if (limited) return limited;
     const metrics = started === null ? null : { started, authMs, rateMs: durationSince(rateStart), attempts: 0 };
-    return dispatch(request, env, body, metrics, fetchImpl);
+    return dispatch(request, env, body, metrics, fetchImpl, imagePreviewer);
   }
 
   return dispatch(request, env, body);
