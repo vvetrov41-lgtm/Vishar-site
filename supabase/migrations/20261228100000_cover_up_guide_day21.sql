@@ -1,8 +1,9 @@
 -- Cover-up guide: schedule D21 only after successful D14 delivery.
 -- Publish public email photos and deploy the D21-capable Worker before applying.
 -- Current recipients get the next email no sooner than seven days after D14;
--- older recipients have at least one day after release, avoiding instant sends.
-begin;
+-- existing eligible recipients are due at activation, without an extra waiting day.
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
 alter table crm_private.lead_magnet_delivery_jobs
   drop constraint lead_magnet_delivery_jobs_step_check,
   add constraint lead_magnet_delivery_jobs_step_check check(step in (0,3,7,14,21));
@@ -28,7 +29,7 @@ begin
   if not found then return false; end if;
   if p_outcome='sent' then
     INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_version,download_url,step,due_at)
-      SELECT j.artist_id, j.enrolment_id, j.asset_version, j.download_url, 21, greatest(j.sent_at + interval '7 days', j.due_at + interval '7 days', now() + interval '1 day')
+      SELECT j.artist_id, j.enrolment_id, j.asset_version, j.download_url, 21, j.sent_at + interval '7 days'
         FROM crm_private.lead_magnet_delivery_jobs j
         JOIN crm_private.lead_magnet_enrolments e ON e.id=j.enrolment_id AND e.artist_id=j.artist_id
         JOIN crm_private.lead_magnet_contacts c ON c.id=e.contact_id AND c.artist_id=e.artist_id
@@ -46,7 +47,7 @@ end; $function$;
 -- Backfill only existing, active, opted-in enrollees with a delivered D14.
 -- Keep the existing per-enrolment/version/step uniqueness and all claim/authorize guards.
 INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_version,download_url,step,due_at)
-  SELECT j.artist_id, j.enrolment_id, j.asset_version, j.download_url, 21, greatest(j.sent_at + interval '7 days', j.due_at + interval '7 days', now() + interval '1 day')
+  SELECT j.artist_id, j.enrolment_id, j.asset_version, j.download_url, 21, greatest(j.sent_at + interval '7 days', now())
     FROM crm_private.lead_magnet_delivery_jobs j
     JOIN crm_private.lead_magnet_enrolments e ON e.id=j.enrolment_id AND e.artist_id=j.artist_id
     JOIN crm_private.lead_magnet_contacts c ON c.id=e.contact_id AND c.artist_id=e.artist_id
@@ -56,4 +57,3 @@ INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_v
       AND a.is_active AND m.active AND m.slug='cover-up-guide' AND m.nurture_enabled
       AND j.asset_version=m.asset_version AND e.marketing_enabled AND e.converted_at IS NULL AND c.marketing_suppressed_at IS NULL
 ON CONFLICT(enrolment_id,asset_version,step) DO NOTHING;
-commit;
