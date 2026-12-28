@@ -59,6 +59,8 @@ export const PARITY_METADATA = Object.freeze({
     list_accessible_artists: 'Artist scope picker; the GPT equivalent is context.list.',
     marketing_geo_list_candidate: 'Explicit admitted-property picker inside the default-off CRM GEO tab; not generic artist discovery or a new assistant operation. Revisit parity after the browser import/readback release is reviewed.',
     marketing_geo_read_candidate: 'Generation-bound aggregate page in the same explicit browser GEO property scope, not an independent assistant action. No assistant or service-key exposure in this release; revisit bounded read parity after real CRM acceptance.',
+    get_finance_goals: 'Private net goals and rent reserve plan for named viewers in the browser, off until configured. The database refuses delegated client tokens, so no assistant can read them.',
+    record_rent_reserve_event: 'The owner\'s own planning note, typed while settling a month. The database refuses delegated client tokens; never expose it to an assistant tool.',
     list_assignable_profiles: 'Assignee picker feeding enquiries.assign; covered by enquiries.artist_staff.list.',
     get_gpt_action_consent_summary: 'Renders the GPT OAuth consent screen itself (gpt.oauth.consent).',
     get_gpt_consent_details: 'Renders the GPT OAuth consent screen itself (gpt.oauth.consent).',

@@ -149,13 +149,15 @@ export interface StatisticsResult {
 export interface StatisticsRequest {
   window: Period;
   artistId?: string;
+  /** Several named artists in one read; each is authorized by the server. */
+  artistIds?: readonly string[];
 }
 
 export function createStatisticsApi(client: CrmClient) {
   return {
     async loadStatistics(request: StatisticsRequest): Promise<StatisticsResult> {
       const { data, error } = await client.rpc('get_statistics', {
-        p_artist_ids: request.artistId ? [request.artistId] : null,
+        p_artist_ids: request.artistIds ? [...request.artistIds] : request.artistId ? [request.artistId] : null,
         p_from: request.window.from,
         p_to: request.window.to,
       });
