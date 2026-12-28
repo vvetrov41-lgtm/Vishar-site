@@ -8,9 +8,9 @@ import {LOGICAL_BACKUP,LOGICAL_LEDGER_QUERY,verifyMigratorPaths,management,VPS_B
 import {verifyBackup} from './private-checkin-release.mjs';
 const DIR='supabase/migrations';
 export const FILES=Object.freeze(["20261228210000_cover_up_guide_day30.sql"]);
-export const SQL_SHA=Object.freeze(["bae937f611b00378b1d6adbb30c982d2e6525d953e4a2aab5b0d7075de4f2aa9"]);
-export const TREE="ca2092aa37f032085f4efa23b814918cbc9b39a3";
-export const MANIFEST="38ba718d5fdfd1061bea270807afa5c4b36f66e63a9f799c9bf8130bbc730f8e";
+export const SQL_SHA=Object.freeze(["2c7ed6ee9a64727ba07712891961b5f76f27a1ecfad9928283edd20bab4e5511"]);
+export const TREE="3d5819fc0d9fcf14fbf31fdfce7fd2a84fa53070";
+export const MANIFEST="fbc58c9d62171b5ee7d7855b7f46a5daddab56038796a285f15a5e14538bfeb8";
 export const PREFIXES=Object.freeze([{ledger_count:485,ledger_head:"20261228180000",ledger_sha256:"8225a60c7692b243d8b2ffc42dc009f41ef48ea05ef86fe89db22f16fe25c30a"},{ledger_count:486,ledger_head:"20261228210000",ledger_sha256:"5b8b7b167cfcb853a2db7dfe09d0a0b63e1eb14a9dd3fd545055310845d3d120"}].map(Object.freeze));
 export const PRIOR=PREFIXES[0], AFTER=PREFIXES[1];
 export const REFS=Object.freeze({dryRun:"release/private-crm-rc1772-backend-auth-day30-dry-run",apply:"release/private-crm-rc1772-backend-auth-day30-apply"});
@@ -92,10 +92,10 @@ async function verifyState(prefix){
    (select count(*)::int from (select enrolment_id,asset_version from crm_private.lead_magnet_delivery_jobs
      where step=30 group by enrolment_id,asset_version having count(*)>1) x) duplicate_jobs,
    (select count(*)::int from crm_private.lead_magnet_delivery_jobs j where j.step=30 and not exists(
-     select 1 from crm_private.lead_magnet_delivery_jobs d where d.step=21 and d.status='sent'
+     select 1 from crm_private.lead_magnet_delivery_jobs d where d.step=21 and d.status='sent' and d.provider_message_id ~ '^[A-Za-z0-9_-]{1,200}$'
        and d.enrolment_id=j.enrolment_id and d.asset_version=j.asset_version and d.artist_id=j.artist_id)) orphan_jobs,
    (select count(*)::int from crm_private.lead_magnet_delivery_jobs j join crm_private.lead_magnet_delivery_jobs d
-     on d.step=21 and d.status='sent' and d.enrolment_id=j.enrolment_id and d.asset_version=j.asset_version and d.artist_id=j.artist_id
+     on d.step=21 and d.status='sent' and d.provider_message_id ~ '^[A-Za-z0-9_-]{1,200}$' and d.enrolment_id=j.enrolment_id and d.asset_version=j.asset_version and d.artist_id=j.artist_id
      where j.step=30 and j.due_at<d.sent_at+interval '9 days') invalid_timing,
    (select count(*)::int from crm_private.lead_magnet_delivery_jobs j
      join crm_private.lead_magnet_enrolments e on e.id=j.enrolment_id and e.artist_id=j.artist_id

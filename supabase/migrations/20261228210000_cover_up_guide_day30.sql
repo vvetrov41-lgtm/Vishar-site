@@ -46,7 +46,7 @@ begin
         JOIN crm_private.lead_magnet_contacts c ON c.id=e.contact_id AND c.artist_id=e.artist_id
         JOIN crm_private.lead_magnets m ON m.id=e.magnet_id AND m.artist_id=e.artist_id
         JOIN public.artists a ON a.id=m.artist_id
-        WHERE j.step=21 AND j.status='sent'
+        WHERE j.step=21 AND j.status='sent' AND j.provider_message_id ~ '^[A-Za-z0-9_-]{1,200}$'
           AND a.is_active AND m.active AND m.slug='cover-up-guide' AND m.nurture_enabled
           AND j.asset_version=m.asset_version AND e.marketing_enabled AND e.converted_at IS NULL AND c.marketing_suppressed_at IS NULL
       AND j.id=p_job
@@ -64,7 +64,7 @@ INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_v
     JOIN crm_private.lead_magnet_contacts c ON c.id=e.contact_id AND c.artist_id=e.artist_id
     JOIN crm_private.lead_magnets m ON m.id=e.magnet_id AND m.artist_id=e.artist_id
     JOIN public.artists a ON a.id=m.artist_id
-    WHERE j.step=21 AND j.status='sent'
+    WHERE j.step=21 AND j.status='sent' AND j.provider_message_id ~ '^[A-Za-z0-9_-]{1,200}$'
       AND a.is_active AND m.active AND m.slug='cover-up-guide' AND m.nurture_enabled
       AND j.asset_version=m.asset_version AND e.marketing_enabled AND e.converted_at IS NULL AND c.marketing_suppressed_at IS NULL
 ON CONFLICT(enrolment_id,asset_version,step) DO NOTHING;

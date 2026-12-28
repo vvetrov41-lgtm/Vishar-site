@@ -42,6 +42,13 @@ insert into crm_private.lead_magnet_enrolments(id,artist_id,contact_id,magnet_id
 values ('42500000-0000-4000-8000-000000000006','a1111111-1111-4111-8111-111111111111','42500000-0000-4000-8000-000000000005','42400000-0000-4000-8000-000000000001',true,now());
 insert into crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_version,download_url,step,status,due_at,sent_at,provider_message_id)
 values ('a1111111-1111-4111-8111-111111111111','42500000-0000-4000-8000-000000000006','v7','https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf',21,'sent',now()-interval '10 days',now()-interval '10 days','provider_converted_fixture');
+-- A legacy/imported sent row alone does not establish provider acknowledgement.
+insert into crm_private.lead_magnet_contacts(id,artist_id,email,first_name)
+values ('42500000-0000-4000-8000-000000000007','a1111111-1111-4111-8111-111111111111','day30-noack@example.invalid','Reader');
+insert into crm_private.lead_magnet_enrolments(id,artist_id,contact_id,magnet_id,marketing_enabled)
+values ('42500000-0000-4000-8000-000000000008','a1111111-1111-4111-8111-111111111111','42500000-0000-4000-8000-000000000007','42400000-0000-4000-8000-000000000001',true);
+insert into crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_version,download_url,step,status,due_at,sent_at,provider_message_id)
+values ('a1111111-1111-4111-8111-111111111111','42500000-0000-4000-8000-000000000008','v7','https://vishartattoo.com/assets/lead-magnets/cover-up-guide-v7.pdf',21,'sent',now()-interval '10 days',now()-interval '10 days',null);
 INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_version,download_url,step,due_at)
   SELECT j.artist_id, j.enrolment_id, j.asset_version, j.download_url, 30, greatest(j.sent_at + interval '9 days', now())
     FROM crm_private.lead_magnet_delivery_jobs j
@@ -49,7 +56,7 @@ INSERT INTO crm_private.lead_magnet_delivery_jobs(artist_id,enrolment_id,asset_v
     JOIN crm_private.lead_magnet_contacts c ON c.id=e.contact_id AND c.artist_id=e.artist_id
     JOIN crm_private.lead_magnets m ON m.id=e.magnet_id AND m.artist_id=e.artist_id
     JOIN public.artists a ON a.id=m.artist_id
-    WHERE j.step=21 AND j.status='sent'
+    WHERE j.step=21 AND j.status='sent' AND j.provider_message_id ~ '^[A-Za-z0-9_-]{1,200}$'
       AND a.is_active AND m.active AND m.slug='cover-up-guide' AND m.nurture_enabled
       AND j.asset_version=m.asset_version AND e.marketing_enabled AND e.converted_at IS NULL AND c.marketing_suppressed_at IS NULL
 ON CONFLICT(enrolment_id,asset_version,step) DO NOTHING;
@@ -57,5 +64,6 @@ select is((select due_at from crm_private.lead_magnet_delivery_jobs where enrolm
 select is((select due_at from crm_private.lead_magnet_delivery_jobs where enrolment_id='42500000-0000-4000-8000-000000000004' and step=30),now()+interval '7 days','recent sent D21 waits remainder of nine days from actual delivery');
 select is((select count(*)::int from crm_private.lead_magnet_delivery_jobs where enrolment_id='42400000-0000-4000-8000-000000000005' and step=30),0,'backfill still excludes opted-out reader');
 select is((select count(*)::int from crm_private.lead_magnet_delivery_jobs where enrolment_id='42500000-0000-4000-8000-000000000006' and step=30),0,'backfill excludes converted recipient');
+select is((select count(*)::int from crm_private.lead_magnet_delivery_jobs where enrolment_id='42500000-0000-4000-8000-000000000008' and step=30),0,'backfill requires actual valid provider acknowledgement');
 select * from finish();
 rollback;

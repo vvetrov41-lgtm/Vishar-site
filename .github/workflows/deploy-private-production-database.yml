@@ -187,7 +187,7 @@ jobs:
             if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${DAY30_ONLY:-}" != 'true' ] \
               || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
               || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
-              || [ "${DAY30_APPLY_APPROVAL:-}" != "APPLY DAY30 20261228210000:bae937f611b00378b1d6adbb30c982d2e6525d953e4a2aab5b0d7075de4f2aa9 ONLY source=$GITHUB_SHA" ]; then
+              || [ "${DAY30_APPLY_APPROVAL:-}" != "APPLY DAY30 20261228210000:2c7ed6ee9a64727ba07712891961b5f76f27a1ecfad9928283edd20bab4e5511 ONLY source=$GITHUB_SHA" ]; then
               echo 'The DAY30 apply ref requires exact first-attempt owner approval.' >&2; exit 1
             fi
             required_phrase='APPLY_DAY30_ONLY'
