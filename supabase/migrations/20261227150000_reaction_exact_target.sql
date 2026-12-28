@@ -118,7 +118,10 @@ begin
   where c.artist_id = p_artist_id and c.channel = 'whatsapp' and c.external_contact_id = p_contact_wa_id
     and c.integration_key = p_integration_key
   for share;
-  if not found or not exists (
+  -- A studio removal on a proven route passes without a bound target: it can only
+  -- take suppression away. With no readable target it voids the earlier reaction
+  -- closures of this thread.
+  if not found or not (p_direction = 'outbound' and v_emoji is null) and not exists (
     select 1 from public.communication_messages m
     join crm_private.communication_message_accounts a on a.message_id = m.id
     where m.conversation_id = v_conversation.id and m.artist_id = p_artist_id and m.channel = 'whatsapp'
@@ -167,7 +170,9 @@ begin
     from public.communication_messages m
     where t.message_id = m.id and m.conversation_id = v_conversation.id and m.artist_id = p_artist_id
       and m.provider_message_id = p_provider_message_id and m.direction::text = p_direction
-      and t.integration_key = p_integration_key and t.target_provider_message_id = v_target
+      and t.integration_key = p_integration_key
+      -- The add's own event id identifies it. A client removal still names its target.
+      and (p_direction = 'outbound' or t.target_provider_message_id = v_target)
       and p_provider_timestamp >= m.provider_timestamp;
   end if;
 

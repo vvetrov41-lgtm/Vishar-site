@@ -111,6 +111,23 @@ select is((pg_temp.react('wamid.SYNTH416INBOUND01', 'wamid.SYNTH416STUDIO001', '
 select results_eq('select pg_temp.quiet()', 'select quiet from before_416',
   'without moving the conversation, context or jobs');
 
+-- A studio removal that names no target still takes the closure away.
+select pg_temp.client('wamid.SYNTH416CLIENT007', 'Thank you so much!', interval '55 seconds');
+select pg_temp.react('wamid.SYNTH416REACT0008', 'wamid.SYNTH416CLIENT007', '👍', interval '50 seconds');
+create temp table inert_416 as select
+  (select count(*) from public.communication_messages where direction = 'inbound') as inbound,
+  (select count(*) from public.communication_conversations) as conversations,
+  (select count(*) from public.crm_agent_jobs) as jobs;
+select is(public.service_record_whatsapp_reaction('a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  '447700900999', 'wamid.SYNTH416GONE00001', now() - interval '45 seconds', 'outbound', null, null)->>'reason',
+  'reaction_unbound', 'a removal on an unknown route is refused');
+select ok(not pg_temp.waiting(), 'and does not touch this thread');
+select pg_temp.react('wamid.SYNTH416GONE00002', null, null, interval '40 seconds');
+select ok(pg_temp.waiting(), 'a targetless removal reopens it');
+select results_eq($q$select (select count(*) from public.communication_messages where direction = 'inbound'),
+    (select count(*) from public.communication_conversations), (select count(*) from public.crm_agent_jobs)$q$,
+  'select inbound, conversations, jobs from inert_416', 'without an inbound message, contact or job');
+
 -- A -> B: the thread moves to another account. A reaction from B on a message
 -- that came through A is refused and closes nothing.
 select pg_temp.client('wamid.SYNTH416CLIENT006', 'Thank you so much!', interval '30 seconds');
