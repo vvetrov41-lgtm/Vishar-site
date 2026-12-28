@@ -4,6 +4,8 @@
 -- 2. A new paid deposit flag needs a payment in the ledger.
 -- Forward only: no row is rewritten, no grant changes.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
 create or replace function crm_private.visit_session_finance(p_session_id uuid, p_price numeric default null)
 returns jsonb
 language plpgsql
