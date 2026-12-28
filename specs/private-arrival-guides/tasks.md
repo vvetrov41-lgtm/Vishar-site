@@ -10,5 +10,7 @@
       migration timeouts. `test-private-arrival-concurrency.py` runs two real connections locally.
 - [ ] T07 CI and an independent review on the exact head.
 - [x] T08 Merge the base with #1771 and #1772, take `20261228200000`, regenerate the manifest.
+- [x] T08a Merge the base with Day30, move the unapplied migration to `20261228220000`, regenerate
+      the manifest.
 - [ ] T09 Owner: private content, preflight and cutover (`release.md`).
 - [ ] T10 Owner and Meta: templates with a personal link (`whatsapp-proposal.md`).

@@ -31,14 +31,14 @@ it.each([
   expect(fixtures.loadMarketingHub).toHaveBeenCalledTimes(1);
 });
 
-it('shows day 21 as well as earlier sequence steps and its delivery counts', async () => {
+it('shows Day 21 and Day 30 with earlier sequence steps and actual delivery counts', async () => {
   fixtures.language = 'en';
   fixtures.loadMarketingHub.mockResolvedValue({
     guides: [{ id: 'guide-fixture', slug: 'cover-up-guide', artist_name: 'Fixture artist', nurture_enabled: true }],
     sources: [],
     metrics: { requests: 11, recipients: 11, subscribers: 9, sent: 11, pdf_issues: 0,
       enquiries: 0, consultations: 0, bookings: 0, completed_tattoo: 0 },
-    sequence: [{ step: 14, status: 'sent', count: 5 }, { step: 21, status: 'pending', count: 4 }],
+    sequence: [{ step: 14, status: 'sent', count: 5 }, { step: 21, status: 'pending', count: 4 }, { step: 30, status: 'pending', count: 3 }],
   });
   render(<LeadMagnetsPage />);
   fireEvent.click(await screen.findByRole('button', { name: 'Email sequences' }));
@@ -51,6 +51,13 @@ it('shows day 21 as well as earlier sequence steps and its delivery counts', asy
   expect(day21Row.getByText('7 days after the Day 14 email was actually sent.')).toBeInTheDocument();
   expect(day21Row.getByText(template.preheader!)).toBeInTheDocument();
   expect(day21Row.getByText('Email text').parentElement?.querySelector('.marketing-email-body')?.textContent).toBe(template.body);
+  const day30 = within((await screen.findByText('Day 30')).parentElement!);
+  const day30Template = coverUpSequence.schedule.find(item => item.step === 30)!;
+  expect(day30.getByText('Queued 3')).toBeInTheDocument();
+  expect(day30.getByText(`Email 5 · ${day30Template.subject}`)).toBeInTheDocument();
+  expect(day30.getByText('9 days after the Day 21 email was actually sent.')).toBeInTheDocument();
+  expect(day30.getByText(day30Template.preheader!)).toBeInTheDocument();
+  expect(day30.getByText('Email text').parentElement?.querySelector('.marketing-email-body')?.textContent).toBe(day30Template.body);
   expect(screen.getByText('Sent means the mail provider accepted the email, not confirmed inbox delivery.')).toBeInTheDocument();
 });
 

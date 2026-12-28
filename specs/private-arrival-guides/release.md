@@ -5,8 +5,8 @@ owner's approval, in this order.
 
 ## 1. Database and Worker, still off
 
-- [ ] The protected #1771 batch, `20261228120000` to `20261228180000`, is applied first.
-      `20261228200000` is not part of it and needs its own gate.
+- [ ] The protected #1771 batch, `20261228120000` to `20261228180000`, and the Day30 migration
+      `20261228210000` are applied first. `20261228220000` is not part of either and needs its own gate.
 - [ ] Green CI and an independent review on the exact head.
 - [ ] Protected migration path, fresh backup, dry run listing only the approved files.
 - [ ] Worker and booking host deployed with `PRIVATE_ARRIVAL_GUIDE_ENABLED = "false"`.
