@@ -6,14 +6,14 @@ import { StatisticsFinanceGoals } from '../components/StatisticsFinanceGoals';
 import type { CrmClient } from '../lib/api';
 import { ArtistScopeProvider } from '../lib/artist-scope';
 import {
-  buildFinanceGoals, goalMonthAt, goalMonthWindow, goalPercent, parseFinanceGoalsConfig, shiftGoalMonth,
+  buildFinanceGoals, goalMonthAt, goalMonthWindow, goalPercent, goalProgress, parseFinanceGoalsConfig, parseSharedGoals, shiftGoalMonth,
 } from '../lib/finance-goals';
 import { LanguageProvider } from '../lib/i18n';
 import type { Period } from '../lib/statistics';
 import { readReserve, recordReserveEvent, type ReserveEvent, type ReservePlan } from '../lib/rent-reserve-plan';
 import { SessionProvider, useSession } from '../lib/session';
 import { createStatisticsApi, type StatisticsStudioShare } from '../lib/statistics-api';
-import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from './finance-goals-fixtures';
+import { A, B, forecasts, share, shareA, sharedAnswer, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from './finance-goals-fixtures';
 import { createFakeClient, PROFILES, renderWithSession, statisticsResult } from './fixtures';
 
 const OCT = goalMonthWindow({ year: 2026, month: 10 });
@@ -374,5 +374,160 @@ it('hides private figures the moment the viewer changes or a read fails', async 
     expect(document.querySelector('.finance-goals')).toBeNull();
   } finally {
     month.mockRestore();
+  }
+});
+
+it('counts the credit in the receiver\'s percent, caps the giver, and adds both nets once, on both reads', () => {
+  const october = { year: 2026, month: 10 };
+  // Nothing earned yet, and a surplus that covers part or all of the goal.
+  const none = share(0, 0, 0);
+  const small = { ...syntheticConfig, participants: [syntheticConfig.participants[0], { artistId: B, netGoal: 1000 }] } as typeof syntheticConfig;
+  const percents = (view: ReturnType<typeof build>) => [view.combined, ...view.artists]
+    .map((goal) => (goal.status === 'ready' ? goalPercent(goalProgress(goal), goal.goal) : null));
+  expect(percents(build(shareA, none, small))).toEqual([93, 100, 68]);
+  expect(percents(build(shareA, shareB))).toEqual([96, 100, 92]);
+  const shared = parseSharedGoals(sharedAnswer, october)!;
+  expect(percents(shared.view)).toEqual([96, 100, 92]);
+  expect(shared.view.artists).toMatchObject([
+    { net: 468000, surplus: 68000, creditedOut: 68000 }, { net: 210000, creditedIn: 68000, remaining: 22000 }]);
+});
+
+it('refuses a shared answer that is for another month or does not add up', () => {
+  const october = { year: 2026, month: 10 };
+  const [a, b] = sharedAnswer.participants;
+  expect(parseSharedGoals(sharedAnswer, { year: 2026, month: 9 })).toBeNull();
+  for (const bad of [
+    null, {}, { ...sharedAnswer, currency: 'EUR' }, { ...sharedAnswer, status: 'odd' }, { ...sharedAnswer, artistId: null },
+    { ...sharedAnswer, admission: undefined }, { ...sharedAnswer, admission: 7 }, { ...sharedAnswer, admission: 'A'.repeat(64) },
+    { ...sharedAnswer, participants: [a] }, { ...sharedAnswer, participants: [a, a] }, { ...sharedAnswer, participants: [b, b] },
+    { ...sharedAnswer, participants: [a, { ...b, net: null }] }, { ...sharedAnswer, participants: [a, { ...b, net: '2100' }] },
+    { ...sharedAnswer, participants: [a, { ...b, creditedIn: 681 }] }, { ...sharedAnswer, participants: [a, { ...b, goal: 0 }] },
+    { ...sharedAnswer, participants: [a, { ...b, plan: { allocated: 0, debt: -1 } }] },
+  ]) expect(parseSharedGoals(bad, october)).toBeNull();
+  const unknown = parseSharedGoals({ ...sharedAnswer, status: 'incomplete' }, october)!;
+  expect(unknown.view.combined).toMatchObject({ status: 'incomplete' });
+  expect(unknown.view.artists[1]).not.toHaveProperty('net');
+});
+
+it('shows a named participant the same three rings from totals alone', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-10-14T09:00:00Z'));
+  try {
+    let answer: unknown = sharedAnswer;
+    const open = async (role: 'owner' | 'booking_manager', artists = [syntheticScope[1]]) => {
+      const app = renderWithSession(<App />, { role, path: '/statistics', rpcHandlers: {
+        list_accessible_artists: () => ({ error: null, data: artists.map(({ id, name }) => (
+          { id, slug: id, display_name: name, timezone: 'Europe/London', default_currency: 'GBP', is_active: true })) }),
+        get_finance_goals: () => ({ data: null, error: null }),
+        get_shared_finance_goals: (args?: Record<string, unknown>) => (args?.p_month === '2026-10-01'
+          ? { data: answer, error: null } : { data: null, error: null }),
+        get_statistics: () => ({ error: null, data: statisticsResult(true) }),
+      } });
+      await waitFor(() => expect(app.rpcCalls.some((call) => call.name === 'get_shared_finance_goals')).toBe(true));
+      return app;
+    };
+    const app = await open('booking_manager');
+    const ring = await screen.findByRole('button', { name: /^Artist B/ });
+    expect(ring).toHaveTextContent('92%');
+    expect(ring).toHaveTextContent('£2,100');
+    expect(screen.getByRole('button', { name: /^Artist A/ })).toHaveTextContent('100%');
+    expect(screen.getByRole('button', { name: /^Together/ })).toHaveTextContent('96%');
+
+    fireEvent.click(ring);
+    const detail = screen.getByRole('group', { name: /Artist B/ });
+    expect(within(detail).getByText("Credited from Artist A's surplus").nextSibling).toHaveTextContent('+£680');
+    expect(within(detail).getByText('Rent debt from planning').nextSibling).toHaveTextContent('£300');
+    // Totals only: no price, rent, session count or form for either artist.
+    for (const hidden of ['Session value', 'Studio rent, calculated', 'Paid sessions']) expect(within(detail).queryByText(hidden)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Record' })).toBeNull();
+
+    // The month is the only thing sent, and Statistics is asked for nobody else.
+    expect(app.rpcCalls.filter((call) => call.name === 'get_shared_finance_goals').map((call) => call.args)).toEqual([{ p_month: '2026-10-01' }]);
+    expect(app.rpcCalls.filter((call) => call.name === 'get_statistics' && JSON.stringify(call.args).includes(A))).toEqual([]);
+    expect(app.rpcCalls.some((call) => call.name === 'get_finance_goals')).toBe(false);
+
+    app.unmount();
+
+    // Not issued: nothing, also for someone with both artists in scope.
+    answer = null;
+    const off = await open('owner', syntheticScope);
+    expect(off.rpcCalls.some((call) => call.name === 'get_finance_goals')).toBe(true);
+    expect(document.querySelector('.finance-goals')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('never draws one group\'s totals once the owner has issued another', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-14T09:00:00Z'));
+  const groupA = (month: string) => ({ ...sharedAnswer, month });
+  // Same own artist, another partner, another admission.
+  const groupB = (month: string) => ({ ...sharedAnswer, month, admission: 'b'.repeat(64),
+    participants: [{ ...sharedAnswer.participants[0], name: 'Artist C' }, sharedAnswer.participants[1]] });
+  type Reply = { data: unknown; error: unknown };
+  let reply: (month: string) => Reply | Promise<Reply> = (month) => ({ data: groupA(month), error: null });
+  let auth: (event: string) => void = () => {};
+  const base = createFakeClient({ role: 'booking_manager', rpcHandlers: {
+    list_accessible_artists: () => ({ error: null, data: [
+      { id: B, slug: B, display_name: 'Artist B', timezone: 'Europe/London', default_currency: 'GBP', is_active: true }] }),
+    get_shared_finance_goals: (args?: Record<string, unknown>) => reply(String(args!.p_month)),
+  } });
+  // Each session check reads the profile anew, as the real client does.
+  const own = { select: () => own, eq: () => own, maybeSingle: async () => ({ data: { ...PROFILES.booking_manager }, error: null }) };
+  const from = (table: string) => (table === 'profiles' ? own : base.from(table as never));
+  const client = { ...base, from, auth: { ...base.auth, onAuthStateChange: (listener: (event: string) => void) => {
+    auth = listener;
+    return { data: { subscription: { unsubscribe: () => {} } } };
+  } } } as unknown as CrmClient;
+  function Page() {
+    const { state } = useSession();
+    return state === 'active' ? <ArtistScopeProvider><StatisticsFinanceGoals /></ArtistScopeProvider> : null;
+  }
+  render(<LanguageProvider><SessionProvider client={client}><Page /></SessionProvider></LanguageProvider>);
+  const ring = (name: string) => screen.queryByRole('button', { name: new RegExp(`^Artist ${name}`) });
+  const previous = () => fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+  const check = () => act(async () => { auth('TOKEN_REFRESHED'); });
+  try {
+    // A past month of group A is open when the owner replaces it with B.
+    await waitFor(() => expect(ring('A')).not.toBeNull());
+    previous();
+    await waitFor(() => expect(ring('A')).not.toBeNull());
+    expect(screen.getByText('September 2026')).toBeInTheDocument();
+    reply = (month) => ({ data: groupB(month), error: null });
+    await check();
+    await waitFor(() => expect(ring('C')).not.toBeNull());
+    expect(ring('A')).toBeNull();
+    expect(screen.getByText('October 2026')).toBeInTheDocument();
+
+    // A late answer that still names group A: refused, and the card is read anew.
+    let finish: ((value: Reply) => void) | undefined;
+    reply = (month) => (month === '2026-09-01'
+      ? new Promise<Reply>((resolve) => { finish = resolve; }) : { data: groupB(month), error: null });
+    previous();
+    await waitFor(() => expect(finish).toBeDefined());
+    const seen: boolean[] = [];
+    const watch = new MutationObserver(() => seen.push(ring('A') !== null));
+    watch.observe(document.body, { childList: true, subtree: true });
+    await act(async () => { finish!({ data: groupA('2026-09-01'), error: null }); });
+    await waitFor(() => expect(ring('C')).not.toBeNull());
+    watch.disconnect();
+    expect(seen).not.toContain(true);
+    expect(screen.getByText('October 2026')).toBeInTheDocument();
+
+    // A failed past month hides the current one too, until a new answer.
+    reply = (month) => (month === '2026-09-01' ? { data: null, error: { message: 'Failed to fetch' } } : { data: groupB(month), error: null });
+    previous();
+    const retry = await screen.findByRole('button', { name: 'Try again' });
+    expect(document.body).not.toHaveTextContent('£');
+    expect(screen.queryByRole('button', { name: 'Next month' })).toBeNull();
+    fireEvent.click(retry);
+    await waitFor(() => expect(ring('C')).not.toBeNull());
+
+    // Withdrawn while a past month is asked for: nothing is left.
+    reply = () => ({ data: null, error: null });
+    previous();
+    await waitFor(() => expect(document.querySelector('.finance-goals')).toBeNull());
+  } finally {
+    now.mockRestore();
   }
 });

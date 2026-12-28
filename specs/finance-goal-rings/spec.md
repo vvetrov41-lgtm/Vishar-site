@@ -3,8 +3,9 @@
 Three rings for a calendar month: both artists together, then each on their own.
 They answer one question: how close is this month's net to the goal?
 
-Status: source only, not merged or deployed. The card is mounted on Statistics and stays
-invisible until the owner enters a private configuration ([release](release.md)). All figures, names and ids in this folder, the tests and the preview
+Status: the rings and the plan are released (#1756). The shared view below is source only.
+The card is mounted on Statistics and stays invisible until the owner enters a private
+configuration ([release](release.md)). All figures, names and ids in this folder, the tests and the preview
 are invented. Real goals and the two participants never enter this public repository.
 
 ## Figures
@@ -69,6 +70,33 @@ for. If any of them changes, or is loading, the figures go in the same render. A
 read removes them too and offers only a retry; a refused one leaves nothing. Focus is kept
 only while the same viewer and scope is read again.
 
+### Shared view
+
+A participant with `view_finance` on their own artist only can be shown the shared goals
+without being given finance access to the other. `get_finance_goals` stays closed to them;
+`get_shared_finance_goals(month)` answers when all of this holds:
+
+- the owner has set `shared_goals` on that profile's `goals` row, in exactly one enabled group;
+- both artists are active and still in their pinned workspaces;
+- the profile is active, has `view_finance` on exactly one of the two artists, and belongs to
+  that artist's workspace;
+- the token is not a delegated client token, and the month is a London month that has started.
+
+The caller sends a month and nothing else. The answer holds, per artist, the name, goal, net
+after rent, credit received, and the planned total with its outstanding debt. It has no session
+value, rent, session, client, payment, declared reserve, planning event, note or key, and no id
+of the other artist. If either month is incomplete, in another currency or not exact, neither net
+is returned. The same `statistics_studio_share` and the same credit rule supply every figure.
+
+The answer also carries `admission`, a hash that names this issued access to this exact pair. It
+is the same for every month and changes with the group, a new row, the pair or a pinned workspace.
+The hash includes a random value that never leaves the database, so it reveals no id. The card is
+bound to viewer, own artist and admission. A past month must repeat both the artist and the
+admission; if it is refused, fails or names another one, the whole card is hidden until a new read.
+
+It is read-only. From the totals the viewer does learn the other artist's monthly net: that is
+what sharing the rings means, and why it needs the owner's explicit row.
+
 ## Rent reserve plan
 
 When a net salary goal is not reached, the owner may count part of a rent reserve
@@ -87,8 +115,8 @@ declaration, and neither is ever derived.
    an event; the latest one counts.
 9. A month's planned total is at most the smallest of the goal shortfall **after credit**,
    the declared reserve and the declared unpaid rent. Every amount is typed and submitted by a person.
-10. Net, credited progress and planned progress are three separate lines. The percent
-    and the combined ring stay earned net only; the combined breakdown names the planned
+10. Net, credited progress and planned progress are three separate lines. A plan is in
+    no percent, and the combined ring stays earned net only; the combined breakdown names the planned
     sum as not earned. A plan creates no surplus and no credit.
 11. Events are append-only: `allocate`, `reverse` (cancels one allocation, progress and
     debt), `repay` and `adjust` (debt only). `reverse` and `adjust` need a reason.
@@ -118,7 +146,9 @@ everything planned in earlier months.
   None relies on colour, and the text says the same. Reduced motion stops the arcs.
 - The plan sits under the artist's breakdown: declared amounts, debt, one form. It offers
   only what is possible now, and a retry after a lost answer reuses its key.
-- The percent is the artist's own net and rounds down, so 99.9% never reads as reached.
+- An artist's percent is own net up to the goal plus the credit received, over the goal. The
+  giver therefore stops at 100%; net, the amount above goal and the credit given are separate
+  lines. The combined percent is both nets once. All round down, so 99.9% never reads as reached.
 
 ## Placement
 

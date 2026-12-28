@@ -1,7 +1,6 @@
 # Release gate
 
-Merging is not a release. Each step needs the owner's approval, in this order. Nothing
-here has been run against production.
+Merging is not a release. Each step needs the owner's approval, in this order.
 
 ## 1. Migration order
 
@@ -80,3 +79,46 @@ commit;
 
 The plan is what the owner stated. The CRM has no proof that a reserve exists, that rent
 is unpaid or that it was later paid, so none of these figures is accounting.
+
+## Shared view: its own gate
+
+Sections 1 to 5 describe the first release, `20261228060000`, which is applied. The shared view
+is a second, separate release and each step needs the owner's approval.
+
+**Order.** `20261228140000` sorts after `20261228100000` (#1758, in the base) and
+`20261228120000` (#1763, open). `check-migration-order.mjs` refuses a version older than the base
+has, so merge it after #1763, or give that one a later version first. On each new base regenerate the function manifest from a
+database built from that base; never merge it by hand.
+
+**Before applying**
+
+- [ ] Independent review of the exact head and green CI on it.
+- [ ] The ledger is exactly the one the protected gate expects, and a fresh backup exists.
+- [ ] The dry run lists only the approved files.
+
+After applying: no row has `shared_goals`, the manifest matches, and Statistics looks as before.
+Apply the migration before the CRM build. An older build works either way; a newer one on an older
+database shows no shared card.
+
+**Issuing access.** By hand, in the database console, after acceptance of the build. First check
+that the profile has `can_view_finance` on their own artist only and an active membership in that
+artist's workspace. Do not add any finance right to make the card appear.
+
+```sql
+insert into crm_private.finance_goal_access (workspace_id, profile_id, level, shared_goals)
+select workspace_id, '<participant profile>', 'goals', true
+from crm_private.finance_goal_groups where first_artist_id = '<artist A>'
+on conflict (workspace_id, profile_id) do update set level = 'goals', shared_goals = true
+where finance_goal_access.level = 'goals';
+```
+
+It must report one row.
+
+**Acceptance**
+
+- [ ] The participant sees three rings; every net equals the owner's card for the same month.
+- [ ] Their Statistics has no finance section for the other artist, before and after.
+- [ ] The owner's card, plan and form are as before.
+
+**Rollback.** `update crm_private.finance_goal_access set shared_goals = false where profile_id = '<participant profile>';`
+The card disappears on the next check of the session; no deploy. The column and function can stay.
