@@ -4,7 +4,7 @@
 .booking-panel .actions button[aria-pressed='true'] {
   border-color: var(--accent);
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   box-shadow: 0 0 0 1px var(--accent);
 }
 

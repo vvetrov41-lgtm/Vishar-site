@@ -74,6 +74,8 @@ jobs:
       STAGE: ${{ inputs.stage }}
       # Persistent protected environment setting; absent is dormant.
       VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED: ${{ vars.CRM_PRODUCTION_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED || 'false' }}
+      # Read-only GEO is a separate protected internal build admission. Public and import stay OFF.
+      GEO_READ_ADMISSION: ${{ vars.CRM_PRODUCTION_MARKETING_GEO_READ_ENABLED || 'false' }}
       VITE_SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
       VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.CRM_PRODUCTION_SUPABASE_PUBLISHABLE_KEY }}
       VITE_TEAM_INVITE_URL: ${{ vars.CRM_PRODUCTION_TEAM_INVITE_URL }}
@@ -253,10 +255,14 @@ jobs:
           VITE_CRM_SURFACE: ${{ inputs.stage == 'deploy-internal' && 'internal' || 'public' }}
         run: |
           set -euo pipefail
+          case "$GEO_READ_ADMISSION" in true|false) ;; *) exit 1 ;; esac
+          export VITE_MARKETING_GEO_IMPORT_ENABLED=false
           if [ "$STAGE" = 'deploy-internal' ]; then
             export VITE_CRM_SURFACE='internal'
+            export VITE_MARKETING_GEO_ENABLED="$GEO_READ_ADMISSION"
           else
             export VITE_CRM_SURFACE='public'
+            export VITE_MARKETING_GEO_ENABLED=false
           fi
           npm test
           npm run typecheck
@@ -282,8 +288,10 @@ jobs:
           node scripts/check-private-crm-artifact.mjs admin/dist
           node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"
           if [ "$STAGE" = 'deploy-internal' ]; then
+            node scripts/check-marketing-geo-artifact.mjs admin/dist "$GEO_READ_ADMISSION"
             grep -R -Fq 'VITE_CRM_SURFACE:"internal"' admin/dist
           else
+            node scripts/check-marketing-geo-artifact.mjs admin/dist false
             if grep -R -Fq 'VITE_CRM_SURFACE:"internal"' admin/dist; then
               echo 'The public build carries the internal surface. Refusing.' >&2
               exit 1

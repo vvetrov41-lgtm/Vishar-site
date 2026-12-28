@@ -1,0 +1,62 @@
+// Focused pure boundary fixture for the exact one-file protected CALENDAR_T09 gate.
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
+import {CAPTION_HISTORY} from './verify-today-db-release.mjs';
+import * as gate from './private-calendar-t09-release.mjs';
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const version=f=>f.split('_',1)[0];
+const pin=JSON.parse(readFileSync(gate.DRY_PIN,'utf8'));
+assert.ok((pin.id===null&&pin.sha===null)||(/^[1-9][0-9]{0,19}$/.test(pin.id??'')&&/^[0-9a-f]{40}$/.test(pin.sha??'')));
+const basis=pin.sha??'HEAD';
+if(basis!=='HEAD'){assert.match(basis,/^[0-9a-f]{40}$/);execFileSync('git',['merge-base','--is-ancestor',basis,'HEAD']);}
+const files=execFileSync('git',['ls-tree','--name-only',basis+':supabase/migrations'],{encoding:'utf8'}).trim().split('\n').concat(CAPTION_HISTORY.file).sort();
+const versions=files.map(version);
+const ledger=n=>versions.map((v,i)=>`${v} | ${i<n?v:''} | t`).join('\n');
+assert.deepEqual(gate.validateLedger(ledger(475),files),versions);
+for(const n of [474,476,477])assert.throws(()=>gate.validateLedger(ledger(n),files));
+assert.throws(()=>gate.validateLedger(ledger(475),[...files,'20261227150000_unrelated.sql']));
+assert.equal(sha(versions.join(',')),gate.AFTER.ledger_sha256);
+assert.equal(sha(versions.slice(0,-2).join(',')),gate.PRIOR.ledger_sha256);
+assert.equal(sha(versions.slice(0,-1).join(',')),gate.MID.ledger_sha256);
+assert.equal(execFileSync('git',['rev-parse',basis+':supabase/migrations'],{encoding:'utf8'}).trim(),gate.TREE);
+for(let i=0;i<gate.FILES.length;i++)assert.equal(sha(execFileSync('git',['show',basis+':supabase/migrations/'+gate.FILES[i]])),gate.SQL_SHA[i]);
+assert.equal(sha(execFileSync('git',['show',basis+':supabase/function-manifest.tsv'])),gate.MANIFEST);
+const writer={rows:1,writer_only:true,objects:3,rls:3,api_grants:0,nonowner_grants:0,owner_objects:3};
+gate.verifyAdmissionState(writer);
+for(const change of [{writer_only:false},{api_grants:1},{nonowner_grants:1}])assert.throws(()=>gate.verifyAdmissionState({...writer,...change}));
+const before={tables:0,rls:0,view_count:0,owner_objects:0,api_grants:0,nonowner_grants:0,column_count:0,triggers:0,owner_members:0,unexpected_defaults:0};
+gate.verifyCalendarState(before,0);
+for(const change of [{unexpected_defaults:1},{owner_members:1}])assert.throws(()=>gate.verifyCalendarState({...before,...change},0));
+const after={...before,tables:3,rls:3,view_count:1,owner_objects:4,column_count:1,triggers:2,receipts:0,proofs:0,bound_jobs:0};
+for(const prefix of [1,2])gate.verifyCalendarState(after,prefix);
+for(const change of [{bound_jobs:1},{api_grants:1},{nonowner_grants:1},{triggers:1}])assert.throws(()=>gate.verifyCalendarState({...after,...change},2));
+assert.equal(gate.classifyLedger(gate.PRIOR),0);
+assert.equal(gate.classifyLedger(gate.MID),1);
+assert.equal(gate.classifyLedger(gate.AFTER),2);
+assert.equal(gate.classifyLedger({...gate.AFTER,ledger_count:478}),-1);
+// No DB is used by this CLI control-flow assertion: successful readback must
+// explicitly exit its branch rather than fall into the invalid-command guard.
+const cliSource=readFileSync('scripts/private-calendar-t09-release.mjs','utf8');
+assert.match(cliSource,/console\.log\('Exact post-manifest, calendar ACL, AI writer-only preserved'\);\s*return;\s*}\s*throw Error\('Invalid CALENDAR_T09 gate operation'\)/);
+gate.verifyPreview(gate.FILES.join('\n'));
+for(const list of ['',gate.FILES[0],gate.FILES[1],gate.FILES.slice().reverse().join('\n'),gate.FILES.join('\n')+'\n20261227150000_unrelated.sql'])assert.throws(()=>gate.verifyPreview(list));
+const source='a'.repeat(40),p={id:'9',sha:source};
+const run={id:9,head_sha:source,head_branch:gate.REFS.dryRun,path:gate.WORKFLOW,event:'workflow_dispatch',status:'completed',conclusion:'success',run_attempt:1,actor:{login:'owner'},triggering_actor:{login:'owner'}};
+const jobs=apply=>({total_count:2,jobs:[{name:'Private CRM production database gate',conclusion:'success',steps:[{name:'Verify exact CALENDAR_T09 migration ledger',conclusion:'success'},{name:'Verify exact CALENDAR_T09 migration dry run',conclusion:'success'},{name:'Apply production migrations without seed',conclusion:apply}]},{name:'Private CRM encrypted backup transfer',conclusion:'skipped'}]});
+gate.verifyDryRunEvidence(p,run,jobs('skipped'),'owner');
+assert.throws(()=>gate.verifyDryRunEvidence({id:null,sha:null},run,jobs('skipped'),'owner'));
+assert.throws(()=>gate.verifyDryRunEvidence(p,{...run,run_attempt:2},jobs('skipped'),'owner'));
+assert.throws(()=>gate.verifyDryRunEvidence(p,run,jobs('success'),'owner'));
+assert.throws(()=>gate.verifyDryRunEvidence(p,run,{...jobs('skipped'),total_count:1},'owner'));
+const workflow=readFileSync(gate.WORKFLOW,'utf8');
+const guard=workflow.split('\n        run: |\n')[1].split('\n      - name: ')[0].replace(/^ {10}/gm,'');
+const env={GITHUB_REF_NAME:gate.REFS.dryRun,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_REPOSITORY_OWNER:'owner',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,APPROVED_SHA:source,DEPLOY_REQUESTED:'false',DEPLOY_ENABLED:'true',APPROVAL_PHRASE:'',IMAGE_SNAPSHOT_ONLY:'false',CHECKIN_SNAPSHOT_ONLY:'false',ATTENTION_IMAGE_ONLY:'false',CALENDAR_T09_ONLY:'true',CALENDAR_T09_APPLY_APPROVAL:'',T07_ONLY:'false',GEO_ONLY:'false',CHECKIN_APPLY_APPROVAL:'',ATTENTION_IMAGE_APPLY_APPROVAL:'',IMAGE_APPLY_APPROVED_SHA:''};
+const passes=change=>spawnSync('bash',['-c',guard],{env:{...process.env,...env,...change}}).status===0;
+assert.ok(passes({}));
+for(const change of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_TRIGGERING_ACTOR:'other'},{DEPLOY_REQUESTED:'true'},
+ {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{CALENDAR_T09_ONLY:'false'},{GEO_ONLY:'true'},{T07_ONLY:'true'}])assert.ok(!passes(change),JSON.stringify(change));
+const apply={GITHUB_REF_NAME:gate.REFS.apply,DEPLOY_REQUESTED:'true',APPROVAL_PHRASE:'APPLY_CALENDAR_T09_ORDERED_ONLY',CALENDAR_T09_APPLY_APPROVAL:gate.approvalText(source)};
+assert.ok(passes(apply));assert.ok(!passes({...apply,CALENDAR_T09_APPLY_APPROVAL:''}));
+console.log('Exact CALENDAR_T09 protected ledger/preview/owner dry-run and apply source gate PASS');

@@ -1,4 +1,4 @@
--- 20261223114509_calendar_oauth_reconnect_recovery.sql
+-- 20261227130000_calendar_oauth_reconnect_recovery.sql
 --
 -- Issue #1596. A calendar job that fails with calendar_oauth_expired goes dead
 -- at once, and nothing revived it after the artist reconnected Google.
@@ -27,6 +27,9 @@
 -- Rollout order does not matter. The old Worker writes no receipts and cannot
 -- lease a bound job, and the new one carries on syncing if these functions are
 -- not there yet.
+
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
 
 create table crm_private.calendar_attempt_receipts (
   id uuid primary key default gen_random_uuid(),

@@ -307,6 +307,7 @@ jobs:
           operator_headers="$RUNNER_TEMP/gmail-operator-headers.txt"
           operator_body="$RUNNER_TEMP/gmail-operator-body.json"
           preflight_headers="$RUNNER_TEMP/gmail-operator-preflight.txt"
+          app_preflight_headers="$RUNNER_TEMP/gmail-operator-app-preflight.txt"
           for attempt in $(seq 1 20); do
             privacy="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://$OPERATIONS_HOST/privacy" || true)"
             protected="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://$OPERATIONS_HOST/v1/enquiries/11111111-1111-4111-8111-111111111111/gmail/history" || true)"
@@ -316,6 +317,12 @@ jobs:
             preflight_status="$(curl -sS -D "$preflight_headers" -o /dev/null -w '%{http_code}' --max-time 10 \
               -X OPTIONS \
               -H 'Origin: https://crm.vishartattoo.com' \
+              -H 'Access-Control-Request-Method: GET' \
+              -H 'Access-Control-Request-Headers: authorization' \
+              "https://$GMAIL_HOST$operator_path" || true)"
+            app_preflight_status="$(curl -sS -D "$app_preflight_headers" -o /dev/null -w '%{http_code}' --max-time 10 \
+              -X OPTIONS \
+              -H 'Origin: https://app.vishartattoo.com' \
               -H 'Access-Control-Request-Method: GET' \
               -H 'Access-Control-Request-Headers: authorization' \
               "https://$GMAIL_HOST$operator_path" || true)"
@@ -332,7 +339,9 @@ jobs:
               && grep -qi '^access-control-allow-methods: GET, OPTIONS' "$preflight_headers" \
               && [ "$operator_status" = 401 ] \
               && grep -qi '^access-control-allow-origin: https://crm\.vishartattoo\.com' "$operator_headers" \
-              && jq -e '.error == "authentication_required"' "$operator_body" >/dev/null 2>&1; then
+              && jq -e '.error == "authentication_required"' "$operator_body" >/dev/null 2>&1 \
+              && [ "$app_preflight_status" = 204 ] \
+              && grep -qi '^access-control-allow-origin: https://app\.vishartattoo\.com' "$app_preflight_headers"; then
               exit 0
             fi
             sleep 6

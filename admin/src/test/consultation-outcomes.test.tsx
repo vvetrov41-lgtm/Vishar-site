@@ -75,7 +75,14 @@ describe('consultation outcome', () => {
         args: { p_appointment_id: 'c0000000-0000-4000-8000-000000000002', p_status: 'completed' },
       });
     });
-    fireEvent.click(within(section).getAllByRole('button', { name: /^Client did not come:/ })[1]);
+    // Final, so it asks first and sends nothing on the way back out.
+    const didNotCome = within(section).getAllByRole('button', { name: /^Client did not come:/ })[1]!;
+    fireEvent.click(didNotCome);
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Mark as no-show?' })).getByRole('button', { name: 'Keep booking' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(rpcCalls.some((call) => call.args?.p_status === 'no_show')).toBe(false);
+    fireEvent.click(didNotCome);
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Mark as no-show?' })).getByRole('button', { name: 'Mark no-show' }));
     await waitFor(() => {
       expect(rpcCalls).toContainEqual({
         name: 'set_appointment_status',

@@ -1,0 +1,44 @@
+name: Reply actionability candidate
+on:
+  pull_request:
+    paths:
+      - 'specs/1639-reply-actionability/**'
+      - '.github/workflows/reply-actionability-candidate.yml'
+permissions:
+  contents: read
+jobs:
+  isolated-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: synthetic-test-only
+          POSTGRES_DB: reply_probe
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run isolated synthetic decision cases
+        env:
+          PGPASSWORD: synthetic-test-only
+        run: psql -h 127.0.0.1 -U postgres -d reply_probe -X -v ON_ERROR_STOP=1 -f specs/1639-reply-actionability/decision-probe.sql
+  projected-receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --test specs/1639-reply-actionability/prompt-receipt.test.mjs
+      - run: node --test specs/1639-reply-actionability/gmail-closure-evidence.test.mjs
+      - run: node specs/1639-reply-actionability/worker-composition-probe.mjs

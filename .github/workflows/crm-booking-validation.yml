@@ -232,7 +232,19 @@ jobs:
 
       - name: Verify private CRM artifact contains no staging endpoints or privileged credentials
         working-directory: .
-        run: node scripts/check-private-crm-artifact.mjs admin/dist
+        run: |
+          node scripts/check-private-crm-artifact.mjs admin/dist
+          node scripts/check-marketing-geo-artifact.mjs --self-test
+          node scripts/check-marketing-geo-artifact.mjs admin/dist false
+
+      - name: Build and verify the protected GEO read-only operator artifact
+        env:
+          VITE_CRM_SURFACE: internal
+          VITE_MARKETING_GEO_ENABLED: "true"
+          VITE_MARKETING_GEO_IMPORT_ENABLED: "false"
+        run: |
+          npm run build
+          node ../scripts/check-marketing-geo-artifact.mjs dist true
 
   admin:
     name: Private CRM
@@ -321,6 +333,11 @@ jobs:
           node scripts/check-migration-order.mjs --self-test
           node scripts/test-production-migration-ledger.mjs
           node scripts/check-production-db-release-paths.mjs
+          node scripts/test-private-checkin-release.mjs
+          node scripts/test-private-attention-image-batch.mjs
+          node scripts/test-private-geo-release.mjs
+          node scripts/test-private-t07-release.mjs
+          node scripts/test-private-calendar-t09-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
           if [ -n "$BASE_REF" ]; then

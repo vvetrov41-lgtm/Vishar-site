@@ -5,8 +5,8 @@
 // existed at its own URL, and it lists exactly the destinations the shell
 // would have shown this person, so no capability is decided here.
 
-import { EmptyState, Section } from '../components/StateViews';
-import { HUB_PATHS, NAV_KEYS, navGroupFor, useNavItems } from '../components/AppShell';
+import { EmptyState } from '../components/StateViews';
+import { HUB_PATHS, NAV_KEYS, NavIcon, navGroupFor, useNavItems } from '../components/AppShell';
 import { useLanguage, type Language } from '../lib/i18n';
 import { RecordRow } from '../components/RecordRow';
 
@@ -49,7 +49,8 @@ export function HubPage({ group }: { group: HubGroup }) {
   }
 
   return (
-    <Section title={title}>
+    <section className="card">
+      <h2 className="visually-hidden">{title}</h2>
       <div className="list">
         {items.map((item) => {
           const name = item.path === '/automations'
@@ -57,10 +58,10 @@ export function HubPage({ group }: { group: HubGroup }) {
             : t(NAV_KEYS[item.path] ?? item.label);
           const hint = HINTS[language][item.path];
           return (
-            <RecordRow key={item.path} to={item.path} title={name} summary={hint} />
+            <RecordRow key={item.path} to={item.path} title={name} summary={hint} icon={<NavIcon path={item.path} />} />
           );
         })}
       </div>
-    </Section>
+    </section>
   );
 }

@@ -5,7 +5,7 @@
 .invoice-figures div { padding: 8px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); }
 .invoice-figures dt { margin: 0; color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.025em; }
 .invoice-figures dd { margin: 2px 0 0; font-size: 0.95rem; font-weight: 650; }
-.invoice-figures .outstanding { border-color: rgba(76,141,255,0.4); }
+.invoice-figures .outstanding { border-color: var(--accent-line); }
 .invoice-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
 .invoice-table th, .invoice-table td { padding: 7px 6px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
 .invoice-table thead th { color: var(--muted); font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.025em; }

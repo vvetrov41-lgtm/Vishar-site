@@ -11,6 +11,8 @@
 // the server. Every action names the conversation and lets the database
 // resolve the rest.
 
+import { InboxSplit } from '../components/InboxSplit';
+import { InboxList } from './InboxPage';
 import { useBlockingLoad } from '../lib/detail-loading';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { captureEvent } from '../lib/product-analytics';
@@ -27,6 +29,7 @@ import { ReplyDraftError, type ReplyDraftFailure } from '../lib/reply-draft-api'
 import { ClientContextStrip } from '../components/ClientContextStrip';
 import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
+import { AiReplyHint, aiReplyHintEnabled } from '../components/AiReplyHint';
 import { can } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
 import {
@@ -259,7 +262,11 @@ const COPY = {
 
 type Panel = 'none' | 'link' | 'client' | 'enquiry';
 
-export function ConversationPage({ conversationId }: { conversationId: string }) {
+export function ConversationPage(props: { conversationId: string }) {
+  return <InboxSplit list={<InboxList />}><ConversationView {...props} /></InboxSplit>;
+}
+
+function ConversationView({ conversationId }: { conversationId: string }) {
   const api = useApi();
   const { profile } = useSession();
   const { language } = useLanguage();
@@ -395,6 +402,7 @@ export function ConversationPage({ conversationId }: { conversationId: string })
   // Read here, where `conversation` is already narrowed, so the reply handler
   // closes over a plain channel value rather than the whole record.
   const replyChannel = conversation.channel;
+  const { client_id: hintClientId, artist_id: hintArtistId } = conversation;
   const canSend = mayReply && !archived;
   const linked = conversation.client_id !== null || conversation.enquiry_id !== null;
   // Not offered in personal chats or while the attention read is unknown. The
@@ -587,6 +595,19 @@ export function ConversationPage({ conversationId }: { conversationId: string })
         api={api}
         onChange={reloadAttention}
         language={language}
+        revision={`${messages.at(-1)?.id}:${messages.at(-1)?.status}`}
+        hint={aiReplyHintEnabled() && hintClientId ? (handledOutsideCrm) => (
+          <AiReplyHint
+            conversationId={conversationId}
+            artistId={hintArtistId}
+            clientId={hintClientId}
+            messages={messages}
+            pulse={history.pulse}
+            api={api}
+            language={language}
+            handledOutsideCrm={handledOutsideCrm}
+          />
+        ) : undefined}
       />
 
       {conversation.link_state === 'unmatched' && mayReply ? (
@@ -817,6 +838,8 @@ function useMessageHistory(conversationId: string) {
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   // Tells the stream how to place the viewport after a change.
   const [scrollKey, setScrollKey] = useState<ScrollIntent>({ kind: 'initial', n: 0 });
+  // Counts the refresh ticks, whether or not the message read succeeds.
+  const [pulse, setPulse] = useState(0);
   const current = useRef(conversationId);
   current.current = conversationId;
   const loaded = useRef(messages);
@@ -862,7 +885,11 @@ function useMessageHistory(conversationId: string) {
   }, [api, conversationId]);
 
   useEffect(() => {
-    const tick = () => { if (document.visibilityState === 'visible') refreshLatest(); };
+    const tick = () => {
+      if (document.visibilityState !== 'visible') return;
+      setPulse((n) => n + 1);
+      refreshLatest();
+    };
     const timer = window.setInterval(tick, POLL_MS);
     document.addEventListener('visibilitychange', tick);
     return () => {
@@ -888,7 +915,7 @@ function useMessageHistory(conversationId: string) {
     }
   }, [api, conversationId, loadingEarlier, messages]);
 
-  return { messages, loading, hasEarlier, loadingEarlier, loadEarlier, refreshLatest, scrollKey };
+  return { messages, loading, hasEarlier, loadingEarlier, loadEarlier, refreshLatest, scrollKey, pulse };
 }
 
 type ScrollIntent = { kind: 'initial' | 'latest' | 'bottom' | 'prepend'; n: number };

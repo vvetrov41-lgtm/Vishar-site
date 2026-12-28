@@ -9,7 +9,7 @@ import {
   priceSuggestionLabel,
   suggestSessionPrice,
 } from '../lib/session-pricing';
-import { useArtistSessionPricing } from './SessionPriceSuggestion';
+import { useArtistPricingRead } from './SessionPriceSuggestion';
 
 export function sessionsNeedingPrice(
   appointments: Appointment[],
@@ -60,16 +60,17 @@ export function SessionPricesPanel({
   const api = useApi();
   const { language, locale } = useLanguage();
   const ru = language === 'ru';
-  const artistPricing = useArtistSessionPricing(artistId, true);
+  // null until read: without the artist's rates a full-day price would be missed.
+  const artist = useArtistPricingRead(artistId, true);
   const pending = useMemo(() => sessionsNeedingPrice(appointments, priceFor), [appointments, priceFor]);
   const suggestions = useMemo(() => new Map(pending.map((appointment) => [
     appointment.id,
-    suggestSessionPrice(minutesOf(appointment), {
+    artist ? suggestSessionPrice(minutesOf(appointment), {
       projectHourlyRate,
       projectCurrency: currency,
-      artistPricing,
-    }),
-  ])), [pending, projectHourlyRate, currency, artistPricing]);
+      artistPricing: artist.value,
+    }) : null,
+  ])), [pending, projectHourlyRate, currency, artist]);
   const [values, setValues] = useState<Record<string, string>>({});
   // Rows the operator has typed into keep their value; untouched rows follow
   // the suggestion, which can arrive after the first render (rates load
@@ -164,7 +165,9 @@ export function SessionPricesPanel({
                 <span className="meta" style={{ display: 'block' }}>
                   {suggestion
                     ? `${ru ? 'Предложение' : 'Suggestion'}: ${priceSuggestionLabel(suggestion, language, locale)}`
-                    : (ru ? 'Нет ставки: укажи цену' : 'No rate: enter the price')}
+                    : !artist
+                      ? (ru ? 'Ставки не прочитаны: укажи цену' : 'Rates not read: enter the price')
+                      : (ru ? 'Нет ставки: укажи цену' : 'No rate: enter the price')}
                 </span>
               </span>
               <input

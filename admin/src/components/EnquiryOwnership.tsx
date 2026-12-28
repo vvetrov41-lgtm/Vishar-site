@@ -13,7 +13,7 @@ export function EnquiryOwnership({ enquiry }: {
     <>
       <ArtistRelationship artistIds={[enquiry.artist_id]} showEmpty />
       {!enquiry.assigned_to ? (
-        <span className="meta">{language === 'ru' ? 'Без ответственного сотрудника' : 'No staff assignee'}</span>
+        <>{' · '}<span className="meta">{language === 'ru' ? 'Без ответственного сотрудника' : 'No staff assignee'}</span></>
       ) : null}
     </>
   );

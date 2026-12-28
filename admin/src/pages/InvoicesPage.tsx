@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useAsync } from '../components/AsyncData';
-import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { EmptyState, ErrorState, LoadingState, } from '../components/StateViews';
 import { useArtistScope } from '../lib/artist-scope';
 import { formatDate, formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
@@ -63,7 +63,8 @@ export function InvoicesPage() {
   const invoices = data?.invoices ?? [];
 
   return (
-    <Section title={copy.title}>
+    <section className="card">
+      <h2 className="visually-hidden">{copy.title}</h2>
       <div className="filters">
         <label>
           <span>{copy.filterStatus}</span>
@@ -100,7 +101,7 @@ export function InvoicesPage() {
           </div>
         </>
       )}
-    </Section>
+    </section>
   );
 }
 

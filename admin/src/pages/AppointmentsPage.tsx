@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { AppointmentRow } from '../components/AppointmentRow';
 import { appointmentDisplayStatus } from '../lib/appointment-display-status';
@@ -30,6 +30,7 @@ import { diaryDateTime } from '../lib/calendar-diary-time';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can, canManageArtistSessions } from '../lib/permissions';
 import { useApi, useSession } from '../lib/session';
+import { reveal } from '../lib/use-chat-chrome';
 import type { AvailabilityBlock } from '../lib/availability-api';
 import type { Client, Enquiry, Project, SessionStatus } from '../lib/types';
 import type { Appointment, AppointmentType } from '../lib/appointment-api';
@@ -46,10 +47,16 @@ const VIEWS: CalendarView[] = ['month', 'week', 'day'];
 /** An appointment held at the position the operator dropped it on, until the server answers. */
 interface OptimisticMove { appointmentId: string; startAt: string; endAt: string; }
 
+function showBooking() {
+  const section = document.getElementById('new-booking');
+  reveal(section, { block: 'start' });
+  section?.querySelector<HTMLElement>('input, select, button')?.focus({ preventScroll: true });
+}
+
 export function AppointmentsPage() {
   const api = useApi();
   const { profile, memberships } = useSession();
-  const { artists, selectedArtistId } = useArtistScope();
+  const { artists, selectedArtistId, setSelectedArtistId } = useArtistScope();
   const { language, label } = useLanguage();
   const copy = COPY[language];
   const mayManage = can(profile?.role, 'manageSessions');
@@ -79,10 +86,12 @@ export function AppointmentsPage() {
     return { start, end: startOfZonedDay(addZonedDays(start, days, timeZone), timeZone), days };
   }, [anchor, timeZone, view]);
 
-  // Only the week and day grids bound the read. The month grid has always
-  // loaded the unbounded window and is left exactly as it was.
-  const readFrom = view === 'month' ? null : new Date(gridWindow.start).toISOString();
-  const readTo = view === 'month' ? null : new Date(gridWindow.end).toISOString();
+  // Every view reads only what it draws. An unbounded month read came back
+  // oldest first and capped, so a long history hid today's bookings. The month
+  // keys its days in this zone; the helper also covers the browser's midnights.
+  const readWindow = view === 'month' ? monthTimeOffReadWindow(monthWindow, timeZone) : gridWindow;
+  const readFrom = new Date(readWindow.start).toISOString();
+  const readTo = new Date(readWindow.end).toISOString();
 
   // Bind every successful snapshot to the calendar range that requested it.
   // useAsync deliberately retains data during reloads; a different range must
@@ -97,8 +106,8 @@ export function AppointmentsPage() {
     const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
       api.listAppointments({
         artistId: selectedArtistId ?? undefined,
-        from: readFrom ?? undefined,
-        to: readTo ?? undefined,
+        from: readFrom,
+        to: readTo,
       }),
       api.listProjects(undefined, selectedArtistId ?? undefined),
       api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
@@ -154,12 +163,22 @@ export function AppointmentsPage() {
     return typeFilter === 'all' ? rows : rows.filter((appointment) => appointment.appointment_type === typeFilter);
   }, [data?.appointments, optimisticMove, typeFilter]);
 
+  // Choosing the artist reloads the page's data and with it the whole screen:
+  // come back to the booking, not to the top of the month.
+  const resumeBooking = useRef(false);
+  useEffect(() => {
+    if (!resumeBooking.current || !document.getElementById('smart-booking-client-search')) return;
+    resumeBooking.current = false;
+    showBooking();
+  });
+
   if (loading && !data) return <LoadingState label={copy.loading} />;
   if (error) return <ErrorState message={error} onRetry={reload} />;
   if (!data) return <EmptyState title={copy.none} />;
   // useAsync retains the last successful snapshot during a reload. Never
   // render the previous artist's appointment controls in a new scope.
-  if (data.artistId !== selectedArtistId || data.windowKey !== windowKey) return <LoadingState label={copy.loading} />;
+  const pending = data.windowKey !== windowKey;
+  if (data.artistId !== selectedArtistId || (pending && view !== 'month')) return <LoadingState label={copy.loading} />;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones, timeZone });
@@ -292,13 +311,17 @@ export function AppointmentsPage() {
     setAnchor(current.getTime());
   }
 
+  // Booking sat below the month and the day, two screens down on a phone.
+  const newBooking = mayManage ? (
+    <button type="button" className="primary calendar-new" onClick={showBooking}><span aria-hidden="true">+</span><span className="calendar-new-label">{copy.newBooking}</span></button>
+  ) : null;
+
   // One card holds the controls and the grid they control. Two cards, titled
   // "Calendar" and then "Month", spent a heading saying what the button row
   // already said.
   const controls = (
-        <div className="filters" style={{ marginBottom: 14 }}>
-          <label><span>{copy.filterType}</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)}><option value="all">{copy.allTypes}</option>{TYPES.map((type) => <option key={type} value={type}>{appointmentTypeLabel(type, language)}</option>)}</select></label>
-          <div className="calendar-view-switch" role="group" aria-label={copy.viewLabel}>
+        <div className="calendar-controls">
+          <div className="calendar-view-switch" role="group" aria-label={copy.viewLabel} style={{ '--segment': VIEWS.indexOf(view), '--segments': VIEWS.length } as CSSProperties}>
             {VIEWS.map((option) => (
               <button
                 key={option}
@@ -310,9 +333,14 @@ export function AppointmentsPage() {
               </button>
             ))}
           </div>
+          <label className="calendar-type"><span className="visually-hidden">{copy.filterType}</span><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value as TypeFilter)}><option value="all">{copy.allTypes}</option>{TYPES.map((type) => <option key={type} value={type}>{appointmentTypeLabel(type, language)}</option>)}</select></label>
+          {newBooking}
         </div>
   );
-
+  const bookingSection = mayManage ? <Section title={copy.findTime} id="new-booking">{!bookingArtistId ? <>
+      <p className="meta">{copy.chooseArtistFirst}</p>
+      <div className="actions">{artists.map((artist) => <button key={artist.id} type="button" onClick={() => { resumeBooking.current = true; setSelectedArtistId(artist.id); }}>{artist.display_name}</button>)}</div>
+    </> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} onBooked={() => reload()} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
   return (
     <>
       {statusError ? <p className="notice warn" role="alert">{statusError}</p> : null}
@@ -324,24 +352,30 @@ export function AppointmentsPage() {
       ) : null}
       <ConsultationOutcomes artistId={selectedArtistId ?? null} mayManage={mayManage} onChanged={reload} />
       {view === 'month' ? (
-        <>
-          <Section title={copy.title}>
+        <div className="calendar-layout">
+          <section className="card calendar-card">
+            <h2 className="visually-hidden">{copy.title}</h2>
             {controls}
-            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} timeZone={timeZone} />
-            <p className="meta">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
-          </Section>
-          <Section title={dayHeading(effectiveSelectedDay, language)}>
+            <MonthCalendarView month={month} visibleMonth={visibleMonth} selectedDay={effectiveSelectedDay} language={language} clients={data.clients} onSelectDay={setSelectedDay} onPreviousMonth={() => moveMonth(-1)} onNextMonth={() => moveMonth(1)} onToday={showToday} timeZone={timeZone} pending={pending ? copy.loading : null} />
+            <p className="calendar-zone">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
+          </section>
+          <div className="calendar-rail">
+          {pending ? null : <Section title={dayHeading(effectiveSelectedDay, language)}>
             <div className="calendar-selected-day">
               {!selectedCalendarDay || selectedCalendarDay.entries.length === 0 ? <EmptyState compact title={copy.dayFree} /> : selectedCalendarDay.entries.map((entry) => entry.kind === 'time_off' ? (
                 <div key={entry.key} className="row calendar-time-off-detail"><div className="title">{timeOffLabel(entry.block.block_kind, language)}</div><div className="meta">{entry.block.is_all_day ? copy.allDay : `${diaryDateTime(entry.block.start_at, language, timeZone)} - ${diaryDateTime(entry.block.end_at, language, timeZone)}`}{entry.block.note ? ` · ${entry.block.note}` : ''}</div></div>
               ) : (
-                <AppointmentRow key={entry.key} timeZone={timeZone} appointment={entry.appointment} client={data.clients.find((client) => client.id === entry.appointment.client_id) ?? null} enquiry={data.enquiries.find((enquiry) => enquiry.id === entry.appointment.enquiry_id) ?? null} project={data.projects.find((project) => project.id === entry.appointment.project_id) ?? null} language={language} statusLabel={label('sessionStatus', entry.appointment.status)} paymentLabel={label('paymentStatus', entry.appointment.payment_status)} mayManage={mayManage} changing={changingAppointmentId === entry.appointment.id} onStatus={(status) => { void changeStatus(entry.appointment.id, status); }} onReschedule={(nextStartAt, nextEndAt) => rescheduleAppointment(entry.appointment.id, nextStartAt, nextEndAt)} />
+                <AppointmentRow key={entry.key} timeZone={timeZone} underDate appointment={entry.appointment} client={data.clients.find((client) => client.id === entry.appointment.client_id) ?? null} enquiry={data.enquiries.find((enquiry) => enquiry.id === entry.appointment.enquiry_id) ?? null} project={data.projects.find((project) => project.id === entry.appointment.project_id) ?? null} language={language} statusLabel={label('sessionStatus', entry.appointment.status)} paymentLabel={label('paymentStatus', entry.appointment.payment_status)} mayManage={mayManage} changing={changingAppointmentId === entry.appointment.id} onStatus={(status) => { void changeStatus(entry.appointment.id, status); }} onReschedule={(nextStartAt, nextEndAt) => rescheduleAppointment(entry.appointment.id, nextStartAt, nextEndAt)} />
               ))}
             </div>
-          </Section>
-        </>
+          </Section>}
+          {bookingSection}
+          </div>
+        </div>
       ) : (
-        <Section title={copy.title}>
+        <>
+        <section className="card calendar-card">
+            <h2 className="visually-hidden">{copy.title}</h2>
           {controls}
           <WeekCalendarView
             calendar={week}
@@ -359,10 +393,11 @@ export function AppointmentsPage() {
             onToday={showToday}
             heading={weekHeading(week, language)}
           />
-          <p className="meta">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
-        </Section>
+          <p className="calendar-zone">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
+        </section>
+        {bookingSection}
+        </>
       )}
-      {mayManage ? <Section title={copy.findTime}>{!bookingArtistId ? <p className="meta">{copy.chooseArtistFirst}</p> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} onBooked={() => reload()} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null}
     </>
   );
 }
@@ -379,4 +414,4 @@ function conflictMessage(
   return template.replace('{window}', window);
 }
 function appointmentTypeLabel(type: AppointmentType, language: Language): string { const labels: Record<Language, Record<AppointmentType, string>> = { en: { tattoo_session: 'Tattoo session', in_person_consultation: 'In-person consultation', video_consultation: 'Video consultation', touch_up: 'Touch-up' }, ru: { tattoo_session: 'Тату-сеанс', in_person_consultation: 'Очная консультация', video_consultation: 'Видеоконсультация', touch_up: 'Коррекция' } }; return labels[language][type]; }
-const COPY: Record<Language, Record<string, string>> = { en: { title:'Calendar', loading:'Loading appointments…', none:'No appointments yet', filterType:'Filter by type', allTypes:'All appointment types', viewLabel:'Calendar view', view_month:'Month', view_week:'Week', view_day:'Day', monthView:'Month', weekView:'Week', dayView:'Day', dayFree:'Nothing booked', timeOffUnavailable:'Some time off could not be loaded. Empty dates do not confirm availability.', retryTimeOff:'Retry calendar availability', allDay:'All day', findTime:'Find a time', chooseArtistFirst:'Choose an artist above to search for free times.', whoFor:'Who is this for?', thisClient:'this client', statusFailed:'Could not change that appointment.', rescheduleFailed:'Could not reschedule that appointment.', resizeFailed:'Could not change that appointment duration.', conflict:'That time is already taken ({window}). The appointment has not moved.', resizeConflict:'That duration overlaps another appointment ({window}). The duration has not changed.', timeZoneNote:'Times are shown in {zone}.' }, ru: { title:'Календарь', loading:'Загрузка записей…', none:'Записей пока нет', filterType:'Фильтр по типу', allTypes:'Все типы записей', viewLabel:'Вид календаря', view_month:'Месяц', view_week:'Неделя', view_day:'День', monthView:'Месяц', weekView:'Неделя', dayView:'День', dayFree:'Записей нет', timeOffUnavailable:'Не удалось загрузить часть выходных и отпусков. Пустые даты не означают, что время свободно.', retryTimeOff:'Повторить загрузку доступности', allDay:'Весь день', findTime:'Подобрать время', chooseArtistFirst:'Выберите мастера выше, чтобы искать свободное время.', whoFor:'Для кого?', thisClient:'этот клиент', statusFailed:'Не удалось изменить статус записи.', rescheduleFailed:'Не удалось перенести запись.', resizeFailed:'Не удалось изменить длительность записи.', conflict:'Это время уже занято ({window}). Запись осталась на месте.', resizeConflict:'Новая длительность пересекается с другой записью ({window}). Длительность не изменена.', timeZoneNote:'Время показано в зоне {zone}.' } };
+const COPY: Record<Language, Record<string, string>> = { en: { title:'Calendar', loading:'Loading appointments…', none:'No appointments yet', filterType:'Filter by type', allTypes:'All appointment types', viewLabel:'Calendar view', view_month:'Month', view_week:'Week', view_day:'Day', monthView:'Month', weekView:'Week', dayView:'Day', dayFree:'Nothing booked', timeOffUnavailable:'Some time off could not be loaded. Empty dates do not confirm availability.', retryTimeOff:'Retry calendar availability', allDay:'All day', findTime:'New booking', newBooking:'New booking', chooseArtistFirst:'Whose calendar? Free times are searched for one artist.', whoFor:'Who is this for?', thisClient:'this client', statusFailed:'Could not change that appointment.', rescheduleFailed:'Could not reschedule that appointment.', resizeFailed:'Could not change that appointment duration.', conflict:'That time is already taken ({window}). The appointment has not moved.', resizeConflict:'That duration overlaps another appointment ({window}). The duration has not changed.', timeZoneNote:'Times are shown in {zone}.' }, ru: { title:'Календарь', loading:'Загрузка записей…', none:'Записей пока нет', filterType:'Фильтр по типу', allTypes:'Все типы записей', viewLabel:'Вид календаря', view_month:'Месяц', view_week:'Неделя', view_day:'День', monthView:'Месяц', weekView:'Неделя', dayView:'День', dayFree:'Записей нет', timeOffUnavailable:'Не удалось загрузить часть выходных и отпусков. Пустые даты не означают, что время свободно.', retryTimeOff:'Повторить загрузку доступности', allDay:'Весь день', findTime:'Новая запись', newBooking:'Новая запись', chooseArtistFirst:'К кому запись? Свободное время ищем у одного мастера.', whoFor:'Для кого?', thisClient:'этот клиент', statusFailed:'Не удалось изменить статус записи.', rescheduleFailed:'Не удалось перенести запись.', resizeFailed:'Не удалось изменить длительность записи.', conflict:'Это время уже занято ({window}). Запись осталась на месте.', resizeConflict:'Новая длительность пересекается с другой записью ({window}). Длительность не изменена.', timeZoneNote:'Время показано в зоне {zone}.' } };

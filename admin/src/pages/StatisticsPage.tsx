@@ -746,7 +746,7 @@ function format(value: number, locale: string): string {
 }
 
 function formatHours(value: number, locale: string): string {
-  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(round1(value))} h`;
+  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(round1(value))} ${locale.startsWith('ru') ? 'ч' : 'h'}`;
 }
 
 function percentOrDash(value: number | null, locale: string): string {
