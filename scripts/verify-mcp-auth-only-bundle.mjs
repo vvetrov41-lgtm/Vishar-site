@@ -58,6 +58,7 @@ export function collectCompiledModules(outdir, { requireReadme = true } = {}) {
         continue;
       }
       const rel = relative(outdir, full);
+      assert.ok(entry.isFile(), `non-regular file or symlink in wrangler outdir: ${rel}`);
       if (rel === 'README.md') {
         readmeContent = readFileSync(full, 'utf8');
         validateWranglerReadme(readmeContent);

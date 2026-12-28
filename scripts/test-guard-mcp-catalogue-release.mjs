@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -236,6 +236,9 @@ test('auth-lookup-status guard preserves full catalogue and fails closed on comp
     writeFileSync(join(out, 'orphan.js.map'), '{"version":3}');
     assert.throws(() => collectCompiledModules(out), /orphan source map sidecar/);
     rmSync(join(out, 'orphan.js.map'));
+    symlinkSync(join(out, 'index.js'), join(out, 'linked.js'));
+    assert.throws(() => collectCompiledModules(out), /non-regular file or symlink/);
+    rmSync(join(out, 'linked.js'));
     writeFileSync(join(out, 'unexpected.json'), '{}');
     assert.throws(() => collectCompiledModules(out), /unexpected output artifact/);
   } finally { rmSync(out, { recursive: true, force: true }); }
