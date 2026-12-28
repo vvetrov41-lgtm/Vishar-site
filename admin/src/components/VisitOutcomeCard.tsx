@@ -25,7 +25,7 @@ import {
   minutesToHoursInput,
   parseHoursInput,
   parseMoneyInput,
-  previewPayment,
+  paidBesideOldDeposit, previewPayment,
 } from '../lib/visit-outcome';
 import type { Appointment, AppointmentType } from '../lib/appointment-api';
 
@@ -394,6 +394,11 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
                   {context.session.project_id ? <Link to={`/projects/${context.session.project_id}`}>{copy.projectFinance}</Link> : null}
                 </p>
               ) : null}
+              {finance && paidBesideOldDeposit(finance, priceValue) ? (
+                <p className="notice warn">{copy.oldDepositToReconcile}{' '}
+                  {context.session.project_id ? <Link to={`/projects/${context.session.project_id}`}>{copy.projectFinance}</Link> : null}
+                </p>
+              ) : null}
               {preview.state !== 'needs_review' || canRecordWithUnallocatedDeposit ? (
                 <>
                   <div className="visit-outcome-money meta">
@@ -566,7 +571,9 @@ function SavedSummary({ context, language }: { context: VisitOutcomeContext; lan
   if (outcome.work_result) parts.push(copy.work[outcome.work_result]);
   if (outcome.final_price != null) parts.push(`${copy.priceShort}: ${formatMoney(outcome.final_price, currency, language)}`);
   const finance = context.finance;
-  const state = outcome.outcome === 'attended' && finance
+  const oldDeposit = outcome.outcome === 'attended' && finance != null
+    && paidBesideOldDeposit(finance, outcome.final_price);
+  const state = oldDeposit ? 'paid' : outcome.outcome === 'attended' && finance
     ? finance.warnings.length > 0
       ? 'needs_review'
       : outcome.paid_outside_crm || finance.due === 0
@@ -579,6 +586,7 @@ function SavedSummary({ context, language }: { context: VisitOutcomeContext; lan
   return (
     <div className="visit-outcome-saved">
       <p className="meta"><span className="badge ok">{copy.confirmed}</span> {parts.join(' · ')}</p>
+      {oldDeposit ? <p className="notice warn">{copy.oldDepositToReconcile}</p> : null}
       {outcome.notes ? <p className="meta">{outcome.notes}</p> : null}
       {outcome.aftercare_sent_before_outcome && outcome.outcome !== 'attended'
         ? <p className="meta">{copy.aftercareCannotRecall}</p> : null}
@@ -646,6 +654,7 @@ const COPY: Record<Language, Copy> = {
       needs_review: 'Нужна сверка', not_recorded: 'Оплата не указана', unknown: '',
     },
     outstanding: 'Остаток',
+    oldDepositToReconcile: 'Старый депозит проекта осталось сверить в финансах. Это внутренняя проверка записей.',
     depositNeedsReview: 'Депозит ещё нужно распределить. Полученную сумму можно записать сейчас.',
     needsReview: 'Платежи по этому сеансу нужно сверить в финансах проекта. Итог можно сохранить без новой оплаты.',
     projectFinance: 'Финансы проекта',
@@ -752,6 +761,7 @@ const COPY: Record<Language, Copy> = {
       needs_review: 'Needs review', not_recorded: 'Payment not recorded', unknown: '',
     },
     outstanding: 'Balance',
+    oldDepositToReconcile: 'The old project deposit record still needs reconciling in project finances. This is a bookkeeping check only.',
     depositNeedsReview: 'The deposit still needs to be allocated. You can record money received now.',
     needsReview: 'Payments for this session need review in project finances. You can save the outcome without a new payment.',
     projectFinance: 'Project finances',

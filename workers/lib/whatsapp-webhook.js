@@ -291,6 +291,35 @@ function messagesIn(change) {
     + (Array.isArray(value?.message_echoes) ? value.message_echoes.length : 0);
 }
 
+// The reaction with its target and emoji (no emoji means removed). There is no
+// unbound fallback: a failed or unreadable receipt fails the delivery and Meta
+// retries it. Null means the database refused to bind it and wrote nothing.
+async function recordReaction(supabase, route, event, contactWaId, providerMessageId, providerTimestamp, direction) {
+  const target = typeof event?.reaction?.message_id === 'string' ? event.reaction.message_id.trim() : '';
+  const emoji = typeof event?.reaction?.emoji === 'string' ? event.reaction.emoji.trim() : '';
+  const receipt = await supabase.rpc('service_record_whatsapp_reaction', {
+    p_artist_id: route.artistId,
+    p_integration_key: route.integrationKey,
+    p_contact_wa_id: contactWaId,
+    p_provider_message_id: providerMessageId,
+    p_provider_timestamp: providerTimestamp,
+    p_direction: direction,
+    p_target_provider_message_id: MESSAGE_ID.test(target) ? target : null,
+    p_emoji: emoji || null,
+  });
+  if (receipt?.changed === false && receipt.message_id === null && receipt.reason === 'reaction_unbound') {
+    return null;
+  }
+  const stored = typeof receipt?.message_id === 'string' && UUID.test(receipt.message_id);
+  const valid = typeof receipt?.changed === 'boolean' && receipt.reason === undefined
+    && (direction === 'inbound'
+      ? stored && typeof receipt.conversation_id === 'string' && UUID.test(receipt.conversation_id)
+      // A duplicate echo carries no id.
+      : (receipt.changed ? stored : receipt.message_id === null));
+  if (!valid) throw receiptFailure('whatsapp_reaction_receipt_invalid');
+  return receipt;
+}
+
 async function ingestMessages(value, route, supabase, accounting) {
   const messages = Array.isArray(value?.messages) ? value.messages : [];
   for (const message of messages) {
@@ -364,15 +393,22 @@ async function ingestMessages(value, route, supabase, accounting) {
     const mediaCaption = (messageType === 'video' || messageType === 'document')
       ? boundedMediaCaption(message?.[messageType]) : null;
 
-    const receipt = await supabase.rpc('record_whatsapp_inbound_message', {
-      p_artist_id: route.artistId,
-      p_integration_key: route.integrationKey,
-      p_contact_wa_id: contactWaId,
-      p_provider_message_id: providerMessageId,
-      p_provider_timestamp: providerTimestamp,
-      p_message_type: messageType,
-      p_body: body,
-    });
+    const receipt = messageType === 'reaction'
+      ? await recordReaction(supabase, route, message, contactWaId, providerMessageId, providerTimestamp, 'inbound')
+      : await supabase.rpc('record_whatsapp_inbound_message', {
+        p_artist_id: route.artistId,
+        p_integration_key: route.integrationKey,
+        p_contact_wa_id: contactWaId,
+        p_provider_message_id: providerMessageId,
+        p_provider_timestamp: providerTimestamp,
+        p_message_type: messageType,
+        p_body: body,
+      });
+    // Refused before anything was written: unknown thread, account or target.
+    if (messageType === 'reaction' && receipt === null) {
+      countNotStored(accounting, 'reaction_unbound');
+      continue;
+    }
     // A successful HTTP response alone is not the installed RPC's persistence
     // contract. A duplicate (changed=false) also carries both committed IDs.
     // Retry ambiguous outcomes; database idempotency protects an earlier commit.
@@ -493,17 +529,24 @@ async function ingestEchoes(value, route, supabase, accounting) {
       countNotStored(accounting, 'echo_unreadable');
       continue;
     }
-    const echoReceipt = await supabase.rpc('record_communication_outbound_echo', {
-      p_artist_id: route.artistId,
-      p_channel: 'whatsapp',
-      p_integration_key: route.integrationKey,
-      p_external_contact_id: normalised.contactWaId,
-      p_provider_message_id: normalised.providerMessageId,
-      p_provider_timestamp: normalised.providerTimestamp,
-      p_message_type: normalised.messageType,
-      p_body: normalised.body,
-      p_attachments: [],
-    });
+    const echoReceipt = normalised.messageType === 'reaction'
+      ? await recordReaction(supabase, route, echo, normalised.contactWaId,
+        normalised.providerMessageId, normalised.providerTimestamp, 'outbound')
+      : await supabase.rpc('record_communication_outbound_echo', {
+        p_artist_id: route.artistId,
+        p_channel: 'whatsapp',
+        p_integration_key: route.integrationKey,
+        p_external_contact_id: normalised.contactWaId,
+        p_provider_message_id: normalised.providerMessageId,
+        p_provider_timestamp: normalised.providerTimestamp,
+        p_message_type: normalised.messageType,
+        p_body: normalised.body,
+        p_attachments: [],
+      });
+    if (normalised.messageType === 'reaction' && echoReceipt === null) {
+      countNotStored(accounting, 'reaction_unbound');
+      continue;
+    }
     const echoStored = echoReceipt?.changed === true && UUID.test(echoReceipt?.message_id ?? '');
     if (echoStored) accounting.stored += 1;
     if (normalised.caption !== null

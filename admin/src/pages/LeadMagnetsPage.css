@@ -85,3 +85,8 @@
 
 .marketing-filters .marketing-checkbox { grid-column: 1 / -1; gap: 10px; }
 .marketing-filters .marketing-checkbox input { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; }
+
+
+.marketing-email-subject { font-weight: 600; }
+.marketing-email-preview summary { cursor: pointer; width: fit-content; }
+.marketing-email-body { white-space: pre-wrap; overflow-wrap: anywhere; }
