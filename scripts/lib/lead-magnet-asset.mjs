@@ -10,6 +10,12 @@ export async function readGuidePdf(root, built=false) {
 }
 
 const REWORK_ASSETS=Object.freeze({
+  'assets/lead-magnets/cover-up-email-day30-alien-full-before.jpg': [83619,'50e61d9ef24ecb6cfbecbbe633f28d55ac0797d7dc9f5ffa10b9f208bb7a1960'],
+  'assets/lead-magnets/cover-up-email-day30-alien-full-healed.jpg': [84623,'b2d159b2ef1a4f85a9f8944f5569b47b13b4d9ee9cc0a41746c23eb4ae7b5066'],
+  'assets/lead-magnets/cover-up-email-day30-alien-upper-before.jpg': [94260,'becb371e87d8d43fa83a4a57a9f1891c17d605026f30e902d8b629dc0ae3bffc'],
+  'assets/lead-magnets/cover-up-email-day30-alien-upper-healed.jpg': [165030,'dcd1a4921c471c42f43702778564086b4bf540ebbcb3f7aa9cf3d74025098487'],
+  'assets/lead-magnets/cover-up-email-day30-alien-forearm-before.jpg': [57099,'8532da9a7a9b817eaf34f9d4ee4a60b89f7c15735e02f925336def32b1f7af97'],
+  'assets/lead-magnets/cover-up-email-day30-alien-forearm-healed.jpg': [173869,'725324865fc1676af4ff3de2f867b4b39bc51e7d49d6901cfdee4b2773c002f8'],
   'assets/lead-magnets/cover-up-email-alien-upper-before.jpg': [101731,'9417cda3bf980d70b02db204a4f3bd0ee3c3367331393256c26f761b8cb0c8ab'],
   'assets/lead-magnets/cover-up-email-alien-upper-fresh.jpg': [48845,'078507b83aacbfae01c5055001ddc37fb0c73b9b1f1deac2547f46af769def04'],
   'assets/lead-magnets/cover-up-email-alien-forearm-before.jpg': [52108,'b85ba9df90385d4292e438278194dbf03dd7014b279be4fccfec44a6d9becffa'],
