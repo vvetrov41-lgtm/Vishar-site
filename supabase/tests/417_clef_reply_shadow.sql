@@ -180,6 +180,25 @@ select is(pg_temp.reserve() ->> 'status', 'ineligible', 'a current message recor
 delete from public.communication_messages where id in ('f4073333-1111-4111-8111-111111111111',
   'f4074444-1111-4111-8111-111111111111', 'f4075555-1111-4111-8111-111111111111');
 
+-- A message that arrived before its conversation was linked has no client on
+-- record, and linking it later does not give it one.
+update public.communication_conversations set client_id = null, link_state = 'unmatched'
+  where id = 'f4061111-1111-4111-8111-111111111111';
+insert into public.communication_messages (
+  id, conversation_id, artist_id, channel, direction, origin, status, body, provider_timestamp
+) values ('f4076666-1111-4111-8111-111111111111', 'f4061111-1111-4111-8111-111111111111',
+  'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'inbound', 'contact', 'received',
+  'unlinked arrival', now() - interval '30 minutes');
+insert into crm_private.communication_message_accounts (message_id, integration_key)
+values ('f4076666-1111-4111-8111-111111111111', 'vladimir-production');
+update public.communication_conversations set client_id = 'f4011111-1111-4111-8111-111111111111', link_state = 'linked'
+  where id = 'f4061111-1111-4111-8111-111111111111';
+select pg_temp.claim();
+select is(pg_temp.reserve() ->> 'status', 'ineligible', 'no recorded client, no candidate');
+select throws_ok($$ update crm_private.communication_message_accounts
+  set client_id = 'f4011111-1111-4111-8111-111111111111' $$, '55000', null, 'recorded provenance cannot be filled in');
+delete from public.communication_messages where id = 'f4076666-1111-4111-8111-111111111111';
+
 -- Each of the four limits holds on its own.
 select pg_temp.reset();
 insert into crm_private.clef_reply_shadow_budget_ledger (event_hash, budget_identity, neurons)

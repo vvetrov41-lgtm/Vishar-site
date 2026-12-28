@@ -28,6 +28,7 @@ const validReservation = (claim) => claim?.status === 'reserved'
   && typeof claim.message_id === 'string' && UUID.test(claim.message_id)
   && RELATIONSHIPS.has(claim.relationship)
   && typeof claim.context_complete === 'boolean'
+  && Number.isInteger(claim.dispatch_within_ms) && claim.dispatch_within_ms > 0 && claim.dispatch_within_ms <= 2000
   && typeof claim.has_upcoming_booking === 'boolean' && typeof claim.has_confirmed_booking === 'boolean'
   && Array.isArray(claim.turns) && claim.turns.length >= 1 && claim.turns.length <= 5
   && claim.turns.every((turn) => ['client', 'studio'].includes(turn?.speaker)
@@ -41,6 +42,8 @@ export async function runClefReplyShadow(env, job, supabase, facts,
     // Before the reservation, so a refusal spends neither the event nor the cap.
     if (typeof readNeuronHeadroom !== 'function') return;
     if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
+    // Measured from before the request, so it cannot outlast the database's own.
+    const asked = now();
     const claim = await supabase.rpc('service_reserve_clef_reply_shadow', {
       p_job_id: job.job_id, p_lease_token: job.lease_token,
     });
@@ -70,6 +73,9 @@ export async function runClefReplyShadow(env, job, supabase, facts,
       contextComplete = false;
     }
     if (size() > MAX_REQUEST_BYTES) return;
+    // Too late for the lease or the pilot the reservation was made under: no
+    // call, and the reservation stays spent.
+    if (now() - asked >= claim.dispatch_within_ms) return;
     let candidateResult = null;
     let timer;
     try {

@@ -1,10 +1,12 @@
 -- #1639: two preactivation gates for the dormant Clef 2 shadow.
 --
--- 1. Prior turns leave the database only with recorded provenance. Ingestion
---    already records the account of a new message; this also records the client
---    its conversation belonged to then. A turn missing either, or recording a
---    different one, is omitted and the context is marked incomplete. No
---    backfill, so CRM sends and older history are omitted.
+-- 1. A message is asked about, or sent as context, only with positive recorded
+--    provenance. Ingestion already records the account of a new message; this
+--    also records the client, artist, conversation and channel it had then. The
+--    current message needs all of them or there is no candidate; an earlier turn
+--    missing one is omitted and the context is marked incomplete. No backfill,
+--    so CRM sends, older history and messages that arrived before their
+--    conversation was linked never qualify.
 -- 2. A reservation spends a durable day and month budget of calls and worst-case
 --    Neurons. The ledger has no foreign key, so no erase gives the budget back.
 --
@@ -14,7 +16,11 @@
 set local lock_timeout = '2s';
 set local statement_timeout = '15s';
 
-alter table crm_private.communication_message_accounts add column client_id uuid;
+alter table crm_private.communication_message_accounts
+  add column client_id uuid,
+  add column artist_id uuid,
+  add column conversation_id uuid,
+  add column channel text;
 
 create function crm_private.stamp_communication_message_client()
 returns trigger
@@ -23,10 +29,13 @@ security definer
 set search_path = pg_catalog, public, crm_private
 as $$
 begin
-  -- Whatever the caller sent, the value is the conversation's at this moment.
-  new.client_id := (select c.client_id from public.communication_messages m
-    join public.communication_conversations c on c.id = m.conversation_id
-    where m.id = new.message_id);
+  -- Whatever the caller sent, the values are the message's and its
+  -- conversation's at this moment.
+  select c.client_id, m.artist_id, m.conversation_id, m.channel::text
+    into new.client_id, new.artist_id, new.conversation_id, new.channel
+  from public.communication_messages m
+  join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
+  where m.id = new.message_id;
   return new;
 end;
 $$;
@@ -34,6 +43,20 @@ revoke all on function crm_private.stamp_communication_message_client() from pub
 create trigger stamp_communication_message_client
   before insert on crm_private.communication_message_accounts
   for each row execute function crm_private.stamp_communication_message_client();
+
+create function crm_private.keep_communication_message_account()
+returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'recorded message provenance does not change' using errcode = '55000';
+end;
+$$;
+revoke all on function crm_private.keep_communication_message_account() from public, anon, authenticated, service_role;
+create trigger keep_communication_message_account
+  before update on crm_private.communication_message_accounts
+  for each row execute function crm_private.keep_communication_message_account();
 
 -- The pilot admission: every limit, a named budget and an expiry within 14 days
 -- of the last change, or nothing runs.
@@ -129,10 +152,8 @@ as $$
     and c.client_id = j.client_id and c.channel = m.channel
     and c.channel::text = k.channel and c.integration_key = k.integration_key
   join crm_private.communication_message_accounts a
-    on a.message_id = m.id and a.integration_key = c.integration_key
-    -- No stamp means it arrived before the conversation was linked; another
-    -- client's stamp means the conversation has since been moved.
-    and (a.client_id is null or a.client_id = j.client_id)
+    on a.message_id = m.id and a.integration_key = c.integration_key and a.client_id = j.client_id
+    and a.artist_id = j.artist_id and a.conversation_id = c.id and a.channel = c.channel::text
   where j.id = p_job_id and j.job_type = 'refresh_client_ai_state'
     and j.status = 'processing' and j.lease_token = p_lease_token and j.lease_until > clock_timestamp()
     and j.snapshot_hash is not distinct from crm_private.client_ai_watermark(j.artist_id, j.client_id)
@@ -155,6 +176,8 @@ declare
   -- ceil((16384 request bytes + 1024 margin) * 21818 per million).
   v_neurons constant integer := 380;
   v_pilot crm_private.clef_reply_shadow_admission;
+  v_lease_until timestamptz;
+  v_window integer;
   v_event record;
   v_relationship text;
   v_hash text;
@@ -166,18 +189,27 @@ begin
   if not crm_private.is_service_backend() then
     raise exception 'backend only' using errcode = '42501';
   end if;
+  -- A fixed snapshot would not see what committed while this one waited.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return jsonb_build_object('status', 'off');
+  end if;
+
+  -- One reservation at a time, so no limit can be overrun. Nothing is read for
+  -- the decision before the locks: the admissions and the job are then held
+  -- until commit, so a change or a disable either is already visible here or
+  -- waits for this reservation.
+  perform pg_advisory_xact_lock(hashtextextended('crm-clef-reply-shadow-budget', 0));
+  perform 1 from crm_private.conversation_reply_evidence_admission for share;
+  perform 1 from crm_private.clef_reply_shadow_admission for share;
+  select j.lease_until into v_lease_until from public.crm_agent_jobs j where j.id = p_job_id for share;
   select * into v_pilot from crm_private.clef_reply_shadow_pilot();
-  -- A fixed snapshot would not see a concurrent reservation.
-  if not found or current_setting('transaction_isolation') <> 'read committed' then
+  if not found then
     return jsonb_build_object('status', 'off');
   end if;
   select * into v_event from crm_private.clef_reply_shadow_event(p_job_id, p_lease_token);
   if not found then
     return jsonb_build_object('status', 'ineligible');
   end if;
-
-  -- One reservation at a time, so no limit can be overrun.
-  perform pg_advisory_xact_lock(hashtextextended('crm-clef-reply-shadow-budget', 0));
   v_hash := encode(sha256(convert_to(v_event.message_id::text, 'UTF8')), 'hex');
   if exists (select 1 from crm_private.clef_reply_shadow_budget_ledger l where l.event_hash = v_hash)
     or exists (select 1 from crm_private.clef_reply_shadow_evidence e where e.message_id = v_event.message_id) then
@@ -212,7 +244,8 @@ begin
       n.id = v_event.message_id or (n.channel = v_event.channel and exists (
         select 1 from crm_private.communication_message_accounts a
         where a.message_id = n.id and a.integration_key = v_event.integration_key
-          and a.client_id = v_event.job_client_id)) as proven
+          and a.client_id = v_event.job_client_id and a.artist_id = v_event.job_artist_id
+          and a.conversation_id = v_event.conversation_id and a.channel = v_event.channel)) as proven
     from (
       select p.id, p.channel::text as channel, coalesce(p.provider_timestamp, p.created_at) as at,
         case p.direction when 'inbound' then 'client' else 'studio' end as speaker,
@@ -247,6 +280,14 @@ begin
       then 'new_contact'
     else 'unknown' end;
 
+  -- How long the caller may still wait before dispatching: never past the
+  -- lease or the pilot's expiry. A disable after commit cannot recall a call.
+  v_window := least(2000, floor(extract(epoch from
+    (least(v_pilot.expires_at, v_lease_until) - clock_timestamp())) * 1000))::integer;
+  if v_window <= 0 then
+    return jsonb_build_object('status', 'off');
+  end if;
+
   -- Spent before the provider is called and never returned.
   insert into crm_private.clef_reply_shadow_budget_ledger (event_hash, budget_identity, neurons)
   values (v_hash, v_pilot.budget_identity, v_neurons);
@@ -266,6 +307,7 @@ begin
     'message_id', v_event.message_id,
     'relationship', v_relationship,
     'context_complete', v_complete,
+    'dispatch_within_ms', v_window,
     'has_upcoming_booking', exists (select 1 from public.sessions s
       where s.client_id = v_event.job_client_id and s.artist_id = v_event.job_artist_id
         and s.cancelled_at is null and s.start_at > clock_timestamp()),

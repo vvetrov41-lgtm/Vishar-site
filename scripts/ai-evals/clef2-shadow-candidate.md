@@ -25,9 +25,17 @@ A message is eligible only if it is the latest inbound text, at most 2000 charac
 
 ### Context provenance
 
-Up to four earlier text turns go with the current one. An earlier turn is sent only if ingestion recorded both the same account and the same client for it (`communication_message_accounts`; the client is stamped by the database from `20261227170000` on, with no backfill). Anything else is omitted, never replaced by older history, and the context is marked incomplete. Turns dropped to fit the request size count the same way. The current message needs the recorded account; it is refused if it was recorded for another client. With incomplete context a model answer closes nothing: `no_reply_needed` becomes `unclear`, and `no_new_enquiry` or a model-read `existing_request` becomes `review`.
+Provenance is what ingestion recorded for a message: account, and from `20261227170000` on the client, artist, conversation and channel, stamped by the database, never changed and never backfilled. The current message needs all of them to match, or there is no candidate and nothing is spent. Up to four earlier text turns go with it; one that does not match is omitted, never replaced by older history, and the context is marked incomplete. Turns dropped to fit the request size count the same way. With incomplete context a model answer closes nothing: `no_reply_needed` becomes `unclear`, and `no_new_enquiry` or a model-read `existing_request` becomes `review`.
 
-Expect this often. CRM sends record no account, so a conversation the studio answered from the CRM is incomplete, and so is all history from before the migration. A new contact's first message can also miss the client stamp if it was linked after ingestion.
+What never qualifies:
+
+- A message that arrived before its conversation was linked to a client. WhatsApp links a number at ingestion only when it matches exactly one client, so an unknown number does not qualify, and neither does an unlinked Instagram contact. Linking later does not change that message.
+- Anything received before the migration.
+- As context, CRM sends: they record no account, so a conversation the studio answered from the CRM is incomplete.
+
+### Reservation and dispatch
+
+The reservation takes its locks first and reads afterwards: one serialization lock, then share locks on both admission rows and the job until commit. A disable or a lower limit is either already visible or waits for that reservation. It returns `dispatch_within_ms` (at most 2000, never past the lease or the pilot expiry), and the Worker sends nothing after it; the reservation stays spent. This does not make the database and Cloudflare atomic: a call dispatched inside the window can finish after a disable, and its answer is then recorded as `stale`, with no retry.
 
 ## Combined six-question batch, contract v1
 
@@ -73,7 +81,7 @@ Model usage is not stored. Actual Neurons are read from the Workers AI dashboard
 
 1. Release 20261227150000, 160000 and 170000 through the protected database path. Installed, they do nothing. They must land before any later-numbered migration on the base branch, or be renumbered.
 2. Resolve the budget blocker above, with a reviewed reader.
-3. Verify on the live ledger that new inbound and echo messages record account and client.
+3. Verify on the live database that new inbound and echo messages record account, client, artist, conversation and channel, and count how many inbound texts qualify.
 4. Admit the writer, then the pilot limits and expiry, then the Worker variable.
 
 Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and dashboard Neurons. Count two groups separately, outside those rates: `enquiry_status = 'upstream_unknown'` (relationship not established) and rows still `reserved` (a call was admitted and no response was recorded). Contract v2 (prompt and server rules) has not been measured against the live model; the offline vectors in `clef-reply-enquiry-contract.test.mjs` check decoding and rules only. Report `server_rule` rows separately: they are not model results.

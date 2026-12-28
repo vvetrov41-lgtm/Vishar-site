@@ -22,7 +22,7 @@ const JOB = {
 };
 const MESSAGE = '55555555-5555-4555-8555-555555555555';
 const claim = { status: 'reserved', message_id: MESSAGE, relationship: 'new_contact',
-  context_complete: true, has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
+  context_complete: true, dispatch_within_ms: 2000, has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
 const noul = (n) => ({ type: 'noul', noul: n });
 const answer = { model: '@cf/cloudflare/clef-2', answers: {
   reply_needed: noul(0.95), closure: noul(0.05), new_enquiry: noul(0.05), existing_request: noul(0.05),
@@ -76,12 +76,20 @@ assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
 // Not reserved, or a reservation that cannot be read: no model call.
 for (const reservation of [null, { status: 'off' }, { status: 'replayed' }, { ...claim, message_id: 'x' },
-  { ...claim, turns: [] }, { ...claim, turns: [{ speaker: 'studio', text: 'Hello' }] }]) {
+  { ...claim, turns: [] }, { ...claim, dispatch_within_ms: undefined }, { ...claim, dispatch_within_ms: 2001 }, { ...claim, turns: [{ speaker: 'studio', text: 'Hello' }] }]) {
   h = harness(reservation);
   await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {}, deps);
   assert.deepEqual(h.calls.map((c) => c.name), ['service_reserve_clef_reply_shadow']);
 }
 assert.equal(modelCalls, 0);
+
+// A reply that outlives the dispatch window is never sent to the model.
+let clock = Date.now();
+h = harness();
+const slow = { async rpc(name, args) { clock += 2000; return h.supabase.rpc(name, args); } };
+await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, slow, {},
+  { readNeuronHeadroom: async () => snapshot(clock), now: () => clock });
+assert.deepEqual([h.calls.map((c) => c.name), modelCalls], [['service_reserve_clef_reply_shadow'], 0]);
 
 // One call, both axes, and only bounded context leaves.
 h = harness();
