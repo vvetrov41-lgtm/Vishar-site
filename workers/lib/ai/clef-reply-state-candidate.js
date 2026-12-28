@@ -1,5 +1,6 @@
-// Pure candidate contract. NOT imported by any production Worker entrypoint.
-// No binding invocation, job mutation, environment or telemetry access here.
+// Pure candidate contract, used by the default-off shadow seam in
+// clef-reply-shadow.js. No binding invocation, job mutation, environment or
+// telemetry access here.
 export const CLEF_REPLY_MODEL = '@cf/cloudflare/clef-2';
 export const CLEF_REPLY_CONTRACT = 'clef-reply-state.2026-12-28';
 export const CLEF_REPLY_STATES = Object.freeze(['reply_required','no_reply_needed','unclear']);

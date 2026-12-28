@@ -2,7 +2,7 @@
 // Synthetic only: the Clef shadow seam inside the v2 client-state job.
 import assert from 'node:assert/strict';
 import { processCrmAgentJob } from '../workers/lib/crm-agent.js';
-import { runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
+import { MAX_CALL_NEURONS, runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
 
 const JOB = {
   job_id: '33333333-3333-4333-8333-333333333333', lease_token: '44444444-4444-4444-8444-444444444444',
@@ -37,19 +37,40 @@ function harness(reservation = claim) {
   } } };
 }
 const env = (run) => ({ CRM_AGENT_ENABLED: 'true', CRM_AGENT_CONTRACT: 'v2', CLEF_REPLY_SHADOW: 'shadow', AI: { run } });
+const room = async () => ({ source: 'cloudflare_account_usage', usedNeurons: 0, observedAt: Date.now() });
+const deps = { readNeuronHeadroom: room };
 const runTask = async () => ({ ok: false, errorCode: 'all_providers_failed', attempts: [], routeSource: 'default', durationMs: 1 });
 
 // Switch off: no RPC and no model call at all.
 let h = harness();
 let modelCalls = 0;
-await runClefReplyShadow({ AI: { run: async () => { modelCalls += 1; } } }, JOB, h.supabase, {});
+await runClefReplyShadow({ AI: { run: async () => { modelCalls += 1; } } }, JOB, h.supabase, {}, deps);
+assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
+
+// No proof of free room on the shared account: nothing is reserved or called.
+const at = Date.UTC(2026, 11, 28, 12);
+const proof = (over) => async () => ({ source: 'cloudflare_account_usage', usedNeurons: 0, observedAt: at, ...over });
+for (const readNeuronHeadroom of [
+  undefined, async () => null, async () => { throw new Error('unreadable'); },
+  proof({ source: 'manual' }), proof({ usedNeurons: null }), proof({ usedNeurons: -1 }),
+  proof({ observedAt: at - 61_000 }), proof({ observedAt: at + 1 }),
+  proof({ usedNeurons: 10000 - 5000 - MAX_CALL_NEURONS + 1 }),
+]) {
+  h = harness();
+  await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {}, { readNeuronHeadroom, now: () => at });
+  assert.deepEqual(h.calls, []);
+}
+// A reading from before midnight UTC says nothing about today's allocation.
+h = harness();
+await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {},
+  { readNeuronHeadroom: proof({ observedAt: Date.UTC(2026, 11, 27, 23, 59, 30) }), now: () => Date.UTC(2026, 11, 28, 0, 0, 10) });
 assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
 // Not reserved, or a reservation that cannot be read: no model call.
 for (const reservation of [null, { status: 'off' }, { status: 'replayed' }, { ...claim, message_id: 'x' },
   { ...claim, turns: [] }, { ...claim, turns: [{ speaker: 'studio', text: 'Hello' }] }]) {
   h = harness(reservation);
-  await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {});
+  await runClefReplyShadow(env(async () => { modelCalls += 1; }), JOB, h.supabase, {}, deps);
   assert.deepEqual(h.calls.map((c) => c.name), ['service_reserve_clef_reply_shadow']);
 }
 assert.equal(modelCalls, 0);
@@ -58,7 +79,7 @@ assert.equal(modelCalls, 0);
 h = harness();
 const requests = [];
 await runClefReplyShadow(env(async (model, request) => { requests.push({ model, request }); return answer; }), JOB, h.supabase,
-  { workflow_stage: 'new', waiting_on_candidate: 'artist', client_id: 'must-not-leak' });
+  { workflow_stage: 'new', waiting_on_candidate: 'artist', client_id: 'must-not-leak' }, deps);
 assert.equal(requests.length, 1);
 assert.equal(requests[0].model, '@cf/cloudflare/clef-2');
 assert.equal(Object.keys(requests[0].request.questions).length, 6);
@@ -71,7 +92,7 @@ assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state
 for (const run of [async () => ({ model: 'other' }), async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
   h = harness();
   let calls = 0;
-  await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { timeoutMs: 20 });
+  await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { ...deps, timeoutMs: 20 });
   assert.equal(calls, 1);
   assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
 }
@@ -97,9 +118,13 @@ const before = await processCrmAgentJob({ CRM_AGENT_ENABLED: 'true', CRM_AGENT_C
   { supabase: plain.supabase, runTask: stateTask });
 const shadowed = harness();
 const after = await processCrmAgentJob(env(async () => { throw new Error('down'); }), JOB,
-  { supabase: shadowed.supabase, runTask: stateTask });
+  { supabase: shadowed.supabase, runTask: stateTask, ...deps });
 assert.equal(after.outcome, before.outcome);
 assert.deepEqual(writes(shadowed.calls), writes(plain.calls));
 assert.ok(shadowed.calls.some((c) => c.name === 'service_record_clef_reply_shadow'));
+// As production runs it, with no usage reader, the job never reaches the shadow.
+const unproven = harness();
+await processCrmAgentJob(env(async () => { modelCalls += 1; }), JOB, { supabase: unproven.supabase, runTask: stateTask });
+assert.deepEqual([unproven.calls.filter((c) => c.name.includes('clef')).length, modelCalls], [0, 0]);
 await processCrmAgentJob(env(async () => answer), JOB, { supabase: harness().supabase, runTask });
 console.log('Clef reply shadow tests passed.');
