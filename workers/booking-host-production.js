@@ -5,6 +5,7 @@
 // that already owns the credentials for it:
 //
 //   /appointments/respond/<token>  -> the shared production action runtime
+//   /appointments/arrival/<token>  -> the same runtime, read-only arrival guide
 //   /forms/<public-source-id>      -> the canonical intake Worker's hosted
 //                                     booking form (GET renders, POST submits)
 //
@@ -19,6 +20,9 @@ const ACTION_UPSTREAM_ORIGIN = 'https://telegram.vishartattoo.com';
 const ACTION_NAMESPACE_PREFIX = '/appointments/respond/';
 const ACTION_PATH_RE = /^\/appointments\/respond\/[0-9a-f]{64}\/?$/;
 const ACTION_METHODS = new Set(['GET', 'HEAD', 'POST', 'OPTIONS']);
+// Personal arrival guide and its numbered images. Reading only.
+const ARRIVAL_NAMESPACE_PREFIX = '/appointments/arrival/';
+const ARRIVAL_PATH_RE = /^\/appointments\/arrival\/[0-9a-f]{64}(?:\/|\/image-[1-9][0-9]?)?$/;
 
 // Hosted booking forms. The canonical intake Worker renders the form for a GET
 // and consumes the multipart submission for a POST; this host only carries the
@@ -129,6 +133,31 @@ export async function proxyAppointmentClientAction(request, { fetchImpl = fetch 
   return new Response(request.method === 'HEAD' ? null : upstream.body, {
     status: upstream.status,
     headers,
+  });
+}
+
+export async function proxyPrivateArrivalGuide(request, { fetchImpl = fetch } = {}) {
+  const { pathname } = new URL(request.url);
+  if (!ARRIVAL_PATH_RE.test(pathname)) return plain(404, 'Not found.');
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return plain(405, 'Method not allowed.', { Allow: 'GET, HEAD' });
+  }
+  let upstream;
+  try {
+    upstream = await fetchImpl(`${ACTION_UPSTREAM_ORIGIN}${pathname}`, {
+      method: request.method,
+      headers: { Accept: 'text/html,image/*', 'User-Agent': 'VisharBookingHost/ArrivalGuide' },
+      redirect: 'manual',
+    });
+  } catch {
+    return plain(502, 'This page is temporarily unavailable.');
+  }
+  if (upstream.status >= 300 && upstream.status < 400) {
+    return plain(502, 'This page is temporarily unavailable.');
+  }
+  return new Response(request.method === 'HEAD' ? null : upstream.body, {
+    status: upstream.status,
+    headers: copyActionResponseHeaders(upstream.headers),
   });
 }
 
@@ -369,6 +398,10 @@ export async function handleProductionBookingHostRequest(request, { fetchImpl = 
 
   if (isAppointmentActionNamespace(url.pathname)) {
     return proxyAppointmentClientAction(request, { fetchImpl });
+  }
+
+  if (url.pathname.startsWith(ARRIVAL_NAMESPACE_PREFIX)) {
+    return proxyPrivateArrivalGuide(request, { fetchImpl });
   }
 
   if (isHostedFormNamespace(url.pathname)) {
