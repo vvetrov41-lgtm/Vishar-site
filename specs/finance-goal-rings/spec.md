@@ -64,6 +64,11 @@ needs a row naming them **and** `view_finance` on both artists. Three levels:
 Every other case gets the same empty answer, with no reason. That includes a delegated
 client token, an artist who moved to another workspace, and a viewer named in two groups.
 
+An answer on screen belongs to the viewer, role, memberships and artist list it was read
+for. If any of them changes, or is loading, the figures go in the same render. A failed
+read removes them too and offers only a retry; a refused one leaves nothing. Focus is kept
+only while the same viewer and scope is read again.
+
 ## Rent reserve plan
 
 When a net salary goal is not reached, the owner may count part of a rent reserve
@@ -87,7 +92,9 @@ declaration, and neither is ever derived.
     sum as not earned. A plan creates no surplus and no credit.
 11. Events are append-only: `allocate`, `reverse` (cancels one allocation, progress and
     debt), `repay` and `adjust` (debt only). `reverse` and `adjust` need a reason.
-12. The same key and content counts once. The same key with other content, or a log that takes debt below zero stops the plan for review.
+12. The same key and content counts once. The same key with other content, including
+    the shortfall it was decided on, is refused, and so is a figure that does not belong to
+    that kind of event. A log that takes debt below zero, or holds one key twice with different content, stops the plan for review.
 13. Unknown figures, no declaration or no access: nothing can be planned. Debt already
     recorded stays visible while its own log is sound.
 14. If a late payment lowers the shortfall below what was planned, the month asks for

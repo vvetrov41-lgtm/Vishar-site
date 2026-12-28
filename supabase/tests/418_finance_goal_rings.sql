@@ -72,7 +72,15 @@ create function pg_temp.record(p_key integer, p_kind text, p_amount bigint defau
     ('418a0000-0000-4000-8000-00000000000' || p_artist)::uuid, coalesce(p_month, (select last_month from t)), p_kind,
     p_amount, p_reserve, p_unpaid, ('418e0000-0000-4000-8000-0000000000' || lpad(p_reverses::text, 2, '0'))::uuid, p_note, p_seen) ->> 'status';
 $$;
-grant execute on function pg_temp.act_as(integer, jsonb), pg_temp.w(),
+create function pg_temp.refused(p_args text) returns text language plpgsql as $$
+begin
+  execute format('select pg_temp.record(20, %s)', p_args);
+  return 'recorded';
+exception when others then
+  return sqlerrm;
+end;
+$$;
+grant execute on function pg_temp.act_as(integer, jsonb), pg_temp.w(), pg_temp.refused(text),
   pg_temp.record(integer, text, bigint, bigint, bigint, integer, text, bigint, date, integer) to authenticated;
 
 -- ------------------------------------------------------------ closed surface
@@ -141,6 +149,8 @@ select throws_ok($$select pg_temp.record(3, 'allocate', 100, 40000, 54000, null,
 select is(pg_temp.record(3, 'allocate', 30000, 40000, 54000, null, null, 44000), 'recorded', 'an allocation within the cap');
 select is(pg_temp.record(3, 'allocate', 30000, 40000, 54000, null, null, 44000), 'replayed', 'a resend counts once');
 select throws_ok($$select pg_temp.record(3, 'allocate', 100, 40000, 54000, null, null, 44000)$$, '23505', null, 'the same key cannot carry other content');
+select throws_ok($$select pg_temp.record(3, 'allocate', 30000, 40000, 54000, null, null, 43999)$$, '23505', null, 'or the same amount decided on another shortfall');
+select throws_ok($$select pg_temp.record(3, 'allocate', 30000, 40000, 54000)$$, '23505', null, 'or on none');
 select throws_ok($$select pg_temp.record(4, 'allocate', 10001, 40000, 54000, null, null, 44000)$$, '55000', null, 'the cap counts what is already planned');
 select is(pg_temp.record(5, 'declare', null, 60000, 35000), 'recorded', 'a corrected statement is a further event');
 select throws_ok($$select pg_temp.record(6, 'allocate', 5001, 60000, 35000, null, null, 44000)$$, '55000', null, 'unpaid rent caps the plan too');
@@ -152,6 +162,12 @@ select throws_ok($$select pg_temp.record(8, 'declare', null, 1, 1, null, null, n
 select throws_ok($$select pg_temp.record(9, 'repay', 100)$$, '22023', null, 'a repayment belongs to the current month');
 select throws_ok($$select pg_temp.record(9, 'repay', 30001, null, null, null, null, null, (select this_month from t))$$, '55000', null, 'no more than the carried debt can be repaid');
 select is(pg_temp.record(9, 'repay', 12000, null, null, null, null, null, (select this_month from t)), 'recorded', 'last month''s debt is repaid this month');
+select is(
+  (select count(*)::int from (values
+    ($q$'repay', 100, 1, null$q$), ($q$'repay', 100, null, 1$q$), ($q$'repay', 100, null, null, null, null, 1$q$),
+    ($q$'repay', 100, null, null, 3$q$), ($q$'adjust', 100, 1, null, null, 'x'$q$), ($q$'reverse', 30000, null, 1, 3, 'x'$q$),
+    ($q$'declare', null, 1, 1, null, null, 1$q$), ($q$'declare', 1, 1, 1$q$)) stray (args)
+   where pg_temp.refused(stray.args) is distinct from 'this event carries figures of another kind'), 0, 'a figure of another kind is refused, not ignored');
 select throws_ok($$select pg_temp.record(10, 'adjust', -1000, null, null, null, null, null, (select this_month from t))$$, '23514', null, 'an adjustment needs a reason');
 select is(pg_temp.record(10, 'adjust', -1000, null, null, null, 'synthetic', null, (select this_month from t)), 'recorded', 'and is recorded with one');
 select throws_ok($$select pg_temp.record(11, 'reverse', 30000, null, null, 3, 'synthetic')$$, '55000', null, 'a repaid allocation cannot be cancelled below zero');

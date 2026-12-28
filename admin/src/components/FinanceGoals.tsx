@@ -72,10 +72,14 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
   const config = goalsInForce(versions, month) ?? versions[0];
   const window = goalMonthWindow(month);
   const ids = config.participants.map((one) => one.artistId);
-  const { data, error, loading, reload } = useAsync(() => load(window, ids), [window.from, window.to, ids.join(), refusals]);
+  const { data, loading, reload } = useAsync(
+    // A failure replaces the previous figures, so a retry cannot bring them back.
+    () => load(window, ids).catch((cause: unknown) => ({ failed: cause instanceof Error ? cause.message : copy.unavailable })),
+    [window.from, window.to, ids.join(), refusals],
+  );
   // While another month loads, useAsync still holds the previous answer.
   // buildFinanceGoals refuses it, so one month never wears another's name.
-  const view = data && !error ? buildFinanceGoals(config, data.statistics, window, data.forecasts) : null;
+  const view = data && 'statistics' in data ? buildFinanceGoals(config, data.statistics, window, data.forecasts) : null;
 
   const reserves = view ? readReserve(reservePlan, view, month) : null;
 
@@ -162,7 +166,7 @@ function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: 
           ) : null}
         </>
       ) : loading ? <LoadingState label={copy.loading} />
-        : <ErrorState message={error ?? copy.unavailable} onRetry={reload} />}
+        : <ErrorState message={data && 'failed' in data ? data.failed : copy.unavailable} onRetry={reload} />}
     </section>
   );
 }

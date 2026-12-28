@@ -1,17 +1,20 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { FinanceGoals } from '../components/FinanceGoals';
+import { StatisticsFinanceGoals } from '../components/StatisticsFinanceGoals';
 import type { CrmClient } from '../lib/api';
+import { ArtistScopeProvider } from '../lib/artist-scope';
 import {
   buildFinanceGoals, goalMonthAt, goalMonthWindow, goalPercent, parseFinanceGoalsConfig, shiftGoalMonth,
 } from '../lib/finance-goals';
 import { LanguageProvider } from '../lib/i18n';
 import type { Period } from '../lib/statistics';
 import { readReserve, recordReserveEvent, type ReserveEvent, type ReservePlan } from '../lib/rent-reserve-plan';
+import { SessionProvider, useSession } from '../lib/session';
 import { createStatisticsApi, type StatisticsStudioShare } from '../lib/statistics-api';
 import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from './finance-goals-fixtures';
-import { renderWithSession, statisticsResult } from './fixtures';
+import { createFakeClient, PROFILES, renderWithSession, statisticsResult } from './fixtures';
 
 const OCT = goalMonthWindow({ year: 2026, month: 10 });
 const build = (a: StatisticsStudioShare | null, b: StatisticsStudioShare | null, config = syntheticConfig) =>
@@ -303,5 +306,73 @@ it('mounts on Statistics only, and records one event per intended action', async
     });
   } finally {
     vi.useRealTimers();
+  }
+});
+
+it('hides private figures the moment the viewer changes or a read fails', async () => {
+  let person = { id: PROFILES.owner.id, email: 'one@example.test' };
+  type Answer = { data: unknown; error: unknown } | Promise<{ data: unknown; error: unknown }>;
+  let answer: () => Answer = () => ({ error: null, data: {
+    workspaceId: 'synthetic-workspace', versions: syntheticVersions, mayRecord: false, plan: null } });
+  let auth: (event: string) => void = () => {};
+  const base = createFakeClient({ role: 'owner', rpcHandlers: {
+    list_accessible_artists: () => ({ error: null, data: syntheticScope.map(({ id, name }) => (
+      { id, slug: id, display_name: name, timezone: 'Europe/London', default_currency: 'GBP', is_active: true })) }),
+    get_finance_goals: () => answer(),
+    get_statistics: (args?: Record<string, unknown>) => ({ error: null,
+      data: statistics({ from: String(args!.p_from), to: String(args!.p_to) }, shareA, shareB) }),
+  } });
+  const own = { select: () => own, eq: () => own, maybeSingle: async () => ({ data: { ...PROFILES.owner, ...person }, error: null }) };
+  const client = {
+    ...base,
+    from: (table: string) => (table === 'profiles' ? own : base.from(table as never)),
+    auth: {
+      ...base.auth,
+      getSession: async () => ({ data: { session: { user: { ...person, email_confirmed_at: '2026-01-01T00:00:00Z' } } }, error: null }),
+      onAuthStateChange: (listener: (event: string) => void) => {
+        auth = listener;
+        return { data: { subscription: { unsubscribe: () => {} } } };
+      },
+    },
+  } as unknown as CrmClient;
+  function Page() {
+    const { state } = useSession();
+    return state === 'active' ? <ArtistScopeProvider><StatisticsFinanceGoals /></ArtistScopeProvider> : null;
+  }
+  render(<LanguageProvider><SessionProvider client={client}><Page /></SessionProvider></LanguageProvider>);
+  const ringB = () => screen.queryByRole('button', { name: /^Artist B/ });
+  const check = async (event: string) => { await act(async () => { auth(event); }); };
+  const month = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-10-14T09:00:00Z'));
+  try {
+    (await screen.findByRole('button', { name: /^Artist B/ })).focus();
+
+    // The same viewer, checked again: the card and its focus stay.
+    await check('TOKEN_REFRESHED');
+    expect(ringB()).toHaveFocus();
+
+    // A failed read hides every figure, and so does the wait for the next one.
+    const allowed = answer;
+    answer = () => ({ data: null, error: { message: 'Failed to fetch' } });
+    await check('TOKEN_REFRESHED');
+    await waitFor(() => expect(ringB()).toBeNull());
+    let finish: ((value: Awaited<Answer>) => void) | undefined;
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(document.body).not.toHaveTextContent('£');
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => { finish!(await allowed()); });
+    expect(await screen.findByRole('button', { name: /^Artist B/ })).not.toHaveFocus();
+
+    // Another viewer: gone before their own answer, and no trace once refused.
+    person = { id: '88888888-8888-4888-8888-888888888888', email: 'two@example.test' };
+    answer = () => new Promise((resolve) => { finish = resolve; });
+    finish = undefined;
+    await check('SIGNED_IN');
+    expect(ringB()).toBeNull();
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => { finish!({ data: null, error: null }); });
+    expect(document.querySelector('.finance-goals')).toBeNull();
+  } finally {
+    month.mockRestore();
   }
 });

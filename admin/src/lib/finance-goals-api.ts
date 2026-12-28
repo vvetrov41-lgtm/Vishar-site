@@ -46,7 +46,7 @@ export function createFinanceGoalsApi(client: CrmClient) {
     async loadFinanceGoals(): Promise<FinanceGoalsAnswer | null> {
       const { data, error } = await client.rpc('get_finance_goals');
       const raw = data as Record<string, unknown> | null;
-      // A failed read is an error, so a screen already open keeps what it has.
+      // Told apart from "off", so an open card can offer to try again.
       if (error) throw new ApiError(describeApiFailure(error, 'load net goals', currentLanguage()), error);
       if (!raw || typeof raw !== 'object' || typeof raw.workspaceId !== 'string') return null;
       return {

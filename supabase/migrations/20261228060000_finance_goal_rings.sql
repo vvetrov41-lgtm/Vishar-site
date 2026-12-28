@@ -68,7 +68,7 @@ create table crm_private.rent_reserve_events (
   -- shortfall_pence: what the server read when it accepted an allocation.
   constraint rent_reserve_events_shape check (
     (kind = 'declare') = (amount_pence is null)
-    and (kind in ('declare', 'allocate')) = (reserve_pence is not null and unpaid_pence is not null)
+    and num_nonnulls(reserve_pence, unpaid_pence) = case when kind in ('declare', 'allocate') then 2 else 0 end
     and (kind = 'allocate') = (shortfall_pence is not null)
     and (kind = 'reverse') = (reverses is not null)
     and (kind not in ('reverse', 'adjust') or note is not null)
@@ -294,14 +294,21 @@ begin
      or p_kind is null or p_kind not in ('declare', 'allocate', 'reverse', 'repay', 'adjust') then
     raise exception 'invalid rent reserve event' using errcode = '22023';
   end if;
+  -- A figure that does not belong to this kind is refused, never ignored.
+  if (p_kind not in ('declare', 'allocate') and num_nonnulls(p_reserve_pence, p_unpaid_pence) > 0)
+     or (p_kind <> 'allocate' and p_seen_shortfall_pence is not null)
+     or (p_kind <> 'reverse' and p_reverses is not null)
+     or (p_kind = 'declare' and p_amount_pence is not null) then
+    raise exception 'this event carries figures of another kind' using errcode = '22023';
+  end if;
 
   select * into v_earlier from crm_private.rent_reserve_events e where e.key = p_key;
   if found then
     if (v_earlier.workspace_id, v_earlier.artist_id, v_earlier.month, v_earlier.kind, v_earlier.amount_pence,
-        v_earlier.reserve_pence, v_earlier.unpaid_pence, v_earlier.reverses, v_earlier.note)
+        v_earlier.reserve_pence, v_earlier.unpaid_pence, v_earlier.shortfall_pence, v_earlier.reverses, v_earlier.note)
        is not distinct from
        (p_workspace_id, p_artist_id, p_month, p_kind, p_amount_pence,
-        p_reserve_pence, p_unpaid_pence, p_reverses, v_note) then
+        p_reserve_pence, p_unpaid_pence, p_seen_shortfall_pence, p_reverses, v_note) then
       return jsonb_build_object('status', 'replayed');
     end if;
     raise exception 'this key was used for another event' using errcode = '23505';
