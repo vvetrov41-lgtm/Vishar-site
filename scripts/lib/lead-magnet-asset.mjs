@@ -10,6 +10,8 @@ export async function readGuidePdf(root, built=false) {
 }
 
 const REWORK_ASSETS=Object.freeze({
+  'assets/lead-magnets/cover-up-email-sleeve-before.jpg': [130367,'30ce5fbe746de3865f862f7f5f215970dbe13d0a0d4b7c027bd15ca921facc80'],
+  'assets/lead-magnets/cover-up-email-sleeve-healed.jpg': [132243,'0677ca5443462b89ae80bebac76ad0f183fc0a82446294b6f7219f577e6b213a'],
   'assets/lead-magnets/tattoo-rework-guide-v3.pdf': [3917860,'d3302e7e2ddda7f3540c4ee9b3cf8fffa66d8325b11596c774759c9f337903e3'],
   'assets/lead-magnets/cover-up-email-dark-ink.jpg': [194237,'866ea5bd0f621fc82080a75a1d2eb51e1b0aaf47f49113526a9c2f00801b2a22'],
   'assets/lead-magnets/cover-up-email-warrior-after.jpg': [115515,'4865b1912c81e5223076ccbcb23cfb7f7a2318d13504a366881a8ac341d84ff5'],
