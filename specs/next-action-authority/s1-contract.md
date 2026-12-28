@@ -38,6 +38,15 @@ the same of both messages. Otherwise the message stays open with
 conversation or current unit; a booking settlement names `enquiry_id` or
 `project_id` and closes only on that unit.
 
+A recognised closing or short agreement closes itself only on such a bound
+message. A short agreement also needs the latest studio message before it in the
+same conversation to carry the same three values.
+
+**Open S2 gap.** The existing Today acknowledgement is unchanged: it closes by
+conversation and `observed_at`, without account identity, so after a rebind it can
+still close a message received on the earlier account. Operator attestation also
+stays identity-independent: it names exact message ids.
+
 Output: `units[]` (`primary`, every surviving `obligations[]`, `candidates`,
 `restricted`, `decision_version`, `valid_until`) and `rows[]` (one per artist and
 client; one per unknown conversation). Each obligation names its basis, evidence

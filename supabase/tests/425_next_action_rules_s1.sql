@@ -278,11 +278,14 @@ language sql stable as $$
     from m0 join c on c.artist_id = m0.artist_id and c.conv_id = m0.conversation_id),
   j as (
     select m.*,
-      -- a recognised closing, or a short agreement after a studio non-question
-      coalesce(m.content = 'text' and m.has_question is false and (
+      -- a recognised closing, or a short agreement after a studio non-question; only on a bound message
+      coalesce(m.bound and m.content = 'text' and m.has_question is false and (
         m.closing
         or (m.bare_agreement and m.short_ack
-            and (select p.has_question is false from m p where p.artist_id = m.artist_id
+            -- the latest studio message before it must have the same original identity
+            and (select p.has_question is false and p.integration_key = m.integration_key
+                    and p.provider_account = m.provider_account and p.own_channel = m.own_channel
+                  from m p where p.artist_id = m.artist_id
                   and p.conversation_id = m.conversation_id and p.human and p.at < m.at
                   order by p.at desc, p.id desc limit 1)
             and not exists (select 1
@@ -1134,6 +1137,21 @@ select is(pg_temp.codes('rebind_seen'), 'conversation:c1=reply_required', 'a B r
 select pg_temp.def('no_account', pg_temp.conv('c1'), pg_temp.msg_in('m1','c1',-2,'{"no_reply_needed":true,"provider_account":null}'),
   pg_temp.react('r1','m1'));
 select is(pg_temp.codes('no_account'), 'conversation:c1=reply_required', 'a missing account stays open');
+
+-- Routine closure needs the same positive binding, on the message and on the studio message before it.
+select pg_temp.def('rebind_agreement',
+  pg_temp.conv('c1', null, '{"integration_key":"int-2","provider_account":"acc-2"}'),
+  pg_temp.conv('c2', null, '{"integration_key":"int-2","provider_account":"acc-2"}'),
+  pg_temp.msg_out('o1','c1',-3),  -- sent on A
+  pg_temp.msg_in('m1','c1',-2,'{"bare_agreement":true,"short_ack":true,"integration_key":"int-2","provider_account":"acc-2"}'),
+  pg_temp.msg_out('o2','c2',-3,'{"integration_key":"int-2","provider_account":"acc-2"}'),  -- control: all on B
+  pg_temp.msg_in('m2','c2',-2,'{"bare_agreement":true,"short_ack":true,"integration_key":"int-2","provider_account":"acc-2"}'));
+select is(pg_temp.codes('rebind_agreement'), 'conversation:c1=message_unclear; conversation:c2=closed',
+  'an agreement answering a studio message on the old account stays open');
+select pg_temp.def('unbound_closing', pg_temp.conv('c1'),
+  pg_temp.msg_in('m1','c1',-2,'{"closing":true,"provider_account":null}'));
+select is(pg_temp.codes('unbound_closing') || ' ' || (pg_temp.ob('unbound_closing','reply_required')->>'missing'),
+  'conversation:c1=reply_required ["account_binding"]', 'a closing with no account identity stays open');
 
 -- A reference to another client, to nothing, or to two things is refused.
 create function pg_temp.refused(variadic parts jsonb[]) returns text language plpgsql as $$
