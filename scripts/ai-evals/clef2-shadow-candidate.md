@@ -23,9 +23,32 @@ The authoritative relationship fact must travel with the exact event/admission i
 
 A message is eligible only if it is the latest inbound text, at most 2000 characters, bound by this job's writer claim, with the account recorded at ingestion. It is reserved once, before the call. One call, 3 s timeout, no retry or fallback; an invalid or late answer is stored as `unclear` / `review`.
 
+## Combined six-question batch, contract v1
+
+Source: run separately with the owner's authorisation and reported to this change on 2026-12-28; 15 synthetic cases, no real clients. It was not reproduced here and the raw outputs are not in this repository. It is new evidence about the combined request, and it is not the reply-only #1753 result (15/15), which stays as recorded for that request.
+
+| Measure | Result |
+|---|---|
+| Reply axis | 13/15; substantive replies 8/8 |
+| Enquiry axis | 9/15 |
+| Both axes | 8/15 |
+| New / existing / potential / routine / review | 3/4, 3/3, 0/4, 1/2, 2/2 |
+| Latency p50 / p95 | 204 ms / 404 ms |
+| Input tokens | 32,055, about 700 Neurons |
+
+Reply misses: a standalone 👍 text was closed (expected unclear), and a future-project message was left unclear where no reply was expected. All four potential enquiries came back as review, as did a known client's hello. No potential enquiry was called routine.
+
+## What contract v2 changes
+
+- Emoji-only text never yields `no_reply_needed`, and never `no_new_enquiry`: there is no established target for it. Provider reactions are a different, upstream path.
+- For a `new_contact`, a message that is only a greeting or only a whereabouts question (optionally after a greeting) is `potential_enquiry`.
+- For a `known_client` with a confirmed upcoming session, a message that is only a location or directions question is `existing_request`.
+- These are whole-message matches in English and Russian; anything else keeps the model's answer, and a clear `new_enquiry` is never overridden. Unknown relationship stays review.
+- The enquiry prompt now says the four answers are alternatives and places vague or future intent under potential. The reply questions are unchanged.
+
 ## Budget: blocked, so no call can be made
 
-The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)). A call cap limits calls, not Neurons: at a rough 52 Neurons per six-question request (an estimate, not measured), 200 calls would already pass the free allocation on their own.
+The requirement is zero spend. Clef 2 costs 21,818 Neurons per million input tokens and the 10,000 free Neurons a day are shared by the whole account; Workers Paid bills everything above them ([pricing](https://developers.cloudflare.com/workers-ai/platform/pricing/)). A call cap limits calls, not Neurons: at about 47 Neurons per six-question request (from the combined batch below), the cap's maximum of 200 calls would take 9,400 of the 10,000 on their own.
 
 The guard in `clef-reply-shadow.js` asks for an account usage reading no older than 60 s from the same UTC day, and requires the used amount plus a worst-case call (byte count taken as tokens, 48,000 byte ceiling) plus a 5,000 reserve for other traffic to fit in 10,000. A missing, unreadable, stale or insufficient reading means no reservation and no call.
 
@@ -39,7 +62,7 @@ Model usage is not stored. Actual Neurons are read from the Workers AI dashboard
 2. Resolve the budget blocker above.
 3. Admit the writer, then set a small cap, then the Worker variable.
 
-Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and dashboard Neurons. Count two groups separately, outside those rates: `enquiry_status = 'upstream_unknown'` (relationship not established) and rows still `reserved` (a call was admitted and no response was recorded). The combined six-question request has not been measured against the live model; the 15 synthetic vectors in `clef-reply-enquiry-contract.test.mjs` check decoding only.
+Acceptance before any replacement is proposed, measured on recorded shadow rows against the artist's own judgement: zero `no_reply_needed` where a reply was owed, zero `no_new_enquiry` for a new or potential enquiry, the share of `invalid` and `stale`, p95 latency and dashboard Neurons. Count two groups separately, outside those rates: `enquiry_status = 'upstream_unknown'` (relationship not established) and rows still `reserved` (a call was admitted and no response was recorded). Contract v2 (prompt and server rules) has not been measured against the live model; the offline vectors in `clef-reply-enquiry-contract.test.mjs` check decoding and rules only. Report `server_rule` rows separately: they are not model results.
 
 A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
 

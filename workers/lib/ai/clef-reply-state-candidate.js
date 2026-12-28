@@ -50,7 +50,7 @@ export function selectClefReplyShadow({mode='off',incumbentReplyState,admitted=f
 // Additive, unvalidated multi-axis contract. The historical reply-only decoder,
 // questions and benchmark are intentionally unchanged. One future call may
 // supply all six questions; there is no executor or second invocation here.
-export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-28-v1';
+export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-28-v2';
 export const CLEF_ENQUIRY_STATES = Object.freeze([
   'new_enquiry','existing_request','potential_enquiry','no_new_enquiry','review',
 ]);
@@ -65,6 +65,9 @@ const ENQUIRY_RULE = [
   'Only clearly routine acknowledgements, confirmations and non-actionable updates with no new enquiry or actionable request are routine.',
   'When the evidence is missing, ambiguous or contradictory, do not affirm routine. Do not assume that a message from an existing client is routine.',
   'A standalone emoji is still a text message, not authoritative provider reaction metadata. Consider context; do not infer routine, a reaction, or closure from the emoji alone.',
+  'The four enquiry questions are alternatives. When the evidence is clear, answer yes to exactly one and no to the other three.',
+  'A vague, conditional or future intention to get tattooed is potential_enquiry: not routine, and not yet a clear new enquiry.',
+  'A greeting alone from a known_client, with nothing outstanding, is no_new_enquiry.',
   'Do not create leads or cards, suppress messages, change reply state, or invent client intent.',
 ].join(' ');
 const q = s => Object.freeze({type:'noul',instructions:ENQUIRY_RULE+' '+s});
@@ -110,10 +113,37 @@ export function clefReplyEnquiryPlan({mode='off',admitted=false,currentExactEven
   return Object.freeze({model:CLEF_REPLY_MODEL,contract:CLEF_ENQUIRY_CONTRACT,relationship:relationshipFact(relationship),questions:CLEF_REPLY_ENQUIRY_QUESTIONS});
 }
 
+// Deterministic guards for what the model got wrong or could not decide in the
+// combined synthetic batch. Whole-message matches only: anything longer or
+// phrased differently is left to the model. They can move a result towards
+// attention, never towards closing or routine.
+const normalizeText = text => text.normalize('NFKC').toLowerCase().replace(/ё/g,'е').replace(/[’‘]/g,"'")
+  .replace(/\s+/g,' ').trim();
+const PICTURE = /\p{Extended_Pictographic}|\p{Regional_Indicator}|[0-9#*]\ufe0f?\u20e3/u;
+export const isEmojiOnlyText = text => typeof text==='string' && PICTURE.test(text) &&
+  text.replace(/[0-9#*]\ufe0f?\u20e3/gu,'')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\p{Regional_Indicator}\p{P}\s\u200d\ufe0f\u{e0020}-\u{e007f}]/gu,'')==='';
+const GREETING = "(?:hi|hello|hey|hiya|good (?:morning|afternoon|evening)|привет|здравствуйте|добрый (?:день|вечер)|доброе утро)(?: there)?";
+const WHEREABOUTS = "(?:where are you(?: based| located)?|where(?:'s| is) (?:your|the) studio(?: located| based)?|where do you work|what(?:'s| is) (?:your|the studio) address|где вы(?: находитесь| работаете)?|где (?:находится )?(?:ваша )?студия(?: находится)?|какой у вас адрес)";
+const ARRIVAL = "(?:where (?:do|should) i (?:go|come)|how do i get (?:there|to you|to the studio)|куда (?:мне )?(?:приехать|идти|подойти|приходить)|как (?:к вам )?(?:добраться|проехать|пройти))";
+const WHEN = "(?: (?:tomorrow|today|on the day|for (?:my|the) (?:session|appointment)|завтра|сегодня|на сеанс))*";
+const END = "[ .!?)]*$";
+const firstContact = new RegExp(`^(?:${GREETING}|(?:${GREETING}[ ,.!]+)?${WHEREABOUTS})${END}`,'u');
+const bookedLocation = new RegExp(`^(?:${GREETING}[ ,.!]+)?(?:${WHEREABOUTS}|${ARRIVAL})${WHEN}${END}`,'u');
+function ruledEnquiry({text,relationship,confirmedBooking,enquiry}) {
+  if(typeof text!=='string'||enquiry==='new_enquiry') return null;
+  if(isEmojiOnlyText(text)) return enquiry==='no_new_enquiry'?'review':null;
+  // A trailing wave or smile does not change a greeting or a question.
+  const t=normalizeText(text).replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f ]+$/u,'');
+  if(relationship==='new_contact'&&firstContact.test(t)) return 'potential_enquiry';
+  if(relationship==='known_client'&&confirmedBooking===true&&bookedLocation.test(t)) return 'existing_request';
+  return null;
+}
+
 // Combined response projection preserves the exact legacy reply decoder and
 // thresholds even if enquiry fields are malformed/missing. Unknown keys make
 // the new axis invalid, not permission to discard the independent reply.
-export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,candidateResult=null}={}) {
+export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,candidateResult=null}={}) {
   const writerReplyState=states.has(incumbentReplyState)?incumbentReplyState:'unclear';
   if(mode!=='shadow'||admitted!==true||currentExactEvent!==true)
     return Object.freeze({writerReplyState,shadow:null});
@@ -132,10 +162,14 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
     normalizeClefReply({model:candidateResult.model,answers:{reply_needed:a.reply_needed,closure:a.closure}}):null;
   const identityKnown=relationshipFact(relationship)!=='unknown';
   const enquiry=identityKnown?normalizeClefEnquiry(candidateResult):null;
+  // An emoji alone carries no established target, so it closes nothing.
+  const heldReply=reply==='no_reply_needed'&&isEmojiOnlyText(text);
+  const ruled=identityKnown?ruledEnquiry({text,relationship,confirmedBooking,enquiry}):null;
+  const overruled=ruled!==null&&ruled!==enquiry;
   return Object.freeze({writerReplyState,shadow:Object.freeze({
-    contract:CLEF_ENQUIRY_CONTRACT,model:CLEF_REPLY_MODEL,replyState:reply??'unclear',
-    replyStatus:reply===null?'invalid':reply==='unclear'?'abstained':'classified',
-    enquiryState:enquiry??'review',
-    enquiryStatus:!identityKnown?'upstream_unknown':enquiry===null?'invalid':enquiry==='review'?'abstained':'classified',
+    contract:CLEF_ENQUIRY_CONTRACT,model:CLEF_REPLY_MODEL,replyState:heldReply?'unclear':reply??'unclear',
+    replyStatus:heldReply?'server_rule':reply===null?'invalid':reply==='unclear'?'abstained':'classified',
+    enquiryState:overruled?ruled:enquiry??'review',
+    enquiryStatus:!identityKnown?'upstream_unknown':overruled?'server_rule':enquiry===null?'invalid':enquiry==='review'?'abstained':'classified',
   })});
 }

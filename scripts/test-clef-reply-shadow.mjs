@@ -21,7 +21,7 @@ const JOB = {
 };
 const MESSAGE = '55555555-5555-4555-8555-555555555555';
 const claim = { status: 'reserved', message_id: MESSAGE, relationship: 'new_contact',
-  has_upcoming_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
+  has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
 const noul = (n) => ({ type: 'noul', noul: n });
 const answer = { model: '@cf/cloudflare/clef-2', answers: {
   reply_needed: noul(0.95), closure: noul(0.05), new_enquiry: noul(0.05), existing_request: noul(0.05),
@@ -94,7 +94,7 @@ for (const run of [async () => ({ model: 'other' }), async () => { throw new Err
   let calls = 0;
   await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { ...deps, timeoutMs: 20 });
   assert.equal(calls, 1);
-  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
+  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'potential_enquiry']);
 }
 
 // Inside the job: a failing shadow changes nothing in the incumbent outcome or its writes.

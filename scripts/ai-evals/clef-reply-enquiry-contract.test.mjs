@@ -75,4 +75,36 @@ assert.equal(unknownIdentity.shadow.enquiryStatus,'upstream_unknown');
 assert.equal(unknownIdentity.shadow.replyState,'reply_required');
 assert.equal(clefReplyEnquiryPlan({...textGate,admitted:false,relationship:'new_contact'}),null);
 assert.equal(clefReplyEnquiryPlan({...textGate,relationship:undefined}).relationship,'unknown');
+
+// Failure modes of the combined synthetic batch (contract v1), now guarded.
+const pick=(text,state,extra={},r=.05,c=.95)=>{
+  const {shadow}=selectClefReplyEnquiryShadow({...textGate,relationship:'new_contact',text,candidateResult:result(state,r,c),...extra});
+  return [shadow.replyState,shadow.replyStatus,shadow.enquiryState,shadow.enquiryStatus];
+};
+// A thumbs-up text the model closed stays open, whoever sent it.
+for(const relationship of ['new_contact','known_client','unknown'])
+  for(const text of ['👍','👍🏽!','❤️❤️','1️⃣','🇬🇧']) {
+    const [reply,status,enquiry]=pick(text,'no_new_enquiry',{relationship});
+    assert.deepEqual([reply,status,enquiry],['unclear','server_rule','review'],text);
+  }
+assert.equal(pick('Thanks 👍','no_new_enquiry')[0],'no_reply_needed');
+assert.equal(pick('12','no_new_enquiry')[0],'no_reply_needed');
+assert.equal(pick('👍','review',{},.95,.05)[0],'reply_required');
+// New contact: a bare greeting or whereabouts question is potential, even when the model gave nothing.
+for(const text of ['Hi','Hi 👋','Hello!','Привет','Добрый день','Where are you based?','Hi, where is your studio?','Здравствуйте, где вы находитесь?'])
+  for(const state of ['review','no_new_enquiry','existing_request'])
+    assert.deepEqual(pick(text,state).slice(2),['potential_enquiry','server_rule'],text);
+assert.deepEqual(pick('Hi','review',{candidateResult:null}).slice(2),['potential_enquiry','server_rule']);
+// Nothing wider than that: a longer message keeps the model's answer, and a clear new project stays one.
+for(const text of ['Hi, thanks, see you','Where are you based? I want a sleeve','Where are you from originally, mate','Привет, спасибо, всё'])
+  assert.deepEqual(pick(text,'review').slice(2),['review','abstained'],text);
+assert.equal(pick('Hi','new_enquiry').at(2),'new_enquiry');
+assert.equal(pick('For my other arm, a new piece?','new_enquiry',{relationship:'known_client'}).at(2),'new_enquiry');
+assert.deepEqual(pick('Hi','review',{relationship:'unknown'}).slice(2),['review','upstream_unknown']);
+assert.deepEqual(pick('Hi','review',{relationship:'known_client'}).slice(2),['review','abstained']);
+// A location question is an existing request only with a confirmed booking.
+const booked={relationship:'known_client',confirmedBooking:true};
+for(const text of ['Where are you based?','Куда мне приехать завтра на сеанс?','How do I get to the studio tomorrow?'])
+  assert.deepEqual(pick(text,'review',booked).slice(2),['existing_request','server_rule'],text);
+assert.deepEqual(pick('Where are you based?','review',{relationship:'known_client'}).slice(2),['review','abstained']);
 console.log('PASS: 15 EN/RU synthetic vectors, combined six-question plan, independent reply preservation, reaction admission and fail-open validation.');

@@ -64,10 +64,10 @@ create table crm_private.clef_reply_shadow_evidence (
   model text check (model = '@cf/cloudflare/clef-2'),
   contract text check (contract ~ '^[a-z0-9][a-z0-9_.-]{0,47}$'),
   reply_state text check (reply_state in ('reply_required', 'no_reply_needed', 'unclear')),
-  reply_status text check (reply_status in ('classified', 'abstained', 'invalid')),
+  reply_status text check (reply_status in ('classified', 'abstained', 'invalid', 'server_rule')),
   enquiry_state text check (enquiry_state in
     ('new_enquiry', 'existing_request', 'potential_enquiry', 'no_new_enquiry', 'review')),
-  enquiry_status text check (enquiry_status in ('classified', 'abstained', 'invalid', 'upstream_unknown')),
+  enquiry_status text check (enquiry_status in ('classified', 'abstained', 'invalid', 'upstream_unknown', 'server_rule')),
   check (status = 'recorded' or (reply_state is null and enquiry_state is null))
 );
 create index clef_reply_shadow_evidence_reserved_at on crm_private.clef_reply_shadow_evidence (reserved_at);
@@ -188,6 +188,9 @@ begin
     'has_upcoming_booking', exists (select 1 from public.sessions s
       where s.client_id = v_event.job_client_id and s.artist_id = v_event.job_artist_id
         and s.cancelled_at is null and s.start_at > clock_timestamp()),
+    'has_confirmed_booking', exists (select 1 from public.sessions s
+      where s.client_id = v_event.job_client_id and s.artist_id = v_event.job_artist_id
+        and s.status = 'confirmed' and s.cancelled_at is null and s.start_at > clock_timestamp()),
     'turns', (
       select jsonb_agg(jsonb_build_object('speaker', x.speaker, 'text', x.text) order by x.at, x.id)
       from (

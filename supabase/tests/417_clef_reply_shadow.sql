@@ -48,7 +48,7 @@ create function pg_temp.record() returns text language sql as $$
   select public.service_record_clef_reply_shadow(
     'f4081111-1111-4111-8111-111111111111', 'f40a1111-1111-4111-8111-111111111111',
     'f4071111-1111-4111-8111-111111111111', '@cf/cloudflare/clef-2', 'clef-reply-enquiry.2026-12-28-v1',
-    'no_reply_needed', 'classified', 'no_new_enquiry', 'classified') ->> 'status';
+    'no_reply_needed', 'classified', 'no_new_enquiry', 'server_rule') ->> 'status';
 $$;
 create function pg_temp.states() returns text language sql security definer as
   $$ select coalesce(string_agg(status || ':' || coalesce(reply_state, '-') || ':' || coalesce(enquiry_state, '-'), ','), 'none')
@@ -71,6 +71,7 @@ select is((select v ->> 'status' from r), 'reserved', 'an exact proven inbound t
 select is((select v ->> 'relationship' from r), 'new_contact', 'no prior relationship is stated as such');
 select is((select v -> 'turns' from r), '[{"speaker":"client","text":"Thanks, see you then!"}]'::jsonb,
   'only speaker and text leave the database');
+select is((select v ->> 'has_confirmed_booking' from r), 'false', 'no confirmed booking is stated as such');
 select is(pg_temp.reserve() ->> 'status', 'replayed', 'the same event is never asked twice');
 select is(pg_temp.record(), 'recorded', 'the answer is kept for the same identity and lease');
 select is(pg_temp.states(), 'recorded:no_reply_needed:no_new_enquiry', 'both axes are stored');

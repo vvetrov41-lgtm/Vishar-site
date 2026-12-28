@@ -30,7 +30,7 @@ const RELATIONSHIPS = new Set(['new_contact', 'known_client', 'unknown']);
 const validReservation = (claim) => claim?.status === 'reserved'
   && typeof claim.message_id === 'string' && UUID.test(claim.message_id)
   && RELATIONSHIPS.has(claim.relationship)
-  && typeof claim.has_upcoming_booking === 'boolean'
+  && typeof claim.has_upcoming_booking === 'boolean' && typeof claim.has_confirmed_booking === 'boolean'
   && Array.isArray(claim.turns) && claim.turns.length >= 1 && claim.turns.length <= 5
   && claim.turns.every((turn) => ['client', 'studio'].includes(turn?.speaker)
     && typeof turn.text === 'string' && turn.text.trim() && turn.text.length <= 2000)
@@ -79,7 +79,9 @@ export async function runClefReplyShadow(env, job, supabase, facts,
         new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs, null); }),
       ]);
     } catch { /* recorded as invalid below */ } finally { clearTimeout(timer); }
-    const { shadow } = selectClefReplyEnquiryShadow({ ...admitted, candidateResult });
+    const { shadow } = selectClefReplyEnquiryShadow({
+      ...admitted, text: claim.turns.at(-1).text, confirmedBooking: claim.has_confirmed_booking, candidateResult,
+    });
     await supabase.rpc('service_record_clef_reply_shadow', {
       p_job_id: job.job_id,
       p_lease_token: job.lease_token,
