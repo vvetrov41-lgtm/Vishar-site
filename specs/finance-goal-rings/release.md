@@ -85,9 +85,9 @@ is unpaid or that it was later paid, so none of these figures is accounting.
 Sections 1 to 5 describe the first release, `20261228060000`, which is applied. The shared view
 is a second, separate release and each step needs the owner's approval.
 
-**Order.** `20261228140000` sorts after `20261228100000` (#1758) and `20261228120000` (#1763).
-`check-migration-order.mjs` refuses a version older than the base has, so merge it after them, or
-give those two later versions first. On each new base regenerate the function manifest from a
+**Order.** `20261228140000` sorts after `20261228100000` (#1758, in the base) and
+`20261228120000` (#1763, open). `check-migration-order.mjs` refuses a version older than the base
+has, so merge it after #1763, or give that one a later version first. On each new base regenerate the function manifest from a
 database built from that base; never merge it by hand.
 
 **Before applying**

@@ -27,7 +27,7 @@ Release steps, acceptance and rollback: [release.md](release.md).
 
 ## Follow-up: the shared view
 
-A separate pull request on `698873ca`.
+A separate pull request on `36727abf`.
 
 - `supabase/migrations/20261228140000_shared_finance_goals.sql`: one column, off for every
   existing row, and one read-only function. The released functions are not replaced.
