@@ -45,6 +45,15 @@ export interface PaymentPreview {
  * price − earlier deposit − earlier receipts − money received now.
  * The deposit is never counted as new income.
  */
+/**
+ * The one warning that may sit beside a paid session: an old project deposit
+ * still to reconcile, with nothing due at exactly this price.
+ */
+export function paidBesideOldDeposit(finance: VisitFinance, price: number | null | undefined): boolean {
+  return finance.due === 0 && finance.warnings.length === 1
+    && finance.warnings[0] === 'unallocated_deposit' && price === finance.price;
+}
+
 export function previewPayment(
   finance: VisitFinance | null,
   price: number | null,
@@ -55,9 +64,7 @@ export function previewPayment(
     return { alreadyRecorded: 0, dueBefore: null, dueAfter: null, totalPaid: null, state: 'unknown', overBalance: false };
   }
   const alreadyRecorded = round(finance.deposit_paid + finance.invoiced_paid);
-  // The server reports nothing due beside a warning only when direct receipts
-  // equal the price; a different price goes back to review.
-  if (finance.warnings.length > 0 && !(finance.due === 0 && price === finance.price)) {
+  if (finance.warnings.length > 0 && !paidBesideOldDeposit(finance, price)) {
     return { alreadyRecorded, dueBefore: null, dueAfter: null, totalPaid: null, state: 'needs_review', overBalance: false };
   }
   if (price == null) {
