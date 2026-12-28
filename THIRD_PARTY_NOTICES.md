@@ -133,3 +133,10 @@ All files under "Fonts" above were copied byte-for-byte from the pinned npm
 package versions by `scripts/vendor-fonts.mjs`, which verifies each source
 file's SHA-256 hash against a hardcoded expected value before writing. Run
 `npm run vendor:fonts:check` to re-verify the committed files at any time.
+
+## MCP image preview codecs
+
+- **Packages:** `@jsquash/jpeg@1.6.0`, `@jsquash/webp@1.5.0` (Apache License 2.0),
+  builds of MozJPEG (BSD-style and IJG licences) and libwebp (BSD 3-Clause).
+- **Use:** bundled into the MCP Worker from the lockfile-pinned npm packages;
+  not copied into this repository and not fetched at runtime.

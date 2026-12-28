@@ -14,7 +14,7 @@ import {
   guardedRelease, runCandidateChecker, verifyCatalogueConvergence, requireMutationBudget,
   remainingTimeout, RECOVERY_RESERVE_MS, CONVERGENCE_MS, IDENTITY_RESERVE_MS, CHILD_MAX_MS, WORKER,
 } from './guard-first-reply-mcp-release.mjs';
-import { readManifest } from './mcp-catalogue-delta.mjs';
+import { DELTAS, readManifest } from './mcp-catalogue-delta.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const MESSAGE_PREFIX = 'MCP catalogue rollout ';
@@ -99,15 +99,15 @@ async function main() {
         }),
         probe: limit => run(
           'scripts/probe-mcp-plugin-production.mjs',
-          manifest.delta === 'auth-lookup-status' ? [] : ['--classify-predecessor', previousRoot],
+          DELTAS.get(manifest.delta).preserveCatalogue ? [] : ['--classify-predecessor', previousRoot],
           root,
           limit,
-          manifest.delta === 'private-image-read' || manifest.delta === 'auth-lookup-status',
+          manifest.delta === 'private-image-read' || DELTAS.get(manifest.delta).preserveCatalogue === true,
         ),
       }),
       verifyPrevious: () => {
         run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);
-        run('scripts/probe-mcp-plugin-production.mjs', [], previousRoot, undefined, manifest.delta === 'auth-lookup-status');
+        run('scripts/probe-mcp-plugin-production.mjs', [], previousRoot, undefined, DELTAS.get(manifest.delta).preserveCatalogue === true);
       },
       report: message => console.error(message),
     });

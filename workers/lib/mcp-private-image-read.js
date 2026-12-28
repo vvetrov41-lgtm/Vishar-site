@@ -1,12 +1,37 @@
 // Unmounted read adapter. The resolver and Storage must both use the
 // current actor's own JWT; the connector must never supply a Storage path.
-import { originalImageContent, McpImageContentError } from './mcp-image-content.js';
+import { readImageBytes, McpImageContentError } from './mcp-image-content.js';
+import { base64, displayedSize, parseImageHeader, McpPreviewError } from './mcp-image-preview.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MIME = {jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp'};
 const LIMIT = 8 * 1024 * 1024;
 const SOURCES = new Set(['enquiry','project','message']);
 const KEYS = ['bucket','path','mime_type','byte_size','object_id','updated_at','version'];
 function unavailable() { return new McpImageContentError('image_unavailable'); }
+
+// Single flight for large images, per isolate: no queue and no waiting. Only the
+// holder's own `finally` frees it: elapsed time does not prove that its buffers
+// are gone. A request the runtime drops without `finally` leaves large images
+// busy until the isolate is evicted.
+const SMALL_ORIGINAL = 1024 * 1024;
+const FETCH_MS = 30_000;
+let holder = null;
+
+export function createImageLease() {
+  let token = null;
+  return {
+    acquire() {
+      if (holder) throw new McpImageContentError('image_busy');
+      holder = token = {};
+    },
+    get held() { return token !== null; },
+    release() {
+      // A refused or already released lease must not free another holder.
+      if (token && holder === token) holder = null;
+      token = null;
+    },
+  };
+}
 
 async function boundedJson(response) {
   if (response.status !== 200 || response.redirected || !response.body ||
@@ -57,7 +82,7 @@ function checkedLocator(value, source, parentId, imageId) {
 }
 
 export async function readPrivateMcpImage({
-  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes
+  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null
 }, fetchImpl = fetch) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
       typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
@@ -67,30 +92,62 @@ export async function readPrivateMcpImage({
   parentId = parentId.toLowerCase(); imageId = imageId.toLowerCase();
   const headers = {apikey:publishableKey,authorization:'Bearer '+accessToken};
   const args = JSON.stringify({p_source:source,p_parent_id:parentId,p_image_id:imageId});
+  // A request holding the lease must not hang on a stalled upstream.
+  const bounded = () => lease?.held ? {signal:AbortSignal.timeout(FETCH_MS)} : {};
   const resolve = async () => {
     const res = await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_resolve_private_image',{
       method:'POST',headers:{...headers,'content-type':'application/json',accept:'application/json'},
-      body:args,redirect:'manual',cache:'no-store'
+      body:args,redirect:'manual',cache:'no-store',...bounded()
     });
     return checkedLocator(await boundedJson(res),source,parentId,imageId);
   };
   try {
     const locator = await resolve();
-    if (locator.byte_size > maxBytes) throw new McpImageContentError('image_too_large');
+    const oversized = locator.byte_size > maxBytes;
+    if (oversized && !previewer) throw new McpImageContentError('image_too_large');
+    // Taken after authorization, before any large buffer exists. The caller
+    // releases it once the result has been serialized.
+    if (lease && (oversized || locator.byte_size > SMALL_ORIGINAL)) lease.acquire();
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
     const res = await fetchImpl(supabaseUrl+'/storage/v1/object/authenticated/'+locator.bucket+'/'+path,{
-      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store'
+      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store',...bounded()
     });
-    const image = await originalImageContent(res,{maxBytes:Math.min(maxBytes,locator.byte_size)});
-    const size = image.data.length / 4 * 3 - (image.data.endsWith('==') ? 2 : image.data.endsWith('=') ? 1 : 0);
-    if (image.mimeType !== locator.mime_type || size !== locator.byte_size) throw unavailable();
+    // checkedLocator already holds byte_size to the 4 or 8 MiB source scope.
+    const {mimeType,bytes} = await readImageBytes(res,{maxBytes:locator.byte_size});
+    if (mimeType !== locator.mime_type || bytes.length !== locator.byte_size) throw unavailable();
+    const original = {mime_type:mimeType,byte_size:bytes.length};
+    let image, representation;
+    if (oversized) {
+      const made = await previewer(bytes,mimeType,{maxBytes});
+      image = made.image;
+      representation = {
+        representation:'preview',
+        source:{...original,...made.source},
+        preview:made.preview,
+        ...(made.alpha_flattened ? {alpha_flattened:made.alpha_flattened} : {}),
+        ...(made.color_profile ? {color_profile:made.color_profile} : {}),
+        note:'Reduced preview with metadata removed; fine detail may be lost. The stored original is unchanged.',
+      };
+    } else {
+      image = {type:'image',mimeType,data:base64(bytes)};
+      if (previewer) {
+        // Dimensions are reported only when the header parses cleanly.
+        let dimensions = {};
+        try {
+          const [width,height] = displayedSize(parseImageHeader(bytes,mimeType));
+          if (width && height) dimensions = {width,height};
+        } catch { /* the exact original is still returned */ }
+        representation = {representation:'original',source:{...original,...dimensions}};
+      }
+    }
     // Re-resolve with the actor after download to reject revoked scopes,
     // changed manifests/object versions and active Artist changes.
     const after = await resolve();
     if (!KEYS.every(k => locator[k] === after[k])) throw unavailable();
-    return image;
+    return previewer ? {image,representation} : image;
   } catch (error) {
-    if (error instanceof McpImageContentError && error.code === 'image_too_large') throw error;
+    if (error instanceof McpPreviewError) throw error;
+    if (error instanceof McpImageContentError && ['image_too_large','image_busy'].includes(error.code)) throw error;
     throw unavailable();
   }
 }
