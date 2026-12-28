@@ -37,6 +37,21 @@ What never qualifies:
 
 The reservation takes its locks first and reads afterwards: one serialization lock, then share locks on both admission rows and the job until commit. A disable or a lower limit is either already visible or waits for that reservation. It returns `dispatch_within_ms` (at most 2000, never past the lease or the pilot expiry), and the Worker sends nothing after it; the reservation stays spent. This does not make the database and Cloudflare atomic: a call dispatched inside the window can finish after a disable, and its answer is then recorded as `stale`, with no retry.
 
+## Bounded pilot without a usage reading (`20261228120000`, off)
+
+The owner accepts a finite residual instead of a proven account reading. `CLEF_REPLY_SHADOW='pilot'` skips the headroom guard and reserves through `service_reserve_clef_reply_shadow_residual`, which adds to the existing admissions, provenance, lease and ledger: at most 3 reservations per UTC day, 21 ever, 7 days from the first enable (disabling does not restart them), one artist, integration and channel, a row that cannot be deleted, and no spend on refusal. `'shadow'` keeps the strict guard unchanged.
+
+Cost bound, list price on 2026-12-28 ($0.24 per M input tokens, no output price listed; $0.011 per 1,000 Neurons): 21 x 380 = 7,980 Neurons, about $0.088, under the $0.10 ceiling. 380 assumes one byte is one token and adds 1,024 tokens of margin; Clef 2 takes no output-limit parameter. This bounds the shadow only. It does not guarantee the account's bill: with other Workers AI traffic the expected extra is 0, not a hard 0.
+
+Account reader: `accountNeuronReader(env)` runs one static aggregate through the native [Analytics SQL binding](https://developers.cloudflare.com/analytics/sql-api/workers-binding/) (Wrangler 4.145+, pinned 4.153.0). Event datasets are [often adaptively sampled](https://developers.cloudflare.com/analytics/sql-api/datasets/) and give no completeness watermark, so it reports `sampling: 'adaptive'`, `completeThrough: null` and the strict guard refuses it. The column name `neurons` is unverified. No binding is configured.
+
+Deployment path:
+
+1. Review, then release `20261228120000` through the protected database path (after `20261228060000`).
+2. A separate reviewed change adds `CLEF_REPLY_SHADOW = "pilot"` to `wrangler.toml` `[vars]`, then the usual Worker release.
+3. The owner-approved activation, once: writer admission `writer_since`; shadow admission with limits 3 / 1140 / 21 / 7980 and an expiry; residual row `enabled`, `artist_id`, `integration_key`, `channel`, `expires_at` (at most 7 days). No activation workflow exists yet.
+4. Stop: set `enabled = false` (or remove the variable).
+
 ## Combined six-question batch, contract v1
 
 Source: run separately with the owner's authorisation and reported to this change on 2026-12-28; 15 synthetic cases, no real clients. It was not reproduced here and the raw outputs are not in this repository. It is new evidence about the combined request, and it is not the reply-only #1753 result (15/15), which stays as recorded for that request.

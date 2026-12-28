@@ -2,7 +2,9 @@
 // Synthetic only: the Clef shadow seam inside the v2 client-state job.
 import assert from 'node:assert/strict';
 import { processCrmAgentJob } from '../workers/lib/crm-agent.js';
-import { ACCOUNT_USAGE_HOLD, accountNeuronReader } from '../workers/lib/ai/clef-account-usage.js';
+import {
+  ACCOUNT_USAGE_HOLD, ACCOUNT_USAGE_SQL, accountNeuronReader, hasNeuronHeadroom,
+} from '../workers/lib/ai/clef-account-usage.js';
 import { MAX_CALL_NEURONS, MAX_REQUEST_BYTES, runClefReplyShadow } from '../workers/lib/ai/clef-reply-shadow.js';
 
 const JOB = {
@@ -33,7 +35,7 @@ function harness(reservation = claim) {
   const calls = [];
   return { calls, supabase: { async rpc(name, args) {
     calls.push({ name, args });
-    if (name === 'service_reserve_clef_reply_shadow') return reservation;
+    if (name.startsWith('service_reserve_clef_reply_shadow')) return reservation;
     return { status: name.includes('clef') ? 'recorded' : 'succeeded' };
   } } };
 }
@@ -51,7 +53,7 @@ await runClefReplyShadow({ AI: { run: async () => { modelCalls += 1; } } }, JOB,
 assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
 // The reader is held: the repository supplies none, and the worst case is fixed.
-assert.deepEqual([accountNeuronReader(), ACCOUNT_USAGE_HOLD, MAX_REQUEST_BYTES, MAX_CALL_NEURONS],
+assert.deepEqual([await accountNeuronReader({})(), ACCOUNT_USAGE_HOLD, MAX_REQUEST_BYTES, MAX_CALL_NEURONS],
   [undefined, 'no_documented_exact_neuron_aggregate', 16384, 380]);
 // No proof of free room on the shared account: nothing is reserved or called.
 const at = Date.UTC(2026, 11, 28, 12);
@@ -160,4 +162,28 @@ const unproven = harness();
 await processCrmAgentJob(env(async () => { modelCalls += 1; }), JOB, { supabase: unproven.supabase, runTask: stateTask });
 assert.deepEqual([unproven.calls.filter((c) => c.name.includes('clef')).length, modelCalls], [0, 0]);
 await processCrmAgentJob(env(async () => answer), JOB, { supabase: harness().supabase, runTask });
+// The native reading is sampled and has no watermark, so the strict path refuses
+// it; unreadable results are unknown. The pilot path asks only its own RPC.
+const sql = (result) => ({ query: async ({ query, params }) => {
+  assert.equal(query, ACCOUNT_USAGE_SQL);
+  assert.match(params.dayStart, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+  return result;
+} });
+const reading = await accountNeuronReader({ ANALYTICS_SQL: sql({ data: [{ neurons: 12 }] }) })();
+assert.deepEqual([reading.usedNeurons, reading.sampling, reading.completeThrough], [12, 'adaptive', null]);
+assert.equal(hasNeuronHeadroom(reading, 380, Date.now()), false);
+for (const bad of [{ data: [] }, { data: [{ neurons: null }] }, { data: [{}] }, {}]) {
+  assert.equal(await accountNeuronReader({ ANALYTICS_SQL: sql(bad) })(), undefined);
+}
+h = harness();
+await runClefReplyShadow({ ...env(async () => { throw new Error('unused'); }), ANALYTICS_SQL: sql({ data: [{ neurons: 0 }] }) },
+  JOB, h.supabase);
+assert.deepEqual(h.calls, []);
+for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'out_of_scope' }, claim]) {
+  h = harness(reservation);
+  let calls = 0;
+  await runClefReplyShadow({ ...env(async () => { calls += 1; return answer; }), CLEF_REPLY_SHADOW: 'pilot' }, JOB, h.supabase);
+  assert.equal(h.calls[0].name, 'service_reserve_clef_reply_shadow_residual');
+  assert.equal(calls, reservation === claim ? 1 : 0);
+}
 console.log('Clef reply shadow tests passed.');

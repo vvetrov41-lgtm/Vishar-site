@@ -1,9 +1,11 @@
 // Shadow-only Clef 2 observation beside the current client-state writer.
 //
-// Off unless CLEF_REPLY_SHADOW is exactly 'shadow', a fresh reading of the
-// shared account's Neuron usage leaves room, and the database reserves the
-// event against its own day and month budget. There is no usage reader yet
-// (clef-account-usage.js), so no call is made. One call, no retry, no fallback.
+// Off unless CLEF_REPLY_SHADOW is exactly 'shadow' or 'pilot'. 'shadow' also
+// needs a proven reading of the shared account's Neuron usage, which does not
+// exist yet (clef-account-usage.js), so it makes no call. 'pilot' needs no
+// reading: the owner's separate, finite database admission caps it instead.
+// Either way the database reserves the event first. One call, no retry, no
+// fallback.
 // It returns nothing to the caller and never throws: the job's own result cannot
 // depend on it.
 
@@ -36,15 +38,19 @@ const validReservation = (claim) => claim?.status === 'reserved'
   && claim.turns.at(-1).speaker === 'client';
 
 export async function runClefReplyShadow(env, job, supabase, facts,
-  { readNeuronHeadroom = accountNeuronReader(), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
-  if (env?.CLEF_REPLY_SHADOW !== 'shadow' || typeof env?.AI?.run !== 'function') return;
+  { readNeuronHeadroom = accountNeuronReader(env), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
+  const pilot = env?.CLEF_REPLY_SHADOW === 'pilot';
+  if ((!pilot && env?.CLEF_REPLY_SHADOW !== 'shadow') || typeof env?.AI?.run !== 'function') return;
   try {
     // Before the reservation, so a refusal spends neither the event nor the cap.
-    if (typeof readNeuronHeadroom !== 'function') return;
-    if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
+    if (!pilot) {
+      if (typeof readNeuronHeadroom !== 'function') return;
+      if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
+    }
     // Measured from before the request, so it cannot outlast the database's own.
     const asked = now();
-    const claim = await supabase.rpc('service_reserve_clef_reply_shadow', {
+    const reserve = pilot ? 'service_reserve_clef_reply_shadow_residual' : 'service_reserve_clef_reply_shadow';
+    const claim = await supabase.rpc(reserve, {
       p_job_id: job.job_id, p_lease_token: job.lease_token,
     });
     if (!validReservation(claim)) return;
