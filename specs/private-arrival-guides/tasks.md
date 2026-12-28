@@ -6,6 +6,8 @@
 - [x] T04 Email, Instagram and WhatsApp behaviour (R3, R8, R9).
 - [x] T05 Worker route, proxy and content contract, off (R5, R7).
 - [x] T06 `421_private_arrival_guides.sql` and `test-private-arrival-guide.mjs`.
+- [x] T06a Review findings on `b1c70047`: deleted visit, archived client, switch-off, issuance lock,
+      migration timeouts. `test-private-arrival-concurrency.py` runs two real connections locally.
 - [ ] T07 CI and an independent review on the exact head.
 - [x] T08 Merge the base with #1771 and #1772, take `20261228200000`, regenerate the manifest.
 - [ ] T09 Owner: private content, preflight and cutover (`release.md`).

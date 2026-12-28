@@ -40,13 +40,18 @@ link to a public map, which is not a private guide. Neither changes.
 
 - **R4 Separate capability.** 32 random bytes, only the SHA-256 stored. Issued only inside the
   database for 1 to 12 visits of one client and one artist, all current, at least one confirmed
-  and not ended. At most 12 live links per visit. The confirm, reschedule and cancel tokens are
-  not used or changed.
+  and not ended. The visits are locked in id order before the check and until the link is stored,
+  and the group, block or card is derived again under that lock. At most 12 live links per visit;
+  at the bound nothing is issued and links already sent stay open. The confirm, reschedule and
+  cancel tokens are not used or changed.
 - **R5 Reading only.** GET and HEAD, any number of times, no state change. A link names no
   person, artist, visit or file.
 - **R6 Expiry and revocation.** A link ends at the last visit's end plus the grace (default 120
   minutes, at most 360). It also closes on cancellation, a new time, another artist or client, a
-  venue change, or the switch. The resolver checks the live rows, not only the revocation mark.
+  venue change, an archived client, or the switch. Losing any visit it was issued for, including
+  by deletion, closes it for the whole group. Switching off is final for links issued until then:
+  switching on again does not reopen them. The resolver checks the live rows and the number of
+  visits, not only the revocation mark.
 - **R7 Content under the same check.** The page and each numbered image are authorised
   separately. Storage keys are built by the server. There is no public fallback, caching,
   indexing, referrer, analytics or logging. Every refusal is the same page.

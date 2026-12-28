@@ -49,8 +49,9 @@ See `whatsapp-proposal.md`. It needs approval by Meta, code and its own activati
 
 ## Rollback
 
-Set `enabled = false`: personal links close and new-cohort messages are held. The shared link does
-not come back for new bookings. Do this before turning the Worker flag off, or messages would go
+Set `enabled = false`: personal links close for good and new-cohort messages are held. Setting it
+back to `true` allows new links only; clients who already had one need a new message, sent by a
+person. The shared link does not come back for new bookings. Do this before turning the Worker flag off, or messages would go
 out with links that do not open. Fixing forward is the only way back; the cutover is not removable.
 
 A venue change raises `config_version`. Upload the new version and set `content_version`, or

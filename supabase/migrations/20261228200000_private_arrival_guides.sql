@@ -8,14 +8,20 @@
 --   * anything else: held.
 -- No provider call, no message, no backfill. No address, path or token is stored here.
 
+set local lock_timeout = '2s';
+set local statement_timeout = '15s';
+
 -- ---------------------------------------------------------------------------
 -- Private configuration and custody
 -- ---------------------------------------------------------------------------
 create table crm_private.private_arrival_settings (
   artist_id uuid primary key references public.artists(id) on delete restrict,
   -- Issuing and serving switch. Turning it off holds new-cohort messages and
-  -- closes every personal link. It never brings the shared URL back.
+  -- closes every personal link for good. It never brings the shared URL back.
   enabled boolean not null default false,
+  -- Raised by the guard on every switch-off. A link of an earlier epoch stays
+  -- dead after the switch is turned on again.
+  link_epoch integer not null default 1 check (link_epoch > 0),
   link_base_url text
     check (link_base_url ~ '^https://[a-z0-9.-]+/appointments/arrival/$'
            and char_length(link_base_url) <= 120),
@@ -51,6 +57,9 @@ create table crm_private.private_arrival_capabilities (
   artist_id uuid not null references public.artists(id) on delete restrict,
   client_id uuid not null references public.clients(id) on delete cascade,
   config_version integer not null,
+  link_epoch integer not null,
+  -- Visits the link was issued for. Losing one of them closes the link.
+  member_count integer not null check (member_count between 1 and 12),
   expires_at timestamptz not null,
   revoked_at timestamptz,
   created_at timestamptz not null default now(),
@@ -95,7 +104,10 @@ begin
     return old;
   end if;
   new.updated_at := now();
+  new.link_epoch := 1;
   if tg_op = 'UPDATE' then
+    new.link_epoch := old.link_epoch
+      + case when old.enabled and not new.enabled then 1 else 0 end;
     if new.artist_id is distinct from old.artist_id
        or new.guide_ref is distinct from old.guide_ref
        or new.config_version < old.config_version then
@@ -277,8 +289,11 @@ begin
     return null;
   end if;
 
-  -- No row locks: a concurrent reschedule is caught by the live re-check in the
-  -- resolver, which compares every visit with the version stored below.
+  -- Sorted visit locks, held to the end of the transaction. Everything below reads
+  -- the same rows: no visit can move, and no other link for it can be counted or
+  -- issued, between the check and the binding.
+  perform 1 from public.sessions s
+  where s.id = any(p_session_ids) order by s.id for no key update;
   select count(*), count(distinct s.client_id), (array_agg(s.client_id))[1],
          count(*) filter (where s.status = 'confirmed' and s.end_at > now()),
          max(s.end_at)
@@ -295,18 +310,22 @@ begin
   end if;
 
   -- Bounded: one booking message plus its reminders, with room for reschedules.
-  select count(distinct k.id) into v_live
-  from crm_private.private_arrival_capabilities k
-  join crm_private.private_arrival_capability_sessions m on m.capability_id = k.id
-  where m.session_id = any(p_session_ids)
-    and k.revoked_at is null and k.expires_at > now();
+  select coalesce(max(x.live), 0) into v_live from (
+    select count(*) as live
+    from crm_private.private_arrival_capabilities k
+    join crm_private.private_arrival_capability_sessions m on m.capability_id = k.id
+    where m.session_id = any(p_session_ids)
+      and k.config_version = p.config_version and k.link_epoch = p.link_epoch
+      and k.revoked_at is null and k.expires_at > now()
+    group by m.session_id) x;
+  -- At the bound nothing is issued. Links already sent are never closed to make room.
   if v_live >= 12 then return null; end if;
 
   v_raw := encode(extensions.gen_random_bytes(32), 'hex');
   insert into crm_private.private_arrival_capabilities(
-    token_hash, artist_id, client_id, config_version, expires_at)
+    token_hash, artist_id, client_id, config_version, link_epoch, member_count, expires_at)
   values (encode(extensions.digest(v_raw, 'sha256'), 'hex'), p_artist_id, v_client_id,
-          p.config_version, v_end + make_interval(mins => p.grace_minutes))
+          p.config_version, p.link_epoch, v_members, v_end + make_interval(mins => p.grace_minutes))
   returning id into v_id;
   insert into crm_private.private_arrival_capability_sessions(
     capability_id, session_id, calendar_version, end_at)
@@ -341,6 +360,14 @@ begin
   v_cohort := crm_private.private_arrival_cohort(p_artist_id, v_sessions);
   if v_cohort = 'shared' then return p_url; end if;
   if v_cohort = 'private' then
+    -- Lock first, then derive the visits again: a group, block or card that changed
+    -- while waiting must not get a link for its old membership.
+    perform 1 from public.sessions s
+    where s.id = any(v_sessions) order by s.id for no key update;
+    if crm_private.private_arrival_message_sessions(p_session_id, p_booking_card_id, p_purpose)
+       is distinct from v_sessions then
+      return null;
+    end if;
     return crm_private.issue_private_arrival_link(p_artist_id, v_sessions);
   end if;
   return null;
@@ -549,11 +576,14 @@ language plpgsql
 security definer
 set search_path to 'pg_catalog', 'public', 'crm_private'
 as $function$
+declare
+  v_session_id uuid := case when tg_op = 'DELETE' then old.id else new.id end;
 begin
   update crm_private.private_arrival_capabilities k
   set revoked_at = now()
   from crm_private.private_arrival_capability_sessions m
-  where m.session_id = new.id and k.id = m.capability_id and k.revoked_at is null;
+  where m.session_id = v_session_id and k.id = m.capability_id and k.revoked_at is null;
+  if tg_op = 'DELETE' then return old; end if;
   return new;
 end;
 $function$;
@@ -569,6 +599,10 @@ create trigger sessions_private_arrival_revoke
            (new.start_at, new.end_at, new.calendar_version, new.artist_id,
             new.client_id, new.appointment_type))
   execute function crm_private.revoke_private_arrival_links();
+-- BEFORE: the delete cascades to the membership row that names the link.
+create trigger sessions_private_arrival_delete
+  before delete on public.sessions
+  for each row execute function crm_private.revoke_private_arrival_links();
 
 -- Read-only and repeatable: a scanner opening the link changes nothing. Every
 -- refusal is the same error. The result names no client, artist or appointment.
@@ -589,28 +623,31 @@ begin
     from crm_private.private_arrival_capabilities k
     join crm_private.private_arrival_settings p on p.artist_id = k.artist_id
     join crm_private.artist_state st on st.artist_id = k.artist_id and st.is_active
+    join public.clients c on c.id = k.client_id and c.archived_at is null
     where k.token_hash = encode(extensions.digest(p_token, 'sha256'), 'hex')
       and k.revoked_at is null
       and k.expires_at > now()
       and p.enabled
       and p.cutover_at <= now()
       and k.config_version = p.config_version
+      and k.link_epoch = p.link_epoch
       and p.content_version = p.config_version
       and (p_image is null or p_image between 1 and p.image_count)
-      -- At least one visit is still ahead of its own grace, and no visit moved.
+      -- At least one visit is still ahead of its own grace, and every visit the link
+      -- was issued for is still there and has not moved.
       and exists (
         select 1 from crm_private.private_arrival_capability_sessions m
         join public.sessions s on s.id = m.session_id
         where m.capability_id = k.id and s.status = 'confirmed'
           and s.end_at + make_interval(mins => p.grace_minutes) > now())
-      and not exists (
-        select 1 from crm_private.private_arrival_capability_sessions m
+      and k.member_count = (
+        select count(*) from crm_private.private_arrival_capability_sessions m
         join public.sessions s on s.id = m.session_id
         where m.capability_id = k.id
-          and (s.status not in ('confirmed', 'completed')
-               or s.artist_id <> k.artist_id or s.client_id <> k.client_id
-               or s.calendar_version <> m.calendar_version
-               or s.end_at <> m.end_at));
+          and s.status in ('confirmed', 'completed')
+          and s.artist_id = k.artist_id and s.client_id = k.client_id
+          and s.calendar_version = m.calendar_version
+          and s.end_at = m.end_at);
   end if;
   if not found then
     raise exception 'private arrival guide is unavailable' using errcode = '42501';

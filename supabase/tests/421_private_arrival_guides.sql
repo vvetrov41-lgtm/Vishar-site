@@ -184,9 +184,13 @@ create temporary table n2 as select pg_temp.card_email('f4210103-0000-4000-8000-
 select isnt(pg_temp.opens(pg_temp.token(mail)),'unavailable','and the new card carries a working one') from n2;
 update crm_private.private_arrival_settings set enabled=false where artist_id=(select b from f);
 select is(pg_temp.opens(pg_temp.token(mail)),'unavailable','the switch closes links') from n2;
-update crm_private.private_arrival_settings set enabled=true where artist_id=(select b from f);
+update crm_private.private_arrival_settings set enabled=true,link_epoch=1 where artist_id=(select b from f);
+select is(pg_temp.opens(pg_temp.token(mail)),'unavailable','turning the switch on again does not bring a closed link back') from n2;
+create temporary table n2b as select crm_private.issue_private_arrival_link((select b from f),
+  array['f4210103-0000-4000-8000-000000000001']::uuid[]) as mail;
+select isnt(pg_temp.opens(pg_temp.token(mail)),'unavailable','a link issued after that works') from n2b;
 update crm_private.booking_card_artist_settings set studio_address='2 Example Street' where artist_id=(select b from f);
-select is(pg_temp.opens(pg_temp.token(mail)),'unavailable','a venue change closes links') from n2;
+select is(pg_temp.opens(pg_temp.token(mail)),'unavailable','a venue change closes links') from n2b;
 insert into public.sessions(id,artist_id,client_id,appointment_type,status,start_at,end_at)
 select 'f4210104-0000-4000-8000-000000000001',b,'f4210004-0000-4000-8000-000000000001',
   'in_person_consultation','confirmed',t0+interval '4 hours',t0+interval '270 minutes' from f;
@@ -289,6 +293,33 @@ create temporary table g as select crm_private.issue_private_arrival_link((selec
 select isnt(pg_temp.opens(pg_temp.token(mail)),'unavailable','one link serves every visit in the message') from g;
 update public.sessions set status='cancelled',cancelled_at=now() where id='f4210107-0000-4000-8000-000000000001';
 select is(pg_temp.opens(pg_temp.token(mail)),'unavailable','and closes when one of them is cancelled') from g;
+
+-- 11. A deleted visit, an archived client, and the bound under a visit lock.
+insert into public.sessions(id,artist_id,client_id,project_id,appointment_type,status,start_at,end_at)
+select ('f42101'||n||'-0000-4000-8000-000000000001')::uuid,a,'f4210006-0000-4000-8000-000000000001',
+  'f4210206-0000-4000-8000-000000000001','tattoo_session','confirmed',
+  t0+interval '40 days'+n::int*interval '1 day',t0+interval '40 days 1 hour'+n::int*interval '1 day'
+from f, unnest(array['11','12','13']) n;
+create temporary table d as select 1 as n,crm_private.issue_private_arrival_link((select a from f),
+  array['f4210112-0000-4000-8000-000000000001','f4210111-0000-4000-8000-000000000001']::uuid[]) as mail
+union all select 2,crm_private.issue_private_arrival_link((select a from f),
+  array['f4210113-0000-4000-8000-000000000001','f4210111-0000-4000-8000-000000000001']::uuid[]);
+select is((select count(*)::int from d where pg_temp.opens(pg_temp.token(mail))<>'unavailable'),2,'two grouped links work');
+select is((select count(*)::int from public.sessions s where s.xmax::text=pg_current_xact_id()::text
+  and s.id::text ~ '^f421011[123]'),3,'issuing holds a lock on every visit it names');
+update public.clients set archived_at=now() where id='f4210006-0000-4000-8000-000000000001';
+select is((select count(*)::int from d where pg_temp.opens(pg_temp.token(mail))<>'unavailable'),0,'an archived client opens nothing');
+update public.clients set archived_at=null where id='f4210006-0000-4000-8000-000000000001';
+delete from public.sessions where id='f4210112-0000-4000-8000-000000000001';
+select is((select pg_temp.opens(pg_temp.token(mail)) from d where n=1),'unavailable',
+  'deleting one visit closes the link for the whole group');
+select isnt((select pg_temp.opens(pg_temp.token(mail)) from d where n=2),'unavailable','a link without that visit stays open');
+delete from crm_private.private_arrival_capability_sessions where session_id='f4210113-0000-4000-8000-000000000001';
+select is((select pg_temp.opens(pg_temp.token(mail)) from d where n=2),'unavailable','a missing visit is refused even without the revocation mark');
+create temporary table bound as select i,crm_private.issue_private_arrival_link((select a from f),
+  array['f4210111-0000-4000-8000-000000000001']::uuid[]) as mail from generate_series(1,13) i;
+select is((select count(mail)::int||'/'||count(*) filter (where pg_temp.opens(pg_temp.token(mail))<>'unavailable') from bound),
+  '11/11','the bound stops new links and closes none already sent');
 
 select * from finish();
 rollback;
