@@ -39,3 +39,13 @@ assert(EVENT_ACCEPTANCE.filter(c=>c.event?.type==='reaction').every(c=>c.expecte
 assert.equal(EVENT_ACCEPTANCE.find(c=>c.id==='artist_reaction_to_thanks').expected.closeTarget,true);
 assert.equal(EVENT_ACCEPTANCE.find(c=>c.id==='artist_reaction_to_price_question').expected.closeTarget,false);
 assert.equal(EVENT_ACCEPTANCE.find(c=>c.id==='standalone_emoji_text').expected.newInbound,true);
+
+import {selectClefReplyShadow,CLEF_REPLY_MODEL} from '../../workers/lib/ai/clef-reply-state-candidate.js';
+const validClosure=clef(.01,.99);
+assert.deepEqual(selectClefReplyShadow({incumbentReplyState:'reply_required',candidateResult:validClosure}),{writerReplyState:'reply_required',shadow:null});
+assert.deepEqual(selectClefReplyShadow({mode:'shadow',incumbentReplyState:'reply_required',candidateResult:validClosure,admitted:true,currentExactEvent:false}),{writerReplyState:'reply_required',shadow:null});
+const shadow=selectClefReplyShadow({mode:'shadow',incumbentReplyState:'reply_required',candidateResult:validClosure,admitted:true,currentExactEvent:true});
+assert.equal(shadow.writerReplyState,'reply_required');assert.equal(shadow.shadow.replyState,'no_reply_needed');assert.equal(shadow.shadow.model,CLEF_REPLY_MODEL);
+const fail=selectClefReplyShadow({mode:'shadow',incumbentReplyState:'no_reply_needed',candidateResult:null,admitted:true,currentExactEvent:true});
+assert.equal(fail.writerReplyState,'no_reply_needed');assert.equal(fail.shadow.replyState,'unclear');assert.equal(fail.shadow.status,'invalid');
+assert.equal(selectClefReplyShadow({mode:'replace',incumbentReplyState:'reply_required',admitted:true,currentExactEvent:true,candidateResult:validClosure}).shadow,null);
