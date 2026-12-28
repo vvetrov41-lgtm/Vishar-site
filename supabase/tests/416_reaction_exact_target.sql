@@ -111,5 +111,18 @@ select is((pg_temp.react('wamid.SYNTH416INBOUND01', 'wamid.SYNTH416STUDIO001', '
 select results_eq('select pg_temp.quiet()', 'select quiet from before_416',
   'without moving the conversation, context or jobs');
 
+-- A -> B: the thread moves to another account. A reaction from B on a message
+-- that came through A is refused and closes nothing.
+select pg_temp.client('wamid.SYNTH416CLIENT006', 'Thank you so much!', interval '30 seconds');
+update public.artist_integrations set is_enabled = false where id = 'f4161111-1111-4111-8111-111111111111';
+insert into public.artist_integrations (id, artist_id, integration_type, provider, integration_key, configuration, is_enabled)
+values ('f4161111-1111-4111-8111-111111111112', 'a1111111-1111-4111-8111-111111111111',
+  'whatsapp', 'meta_cloud_api', 'vladimir-staging', '{}'::jsonb, true);
+update public.communication_conversations set integration_key = 'vladimir-staging' where id = (pg_temp.conversation()).id;
+select is(public.service_record_whatsapp_reaction('a1111111-1111-4111-8111-111111111111', 'vladimir-staging',
+  '447700900416', 'wamid.SYNTH416FROMB0001', now(), 'outbound', 'wamid.SYNTH416CLIENT006', '👍')->>'reason',
+  'reaction_unbound', 'account B cannot react to a message of account A');
+select ok(pg_temp.waiting(), 'and the dialogue stays open');
+
 select * from finish();
 rollback;

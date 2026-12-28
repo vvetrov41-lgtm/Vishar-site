@@ -101,6 +101,11 @@ begin
     v_at, case when p_direction = 'outbound' then v_at end, v_at, 'wamid.T339.' || v_id);
   -- A studio reaction is bound to the latest client message of its thread.
   if p_direction = 'outbound' and p_type = 'reaction' then
+    insert into crm_private.communication_message_accounts (message_id, integration_key)
+    select i.id, c.integration_key from public.communication_messages i
+    join public.communication_conversations c on c.id = i.conversation_id
+    where c.id = pg_temp.conv(p_n, p_channel) and i.direction = 'inbound'
+    on conflict do nothing;
     insert into crm_private.communication_reaction_targets (message_id, integration_key, target_provider_message_id, emoji)
     select v_id, c.integration_key, i.provider_message_id, '❤️'
     from public.communication_conversations c

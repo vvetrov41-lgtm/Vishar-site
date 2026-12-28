@@ -122,6 +122,10 @@ insert into crm_private.communication_reaction_targets (message_id, integration_
 select m.id, c.integration_key, 'wamid.SYNTH326THANKS01', '👍'
 from public.communication_messages m join public.communication_conversations c on c.id = m.conversation_id
 where c.id = 'd3260000-0000-4000-8000-00000000000f' and m.message_type = 'reaction';
+insert into crm_private.communication_message_accounts (message_id, integration_key)
+select m.id, c.integration_key from public.communication_messages m
+join public.communication_conversations c on c.id = m.conversation_id
+where m.provider_message_id = 'wamid.SYNTH326THANKS01';
 select is(crm_private.conversation_awaiting_reply_since('d3260000-0000-4000-8000-00000000000f'), null::timestamptz,
   'a studio reaction after the client''s message is the studio''s turn');
 select pg_temp.msg('d3260000-0000-4000-8000-00000000000f', 'inbound', 'text', now() - interval '90 minutes');

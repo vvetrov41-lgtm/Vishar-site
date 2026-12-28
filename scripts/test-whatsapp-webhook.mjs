@@ -677,6 +677,18 @@ await test('a reaction keeps its target and removal, and is never recorded unbou
     messages: [reaction('wamid.SYNTHETICREACTION03', {})] }), V_SECRET), env(), older);
   assert.ok(response.status >= 500);
   assert.deepEqual(names, ['service_record_whatsapp_reaction']);
+
+  // A missing or malformed receipt fails closed, in both directions.
+  for (const receipt of [null, undefined, {}, { changed: true }]) {
+    for (const body of [{ messages: [reaction('wamid.SYNTHETICREACTION04', {})] },
+      { field: 'smb_message_echoes', messageEchoes: [echo] }]) {
+      names.length = 0;
+      const broken = { async rpc(name) { names.push(name); return receipt; } };
+      const refused = await handleWhatsappWebhook(postRequest(payloadFor(body), V_SECRET), env(), broken);
+      assert.ok(refused.status >= 500);
+      assert.deepEqual(names, ['service_record_whatsapp_reaction']);
+    }
+  }
 });
 
 await test('a media echo carries no body or caption', async () => {

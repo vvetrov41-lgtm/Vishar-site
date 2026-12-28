@@ -10,6 +10,11 @@
 -- nothing. A client reaction is stored only for a known studio message on the
 -- current route and never touches the conversation. Instagram reaction events
 -- are still not stored.
+--
+-- conversation.integration_key is rewritten when a thread moves to another
+-- account, so it cannot say which account a message used. Ingestion now records
+-- that once per new message. A target without the record (earlier rows, CRM
+-- sends) is refused; nothing is backfilled.
 
 set local lock_timeout = '2s';
 set local statement_timeout = '15s';
@@ -24,6 +29,38 @@ create table crm_private.communication_reaction_targets (
 );
 alter table crm_private.communication_reaction_targets enable row level security;
 revoke all on crm_private.communication_reaction_targets from public, anon, authenticated, service_role;
+
+-- The account a message arrived through, written once by ingestion.
+create table crm_private.communication_message_accounts (
+  message_id uuid primary key references public.communication_messages(id) on delete cascade,
+  integration_key text not null
+);
+alter table crm_private.communication_message_accounts enable row level security;
+revoke all on crm_private.communication_message_accounts from public, anon, authenticated, service_role;
+
+-- Only a newly inserted row is recorded: a replay leaves v_message_id null.
+do $migration$
+declare
+  v_name text;
+  v_definition text;
+  v_old constant text := 'returning id into v_message_id;';
+begin
+  foreach v_name in array array[
+    'public.record_communication_inbound_message(uuid,text,text,text,text,timestamptz,text,text,jsonb,jsonb)',
+    'public.record_communication_outbound_echo(uuid,text,text,text,text,timestamptz,text,text,jsonb)'
+  ] loop
+    v_definition := pg_get_functiondef(v_name::regprocedure);
+    if (length(v_definition) - length(replace(v_definition, v_old, ''))) <> length(v_old) then
+      raise exception 'Expected exactly one fragment in %', v_name;
+    end if;
+    execute replace(v_definition, v_old, v_old || '
+  if v_message_id is not null then
+    insert into crm_private.communication_message_accounts (message_id, integration_key)
+    values (v_message_id, p_integration_key);
+  end if;');
+  end loop;
+end;
+$migration$;
 
 create function public.service_record_whatsapp_reaction(
   p_artist_id uuid,
@@ -81,11 +118,13 @@ begin
   where c.artist_id = p_artist_id and c.channel = 'whatsapp' and c.external_contact_id = p_contact_wa_id
     and c.integration_key = p_integration_key
   for share;
-  if not found or (p_direction = 'inbound' and not exists (
+  if not found or not exists (
     select 1 from public.communication_messages m
+    join crm_private.communication_message_accounts a on a.message_id = m.id
     where m.conversation_id = v_conversation.id and m.artist_id = p_artist_id and m.channel = 'whatsapp'
-      and m.direction = 'outbound' and m.provider_message_id = v_target
-  )) then
+      and m.direction::text = case p_direction when 'inbound' then 'outbound' else 'inbound' end
+      and m.provider_message_id = v_target and a.integration_key = p_integration_key
+  ) then
     return jsonb_build_object('changed', false, 'message_id', null, 'conversation_id', null,
       'reason', 'reaction_unbound');
   end if;
@@ -155,6 +194,8 @@ as $fn$
     on t.message_id = r.id and t.integration_key = c.integration_key
     and t.target_provider_message_id = i.provider_message_id
     and t.emoji ~ '[^\u0001-\u007F]'
+  join crm_private.communication_message_accounts a
+    on a.message_id = i.id and a.integration_key = t.integration_key
   where i.id = p_inbound_id
     and i.direction = 'inbound' and i.origin = 'contact'
     and r.direction = 'outbound'

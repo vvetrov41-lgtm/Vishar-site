@@ -42,6 +42,9 @@ begin
     insert into crm_private.communication_reaction_targets (message_id,integration_key,target_provider_message_id,emoji)
     select m.id,'ack-test-386','wamid.SYNTH386IN'||p_n,'👍'
     from public.communication_messages m where m.conversation_id=v_conv and m.message_type='reaction';
+    insert into crm_private.communication_message_accounts (message_id,integration_key)
+    select m.id,'ack-test-386' from public.communication_messages m
+    where m.conversation_id=v_conv and m.direction='inbound';
   end if;
   return v_conv;
 end;
