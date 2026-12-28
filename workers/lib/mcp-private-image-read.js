@@ -9,6 +9,30 @@ const SOURCES = new Set(['enquiry','project','message']);
 const KEYS = ['bucket','path','mime_type','byte_size','object_id','updated_at','version'];
 function unavailable() { return new McpImageContentError('image_unavailable'); }
 
+// Single flight for large images, per isolate: no queue and no waiting. A holder
+// whose request the runtime dropped never reaches `finally`, so its hold expires
+// well after the fetch timeouts below.
+const SMALL_ORIGINAL = 1024 * 1024;
+const FETCH_MS = 30_000;
+const HOLD_MS = 90_000;
+let holder = null;
+
+export function createImageLease() {
+  let token = null;
+  return {
+    acquire() {
+      if (holder && Date.now() - holder.since < HOLD_MS) throw new McpImageContentError('image_busy');
+      holder = token = { since: Date.now() };
+    },
+    get held() { return token !== null; },
+    release() {
+      // Never free a hold that a later request took over.
+      if (token && holder === token) holder = null;
+      token = null;
+    },
+  };
+}
+
 async function boundedJson(response) {
   if (response.status !== 200 || response.redirected || !response.body ||
       !(response.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) {
@@ -58,7 +82,7 @@ function checkedLocator(value, source, parentId, imageId) {
 }
 
 export async function readPrivateMcpImage({
-  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null
+  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null
 }, fetchImpl = fetch) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
       typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
@@ -68,10 +92,12 @@ export async function readPrivateMcpImage({
   parentId = parentId.toLowerCase(); imageId = imageId.toLowerCase();
   const headers = {apikey:publishableKey,authorization:'Bearer '+accessToken};
   const args = JSON.stringify({p_source:source,p_parent_id:parentId,p_image_id:imageId});
+  // A request holding the lease must not hang on a stalled upstream.
+  const bounded = () => lease?.held ? {signal:AbortSignal.timeout(FETCH_MS)} : {};
   const resolve = async () => {
     const res = await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_resolve_private_image',{
       method:'POST',headers:{...headers,'content-type':'application/json',accept:'application/json'},
-      body:args,redirect:'manual',cache:'no-store'
+      body:args,redirect:'manual',cache:'no-store',...bounded()
     });
     return checkedLocator(await boundedJson(res),source,parentId,imageId);
   };
@@ -79,9 +105,12 @@ export async function readPrivateMcpImage({
     const locator = await resolve();
     const oversized = locator.byte_size > maxBytes;
     if (oversized && !previewer) throw new McpImageContentError('image_too_large');
+    // Taken after authorization, before any large buffer exists. The caller
+    // releases it once the result has been serialized.
+    if (lease && (oversized || locator.byte_size > SMALL_ORIGINAL)) lease.acquire();
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
     const res = await fetchImpl(supabaseUrl+'/storage/v1/object/authenticated/'+locator.bucket+'/'+path,{
-      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store'
+      method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store',...bounded()
     });
     // checkedLocator already holds byte_size to the 4 or 8 MiB source scope.
     const {mimeType,bytes} = await readImageBytes(res,{maxBytes:locator.byte_size});
@@ -118,7 +147,7 @@ export async function readPrivateMcpImage({
     return previewer ? {image,representation} : image;
   } catch (error) {
     if (error instanceof McpPreviewError) throw error;
-    if (error instanceof McpImageContentError && error.code === 'image_too_large') throw error;
+    if (error instanceof McpImageContentError && ['image_too_large','image_busy'].includes(error.code)) throw error;
     throw unavailable();
   }
 }

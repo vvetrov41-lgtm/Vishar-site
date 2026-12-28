@@ -9,6 +9,7 @@ import jpegEncoderFactory from '@jsquash/jpeg/codec/enc/mozjpeg_enc.js';
 import webpDecoderFactory from '@jsquash/webp/codec/dec/webp_dec.js';
 import { createImagePreviewer, PREVIEW_LIMITS } from '../workers/lib/mcp-image-preview.js';
 import { handlePluginMcpRequest, PRIVATE_IMAGE_TOOL, PRIVATE_IMAGE_PREVIEW_TOOL } from '../workers/lib/mcp-plugin-server.js';
+import { createImageLease } from '../workers/lib/mcp-private-image-read.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
 
 const require = createRequire(import.meta.url);
@@ -89,6 +90,10 @@ test('unsafe, unsupported and damaged images are refused', async () => {
   await refused(await flat(2600, 2000, { r: 1, g: 2, b: 3 }).jpeg({ progressive: true }).toBuffer(), 'image/jpeg', 'dimensions_exceed_limit');
   await refused(await flat(16, 16, { r: 1, g: 2, b: 3 }).png({ progressive: true }).toBuffer(), 'image/png', 'unsupported_format');
   await refused(png, 'image/gif', 'unsupported_format');
+  // An ordinary 12 MP phone photo is over the memory budget and is refused.
+  const phone = flat(4032, 3024, { r: 1, g: 2, b: 3 });
+  await refused(await phone.clone().jpeg().toBuffer(), 'image/jpeg', 'dimensions_exceed_limit');
+  await refused(await phone.clone().webp().toBuffer(), 'image/webp', 'dimensions_exceed_limit');
 });
 
 const HOST = 'mcp.example.test', SUPABASE = 'https://exampleproject.supabase.co';
@@ -103,12 +108,12 @@ const env = (override = {}) => ({
   MCP_PRIVATE_IMAGE_READ_ENABLED: 'true', MCP_PRIVATE_IMAGE_MAX_BYTES: '1048576',
   MCP_PRIVATE_IMAGE_PREVIEW_ENABLED: 'true', ...override,
 });
-const rpc = async (e, method, params, fetcher) => {
+const rpc = async (e, method, params, fetcher, imagePreviewer = previewer) => {
   const headers = { 'content-type': 'application/json', 'mcp-protocol-version': MCP_PROTOCOL_VERSION, 'mcp-method': method, authorization: 'Bearer ' + TOKEN };
   if (params.name) headers['mcp-name'] = params.name;
   const request = new Request('https://' + HOST + '/mcp', { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method,
     params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_PROTOCOL_VERSION, 'io.modelcontextprotocol/clientCapabilities': {} } } }) });
-  return (await (await handlePluginMcpRequest(request, e, fetcher, { imagePreviewer: previewer })).json()).result;
+  return (await (await handlePluginMcpRequest(request, e, fetcher, { imagePreviewer })).json()).result;
 };
 
 test('the tool previews only when switched on and only for the unchanged authorized object', async () => {
@@ -152,4 +157,53 @@ test('the tool previews only when switched on and only for the unchanged authori
   const offered = async e => (await rpc(e, 'tools/list', {})).tools.find(t => t.name === 'crm_view_original_image');
   assert.deepEqual(await offered(off), PRIVATE_IMAGE_TOOL);
   assert.deepEqual(await offered(env()), PRIVATE_IMAGE_PREVIEW_TOOL);
+});
+
+test('one large image per isolate: the second is refused before any download', async () => {
+  const large = await noise(1400, 1000, 3).png().toBuffer();
+  const small = await flat(40, 20, { r: 1, g: 2, b: 3 }).png().toBuffer();
+  const gate = () => { let open; const wait = new Promise(resolve => { open = resolve; }); return { wait, open }; };
+  const run = (file, { previewWith = previewer, storage = async () => {} } = {}) => {
+    const seen = { downloads: 0 };
+    const result = rpc(env(), 'tools/call', { name: 'crm_view_original_image', arguments: { source: 'message', parent_id: PARENT, image_id: IMAGE } }, async (url) => {
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: USER });
+      if (url.endsWith('/rpc/gpt_resolve_private_image')) return Response.json({ bucket: 'communication-media',
+        path: `artists/${USER}/messages/${IMAGE}.png`, mime_type: 'image/png', byte_size: file.length, object_id: PARENT, updated_at: '2026-12-12T10:00:00Z', version: '1' });
+      seen.downloads++;
+      await storage();
+      return new Response(file, { headers: { 'content-type': 'image/png' } });
+    }, previewWith);
+    return { result, seen };
+  };
+  const code = result => result.isError ? JSON.parse(result.content[0].text).error : 'ok';
+
+  // Held from before the download, through encoding and result serialization.
+  const encoding = gate(), started = gate();
+  let heldWhileSerializing = false;
+  const first = run(large, { previewWith: async (...args) => {
+    started.open();
+    await encoding.wait;
+    const made = await previewer(...args);
+    made.image.toJSON = function () {
+      assert.throws(() => createImageLease().acquire(), e => e.code === 'image_busy');
+      heldWhileSerializing = true;
+      return { type: this.type, mimeType: this.mimeType, data: this.data };
+    };
+    return made;
+  } });
+  await started.wait;
+  const second = run(large);
+  const refusal = await second.result;
+  assert.equal(code(refusal), 'image_busy');
+  assert.equal(second.seen.downloads, 0);
+  assert.ok(!/artists|messages\/|https:|byte_size/.test(JSON.stringify(refusal)));
+  assert.equal(code(await run(small).result), 'ok', 'small reads are not serialized');
+  encoding.open();
+  assert.equal(code(await first.result), 'ok');
+  assert.ok(heldWhileSerializing);
+
+  // Released after a failed or aborted download, and after a refused preview.
+  assert.equal(code(await run(large, { storage: async () => { throw new DOMException('cancelled', 'AbortError'); } }).result), 'image_unavailable');
+  assert.equal(code(await run(large.subarray(0, large.length - 20)).result), 'preview_unavailable');
+  assert.equal(code(await run(large).result), 'ok');
 });

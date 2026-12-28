@@ -1,10 +1,13 @@
 // Bounded reduced preview of an already authorized CRM image. No network, no
 // storage, no logging: bytes in, smaller JPEG out, or a fixed refusal.
-// Limits come from the measured decoder memory against the 128 MB Worker cap.
+// A Worker isolate has 128 MB shared by all its requests. Peak process growth
+// for one preview, measured in Node (not a Workers guarantee), was about 60-70
+// MB at these pixel limits and 100-145 MB at 4-8 megapixels.
+// mcp-private-image-read.js also allows only one large image per isolate.
 
 export const PREVIEW_LIMITS = Object.freeze({
   edge: 4096,
-  pixels: Object.freeze({ png: 12_500_000, jpeg: 8_500_000, progressive: 5_000_000, webp: 8_500_000 }),
+  pixels: Object.freeze({ png: 8_000_000, jpeg: 3_200_000, progressive: 1_300_000, webp: 3_200_000 }),
   jpegScans: 64,
   iccBytes: 16 * 1024,
   // Whole JSON-RPC result, and the room kept for everything that is not image data.
@@ -365,11 +368,14 @@ export function createImagePreviewer(codecs) {
     const room = Math.floor((PREVIEW_LIMITS.resultBytes - PREVIEW_LIMITS.envelopeBytes) / 4) * 3;
     const limit = Math.min(maxBytes, room);
     let image = null, size = 0;
+    // One encoder for all passes: a new instance per pass would leave up to
+    // four grown WASM memories for the collector at once.
+    let encoder = null;
     for (const [longEdge, quality] of PASSES) {
       if (size !== longEdge) { image = orient(resize(base, longEdge), info.orientation); size = longEdge; }
       let jpeg;
       try {
-        const encoder = await instantiate(codecs.jpegEncoder);
+        encoder ??= await instantiate(codecs.jpegEncoder);
         jpeg = encoder.encode(image.data, image.width, image.height, {
           quality, baseline: true, arithmetic: false, progressive: false, optimize_coding: true,
           smoothing: 0, color_space: 3, quant_table: 3, trellis_multipass: false, trellis_opt_zero: false,

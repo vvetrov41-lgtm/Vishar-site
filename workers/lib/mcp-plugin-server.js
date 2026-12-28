@@ -1,5 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
-import { readPrivateMcpImage, listPrivateConversationImages } from './mcp-private-image-read.js';
+import { readPrivateMcpImage, listPrivateConversationImages, createImageLease } from './mcp-private-image-read.js';
 import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
@@ -382,7 +382,7 @@ function privateImageTool(env, imagePreviewer) {
   return privateImagePreviewer(env, imagePreviewer) ? PRIVATE_IMAGE_PREVIEW_TOOL : PRIVATE_IMAGE_TOOL;
 }
 
-const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL.';
+const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL. During a general review or summary of an enquiry, project or conversation, you may make one image metadata follow-up for the record already in view, even if the user did not ask about photos: crm_list_enquiry_files or crm_list_project_files for that record, or crm_list_conversation_images for that conversation. This is an exception to the notes on crm_list_enquiry_files, crm_get_enquiry_full and crm_get_consultation_context. Make it only when needed, do not repeat it or list several sources for the same review, and never infer IDs. Do not present details from reference analyses or other AI summaries as something you saw.';
 
 function discoverResult(env) {
   return {
@@ -530,6 +530,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
     if (body.params.name === PRIVATE_IMAGE_TOOL.name) {
       const maxBytes = privateImageByteCap(env);
       if (maxBytes === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
+      const lease = privateImagePreviewer(env, imagePreviewer) ? createImageLease() : null;
       try {
         const args = body.params.arguments ?? {};
         validateSchema(privateImageTool(env, imagePreviewer).inputSchema, args);
@@ -543,6 +544,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           imageId: args.image_id,
           maxBytes,
           previewer: args.representation === 'original' ? null : previewer,
+          lease,
         }, fetchImpl);
         // With previews on, every success says which representation it carries.
         const content = !previewer ? [result]
@@ -560,6 +562,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           // Do not echo caller-supplied keys from image arguments.
           return rpcResult(body.id, toolResult({ error: 'invalid_argument', message: 'Use a supported source, parent ID and image ID only.' }, true));
         }
+        if (error?.code === 'image_busy') {
+          return rpcResult(body.id, toolResult({ error: 'image_busy', message: 'Another large CRM image is being prepared. This one was not viewed; try again shortly.' }, true));
+        }
         if (error?.code === 'preview_unavailable') {
           return rpcResult(body.id, toolResult({ error: 'preview_unavailable', reason: error.reason, message: 'The original exceeds the transport limit and no safe preview could be made. It was not viewed.' }, true));
         }
@@ -567,6 +572,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           return rpcResult(body.id, toolResult({ error: 'image_too_large', message: 'The original exceeds the configured image transport limit. It was not viewed.' }, true));
         }
         return rpcResult(body.id, toolResult({ error: 'image_unavailable', message: 'The original CRM image is unavailable or not permitted. It was not viewed.' }, true));
+      } finally {
+        // rpcResult has already serialized the body when this runs.
+        lease?.release();
       }
     }
     const marketing = marketingMcpTools(env).find(tool => tool.definition.name === body.params.name);
