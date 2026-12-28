@@ -83,6 +83,9 @@ export function verifyAdmissionState(row){
 export function verifyScopeState(row,prefix){
  need(row.clef_rows===1&&row.clef_off===true&&row.clef_evidence===0&&row.clef_budget===0,
       'Existing Clef shadow no longer dormant; stop');
+ need(row.legacy_tables===9&&row.legacy_rls===9&&row.legacy_sequences===1&&row.legacy_owner_objects===10
+      &&row.legacy_nonowner_grants===0&&row.legacy_api_grants===0,
+      'Existing reaction, Clef/provenance and finance private scope ACL differs; stop');
  need(row.finance_access_tables===1&&row.finance_rls===1&&row.finance_owner===1&&row.finance_grants===0
       &&row.unexpected_defaults===0&&row.owner_members===0,'Finance private ACL or default grants differ; stop');
  need(row.residual_tables===(prefix>=1?1:0)&&row.residual_rls===row.residual_tables&&row.residual_owner===row.residual_tables&&row.residual_grants===0,'Residual pilot private ACL differs; stop');
@@ -123,6 +126,19 @@ async function verifyState(prefix){
  and coalesce(r.rolname,'PUBLIC') not in ('PUBLIC','anon','authenticated','service_role')) unexpected_defaults,
  (select count(*)::int from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator') and pg_has_role(r.oid,'postgres','member')) owner_members
  from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='crm_private' and c.relkind='r' and c.relname in ('finance_goal_access','clef_reply_shadow_residual_admission')`));
+ // Use the exact already released private scope, including immutable source
+ // provenance and the non-cascading Clef budget. Finance may now be configured;
+ // verify its access boundary, not its row contents or emptiness.
+ Object.assign(scope,one(await query(`select
+ count(*) filter(where c.relkind='r')::int legacy_tables,
+ count(*) filter(where c.relkind='r' and c.relrowsecurity)::int legacy_rls,
+ count(*) filter(where c.relkind='S')::int legacy_sequences,
+ count(*) filter(where c.relowner='postgres'::regrole)::int legacy_owner_objects,
+ count(*) filter(where exists(select 1 from aclexplode(coalesce(c.relacl,acldefault(case when c.relkind='S' then 's'::"char" else 'r'::"char" end,c.relowner))) a where a.grantee<>c.relowner))::int legacy_nonowner_grants,
+ count(*) filter(where exists(select 1 from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator') and
+   (case when c.relkind='S' then has_sequence_privilege(r.oid,c.oid,'usage,select,update') else has_table_privilege(r.oid,c.oid,'select,insert,update,delete,truncate,references,trigger') end)))::int legacy_api_grants
+ from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname='crm_private' and c.relname in
+ ('communication_reaction_targets','communication_message_accounts','clef_reply_shadow_admission','clef_reply_shadow_evidence','clef_reply_shadow_budget_ledger','finance_goal_groups','finance_goal_targets','finance_goal_access','rent_reserve_events','rent_reserve_events_id_seq')`)));
  if(prefix>=1)Object.assign(scope,one(await query(`select (select count(*)::int from crm_private.clef_reply_shadow_residual_admission) residual_rows,
  (select coalesce(bool_and(not enabled and first_enabled_at is null and expires_at is null and artist_id is null and integration_key is null and channel is null),false) from crm_private.clef_reply_shadow_residual_admission) residual_off,
  (select count(*)::int from pg_trigger where tgrelid='crm_private.clef_reply_shadow_residual_admission'::regclass and not tgisinternal and tgenabled='O' and tgname in ('stamp_clef_reply_shadow_residual_admission','keep_clef_reply_shadow_residual_admission')) residual_triggers`)));

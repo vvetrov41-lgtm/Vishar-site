@@ -25,12 +25,12 @@ assert.equal(sha(execFileSync('git',['show',basis+':supabase/function-manifest.t
 const writer={rows:1,writer_only:true,objects:3,rls:3,api_grants:0,nonowner_grants:0,owner_objects:3};
 gate.verifyAdmissionState(writer);
 for(const change of [{writer_only:false},{api_grants:1},{nonowner_grants:1}])assert.throws(()=>gate.verifyAdmissionState({...writer,...change}));
-const before={clef_rows:1,clef_off:true,clef_evidence:0,clef_budget:0,finance_access_tables:1,finance_rls:1,finance_owner:1,finance_grants:0,unexpected_defaults:0,owner_members:0,residual_grants:0};
+const before={legacy_tables:9,legacy_rls:9,legacy_sequences:1,legacy_owner_objects:10,legacy_nonowner_grants:0,legacy_api_grants:0,clef_rows:1,clef_off:true,clef_evidence:0,clef_budget:0,finance_access_tables:1,finance_rls:1,finance_owner:1,finance_grants:0,unexpected_defaults:0,owner_members:0,residual_grants:0};
 for(const prefix of [0,1,2,3]){
  const n=prefix>=1?1:0;
  const row={...before,residual_tables:n,residual_rls:n,residual_owner:n,residual_rows:1,residual_off:true,residual_triggers:2,shared_columns:prefix>=2?2:0,shared_enabled:0,shared_rpc_roles:true};
  gate.verifyScopeState(row,prefix);
- for(const change of [{unexpected_defaults:1},{owner_members:1},{finance_grants:1},{residual_grants:1},{clef_off:false},{clef_budget:1}])assert.throws(()=>gate.verifyScopeState({...row,...change},prefix));
+ for(const change of [{unexpected_defaults:1},{owner_members:1},{legacy_rls:8},{legacy_nonowner_grants:1},{legacy_api_grants:1},{finance_grants:1},{residual_grants:1},{clef_off:false},{clef_budget:1}])assert.throws(()=>gate.verifyScopeState({...row,...change},prefix));
  if(prefix>=1)assert.throws(()=>gate.verifyScopeState({...row,residual_off:false},prefix));
  if(prefix>=2){assert.throws(()=>gate.verifyScopeState({...row,shared_enabled:1},prefix));assert.throws(()=>gate.verifyScopeState({...row,shared_rpc_roles:false},prefix));}
  assert.equal(gate.classifyLedger(gate.PREFIXES[prefix]),prefix);
