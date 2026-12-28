@@ -719,15 +719,18 @@ async function contactsCallbackFixture(options = {}) {
       const body=new URLSearchParams(init.body);
       if(body.get('grant_type')==='authorization_code'){
         calls.push('code-exchange');
-        return Response.json({access_token:'test-access',refresh_token:'test-refresh',scope:workerTesting.OAUTH_SCOPE});
+        return Response.json({access_token:'test-access',refresh_token:'test-refresh',scope:options.badScope?'openid email':workerTesting.OAUTH_SCOPE});
       }
       assert.equal(body.get('grant_type'),'refresh_token');
       calls.push('refresh');
       return Response.json({access_token:'test-refreshed'});
     }
     if(value==='https://openidconnect.googleapis.com/v1/userinfo')return Response.json({
-      email:'vvetrov41@gmail.com',email_verified:true,
+      email:options.badAccount?'unrelated@example.test':'vvetrov41@gmail.com',email_verified:true,
     });
+    if(value==='https://oauth2.googleapis.com/revoke'){
+      calls.push('provider-revoke');return Response.json({});
+    }
     if(value.includes('people.googleapis.com/v1/people/me/connections')){
       calls.push('people-read');
       return Response.json({totalPeople:0},{status:options.probeFailure?503:200});
@@ -1001,6 +1004,21 @@ await test('staged cleanup uses only the scoped abandoned receipt and preserves 
   assert.deepEqual(deleted,['artist:'+row.artistId+':contacts:'+row.generation]);
   assert.deepEqual(calls,['claim_abandoned_google_contacts_credentials','ack_abandoned_google_contacts_credential']);
   assert.deepEqual(result,{claimed:1,deleted:1,failed:0,unrecorded:0});
+});
+
+await test('fenced post-exchange validation errors never revoke an unproven shared provider grant',async()=>{
+  for(const publicRoute of [false,true]){
+    for(const invalid of ['badScope','badAccount']){
+      const f=await contactsCallbackFixture({publicRoute,[invalid]:true});
+      f.tokens.set('artist:'+VLADIMIR_ID,'previous-envelope');
+      await assert.rejects(f.run());
+      assert.ok(f.calls.includes('code-exchange'));
+      assert.ok(!f.calls.includes('provider-revoke'));
+      assert.ok(!f.calls.includes('reserve_google_contacts_credential'));
+      assert.equal(f.tokens.get('artist:'+VLADIMIR_ID),'previous-envelope');
+      assert.equal(f.tokens.size,1);
+    }
+  }
 });
 
 await test('unknown write reconciliation only positively observes the exact reserved ciphertext',async()=>{

@@ -137,3 +137,6 @@ Active bounded continuation. Earlier task checkboxes above are historical artifa
 
 - [x] Candidate exact ciphertext-bound positive unknown-write observation, pre-journal registered-generation integration-erasure capture, erased-reservation late acknowledgement fence, bounded identifying-tombstone compaction, no mutable legacy projection from fenced callback.
 - [ ] Verify exact revised candidate SQL/ACLs on disposable installed schema, overlap races including erasure, whole-artist deletion without integration row, all-route readiness and exclusive rollback protocol. No migration promotion/activation/provider action.
+
+- [x] Whole-artist deletion trigger fences exact orphan reservations even without integration; fenced post-exchange validation errors no longer revoke uncertain shared grant; four new real lock-overlap scenarios authored in existing isolated CI harness.
+- [ ] Execute revised exact full installed-schema concurrency proof and independent source review. Separately design verified exclusive deployment/rollback gate covering all live and stale route writers/readers; no flag transition, provider revocation or live cleanup.

@@ -262,6 +262,27 @@ $$;
 create trigger fence_erased_google_contacts_integration before delete on public.artist_integrations
 for each row execute function crm_private.fence_erased_google_contacts_integration();
 
+-- Whole-artist erasure also fences reservations made before any integration
+-- existed. PostgreSQL DELETE holds the artist row lock before this trigger;
+-- reserve/finalize already lock that same active artist row in inspect().
+-- Thus either a prior reservation commits and is fenced by deletion, or the
+-- waiting reservation sees the deleted artist and fails. No FK dependency on
+-- a surviving integration or assumption based on a missing row.
+create or replace function crm_private.fence_erased_google_contacts_artist()
+returns trigger language plpgsql security definer set search_path=pg_catalog,public,crm_private
+as $$
+begin
+  update crm_private.google_contacts_credential_stages
+    set state=case when state in ('reserved','erased_reserved') then 'erased_reserved' else 'abandoned' end,
+      terminal_at=case when state in ('reserved','erased_reserved') then null else coalesce(terminal_at,clock_timestamp()) end,
+      account_hash=null,expected_integration_id=null,expected_binding_updated_at=null,expected_previous_generation=null
+    where artist_id=old.id and state in ('reserved','erased_reserved','written','committed','abandoned');
+  return old;
+end;
+$$;
+create trigger fence_erased_google_contacts_artist before delete on public.artists
+for each row execute function crm_private.fence_erased_google_contacts_artist();
+
 -- Bounded retention of cleanup-complete identifying tombstones only. Preserve
 -- a generation-only immutable non-reuse fence so delayed old writers cannot
 -- register the key again; never age out uncertain or unacknowledged writes.
@@ -288,7 +309,7 @@ begin
 end;
 $$;
 
-revoke all on function crm_private.fence_erased_google_contacts_integration(),crm_private.guard_staged_google_contacts_generation(),crm_private.retire_erased_google_contacts_stage()
+revoke all on function crm_private.fence_erased_google_contacts_artist(),crm_private.fence_erased_google_contacts_integration(),crm_private.guard_staged_google_contacts_generation(),crm_private.retire_erased_google_contacts_stage()
   from public,anon,authenticated,service_role;
 revoke all on function public.reserve_google_contacts_credential(uuid,text,text,uuid,timestamptz,uuid,uuid,text),
   public.record_google_contacts_credential_written(uuid,uuid),

@@ -116,6 +116,73 @@ try {
     }
   }
   console.log('4/4 real disconnect/reconnect overlaps ('+(isolated?'minimal isolated schema':'canonical installed schema')+')');
+  // Same disposable canonical instance, after existing four races. Install
+  // staged candidate only here; no live provider, network, key access or KV.
+  psql('begin; '+claims+file('staged-credential-candidate.sql')+'\ncommit;');
+  const digest='a'.repeat(64);
+  const reserve=(a,k,s,g)=>"select public.reserve_google_contacts_credential("+[a,k,account,s.integrationId,s.bindingUpdatedAt,s.generation,g,digest].map(sqlStr).join(',')+");";
+  const finalize=(a,k,s,g)=>"select public.finalize_google_contacts_credential("+[a,k,account,s.integrationId,s.bindingUpdatedAt,s.generation,g].map(sqlStr).join(',')+");";
+  const inspectScope=(a,k)=>JSON.parse(psql(claims+"select public.inspect_google_contacts_oauth_connection("+[a,k].map(sqlStr).join(',')+");"));
+  const markWritten=(a,g)=>psql(claims+"select public.record_google_contacts_credential_written("+[a,g].map(sqlStr).join(',')+");");
+  const stage=g=>JSON.parse(psql("select coalesce((select to_jsonb(s) from crm_private.google_contacts_credential_stages s where generation="+sqlStr(g)+"),'null'::jsonb);"));
+  const deletedArtist=a=> "delete from public.artists where id="+sqlStr(a)+";";
+  const deletedIntegration=id=>"delete from public.artist_integrations where id="+sqlStr(id)+";";
+  const newArtist=()=>{
+    const id=randomUUID(),slug='contacts-race-'+id.slice(0,8);
+    const cols=isolated?'id,slug,is_active':'id,slug,display_name,is_active';
+    const vals=isolated?[id,slug]:[id,slug,'Synthetic Contacts Race'];
+    psql("insert into public.artists("+cols+") values("+vals.map(sqlStr).join(',')+",true);");
+    return {id,route:'google_calendar_'+slug};
+  };
+  async function erasurePair(a,b,bReject,marker){
+    const A=session('begin; '+claims+a+" select 'erasure-a-mutation-complete';",'contacts-erasure-a',true);
+    await wait('contacts-erasure-a',"state='idle in transaction' and query like '%erasure-a-mutation-complete%'");
+    const B=session("set lock_timeout='12s'; "+claims+b,'contacts-erasure-b');
+    await wait('contacts-erasure-b',"wait_event_type='Lock'");
+    A.finish(true);
+    const [ra,rb]=await Promise.all([A.result,B.result]);
+    assert.equal(ra.status,0,ra.err);
+    if(bReject){assert.notEqual(rb.status,0);assert.match(rb.err,/55000.*(route invalid|staged finalization rejected)/);}
+    else assert.equal(rb.status,0,rb.err);
+    console.log('PASS: observed real erasure row-lock overlap; '+marker);
+  }
+  // Whole artist with no integration: DELETE must acquire the same row that
+  // inspect/reserve locks, even though no integration trigger can run.
+  for(const first of ['delete','reserve']){
+    const actor=newArtist(),before=inspectScope(actor.id,actor.route),g=randomUUID();
+    assert.equal(before.integrationId,null);
+    assert.equal(before.generation,null);
+    const r=reserve(actor.id,actor.route,before,g),d=deletedArtist(actor.id);
+    await erasurePair(first==='delete'?d:r,first==='delete'?r:d,first==='delete','whole artist '+first+' wins');
+    assert.equal(psql("select count(*) from public.artists where id="+sqlStr(actor.id)+";"),'0');
+    if(first==='delete')assert.equal(stage(g),null);
+    else {
+      const erased=stage(g);
+      assert.equal(erased.state,'erased_reserved');assert.equal(erased.account_hash,null);
+      assert.equal(erased.expected_integration_id,null);assert.equal(erased.envelope_sha256,digest);
+      assert.equal(markWritten(actor.id,g),'t');
+      assert.equal(stage(g).state,'abandoned');assert.equal(stage(g).account_hash,null);
+      assert.throws(()=>psql(claims+finalize(actor.id,actor.route,before,g)),/55000.*route invalid/);
+    }
+  }
+  // Exact integration erasure vs a written stage's finalization. Opposite
+  // lock winners must both leave a terminal (not reusable) stage tombstone.
+  for(const first of ['delete','finalize']){
+    psql(claims+data);
+    const before=inspect(),g=randomUUID();
+    assert.ok(before.integrationId);
+    psql(claims+reserve(artist,route,before,g));
+    assert.equal(markWritten(artist,g),'t');
+    const f=finalize(artist,route,before,g),d=deletedIntegration(before.integrationId);
+    await erasurePair(first==='delete'?d:f,first==='delete'?f:d,first==='delete','integration '+first+' wins');
+    assert.equal(psql("select count(*) from public.artist_integrations where id="+sqlStr(before.integrationId)+";"),'0');
+    assert.equal(psql("select count(*) from crm_private.google_contacts_oauth_generations where generation="+sqlStr(g)+";"),'0');
+    const erased=stage(g);assert.equal(erased.state,'abandoned');
+    assert.equal(erased.account_hash,null);assert.equal(erased.expected_integration_id,null);
+    assert.equal(erased.envelope_sha256,null);
+  }
+  console.log('4/4 additional real whole-artist/reservation and integration/finalization erasure overlaps');
+
 } finally {
   for(const child of processes)child.kill('SIGTERM');
   if(container)spawnSync('docker',['rm','-f',container],{env,timeout:10000,stdio:'ignore'});

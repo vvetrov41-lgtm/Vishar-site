@@ -163,7 +163,9 @@ async function publicCallback(request, env, fetchImpl = fetch) {
   try {
     calendar.requireGoogleContactsScope(tokens.scope);
   } catch (error) {
-    await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
+    // Fenced callbacks cannot prove that this Google grant is exclusive.
+    // Revocation could invalidate a newer/other current generation.
+    if (!contactsBackend) await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
     throw error;
   }
 
@@ -175,7 +177,9 @@ async function publicCallback(request, env, fetchImpl = fetch) {
   try {
     accountEmail = validateGoogleAccount(userResponse.ok, user, config.expectedEmail);
   } catch (error) {
-    await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
+    // Fenced callbacks cannot prove that this Google grant is exclusive.
+    // Revocation could invalidate a newer/other current generation.
+    if (!contactsBackend) await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
     throw error;
   }
 
@@ -183,7 +187,9 @@ async function publicCallback(request, env, fetchImpl = fetch) {
   try {
     eventLabelId = await calendar.resolveGoogleEventLabel(tokens.access_token, config, fetchImpl);
   } catch (error) {
-    await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
+    // Fenced callbacks cannot prove that this Google grant is exclusive.
+    // Revocation could invalidate a newer/other current generation.
+    if (!contactsBackend) await revokeGoogleRefreshToken(tokens.refresh_token, fetchImpl).catch(() => false);
     throw error;
   }
 
