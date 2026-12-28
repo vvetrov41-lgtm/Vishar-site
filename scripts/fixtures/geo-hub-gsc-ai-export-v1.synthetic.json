@@ -1,0 +1,54 @@
+{
+ "ai_mode_vs_ai_overviews": null,
+ "brand_classification": null,
+ "data_state": "final_requested_and_declared_not_verified",
+ "digest": "e4cd53c75de88633cba39025794c7b17473ffe853821d0d46346d11171b918a6",
+ "final_through": null,
+ "gsc_property": "sc-domain:studio.example",
+ "not_measured": [
+  "pages",
+  "queries"
+ ],
+ "period": {
+  "days": 7,
+  "end": "2026-12-27",
+  "start": "2026-12-21",
+  "timezone": "UTC"
+ },
+ "period_complete": null,
+ "position": null,
+ "profile": "p0",
+ "property": "studio-1",
+ "provenance": "owner_saved_connector_reply",
+ "records": [
+  {
+   "basis": "country_row_of_unfiltered_request",
+   "clicks": 0,
+   "country_rows": null,
+   "digest": "2f70888221541dee72d9ecddcef473ed865a1f16bfe35e503636ba49d0e78138",
+   "evidence": "e-4c35b76dbc8757aafcf093b34546eeea",
+   "impressions": 11,
+   "revision": 1,
+   "run_id": "2026-12-21.gbr",
+   "scope": "gbr",
+   "supersedes": null
+  },
+  {
+   "basis": "request_totals",
+   "clicks": 5,
+   "country_rows": 3,
+   "digest": "09b186a28df3e398a7d1c6c9ad2fe3c55d4f44fad927ccf7bcf4969ea85126fd",
+   "evidence": "e-4c35b76dbc8757aafcf093b34546eeea",
+   "impressions": 90,
+   "revision": 1,
+   "run_id": "2026-12-21.worldwide",
+   "scope": "worldwide",
+   "supersedes": null
+  }
+ ],
+ "schema": "geo-hub-gsc-ai-export-v1",
+ "source": "gsc",
+ "surface": "generative_ai",
+ "timezone": "America/Los_Angeles",
+ "unknown": {}
+}
