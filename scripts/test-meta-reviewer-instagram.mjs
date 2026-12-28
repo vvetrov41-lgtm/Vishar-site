@@ -9,8 +9,10 @@ const now = Date.parse('2030-01-01T12:00:00Z');
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const config = Object.freeze({ enabled: true, reviewerId: id, expiresAt: now + 3600000,
   professionalId: '111111', peerId: '222222', excludedIds: ['333333','444444'] });
-const auth = Object.freeze({ verified: true, userId: id, profileCount: 0, membershipCount: 0 });
-const state = Object.freeze({ state: 'a'.repeat(64), reviewerId: id,
+const sessionId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const newSession = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const auth = Object.freeze({ verified: true, userId: id, sessionId, profileCount: 0, membershipCount: 0 });
+const state = Object.freeze({ state: 'a'.repeat(64), reviewerId: id, sessionId,
   professionalId: config.professionalId, peerId: config.peerId, consumed: false,
   createdAt: now - 2000, expiresAt: now + 2000 });
 const fakeSigningKey = 'synthetic-fixture-only-key';
@@ -38,7 +40,7 @@ test('positive reviewer pin only; expiry, role and production accounts denied', 
   for (const c of [{...config, enabled: false}, {...config, expiresAt: now}, {...config, professionalId: '333333'},
     {...config, peerId: '444444'}, {...config, excludedIds: ['333333']}]) assert.equal(admitReviewer(c, auth, now).ok, false);
   for (const a of [{...auth, verified: false}, {...auth, profileCount: 1}, {...auth, membershipCount: 1},
-    {...auth, membershipCount: undefined}, {...auth, userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}]) {
+    {...auth, membershipCount: undefined}, {...auth,sessionId:undefined}, {...auth, userId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}]) {
     assert.equal(admitReviewer(config, a, now).ok, false);
   }
 });
@@ -47,6 +49,7 @@ test('server-owned state bound to session and account, no replay; exact token id
   const claim = claimReviewState(config, auth, state, state.state, now);
   assert.equal(claim.ok, true);
   assert.equal(claimReviewState(config, auth, claim.next, state.state, now).ok, false);
+  assert.equal(claimReviewState(config, {...auth,sessionId:newSession}, state, state.state, now).ok, false);
   assert.equal(claimReviewState(config, auth, {...state, professionalId: '999999'}, state.state, now).ok, false);
   assert.equal(claimReviewState(config, auth, state, 'b'.repeat(64), now).ok, false);
   assert.equal(claimReviewState(config, auth, {...state, expiresAt: now}, state.state, now).ok, false);
@@ -62,23 +65,25 @@ test('actual HMAC verifier only admits exact recent synthetic envelope metadata'
   const x = signed();
   const r = await inspect(x);
   assert.equal(r.ok, true);
-  assert.deepEqual(Object.keys(r.evidence).sort(), ['eventAt','messageId','peerId','professionalId','receivedAt','reviewerId','signatureVerified']);
+  assert.deepEqual(Object.keys(r.evidence).sort(), ['eventAt','messageId','peerId','professionalId','receivedAt','reviewerId','sessionId','signatureVerified']);
   assert.equal(await inspect({...x, signature: 'sha256=' + '0'.repeat(64)}).then(r=>r.ok), false);
   for (const y of [signed({}, {sender:{id:'999999'}}), signed({}, {recipient:{id:'999999'}}),
     signed({}, {}, {id:'333333'}), signed({is_echo:true}), signed({}, {reaction:{mid:'synthetic-mid-001'}}),
-    signed({}, {timestamp:now-86400001}), signed({attachments:[{type:'image'}]})]) {
+    signed({}, {timestamp:now-86400001}), signed({attachments:[{type:'image'}]}), signed({attachments:{type:'image'}}), signed({attachments:'malformed'}), signed({attachments:null}),
+    signed({is_echo:'false'}), signed({is_deleted:1}), signed({is_unsupported:null})]) {
     assert.equal((await inspect(y)).ok, false);
   }
 });
 
 test('exact one-shot reservation, no duplicate or cross-account/scope or late reply', async () => {
   const {evidence} = await inspect(signed());
-  const ledger = { reviewerId:id, professionalId:config.professionalId, peerId:config.peerId,
+  const ledger = { reviewerId:id, sessionId, professionalId:config.professionalId, peerId:config.peerId,
     messageId:evidence.messageId, attempt:'unclaimed' };
   const r = reserveReviewReply(config, auth, evidence, ledger, now);
   assert.equal(r.ok, true);
   assert.equal(r.next.attempt, 'consumed');
   assert.equal(reserveReviewReply(config, auth, evidence, r.next, now).ok, false);
+  assert.equal(reserveReviewReply(config, {...auth,sessionId:newSession}, evidence, ledger, now).ok, false);
   assert.equal(reserveReviewReply(config, auth, {...evidence, peerId:'999999'}, ledger, now).ok, false);
   assert.equal(reserveReviewReply(config, auth, {...evidence, eventAt:now-86400000}, ledger, now).ok, false);
   assert.equal(reserveReviewReply(config, auth, evidence, {...ledger,messageId:'different-mid'}, now).ok, false);

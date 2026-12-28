@@ -27,17 +27,19 @@ export function admitReviewer(config, auth, now) {
     return result(false, 'review_disabled_or_invalid');
   }
   if (auth?.verified !== true || auth.userId !== reviewerId
+      || typeof auth.sessionId !== 'string' || !UUID.test(auth.sessionId)
       || auth.profileCount !== 0 || auth.membershipCount !== 0) return result(false, 'reviewer_denied');
   return result(true, 'reviewer_admitted');
 }
 
 // No random state generated here. Phase 2 generates 32 secure random bytes,
-// stores the associated identity and expires it in <=10 minutes.
+// stores the associated exact server-verified Auth session and identity and expires it in <=10 minutes.
 export function claimReviewState(config, auth, saved, suppliedState, now) {
   if (!admitReviewer(config, auth, now).ok) return result(false, 'reviewer_denied');
   if (typeof suppliedState !== 'string' || !STATE.test(suppliedState)
       || saved?.state !== suppliedState || saved.consumed !== false
-      || saved.reviewerId !== config.reviewerId || saved.professionalId !== config.professionalId
+      || saved.reviewerId !== config.reviewerId || saved.sessionId !== auth.sessionId
+      || saved.professionalId !== config.professionalId
       || saved.peerId !== config.peerId || !time(saved.createdAt) || !time(saved.expiresAt)
       || saved.createdAt > now || now >= saved.expiresAt || saved.expiresAt > config.expiresAt
       || saved.expiresAt - saved.createdAt > 10 * MINUTE) return result(false, 'state_denied');
@@ -78,15 +80,16 @@ export async function inspectReviewInbound(config, auth, raw, signature, synthet
       || item.reaction != null || item.read != null
       || !time(item.timestamp) || item.timestamp < now - DAY || item.timestamp > now
       || !message || typeof message.mid !== 'string' || !MID.test(message.mid)
+      || ['is_echo','is_deleted','is_unsupported'].some(flag => Object.hasOwn(message, flag) && typeof message[flag] !== 'boolean')
       || message.is_echo === true || message.is_deleted === true || message.is_unsupported === true
       || typeof message.text !== 'string' || message.text.trim().length < 1
-      || message.text.length > 1000 || (Array.isArray(message.attachments) && message.attachments.length)) {
+      || message.text.length > 1000 || (Object.hasOwn(message,'attachments') && (!Array.isArray(message.attachments) || message.attachments.length !== 0))) {
     return result(false, 'event_denied');
   }
   return result(true, 'inbound_admitted', { evidence: Object.freeze({
     professionalId: config.professionalId, peerId: config.peerId,
     messageId: message.mid, receivedAt: now, eventAt: item.timestamp,
-    signatureVerified: true, reviewerId: config.reviewerId,
+    signatureVerified: true, reviewerId: config.reviewerId, sessionId: auth.sessionId,
   }) });
 }
 
@@ -94,12 +97,12 @@ export async function inspectReviewInbound(config, auth, raw, signature, synthet
 // never retries. Phase 1 only returns the next state, never sends.
 export function reserveReviewReply(config, auth, evidence, ledger, now) {
   if (!admitReviewer(config, auth, now).ok) return result(false, 'reviewer_denied');
-  if (evidence?.signatureVerified !== true || evidence.reviewerId !== config.reviewerId
+  if (evidence?.signatureVerified !== true || evidence.reviewerId !== config.reviewerId || evidence.sessionId !== auth.sessionId
       || evidence.professionalId !== config.professionalId || evidence.peerId !== config.peerId
       || typeof evidence.messageId !== 'string' || !MID.test(evidence.messageId)
       || !time(evidence.eventAt) || !time(evidence.receivedAt)
       || evidence.eventAt > evidence.receivedAt || evidence.receivedAt > now || now - evidence.eventAt >= DAY
-      || ledger?.reviewerId !== config.reviewerId || ledger.professionalId !== config.professionalId
+      || ledger?.reviewerId !== config.reviewerId || ledger.sessionId !== auth.sessionId || ledger.professionalId !== config.professionalId
       || ledger.peerId !== config.peerId || ledger.messageId !== evidence.messageId
       || ledger.attempt !== 'unclaimed') return result(false, 'reply_denied');
   return result(true, 'reply_reservation_allowed', { next: Object.freeze({
