@@ -54,6 +54,10 @@ kind and, where proof is absent, `missing[]`.
 
 `model_verdicts` is accepted and never read.
 
+Rule set `next-action-s1.2`: when a unit is `on_hold` and its only other
+obligation is `agreement_unproven`, the hold is primary (the review drops to rank
+89, stays listed, and the row waits). Any other obligation keeps the table order.
+
 ## What S2 must supply
 
 | Fact | Source |
