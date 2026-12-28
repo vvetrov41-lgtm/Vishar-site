@@ -88,6 +88,9 @@ CRM_AGENT_TELEGRAM_DIGEST_ENABLED = "false"
 # Telegram /today reads the deterministic Today pulse (service_telegram_today_pulse).
 # Stays off until the pulse has production acceptance; /needsme is unaffected.
 CRM_TODAY_PULSE_ENABLED = "false"
+# Personal arrival-guide pages. Also needs a PRIVATE_ARRIVAL_CONTENT binding, which
+# is deliberately not declared: see specs/private-arrival-guides/release.md.
+PRIVATE_ARRIVAL_GUIDE_ENABLED = "false"
 TELEGRAM_LINKING_ENABLED = "false"
 
 # Required encrypted production Worker secrets are deliberately absent here.

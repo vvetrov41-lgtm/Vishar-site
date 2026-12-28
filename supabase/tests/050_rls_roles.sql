@@ -544,6 +544,7 @@ insert into expected_function_acl values
   ('public.service_record_telegram_notification_result(uuid,text,boolean,text)', false, false, true),
   ('public.service_resolve_appointment_client_action(text)', false, false, true),
   ('public.service_apply_appointment_client_action(text)', false, false, true),
+  ('public.service_resolve_private_arrival_guide(text,integer)', false, false, true),
   ('public.resolve_outbox_route(uuid)', false, false, true),
   ('public.list_incomplete_intakes(integer,integer)', false, false, true),
   ('public.resolve_booking_source(text,text,text)', false, false, true),

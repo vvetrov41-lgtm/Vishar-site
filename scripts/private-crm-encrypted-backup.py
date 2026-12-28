@@ -19,9 +19,9 @@ import warnings
 
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
 # Production after Day21; backup before exact dormant Clef/goals/paid correction batch.
-LEDGER_COUNT = 485
-LEDGER_HEAD = "20261228180000"
-LEDGER_SHA = "8225a60c7692b243d8b2ffc42dc009f41ef48ea05ef86fe89db22f16fe25c30a"
+LEDGER_COUNT = 486
+LEDGER_HEAD = "20261228210000"
+LEDGER_SHA = "5b8b7b167cfcb853a2db7dfe09d0a0b63e1eb14a9dd3fd545055310845d3d120"
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"
 BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")
