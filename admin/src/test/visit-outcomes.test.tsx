@@ -96,6 +96,9 @@ describe('visit outcome arithmetic', () => {
 
   it('refuses to compute money when the ledger needs review', () => {
     expect(previewPayment(finance({ warnings: ['unallocated_deposit'] }), 980, 0, false).state).toBe('needs_review');
+    const settled = finance({ price: 980, due: 0, deposit_paid: 0, invoiced_paid: 980, warnings: ['unallocated_deposit'] });
+    expect(previewPayment(settled, 980, 0, false).state).toBe('paid');
+    expect(previewPayment(settled, 1100, 0, false).state).toBe('needs_review');
   });
 
   it('treats a balance received outside the CRM as paid without new income', () => {

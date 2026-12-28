@@ -55,7 +55,9 @@ export function previewPayment(
     return { alreadyRecorded: 0, dueBefore: null, dueAfter: null, totalPaid: null, state: 'unknown', overBalance: false };
   }
   const alreadyRecorded = round(finance.deposit_paid + finance.invoiced_paid);
-  if (finance.warnings.length > 0) {
+  // The server reports nothing due beside a warning only when direct receipts
+  // equal the price; a different price goes back to review.
+  if (finance.warnings.length > 0 && !(finance.due === 0 && price === finance.price)) {
     return { alreadyRecorded, dueBefore: null, dueAfter: null, totalPaid: null, state: 'needs_review', overBalance: false };
   }
   if (price == null) {

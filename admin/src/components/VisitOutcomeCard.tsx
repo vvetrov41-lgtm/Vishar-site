@@ -567,9 +567,11 @@ function SavedSummary({ context, language }: { context: VisitOutcomeContext; lan
   if (outcome.final_price != null) parts.push(`${copy.priceShort}: ${formatMoney(outcome.final_price, currency, language)}`);
   const finance = context.finance;
   const state = outcome.outcome === 'attended' && finance
-    ? finance.warnings.length > 0
+    ? finance.due === 0
+      ? 'paid'
+      : finance.warnings.length > 0
       ? 'needs_review'
-      : outcome.paid_outside_crm || finance.due === 0
+      : outcome.paid_outside_crm
         ? 'paid'
         : finance.deposit_paid + finance.invoiced_paid > 0 ? 'part_paid' : outcome.payment_state
     : outcome.payment_state;
