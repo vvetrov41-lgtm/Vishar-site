@@ -11,6 +11,7 @@ on:
       - 'scripts/test-mcp-private-image-catalogue.mjs'
       - 'scripts/guard-mcp-catalogue-release.mjs'
       - 'scripts/test-guard-mcp-catalogue-release.mjs'
+      - 'scripts/verify-mcp-auth-only-bundle.mjs'
       - 'scripts/guard-first-reply-mcp-release.mjs'
       - 'scripts/test-guard-first-reply-mcp-release.mjs'
       - 'scripts/probe-mcp-plugin-production.mjs'
@@ -61,3 +62,12 @@ jobs:
           node --test scripts/test-guard-first-reply-mcp-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
+      - name: Prove auth-only compiled bundle equivalence (offline Wrangler dry-run)
+        if: env.CATALOGUE_DELTA == 'auth-lookup-status' || true
+        shell: bash
+        run: |
+          set -euo pipefail
+          . "$RUNNER_TEMP/manifest.env"
+          if [ "$CATALOGUE_DELTA" = 'auth-lookup-status' ]; then
+            node scripts/verify-mcp-auth-only-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          fi

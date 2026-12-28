@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
 import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
-import { readManifest, readinessSql, DELTAS } from './mcp-catalogue-delta.mjs';
+import { readManifest, readinessSql, DELTAS, verifyCatalogueDelta } from './mcp-catalogue-delta.mjs';
+import { assertAuthOnlyCompiledEquivalence, FORBIDDEN_COMPILED_DRIFT } from './verify-mcp-auth-only-bundle.mjs';
 
 const manifest = readManifest(fileURLToPath(new URL('..', import.meta.url)));
 const previous = manifest.previous_version;
@@ -45,11 +46,14 @@ function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
   return { hooks, status: () => ({ active, restored, deployed }) };
 }
 
-test('manifest predecessor is the live MCP v41 source, not a first-reply pin', () => {
+test('manifest predecessor is the live MCP v42 source, not a first-reply pin', () => {
   assert.equal(manifest.worker, WORKER);
   assert.notEqual(previous, FIRST_REPLY_VERSION);
-  assert.equal(manifest.delta, 'private-image-read');
-  assert.equal(DELTAS.get(manifest.delta).imageMaxBytes,1048576);
+  assert.equal(manifest.delta, 'auth-lookup-status');
+  assert.equal(manifest.previous_version, 'd5b9e1c2-0b0f-446c-81fe-ea4b8496cd4a');
+  assert.equal(manifest.previous_source, '417d8dd368cd1c5d16e59646e068c0c84ba00335');
+  assert.equal(DELTAS.get(manifest.delta).imageMaxBytes, 1048576);
+  assert.equal(DELTAS.get(manifest.delta).previousActionVersion, '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8');
 });
 test('success with manifest predecessor', async () => {
   const f = fixture();
@@ -101,9 +105,9 @@ function extractChecker(file) {
   assert.equal(matches.length, 1);
   return matches[0][1];
 }
-test('legacy identity checker remains byte-identical, with exact image-only additions', () => {
+test('legacy identity checker remains byte-identical, with exact image-only and auth-only additions', () => {
   const current = extractChecker('mcp-production-catalogue-rollout.yml');
-  assert.match(current,/if \(after && process.env.CATALOGUE_DELTA==='private-image-read'\) \{/);
+  assert.match(current,/if \(\(after && process\.env\.CATALOGUE_DELTA==='private-image-read'\) \|\| process\.env\.CATALOGUE_DELTA==='auth-lookup-status'\) \{/);
   assert.match(current,/assert.equal\(active.versions\[0\].version_id,process.env.IMAGE_ACTION_VERSION\)/);
   assert.match(current,/assert.equal\(actionVersion.annotations\?\.\['workers\/message'\],'Vishar GPT Worker rollout '\+process.env.REVIEWED_RUNTIME\)/);
   const old = current.replace(/          \/\/ The image delta alone adds these two bindings;[\s\S]*?          \}\n/, '')
@@ -192,4 +196,22 @@ test('probe classifies only the exact manifest predecessor catalogue as stale', 
     assert.equal(status('exact', ['--classify-predecessor', fileURLToPath(root)]), 1);
     assert.equal(status('exact', ['--classify-predecessor']), 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('auth-lookup-status guard preserves full catalogue and fails closed on compiled drift', () => {
+  const oldMods = { 'index.js': 'export const auth = () => null;' };
+  const expectedMods = { 'index.js': 'export const auth = () => { throw new Error("unavailable"); };' };
+  const proof = assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { ...expectedMods });
+  assert.equal(proof.expectedSha256, proof.candidateSha256);
+  assert.notEqual(proof.oldSha256, proof.candidateSha256);
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { 'index.js': expectedMods['index.js'] + '/*drift*/' }),
+    /drifted outside auth-only delta/,
+  );
+  const leaky = expectedMods['index.js'] + ` const r = "${FORBIDDEN_COMPILED_DRIFT[0]}";`;
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, { 'index.js': leaky }, { 'index.js': leaky }),
+    /retained unrelated drift symbol/,
+  );
+  assert.throws(() => verifyCatalogueDelta('auth-lookup-status', [{ name: 'only_one' }], [{ name: 'only_one' }]), /broad Plugin surface/);
 });
