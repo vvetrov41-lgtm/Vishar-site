@@ -144,11 +144,22 @@ const reviewOnlyPagesFunctions = [
   // A separate, time-limited App Review identity. This endpoint does not
   // belong to the CRM operator Actions parity inventory.
   'admin/functions/api/whatsapp/meta-review/reviewer-business.js',
+  // Instagram phase 1 is explicitly review-only and remains unavailable.
+  'admin/functions/api/instagram/meta-review/reviewer.js',
 ];
 assert.deepEqual(pagesFunctions.sort(), [
   ...workerEndpoints.filter(([path]) => path.startsWith('admin/functions/')).map(([path]) => path),
   ...reviewOnlyPagesFunctions,
 ].sort(), 'a CRM Pages function appeared: classify it as an operator or review-only endpoint');
+const { onRequest: dormantInstagramReview } = await import('../admin/functions/api/instagram/meta-review/reviewer.js');
+const unavailable = await dormantInstagramReview({
+  request: new Request('https://crm.vishartattoo.com/api/instagram/meta-review/reviewer', { method: 'POST' }),
+  env: new Proxy({}, { get() { throw new Error('dormant Instagram review touched environment'); } }),
+});
+assert.equal(unavailable.status, 404, 'review-only Instagram endpoint must remain dormant');
+assert.equal(unavailable.headers.get('cache-control'), 'no-store');
+assert.deepEqual(await unavailable.json(), { ok: false, error: 'review_not_available' });
+
 
 // ------ available rows equal legacy imports plus the unified domain registry
 const legacySchemas = ['core', 'operations', 'communications', 'cloudflare']
