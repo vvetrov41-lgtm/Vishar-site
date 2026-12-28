@@ -338,6 +338,7 @@ jobs:
           node scripts/test-private-geo-release.mjs
           node scripts/test-private-t07-release.mjs
           node scripts/test-private-calendar-t09-release.mjs
+          node scripts/test-private-clef-finance-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
           if [ -n "$BASE_REF" ]; then
