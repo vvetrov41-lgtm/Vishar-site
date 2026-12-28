@@ -135,7 +135,7 @@ export function assertAuthOnlyCompiledEquivalence(
   };
 }
 
-function runWranglerDryRun(rootDir, outdir, label) {
+export function runWranglerDryRun(rootDir, outdir, label) {
   const wranglerBin = resolve(rootDir, 'node_modules/.bin/wrangler');
   const tmpState = mkdtempSync(join(tmpdir(), `mcp-wrangler-${label}-`));
   try {

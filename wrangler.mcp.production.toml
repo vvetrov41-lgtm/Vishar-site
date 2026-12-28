@@ -41,4 +41,7 @@ MCP_GMAIL_TOOLS_ENABLED = "false"
 MCP_META_TOOLS_ENABLED = "false"
 MCP_META_BOOKING_DIAGNOSTICS_ENABLED = "false"
 MCP_MARKETING_READS_ENABLED = "false"
+# Reduced previews of oversized CRM images. Turning this on is a separate,
+# reviewed rollout step; "false" or absent keeps the original-only contract.
+MCP_PRIVATE_IMAGE_PREVIEW_ENABLED = "false"
 SUPABASE_URL = "https://vfjexhfdbrjmuxfdvbdx.supabase.co"
