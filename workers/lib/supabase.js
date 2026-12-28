@@ -194,6 +194,11 @@ export const APPOINTMENT_CLIENT_ACTION_RPCS = new Set([
   'service_apply_appointment_client_action',
 ]);
 
+/** Private arrival guide: one read-only resolver, separate from the action capabilities. */
+export const PRIVATE_ARRIVAL_GUIDE_RPCS = new Set([
+  'service_resolve_private_arrival_guide',
+]);
+
 /** Existing read-only registry/hosted public-edge lookups. */
 export const READ_ONLY_RPCS = new Set([
   'resolve_booking_source_public',
@@ -319,6 +324,7 @@ function createScopedSupabaseClient(env, fetchImpl, museOnly) {
       && !AUTOMATION_HEARTBEAT_RPCS.has(name)
       && !LIFECYCLE_ALERT_RPCS.has(name)
       && !APPOINTMENT_CLIENT_ACTION_RPCS.has(name)
+      && !PRIVATE_ARRIVAL_GUIDE_RPCS.has(name)
       && !READ_ONLY_RPCS.has(name)
       && !PUBLIC_SLUG_LOOKUP_RPCS.has(name)
     ) {
