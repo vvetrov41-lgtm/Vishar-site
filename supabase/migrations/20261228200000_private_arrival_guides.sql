@@ -281,6 +281,12 @@ declare
   v_raw text;
   v_id uuid;
 begin
+  -- The visit lock does not change the visit row, so a fixed snapshot would wait for
+  -- another issuer and still not see its link in the count below.
+  if current_setting('transaction_isolation') <> 'read committed' then
+    return null;
+  end if;
+
   select * into p from crm_private.private_arrival_settings
   where artist_id = p_artist_id;
   if not found or not p.enabled or p.link_base_url is null
