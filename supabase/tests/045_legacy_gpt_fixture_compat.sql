@@ -7,6 +7,16 @@
 
 select no_plan();
 
+-- Prove the actual forward migration grants before the legacy fixture revokes
+-- GPT-only privileges. The later restore cannot mask a missing real grant.
+select ok(has_function_privilege('authenticated','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE')
+  and has_function_privilege('authenticated','public.gpt_list_conversation_images(uuid,integer)','EXECUTE')
+  and not has_function_privilege('anon','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE')
+  and not has_function_privilege('anon','public.gpt_list_conversation_images(uuid,integer)','EXECUTE')
+  and not has_function_privilege('service_role','public.gpt_resolve_private_image(text,uuid,uuid)','EXECUTE')
+  and not has_function_privilege('service_role','public.gpt_list_conversation_images(uuid,integer)','EXECUTE'),
+  'private image activation migration granted exactly the authenticated actor role');
+
 do $$
 declare
   r record;

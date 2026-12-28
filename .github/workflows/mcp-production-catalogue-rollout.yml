@@ -63,12 +63,20 @@ jobs:
           # Predecessor and delta come only from the reviewed manifest in the
           # approved tree; the helper validates every value before export.
           node scripts/mcp-catalogue-delta.mjs --manifest-env > "$RUNNER_TEMP/manifest.env"
-          # Exactly these four lines, each strictly formatted, in this order.
-          [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 4 ]
+          # Four legacy fields; only the reviewed image delta may add its two exact pins.
           sed -n 1p "$RUNNER_TEMP/manifest.env" | grep -Exq 'BEFORE_VERSION=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
           sed -n 2p "$RUNNER_TEMP/manifest.env" | grep -Exq 'REVIEWED_RUNTIME=[0-9a-f]{40}'
           sed -n 3p "$RUNNER_TEMP/manifest.env" | grep -Exq 'CATALOGUE_DELTA=[a-z0-9-]+'
           sed -n 4p "$RUNNER_TEMP/manifest.env" | grep -Exq 'REQUIRED_MIGRATIONS=[0-9]{14}(,[0-9]{14})*'
+          if [ "$(sed -n 3p "$RUNNER_TEMP/manifest.env")" = 'CATALOGUE_DELTA=private-image-read' ]; then
+            [ "$GITHUB_RUN_ATTEMPT" = 1 ]
+            [ "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ]
+            [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 6 ]
+            sed -n 5p "$RUNNER_TEMP/manifest.env" | grep -Fxq 'IMAGE_MAX_BYTES=1048576'
+            sed -n 6p "$RUNNER_TEMP/manifest.env" | grep -Fxq 'IMAGE_ACTION_VERSION=9707d1c8-6b4f-4d3c-a679-a9f74308c8b8'
+          else
+            [ "$(wc -l < "$RUNNER_TEMP/manifest.env")" = 4 ]
+          fi
           cat "$RUNNER_TEMP/manifest.env" >> "$GITHUB_ENV"
           . "$RUNNER_TEMP/manifest.env"
           [ "$REVIEWED_RUNTIME" != "$APPROVED_SHA" ]
@@ -148,6 +156,13 @@ jobs:
           const m=new Map(settings.bindings.map(b=>[b.name,b]));
           vars.MCP_META_BOOKING_DIAGNOSTICS_ENABLED='false';
           vars.MCP_MARKETING_READS_ENABLED='true';
+          // The image delta alone adds these two bindings; predecessor/rollback
+          // and every existing catalogue delta retain the exact old topology.
+          if (after && process.env.CATALOGUE_DELTA==='private-image-read') {
+            assert.equal(process.env.IMAGE_MAX_BYTES,'1048576');
+            vars.MCP_PRIVATE_IMAGE_READ_ENABLED='true';
+            vars.MCP_PRIVATE_IMAGE_MAX_BYTES=process.env.IMAGE_MAX_BYTES;
+          }
           const serviceNames=['GPT_ACTIONS_SERVICE','MCP_RATE_LIMIT','META_DIAGNOSTIC_SERVICE'];
           assert.deepEqual([...m.keys()].sort(),[...Object.keys(vars),...serviceNames].sort());
           if(m.get('META_DIAGNOSTIC_SERVICE')?.type!=='service'||m.get('META_DIAGNOSTIC_SERVICE')?.service!=='tattooai')throw Error('Diagnostic service mismatch');
@@ -166,7 +181,17 @@ jobs:
           assert.equal(active.versions.length,1);
           assert.equal(active.versions[0].percentage,100);
           const actionVersion=await get(action+'/versions/'+active.versions[0].version_id);
-          assert.equal(actionVersion.annotations?.['workers/message'],'Vishar GPT Worker rollout '+process.env.APPROVED_SHA);
+          if (process.env.CATALOGUE_DELTA==='private-image-read') {
+            // Native image reads use the actor JWT directly, not the Action
+            // Worker. Exactly the already-live Action version must remain;
+            // admission separately proves all old MCP tool definitions unchanged.
+            assert.equal(process.env.IMAGE_ACTION_VERSION,'9707d1c8-6b4f-4d3c-a679-a9f74308c8b8');
+            assert.equal(active.versions[0].version_id,process.env.IMAGE_ACTION_VERSION);
+            assert.equal(actionVersion.id,process.env.IMAGE_ACTION_VERSION);
+            assert.equal(actionVersion.annotations?.['workers/message'],'Vishar GPT Worker rollout '+process.env.REVIEWED_RUNTIME);
+          } else {
+            assert.equal(actionVersion.annotations?.['workers/message'],'Vishar GPT Worker rollout '+process.env.APPROVED_SHA);
+          }
           const tattoo='/workers/scripts/tattooai';
           const tattooSettings=await get(tattoo+'/settings');
           const tattooBindings=new Map(tattooSettings.bindings.map(b=>[b.name,b]));
@@ -185,6 +210,11 @@ jobs:
           [ "$(git ls-remote origin "refs/heads/$CANONICAL" | awk 'NR==1{print $1}')" = "$APPROVED_SHA" ]
           [ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" = "$GITHUB_SHA" ]
           export MCP_RELEASE_MESSAGE="MCP catalogue rollout $APPROVED_SHA run $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          image_args=()
+          if [ "$CATALOGUE_DELTA" = 'private-image-read' ]; then
+            [ "$IMAGE_MAX_BYTES" = '1048576' ]
+            image_args=(--var MCP_PRIVATE_IMAGE_READ_ENABLED:true --var MCP_PRIVATE_IMAGE_MAX_BYTES:"$IMAGE_MAX_BYTES")
+          fi
           node scripts/guard-mcp-catalogue-release.mjs -- npx wrangler deploy --config wrangler.mcp.production.toml --name "$WORKER_NAME" --strict \
             --tag "$APPROVED_SHA" --message "$MCP_RELEASE_MESSAGE" \
             --var VISHAR_ENVIRONMENT:production --var MCP_PUBLIC_HOST:mcp.vishartattoo.com \
@@ -192,5 +222,5 @@ jobs:
             --var MCP_GMAIL_TOOLS_ENABLED:false --var MCP_META_TOOLS_ENABLED:false \
             --var MCP_PLUGIN_OAUTH_CLIENT_ID:"$PLUGIN_CLIENT_ID" \
             --var SUPABASE_URL:"$SUPABASE_URL" --var SUPABASE_PUBLISHABLE_KEY:"$SUPABASE_PUBLISHABLE_KEY" \
-            --var MCP_READ_TIMING_DIAGNOSTICS:true --var MCP_META_BOOKING_DIAGNOSTICS_ENABLED:false --var MCP_MARKETING_READS_ENABLED:true
+            --var MCP_READ_TIMING_DIAGNOSTICS:true --var MCP_META_BOOKING_DIAGNOSTICS_ENABLED:false --var MCP_MARKETING_READS_ENABLED:true "${image_args[@]}"
           echo "MCP catalogue delta $CATALOGUE_DELTA deployed from $APPROVED_SHA over $BEFORE_VERSION. Binding topology, exact public catalogue and OAuth challenges verified." >> "$GITHUB_STEP_SUMMARY"

@@ -41,7 +41,8 @@ async function main() {
   let phaseDeadline = deadline - RECOVERY_RESERVE_MS;
   const timeout = cap => remainingTimeout(phaseDeadline, Date.now, cap);
   const root = process.cwd();
-  const { previousVersion, previousSource } = releaseIdentity(e, readManifest(root));
+  const manifest = readManifest(root);
+  const { previousVersion, previousSource } = releaseIdentity(e, manifest);
   assert.match(e.CLOUDFLARE_ACCOUNT_ID ?? '', /^[0-9a-f]{32}$/i);
   assert.ok(e.CLOUDFLARE_API_TOKEN && e.RUNNER_TEMP);
   const previousRoot = resolve(e.RUNNER_TEMP, 'mcp-previous');
@@ -66,9 +67,9 @@ async function main() {
     if (value.success !== true) throw new Error('Cloudflare deployment API refused');
     return value.result;
   }
-  const run = (script, scriptArgs = [], cwd = root, limit = timeout(CHILD_MAX_MS)) => execFileSync(process.execPath, [script, ...scriptArgs], {
+  const run = (script, scriptArgs = [], cwd = root, limit = timeout(CHILD_MAX_MS), image = false) => execFileSync(process.execPath, [script, ...scriptArgs], {
     cwd, stdio: 'inherit', timeout: limit,
-    env: { ...e, MCP_EXPECT_MARKETING_TOOLS: 'true', MCP_EXPECT_TIMING_TOOL: 'true' },
+    env: { ...e, MCP_EXPECT_MARKETING_TOOLS: 'true', MCP_EXPECT_TIMING_TOOL: 'true', MCP_EXPECT_PRIVATE_IMAGE_TOOLS: image ? 'true' : 'false' },
   });
   try {
     await guardedRelease({
@@ -96,7 +97,7 @@ async function main() {
         checkIdentity: limit => runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
           cwd: root, stdio: 'inherit', timeout: limit, env: e,
         }),
-        probe: limit => run('scripts/probe-mcp-plugin-production.mjs', ['--classify-predecessor', previousRoot], root, limit),
+        probe: limit => run('scripts/probe-mcp-plugin-production.mjs', ['--classify-predecessor', previousRoot], root, limit, manifest.delta === 'private-image-read'),
       }),
       verifyPrevious: () => {
         run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);

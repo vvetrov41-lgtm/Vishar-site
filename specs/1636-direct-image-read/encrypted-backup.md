@@ -42,7 +42,7 @@ focused test is `python3 -B scripts/test-private-crm-owner-backup.py`.
 Do not use generic VPS CI, public GitHub artifact, or mint a temporary role.
 
 The backup script exports a single consistent PostgreSQL snapshot, verifies
-exact 468 ledger head/version hash, reads function manifest and aggregate-only
+exact pinned ledger head/version hash (468 before the image apply, 469 before the check-in apply, 470 at `20261223102841` before the ordered attention/image apply, now 473 at `20261227100500` before GEO; previous stage remains immutable), reads function manifest and aggregate-only
 counts for public, crm_private, auth, storage and migration tables plus
 role/extension attributes and memberships from the same snapshot; counts include
 all ordinary/partitioned non-system tables, not just selected CRM tables. It streams the complete PG logical custom archive
@@ -199,3 +199,41 @@ nonce/workflow ID/host key/upload key, both signatures, script pins and current
 production ledger. All proof metadata is delivered only via the existing
 protected env secrets; managed/local modes unchanged. No approval of a DB
 migration is inferred from successful backup. If any check fails, stop.
+
+### Owner-only read-only connection diagnostic
+
+When the transfer stops at the snapshot stage, the same protected backup ref may
+be manually dispatched once with `backup_probe_only=true`, `backup_only=false`,
+`deploy=false`, `image_snapshot_only=false`, exact approved canonical SHA and
+`PROBE_PRIVATE_CRM_CONNECTION_ONLY`. The production mutation and archive-transfer
+steps cannot run. Existing owner/attempt/ref, protected approval and exact CI
+checks remain required. Only the existing database password is provided to the
+probe; no transfer credentials, VPS destination, archive, or age tooling are
+involved. The exact signed PG17 client and pinned official CA are prepared first.
+The probe makes one verify-full session-pooler connection using the same startup
+options and read-only repeatable-read snapshot checks as transfer; only fixed
+categorical phase/result labels can reach logs. No client records, snapshot
+identifier, driver errors, role names or connection values are printed. Backend
+SSL remains a required independent check, even when the client TLS handshake
+has verified the pooler's certificate. Any failure stays closed; it does not
+approve a retry, a backup receipt, or a migration.
+
+The pinned Supabase ARM64 PostgreSQL image uses the Nix profile at
+`/nix/var/nix/profiles/default/bin/`, not Ubuntu's `/usr/lib/postgresql/17/bin`.
+Restore preflight verifies all five exact PG17 binaries and the `postgres` role
+in a network-isolated, no-data container before opening the ciphertext. Restore
+still uses the same pinned image, exact source-bound receipt, encrypted APFS
+volume and post-restore metadata; only fixed failure phase labels are emitted.
+A prior source-bound encrypted archive is retained, never relabeled as a newer
+source or accepted as a restore proof without its exact reviewed contract.
+
+Docker Desktop cannot reliably bind a nested encrypted APFS volume. The host
+archive still decrypts only inside its private encrypted APFS workspace, but
+PostgreSQL PGDATA is a bounded 1 GiB RAM tmpfs, not any Docker disk or host bind.
+The pinned image generates its local Vault bootstrap key only in a 1 MiB private
+RAM tmpfs. The 2 GiB container has equal memory/swap limits, and actual Linux
+cgroup swap limit zero plus all four tmpfs mounts are verified before streaming
+archive/role SQL via stdin. Root filesystem remains read-only, network disabled,
+no persistent volume or container log. Source-bound receipts and verification
+criteria remain unchanged; the original provider key is not exported or tested
+for secret decryption by this structural logical-restore proof.

@@ -48,7 +48,8 @@ function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
 test('manifest predecessor is the live MCP v41 source, not a first-reply pin', () => {
   assert.equal(manifest.worker, WORKER);
   assert.notEqual(previous, FIRST_REPLY_VERSION);
-  assert.equal(manifest.delta, 'scoped-optional-email-intake');
+  assert.equal(manifest.delta, 'private-image-read');
+  assert.equal(DELTAS.get(manifest.delta).imageMaxBytes,1048576);
 });
 test('success with manifest predecessor', async () => {
   const f = fixture();
@@ -100,8 +101,14 @@ function extractChecker(file) {
   assert.equal(matches.length, 1);
   return matches[0][1];
 }
-test('identity checker is byte-identical to the reviewed first-reply checker', () => {
-  assert.equal(extractChecker('mcp-production-catalogue-rollout.yml'), extractChecker('mcp-production-first-reply.yml'));
+test('legacy identity checker remains byte-identical, with exact image-only additions', () => {
+  const current = extractChecker('mcp-production-catalogue-rollout.yml');
+  assert.match(current,/if \(after && process.env.CATALOGUE_DELTA==='private-image-read'\) \{/);
+  assert.match(current,/assert.equal\(active.versions\[0\].version_id,process.env.IMAGE_ACTION_VERSION\)/);
+  assert.match(current,/assert.equal\(actionVersion.annotations\?\.\['workers\/message'\],'Vishar GPT Worker rollout '\+process.env.REVIEWED_RUNTIME\)/);
+  const old = current.replace(/          \/\/ The image delta alone adds these two bindings;[\s\S]*?          \}\n/, '')
+    .replace(/          if \(process.env.CATALOGUE_DELTA==='private-image-read'\) \{[\s\S]*?          \} else \{\n            (assert.equal\(actionVersion.annotations[^\n]+\);)\n          \}/, '          $1');
+  assert.equal(old, extractChecker('mcp-production-first-reply.yml'));
 });
 test('workflow takes predecessor only from the manifest helper', () => {
   const workflow = readFileSync(new URL('../.github/workflows/mcp-production-catalogue-rollout.yml', import.meta.url), 'utf8');
@@ -116,7 +123,11 @@ test('readiness query requires every delta migration (review F1)', () => {
   for (const [id, delta] of DELTAS) {
     const sql = readinessSql(id);
     const versions = [...new Set(delta.requiredMigrations)];
-    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + ' as available '));
+    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + (id === 'private-image-read' ? ' and ' : ' as available ')));
+    if (id === 'private-image-read') {
+      assert.match(sql,/p.proacl::text =/);
+      assert.match(sql,/not has_function_privilege\('service_role'/);
+    }
     for (const v of versions) assert.ok(sql.includes("'" + v + "'"));
   }
   const workflow = readFileSync(new URL('../.github/workflows/mcp-production-catalogue-rollout.yml', import.meta.url), 'utf8');

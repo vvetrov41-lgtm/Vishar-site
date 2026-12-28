@@ -20,8 +20,38 @@ on:
         required: false
         default: false
         type: boolean
+      checkin_snapshot_only:
+        description: Explicit owner-only 20261223102841 stage, 120000 deferred (default off)
+        required: false
+        default: false
+        type: boolean
+      attention_image_only:
+        description: Explicit owner-only ordered 120000/100000 OFF plus 100500 image grants (default off)
+        required: false
+        default: false
+        type: boolean
+      geo_only:
+        description: Explicit owner-only GEO aggregate schema (default off)
+        required: false
+        default: false
+        type: boolean
+      t07_only:
+        description: Explicit owner-only Today/reminder reply admission install (default off)
+        required: false
+        default: false
+        type: boolean
+      calendar_t09_only:
+        description: Explicit owner-only ordered Calendar recovery and T09 parity install
+        required: false
+        default: false
+        type: boolean
       backup_only:
         description: One owner-authorized encrypted VPS backup only (never applies migrations)
+        required: false
+        default: false
+        type: boolean
+      backup_probe_only:
+        description: One owner-authorized read-only connection/snapshot diagnostic (no archive or migration)
         required: false
         default: false
         type: boolean
@@ -42,7 +72,7 @@ concurrency:
 jobs:
   production-database:
     # Neither a backup-only dispatch nor its dedicated ref can enter mutation.
-    if: ${{ !inputs.backup_only && github.ref != 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup' }}
+    if: ${{ !inputs.backup_only && !inputs.backup_probe_only && github.ref != 'refs/heads/release/private-crm-rc1636-backend-auth-image-backup' }}
     name: Private CRM production database gate
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -64,12 +94,128 @@ jobs:
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
           # Unset until the owner decides; set to the one SHA approved to apply.
           IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
+          CHECKIN_SNAPSHOT_ONLY: ${{ inputs.checkin_snapshot_only }}
+          # Unset until the owner records the decision for one exact commit.
+          CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
+          GEO_ONLY: ${{ inputs.geo_only }}
+          T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
+          GEO_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_GEO_APPLY_APPROVAL }}
+          T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
         run: |
           set -euo pipefail
           required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
+          if [ "${CALENDAR_T09_ONLY:-}" = 'true' ] && { [ "${T07_ONLY:-}" = 'true' ] || [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one Calendar/T09 database stage may be selected.' >&2; exit 1
+          fi
+          if [ "${T07_ONLY:-}" = 'true' ] && { [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one T07 database stage may be selected.' >&2; exit 1
+          fi
+          if [ "${GEO_ONLY:-}" = 'true' ] && { [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one GEO database stage may be selected.' >&2; exit 1
+          fi
+          if [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] && { [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one database stage may be selected.' >&2; exit 1
+          fi
+          if [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] && [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; then
+            echo 'Only one snapshot stage may be selected.' >&2
+            exit 1
+          fi
+
+          # The one 20261223102841 apply. No push trigger names this ref.
+          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1668-backend-auth-calendar-t09-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CALENDAR_T09_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ "${CALENDAR_T09_APPLY_APPROVAL:-}" != "APPLY CALENDAR_T09 20261227130000:d1fd367929a81f5b476a066064e30df33ce425ab0698ae388349f2c5dfd6f544,20261227140000:63653e546a5e9a531b1ab632d4ee04c4be9bf32f8dd7694fcff40dc7b7e9abd4 ONLY source=$GITHUB_SHA" ]; then
+              echo 'The CALENDAR_T09 apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_CALENDAR_T09_ORDERED_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1668-backend-auth-calendar-t09-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CALENDAR_T09_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The CALENDAR_T09 dry-run ref requires exact first-attempt owner dispatch.' >&2; exit 1
+            fi
+          elif [ "${CALENDAR_T09_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-calendar-t09-* ]]; then
+            echo 'CALENDAR_T09 stage and its exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-t07-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${T07_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ "${T07_APPLY_APPROVAL:-}" != "APPLY T07 20261227120000 ONLY sha256=95b03edb669e377cbad5b18ab59e26ad282c6fd6e4153c08486ba30e1d906f1c source=$GITHUB_SHA" ]; then
+              echo 'The T07 apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_T07_DORMANT_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-t07-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${T07_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The T07 dry-run ref requires exact first-attempt owner dispatch.' >&2; exit 1
+            fi
+          elif [ "${T07_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-t07-* ]]; then
+            echo 'T07 stage and its exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1738-backend-auth-geo-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${GEO_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ "${GEO_APPLY_APPROVAL:-}" != "APPLY GEO 20261227113000 ONLY sha256=eeefbea2c80ca41de2fac308a2aa1b24223e22081c53b1624e750fc1fce6149c source=$GITHUB_SHA" ]; then
+              echo 'The GEO apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_MARKETING_GEO_SCHEMA_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1738-backend-auth-geo-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${GEO_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The GEO dry-run ref requires exact first-attempt owner dispatch.' >&2; exit 1
+            fi
+          elif [ "${GEO_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-geo-* ]]; then
+            echo 'GEO stage and its exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-attention-image-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${ATTENTION_IMAGE_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ -z "${ATTENTION_IMAGE_APPLY_APPROVAL:-}" ]; then
+              echo 'The attention/image apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_ATTENTION_IMAGE_ORDERED_BATCH_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1639-backend-auth-attention-image-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${ATTENTION_IMAGE_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The attention/image dry-run ref requires first-attempt owner dispatch and deploy=false.' >&2; exit 1
+            fi
+          elif [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-attention-image-* ]]; then
+            echo 'Attention/image stage and its two exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1589-backend-auth-checkin-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The check-in apply ref admits only a first-attempt owner dispatch with checkin_snapshot_only=true and deploy=true.' >&2
+              exit 1
+            fi
+            approval="APPLY 20261223102841 ONLY sha256=a6fe0744c2966483d787f3842d608dcd228f9bb646666cc446cea829ccb48d7b source=$GITHUB_SHA despite-do-not-apply-marker"
+            if [ "${CHECKIN_APPLY_APPROVAL:-}" != "$approval" ]; then
+              echo 'CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL does not record approval of this migration at this SHA.' >&2
+              exit 1
+            fi
+            required_phrase='APPLY_CHECKIN_DORMANT_20261223102841_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1589-backend-auth-checkin-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The check-in dry-run ref admits only a first-attempt owner dispatch with checkin_snapshot_only=true and deploy=false.' >&2
+              exit 1
+            fi
+          elif [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-checkin-* ]]; then
+            echo 'checkin_snapshot_only and check-in refs are admitted only together, from the two named refs.' >&2
+            exit 1
           # The caption release (#1665) is applied; its refs are retired.
-          if [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
+          elif [[ "$GITHUB_REF_NAME" == *-caption-dry-run* || "$GITHUB_REF_NAME" == *-caption-apply* ]]; then
             echo 'The caption release refs are retired.' >&2
             exit 1
           # The one private image apply (#1636). No push trigger names this ref.
@@ -182,7 +328,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.image_snapshot_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only || inputs.geo_only || inputs.t07_only || inputs.calendar_t09_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -225,6 +371,42 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154" > "$RUNNER_TEMP/image-dry-run.json"
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/51820832154/jobs" > "$RUNNER_TEMP/image-dry-run-jobs.json"
           node scripts/private-image-apply-gate.mjs --evidence "$RUNNER_TEMP/image-dry-run.json" "$RUNNER_TEMP/image-dry-run-jobs.json"
+
+      - name: Verify owner approval and the pinned check-in dry run
+        if: inputs.checkin_snapshot_only && inputs.deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
+        run: node scripts/private-checkin-release.mjs --evidence
+
+      - name: Verify owner approval and the pinned attention image dry run
+        if: inputs.attention_image_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
+        run: node scripts/private-attention-image-batch.mjs --evidence
+
+      - name: Verify exact owner approval and pinned GEO dry run
+        if: inputs.geo_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GEO_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_GEO_APPLY_APPROVAL }}
+        run: node scripts/private-geo-release.mjs --evidence
+
+      - name: Verify exact owner approval and pinned T07 dry run
+        if: inputs.t07_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
+        run: node scripts/private-t07-release.mjs --evidence
+
+      - name: Verify exact owner approval and pinned CALENDAR_T09 dry run
+        if: inputs.calendar_t09_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --evidence
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -289,7 +471,7 @@ jobs:
         run: supabase db lint --local --schema public,crm_private --level error --fail-on error
 
       - name: Generate exact foundation-only manifest from clean local migrations
-        if: github.event_name == 'push' || inputs.deploy
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -307,6 +489,16 @@ jobs:
           supabase db reset --local --no-seed --version 20261223084100
           PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/image-actual-local.tsv"
           cmp "$RUNNER_TEMP/image-expected-local.tsv" "$RUNNER_TEMP/image-actual-local.tsv"
+
+      - name: Verify clean check-in stage database matches its reviewed manifest
+        if: inputs.checkin_snapshot_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/private-checkin-release.mjs --expected-manifest "$RUNNER_TEMP/checkin-expected-local.tsv"
+          supabase db reset --local --no-seed --version 20261223102841
+          PGPASSWORD=postgres psql -h 127.0.0.1 -p 54322 -U postgres -d postgres -X -A -t -v ON_ERROR_STOP=1 -f scripts/function-manifest.sql > "$RUNNER_TEMP/checkin-actual-local.tsv"
+          cmp "$RUNNER_TEMP/checkin-expected-local.tsv" "$RUNNER_TEMP/checkin-actual-local.tsv"
 
       - name: Stop local Supabase stack
         if: always()
@@ -342,8 +534,43 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/stage-private-image-snapshot.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/image-snapshot"
+      - name: Materialize the check-in stage
+        if: inputs.checkin_snapshot_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-checkin-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt" "$RUNNER_TEMP/checkin-stage"
+      - name: Verify exact attention image batch ledger
+        if: inputs.attention_image_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-attention-image-batch.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
+      - name: Verify exact GEO migration ledger
+        if: inputs.geo_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-geo-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
+      - name: Verify exact T07 migration ledger
+        if: inputs.t07_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-t07-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
+      - name: Verify exact CALENDAR_T09 migration ledger
+        if: inputs.calendar_t09_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-calendar-t09-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -352,7 +579,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only
+        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only
         shell: bash
         run: |
           set -euo pipefail
@@ -364,7 +591,43 @@ jobs:
           fi
 
       - name: Dry-run production migrations without seed
+        if: ${{ !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only }}
         run: supabase db push --dry-run
+
+      - name: Verify exact attention image batch dry run
+        if: inputs.attention_image_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/attention-image-preview.txt"
+          node scripts/private-attention-image-batch.mjs --preview "$RUNNER_TEMP/attention-image-preview.txt"
+
+      - name: Verify exact GEO migration dry run
+        if: inputs.geo_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/private-geo-release.mjs --dry-state
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/geo-preview.txt"
+          node scripts/private-geo-release.mjs --preview "$RUNNER_TEMP/geo-preview.txt"
+
+      - name: Verify exact T07 migration dry run
+        if: inputs.t07_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/private-t07-release.mjs --dry-state
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/t07-preview.txt"
+          node scripts/private-t07-release.mjs --preview "$RUNNER_TEMP/t07-preview.txt"
+
+      - name: Verify exact CALENDAR_T09 migration dry run
+        if: inputs.calendar_t09_only && !inputs.deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          node scripts/private-calendar-t09-release.mjs --dry-state
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/calendar-t09-preview.txt"
+          node scripts/private-calendar-t09-release.mjs --preview "$RUNNER_TEMP/calendar-t09-preview.txt"
 
       - name: Verify production state before the image apply
         if: inputs.image_snapshot_only && inputs.deploy
@@ -385,11 +648,111 @@ jobs:
           IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
         run: node scripts/private-image-apply-gate.mjs --preflight
 
+      - name: Verify production state before the check-in apply
+        if: inputs.checkin_snapshot_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          CHECKIN_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CHECKIN_APPLY_APPROVAL }}
+        run: node scripts/private-checkin-release.mjs --preflight
+
+      - name: Verify production state before the attention image batch apply
+        if: inputs.attention_image_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          ATTENTION_IMAGE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ATTENTION_IMAGE_APPLY_APPROVAL }}
+        run: node scripts/private-attention-image-batch.mjs --preflight
+
+      - name: Verify production state before the GEO apply
+        if: inputs.geo_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          GEO_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_GEO_APPLY_APPROVAL }}
+        run: node scripts/private-geo-release.mjs --preflight
+
+      - name: Verify production state before the T07 apply
+        if: inputs.t07_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
+        run: node scripts/private-t07-release.mjs --preflight
+
+      - name: Verify production state before the CALENDAR_T09 apply
+        if: inputs.calendar_t09_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --preflight
+
       - name: Apply production migrations without seed
         if: github.event_name == 'push' || inputs.deploy
         shell: bash
         env:
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
+          CHECKIN_SNAPSHOT_ONLY: ${{ inputs.checkin_snapshot_only }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
+          GEO_ONLY: ${{ inputs.geo_only }}
+          T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
         run: |
           set -euo pipefail
           [ "$(git ls-remote origin "refs/heads/agent/platform-telegram-self-service" | awk 'NR == 1 {print $1}')" = "$GITHUB_SHA" ]
@@ -399,12 +762,59 @@ jobs:
             [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/image-before-push.txt" | sort -u)" \
               = '20261223084100_mcp_private_image_read.sql' ]
           fi
+          if [ "$CHECKIN_SNAPSHOT_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/checkin-before-push.txt"
+            [ "$(grep -oE '[0-9]{14}_[A-Za-z0-9_.-]+\.sql' "$RUNNER_TEMP/checkin-before-push.txt" | sort -u)" \
+              = '20261223102841_scheduled_checkin_browser_dormant.sql' ]
+          fi
+          if [ "$ATTENTION_IMAGE_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/attention-image-before-push.txt"
+            node scripts/private-attention-image-batch.mjs --preview "$RUNNER_TEMP/attention-image-before-push.txt"
+          fi
+          if [ "$GEO_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/geo-before-push.txt"
+            node scripts/private-geo-release.mjs --preview "$RUNNER_TEMP/geo-before-push.txt"
+          fi
+          if [ "$T07_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/t07-before-push.txt"
+            node scripts/private-t07-release.mjs --preview "$RUNNER_TEMP/t07-before-push.txt"
+          fi
+          if [ "$CALENDAR_T09_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/calendar-t09-before-push.txt"
+            node scripts/private-calendar-t09-release.mjs --preview "$RUNNER_TEMP/calendar-t09-before-push.txt"
+          fi
           supabase db push
 
       # Runs after a failed or cancelled push too, and names the outcome.
       - name: Read back the image apply
         if: always() && inputs.image_snapshot_only && inputs.deploy
         run: node scripts/private-image-apply-gate.mjs --readback
+
+      - name: Read back the check-in apply
+        if: always() && inputs.checkin_snapshot_only && inputs.deploy
+        run: node scripts/private-checkin-release.mjs --readback
+
+      - name: Read back the attention image batch apply
+        if: always() && inputs.attention_image_only && inputs.deploy
+        run: node scripts/private-attention-image-batch.mjs --readback
+
+      - name: Read back the GEO apply
+        if: always() && inputs.geo_only && inputs.deploy
+        env:
+          GEO_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_GEO_APPLY_APPROVAL }}
+        run: node scripts/private-geo-release.mjs --readback
+
+      - name: Read back the T07 apply
+        if: always() && inputs.t07_only && inputs.deploy
+        env:
+          T07_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_T07_APPLY_APPROVAL }}
+        run: node scripts/private-t07-release.mjs --readback
+
+      - name: Read back the CALENDAR_T09 apply
+        if: always() && inputs.calendar_t09_only && inputs.deploy
+        env:
+          CALENDAR_T09_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CALENDAR_T09_APPLY_APPROVAL }}
+        run: node scripts/private-calendar-t09-release.mjs --readback
 
       - name: Show migration state after production deploy
         if: github.event_name == 'push' || inputs.deploy
@@ -429,6 +839,10 @@ jobs:
         if: always() && inputs.image_snapshot_only
         run: node scripts/stage-private-image-snapshot.mjs --restore "$RUNNER_TEMP/image-snapshot"
 
+      - name: Restore full canonical source after the check-in stage
+        if: always() && inputs.checkin_snapshot_only
+        run: node scripts/private-checkin-release.mjs --restore "$RUNNER_TEMP/checkin-stage"
+
       - name: Verify complete migration ledger after restoring the source
         if: success() && (github.event_name == 'push' || inputs.deploy)
         shell: bash
@@ -445,9 +859,13 @@ jobs:
         shell: bash
         env:
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
+          CHECKIN_SNAPSHOT_ONLY: ${{ inputs.checkin_snapshot_only }}
         run: |
           set -euo pipefail
-          if [ "$IMAGE_SNAPSHOT_ONLY" = "true" ]; then
+          if [ "$CHECKIN_SNAPSHOT_ONLY" = "true" ]; then
+            node scripts/private-checkin-release.mjs --verify-manifest "$RUNNER_TEMP/checkin-stage"
+            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/checkin-stage/expected-manifest.tsv"
+          elif [ "$IMAGE_SNAPSHOT_ONLY" = "true" ]; then
             node scripts/stage-private-image-snapshot.mjs --verify-manifest "$RUNNER_TEMP/image-snapshot"
             node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/image-snapshot/expected-manifest.tsv"
           elif [ "${LEAD_MAGNET_FOUNDATION_ONLY:-}" = 'true' ]; then
@@ -481,7 +899,7 @@ jobs:
 
   backup-transfer:
     name: Private CRM encrypted backup transfer
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.backup_only }}
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.backup_only || inputs.backup_probe_only) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     environment: crm-production
@@ -494,7 +912,14 @@ jobs:
           BACKUP_ENABLED: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_ENABLED }}
           DEPLOY: ${{ inputs.deploy }}
           SNAPSHOT: ${{ inputs.image_snapshot_only }}
+          CHECKIN_SNAPSHOT: ${{ inputs.checkin_snapshot_only }}
+          ATTENTION_IMAGE_ONLY: ${{ inputs.attention_image_only }}
+          GEO_ONLY: ${{ inputs.geo_only }}
+          T07_ONLY: ${{ inputs.t07_only }}
+          CALENDAR_T09_ONLY: ${{ inputs.calendar_t09_only }}
           PHRASE: ${{ inputs.approval_phrase }}
+          BACKUP_ONLY: ${{ inputs.backup_only }}
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
         run: |
           set -euo pipefail
           test "$GITHUB_REPOSITORY" = 'vvetrov41-lgtm/Vishar-site'
@@ -505,7 +930,18 @@ jobs:
           test "$GITHUB_RUN_ATTEMPT" = 1
           test "$DEPLOY" = false
           test "$SNAPSHOT" = false
-          test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
+          test "$CHECKIN_SNAPSHOT" = false
+          test "$ATTENTION_IMAGE_ONLY" = false
+          test "$GEO_ONLY" = false
+          test "$T07_ONLY" = false
+          test "$CALENDAR_T09_ONLY" = false
+          if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
+            test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
+          elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then
+            test "$PHRASE" = PROBE_PRIVATE_CRM_CONNECTION_ONLY
+          else
+            exit 1
+          fi
           test "$APPROVED_SHA" = "$GITHUB_SHA"
           test "$BACKUP_APPROVED_SHA" = "$GITHUB_SHA"
           test "$BACKUP_ENABLED" = true
@@ -534,8 +970,26 @@ jobs:
           done
       - name: Prepare pinned public tools (no production credentials)
         shell: bash
-        run: bash scripts/prepare-private-crm-backup-tools.sh
+        env:
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
+        run: |
+          if [[ "$PROBE_ONLY" = true ]]; then
+            bash scripts/prepare-private-crm-backup-tools.sh --probe-only
+          else
+            bash scripts/prepare-private-crm-backup-tools.sh
+          fi
+      - name: Probe production connection and snapshot (read-only, no archive)
+        if: ${{ inputs.backup_probe_only && !inputs.backup_only }}
+        shell: bash
+        env:
+          BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}
+          PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_PASSWORD: ${{ secrets.CRM_PRODUCTION_SUPABASE_DB_PASSWORD }}
+          PROBE_ONLY: ${{ inputs.backup_probe_only }}
+          BACKUP_ONLY: ${{ inputs.backup_only }}
+        run: python3 -B scripts/private-crm-backup-connection-probe.py
       - name: Create and transfer encrypted backup
+        if: ${{ inputs.backup_only && !inputs.backup_probe_only }}
         shell: bash
         env:
           BACKUP_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_VPS_BACKUP_APPROVED_SHA }}

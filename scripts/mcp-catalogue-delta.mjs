@@ -63,6 +63,14 @@ export const DELTAS = new Map([
     changed: [...SCOPED_OPTIONAL_EMAIL_CONTRACTS.keys()],
     verifyChanged: scopedOptionalEmail,
   }],
+  ['private-image-read', {
+    requiredMigrations: ['20261223084100','20261225120000','20261227100500'],
+    additive: true,
+    imageMaxBytes: 1048576,
+    previousActionVersion: '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8',
+    previousRuntime: 'ef59770019c97de83f341c3885ba3d1e61cd7c5e',
+    previousMcpVersion: '042f0ea7-fd8d-4465-9215-8b1623ccd84e',
+  }],
 ]);
 
 // Same names in the same order; only the delta's named tools may differ, each
@@ -71,6 +79,7 @@ export const DELTAS = new Map([
 export function verifyCatalogueDelta(id, before, after) {
   const delta = DELTAS.get(id);
   assert.ok(delta, 'unknown catalogue delta ' + id);
+  if (delta.additive === true) return verifyPrivateImageCatalogueCandidate(before, after);
   for (const list of [before, after]) {
     assert.ok(Array.isArray(list) && list.length > 100, 'catalogue must be the broad Plugin surface');
     assert.equal(new Set(list.map(t => t.name)).size, list.length, 'duplicate tool names');
@@ -87,9 +96,8 @@ export function verifyCatalogueDelta(id, before, after) {
   return changed;
 }
 
-// Candidate-only additive contract. It is deliberately NOT registered in
-// DELTAS and cannot be selected by a production release manifest until a
-// connector-tested byte cap and guarded activation/rollback are reviewed.
+// Exact additive contract; release admission separately pins the initial image
+// cap, the previous MCP and existing Action Worker, and the granted RPC ACL.
 const PRIVATE_IMAGE_ADDITIONS = [
   {
     name: 'crm_view_original_image',
@@ -143,6 +151,11 @@ export function readManifest(root = '.') {
   assert.match(manifest.previous_version, UUID);
   assert.match(manifest.previous_source, SHA);
   assert.ok(DELTAS.has(manifest.delta), 'manifest names an unknown delta');
+  const delta = DELTAS.get(manifest.delta);
+  if (delta.additive) {
+    assert.equal(manifest.previous_source, delta.previousRuntime);
+    assert.equal(manifest.previous_version, delta.previousMcpVersion);
+  }
   return manifest;
 }
 
@@ -153,12 +166,22 @@ export function readinessSql(id) {
   assert.ok(delta, 'unknown catalogue delta ' + id);
   const versions = [...new Set(delta.requiredMigrations)];
   assert.ok(versions.length > 0 && versions.every(v => /^[0-9]{14}$/.test(v)), 'invalid required migrations');
-  return 'select count(distinct version) = ' + versions.length
-    + ' as available from supabase_migrations.schema_migrations where version in ('
+  const ledger = 'count(distinct version) = ' + versions.length;
+  const acl = id === 'private-image-read' ? ` and (select count(*) = 2 and bool_and(
+    pg_get_userbyid(p.proowner) = 'postgres' and p.proacl::text = '{postgres=X/postgres,authenticated=X/postgres}'
+    and has_function_privilege('authenticated',p.oid,'EXECUTE')
+    and not has_function_privilege('anon',p.oid,'EXECUTE')
+    and not has_function_privilege('service_role',p.oid,'EXECUTE')
+    and not has_function_privilege('authenticator',p.oid,'EXECUTE')
+    and encode(sha256(convert_to(pg_get_functiondef(p.oid)||E'\\n-- owner: '||pg_get_userbyid(p.proowner)||E'\\n-- acl: '||p.proacl::text,'UTF8')),'hex') =
+      case p.oid when to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)') then 'be95a859e921586456d77e92db5465d1df2db776fe977b8ca15898e87c26fdf0'
+      else 'd5fd98a95f023b7292f7b88201bc98c405dee1cf053db079ad706b486b1df5c3' end)
+    from pg_proc p where p.oid in (to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)'),to_regprocedure('public.gpt_list_conversation_images(uuid,integer)')))` : '';
+  return 'select ' + ledger + acl + ' as available from supabase_migrations.schema_migrations where version in ('
     + versions.map(v => "'" + v + "'").join(', ') + ')';
 }
 
-export async function loadCatalogue(root) {
+export async function loadCatalogue(root, { privateImage = false } = {}) {
   const [tools, marketing, server] = await Promise.all([
     'workers/lib/generated/mcp-plugin-tools.js',
     'workers/lib/mcp-marketing.js',
@@ -166,7 +189,7 @@ export async function loadCatalogue(root) {
   ].map(p => import(pathToFileURL(resolve(root, p)).href)));
   return [...tools.PLUGIN_MCP_TOOLS.map(t => t.definition),
     ...marketing.marketingMcpTools({ MCP_MARKETING_READS_ENABLED: 'true' }).map(t => t.definition),
-    server.READ_TIMING_TOOL];
+    server.READ_TIMING_TOOL, ...(privateImage ? [server.PRIVATE_IMAGE_TOOL, server.PRIVATE_CONVERSATION_IMAGES_TOOL] : [])];
 }
 
 function selfTest() {
@@ -218,13 +241,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const m = readManifest();
     const delta = DELTAS.get(m.delta);
     process.stdout.write(`BEFORE_VERSION=${m.previous_version}\nREVIEWED_RUNTIME=${m.previous_source}\nCATALOGUE_DELTA=${m.delta}\nREQUIRED_MIGRATIONS=${delta.requiredMigrations.join(',')}\n`);
+    if (delta.additive) process.stdout.write(`IMAGE_MAX_BYTES=${delta.imageMaxBytes}\nIMAGE_ACTION_VERSION=${delta.previousActionVersion}\n`);
   } else if (process.argv[2] === '--readiness-sql') {
     process.stdout.write(readinessSql(readManifest().delta));
   } else {
     assert.ok(process.argv[2] && process.argv[3], 'usage: <previous-root> <candidate-root>');
     const { delta } = readManifest(process.argv[3]);
     const before = await loadCatalogue(process.argv[2]);
-    const after = await loadCatalogue(process.argv[3]);
+    const after = await loadCatalogue(process.argv[3], { privateImage: delta === 'private-image-read' });
     const changed = verifyCatalogueDelta(delta, before, after);
     console.log('MCP catalogue delta ' + delta + ' verified: ' + after.length + ' tools, changed only ' + changed.join(', '));
   }

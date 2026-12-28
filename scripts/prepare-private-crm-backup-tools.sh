@@ -2,6 +2,9 @@
 # Public tools only. Run on hosted Ubuntu 24.04 before any production credentials.
 set -euo pipefail
 umask 077
+[[ $# -eq 0 || ( $# -eq 1 && "$1" = --probe-only ) ]]
+probe_only=false
+[[ $# -eq 0 ]] || probe_only=true
 . /etc/os-release
 [[ "$ID" = ubuntu && "$VERSION_CODENAME" = noble && "$(uname -m)" = x86_64 ]]
 : "${RUNNER_TEMP:?Required runner temp directory}"
@@ -47,14 +50,18 @@ for binary in psql pg_dump pg_dumpall; do
 done
 printf 'Verified signed PGDG PG17 client: %s\n' "$candidate"
 
-# Existing reviewed, pinned public age and Supabase CA bytes.
-curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 90 \
-  'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz' -o "$tools/age.tar.gz"
-echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | (cd "$tools" && sha256sum -c -) >/dev/null
-tar -xzOf "$tools/age.tar.gz" age/age > "$tools/age"
-chmod 700 "$tools/age"
-echo '6626cb0c408c915ed7a0142e07a372407b7026acc851ae9850bdfed17f5707af  age' | (cd "$tools" && sha256sum -c -) >/dev/null
+# Existing reviewed public age tools are needed only for a transfer.
+if [[ "$probe_only" = false ]]; then
+  # Existing reviewed, pinned public age and Supabase CA bytes.
+  curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 90 \
+    'https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz' -o "$tools/age.tar.gz"
+  echo '63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  age.tar.gz' | (cd "$tools" && sha256sum -c -) >/dev/null
+  tar -xzOf "$tools/age.tar.gz" age/age > "$tools/age"
+  chmod 700 "$tools/age"
+  echo '6626cb0c408c915ed7a0142e07a372407b7026acc851ae9850bdfed17f5707af  age' | (cd "$tools" && sha256sum -c -) >/dev/null
+fi
 curl --fail --silent --show-error --proto '=https' --tlsv1.2 --max-time 30 \
   'https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt' -o "$tools/prod-ca-2021.crt"
 echo '700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7  prod-ca-2021.crt' | (cd "$tools" && sha256sum -c -) >/dev/null
-printf 'Pinned age and Supabase CA verified\n'
+printf 'Pinned Supabase CA verified\n'
+[[ "$probe_only" = true ]] || printf 'Pinned age verified\n'

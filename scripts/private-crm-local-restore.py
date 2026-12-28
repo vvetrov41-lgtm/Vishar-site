@@ -22,6 +22,19 @@ import urllib.request
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
 IMAGE = "supabase/postgres@sha256:9c09909e66c4da304b3fa280216670408ed76c7587d6c3887e3ed016cd5993da"
+# This pinned Supabase image is Nix-based, not Debian's PGDG package layout.
+PGBIN = "/nix/var/nix/profiles/default/bin/"
+PG_TOOLS = ("initdb", "pg_restore", "psql", "pg_isready", "postgres")
+# Exact pinned image's postgres UID/GID and bounded memory-only runtime.
+# No Docker disk/host bind receives restored plaintext; cgroup swap is disabled.
+RESTORE_MEMORY = 2 * 1024**3
+RESTORE_TMPFS = {
+    "/tmp": "rw,nosuid,nodev,size=64m",
+    "/run": "rw,nosuid,nodev,size=16m",
+    "/var/lib/postgresql/data": "rw,nosuid,nodev,noexec,size=1g,mode=0700,uid=100,gid=101",
+    "/etc/postgresql-custom": "rw,nosuid,nodev,noexec,size=1m,mode=0700,uid=100,gid=101",
+}
+RESTORE_PHASE = "preflight"
 SCRIPTS = {
     "backup_script_sha256": "scripts/private-crm-encrypted-backup.py",
     "restore_script_sha256": "scripts/private-crm-local-restore.py",
@@ -139,7 +152,43 @@ def verify_local_docker():
     need(server == "docker-desktop|Docker Desktop", "Expected local Docker Desktop")
 
 
+def pg17_version(tool, value):
+    return bool(tool in PG_TOOLS and re.fullmatch(re.escape(tool) + r" \(PostgreSQL\) 17\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", value))
+
+
+def verify_image_toolchain():
+    # Single no-data, network-isolated actual pinned-image check before any
+    # encrypted volume is created or archive is opened. No unpinned fallback.
+    output = run(["docker", "run", "--rm", "--pull=never", "--network", "none", "--log-driver", "none",
+         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
+         "--entrypoint", "/bin/sh", IMAGE, "-ec",
+         'test "$(id -u postgres)" = 100; test "$(id -g postgres)" = 101; for tool in initdb pg_restore psql pg_isready postgres; do '
+         'test -x "$1$tool"; "$1$tool" --version; done', "toolchain", PGBIN],
+        stdout=subprocess.PIPE).stdout.decode().splitlines()
+    need(len(output) == len(PG_TOOLS) and all(pg17_version(tool, value) for tool, value in zip(PG_TOOLS, output)),
+         "Expected exact pinned PG17 toolchain")
+
+
+def memory_only_config(info):
+    host = info["HostConfig"]
+    return (host["Memory"] == host["MemorySwap"] == RESTORE_MEMORY
+            and host["Tmpfs"] == RESTORE_TMPFS and not host.get("Binds")
+            and not host.get("Mounts")
+            and all(m["Type"] == "tmpfs" and m["Destination"] in RESTORE_TMPFS for m in info["Mounts"]))
+
+
+def verify_memory_runtime(tag):
+    # Validate the running Linux kernel, not only requested Docker flags,
+    # before streaming any real SQL or archive bytes into the container.
+    command = ('cat /sys/fs/cgroup/memory.swap.max; '
+               + '; '.join("awk '$2==\"" + path + "\" {print $3}' /proc/mounts" for path in RESTORE_TMPFS)
+               + '; test -s /etc/postgresql-custom/pgsodium_root.key')
+    actual = run(["docker", "exec", tag, "/bin/sh", "-ec", command], stdout=subprocess.PIPE).stdout.decode().splitlines()
+    need(actual == ["0"] + ["tmpfs"] * len(RESTORE_TMPFS), "Memory-only restore runtime not confirmed")
+
+
 def main():
+    global RESTORE_PHASE
     parser = argparse.ArgumentParser()
     parser.add_argument("--vps-transfer", action="store_true")
     parser.add_argument("--source-sha", required=True)
@@ -178,8 +227,8 @@ def main():
     recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
     def verify_receipt(receipt):
         need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
-             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==468
-             and receipt["ledger_head"]=="20261221083000" and receipt["ledger_sha256"]=="bdc2c6e2e2f0ba15bf570ffae9eff9326d2494845ca82deb03ca1843919a6ed8","Unexpected backup identity")
+             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==475
+             and receipt["ledger_head"]=="20261227120000" and receipt["ledger_sha256"]=="b2912b9b37d590f471a5bc02b0d57b1e4518a1a2303832a3a16117347c073cbc","Unexpected backup identity")
         created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
         need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
         paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS
@@ -209,15 +258,13 @@ def main():
     # local runtime and pinned image. Only a single disposable DB container.
     verify_local_docker()
     run(["docker", "image", "inspect", IMAGE], stdout=subprocess.DEVNULL)
-    run(["docker", "run", "--rm", "--pull=never", "--network", "none", "--log-driver", "none",
-         "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m",
-         "--entrypoint", "/bin/sh", IMAGE, "-c",
-         "test -x /usr/lib/postgresql/17/bin/initdb && test -x /usr/lib/postgresql/17/bin/pg_restore && id postgres"],
-        stdout=subprocess.DEVNULL)
+    RESTORE_PHASE = "image_toolchain"
+    verify_image_toolchain()
     tag = "vishar-crm-restore-" + directory.name
     image_file = directory / (tag + ".sparsebundle")
     mount = directory / "restore-volume"
     need(not image_file.exists() and not mount.exists(), "Existing restore residue; do not repeat")
+    RESTORE_PHASE = "encrypted_volume"
     mount.mkdir(mode=0o700)
     passphrase = (secrets.token_urlsafe(48) + "\n").encode()
     mounted = False
@@ -234,6 +281,7 @@ def main():
         del passphrase
         need(os.path.ismount(mount), "Encrypted volume mount not verified")
         # All transient plaintext exists only inside this encrypted APFS image.
+        RESTORE_PHASE = "archive"
         zip_path = mount / "data.zip"
         with zip_path.open("xb") as decrypted:
             run([str(args.age_binary), "-d", "-i", str(args.age_identity), str(ciphertext)],
@@ -245,6 +293,7 @@ def main():
                 with z.open(name) as src, (mount / name).open("xb") as dst:
                     shutil.copyfileobj(src, dst, 1024 * 1024)
         zip_path.unlink()
+        RESTORE_PHASE = "receipt"
         if args.vps_transfer:
             inside=read_canonical(mount/"runner-receipt.json")
             need(inside["backup_kind"]=="supabase-postgresql-logical-vps-v1" and inside["backup_workflow_run_id"]==expected["backup_workflow_run_id"]
@@ -254,6 +303,7 @@ def main():
         for file, key in (("function-manifest.tsv","schema_manifest_sha256"),
                           ("integrity.tsv","aggregate_sha256"),("platform.tsv","platform_sha256")):
             need(hash_file(mount / file) == receipt[key], "Archive metadata mismatch")
+        RESTORE_PHASE = "platform"
         platform = (mount / "platform.tsv").read_text()
         # Actual production metadata was reviewed before this run. No cron or
         # pg_net extension is installed; refuse any new extension unexpectedly.
@@ -263,39 +313,40 @@ def main():
         need(any(line.startswith("role\tsupabase_admin\t") for line in platform.splitlines()), "Unexpected bootstrap role")
         # Bootstrap the exact existing supabase_admin role, then restore every
         # other source role and all attributes/memberships; no ignored errors.
+        RESTORE_PHASE = "bootstrap_roles"
         roles_path = mount / "roles.sql"
         roles = roles_path.read_text()
         roles, removed = re.subn(r'^CREATE ROLE (?:"supabase_admin"|supabase_admin);\s*$', "", roles, flags=re.MULTILINE)
         need(removed == 1, "Unexpected bootstrap-role statement")
         roles_path.write_text(roles)
-        data = mount / "pgdata"
-        data.mkdir(mode=0o777)
-        data.chmod(0o777)  # container postgres user initializes this disposable directory
+        # The host encrypted APFS mount remains the private archive workspace.
+        # Docker Desktop cannot share nested APFS mounts reliably; PGDATA and
+        # the Vault bootstrap key are instead exclusively bounded RAM tmpfs.
+        RESTORE_PHASE = "container_start"
+        memory_mounts = [part for path, options in RESTORE_TMPFS.items() for part in ("--tmpfs", path + ":" + options)]
         run(["docker", "run", "--rm", "-d", "--pull=never", "--name", tag, "--network", "none",
              "--log-driver", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true",
-             "--tmpfs", "/tmp:rw,nosuid,nodev,size=64m", "--tmpfs", "/run:rw,nosuid,nodev,size=16m",
-             "--memory", "2g", "--cpus", "2", "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
-             "--user", "postgres", "-v", str(data)+":/var/lib/postgresql/data",
+             *memory_mounts, "--memory", "2g", "--memory-swap", "2g", "--cpus", "2",
+             "--label", "io.vishar.crm.restore-only=" + receipt["local_run_id"],
+             "--user", "postgres",
              "--entrypoint", "/bin/sh", IMAGE, "-ec",
-             "export PATH=/usr/lib/postgresql/17/bin:$PATH; "
-             "initdb --pgdata=/var/lib/postgresql/data --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
-             "exec postgres -D /var/lib/postgresql/data -c listen_addresses='' -c unix_socket_directories=/tmp "
+             f"export PATH={PGBIN}:$PATH; "
+             f"{PGBIN}initdb --pgdata=/var/lib/postgresql/data --username=supabase_admin --auth=trust --no-locale --encoding=UTF8 >/dev/null; "
+             f"exec {PGBIN}postgres -D /var/lib/postgresql/data -c listen_addresses='' -c unix_socket_directories=/tmp "
              "-c shared_preload_libraries=pg_stat_statements,supabase_vault -c logging_collector=off"],
             stdout=subprocess.DEVNULL)
         container = True
+        RESTORE_PHASE = "container_isolation"
         info = json.loads(run(["docker", "inspect", tag], stdout=subprocess.PIPE).stdout)[0]
         need(info["HostConfig"]["NetworkMode"] == "none" and not info["HostConfig"]["PortBindings"]
              and info["Config"]["Image"] == IMAGE
              and info["Config"]["Labels"]["io.vishar.crm.restore-only"] == receipt["local_run_id"]
              and info["HostConfig"]["LogConfig"]["Type"] == "none"
              and info["HostConfig"]["ReadonlyRootfs"] is True
-             and set(info["HostConfig"]["Tmpfs"]) == {"/tmp","/run"}
-             and info["HostConfig"]["Tmpfs"]["/tmp"] == "rw,nosuid,nodev,size=64m"
-             and info["HostConfig"]["Tmpfs"]["/run"] == "rw,nosuid,nodev,size=16m"
-             and [(m["Source"],m["Destination"]) for m in info["Mounts"] if m["Type"] == "bind"] == [(str(data),"/var/lib/postgresql/data")]
-             and all(m["Type"] == "bind" or (m["Type"] == "tmpfs" and m["Destination"] in ("/tmp","/run")) for m in info["Mounts"]),
+             and memory_only_config(info),
              "Restore runtime isolation not proven")
-        pgbin = "/usr/lib/postgresql/17/bin/"
+        RESTORE_PHASE = "database_readiness"
+        pgbin = PGBIN
         psql = ["docker","exec","-i",tag,pgbin+"psql","-X","-qAt","-v","ON_ERROR_STOP=1","-h","/tmp","-U","supabase_admin","-d","postgres"]
         for attempt in range(30):
             if docker_status(["exec",tag,pgbin+"pg_isready","-h","/tmp","-U","supabase_admin","-d","postgres"]) == 0:
@@ -303,20 +354,26 @@ def main():
             time.sleep(2)
         else:
             raise RuntimeError("Isolated PG17 did not start")
+        RESTORE_PHASE = "memory_isolation"
+        verify_memory_runtime(tag)
+        RESTORE_PHASE = "roles_restore"
         with roles_path.open("rb") as role_input:
             run(psql + ["--single-transaction"], stdin=role_input, stdout=subprocess.DEVNULL)
         restore = ["docker","exec","-i",tag,pgbin+"pg_restore"]
         version = run(restore+["--version"], stdout=subprocess.PIPE).stdout.decode().strip()
-        need(re.fullmatch(r"pg_restore \(PostgreSQL\) 17\.[0-9]+[A-Za-z0-9. +:~()_-]{0,100}", version), "Expected PG17 restore")
+        need(pg17_version("pg_restore", version), "Expected PG17 restore")
+        RESTORE_PHASE = "database_restore"
         with (mount / "database.dump").open("rb") as original:
             run(restore+["--exit-on-error","--single-transaction","-h","/tmp","-U","supabase_admin","-d","postgres"],
                 stdin=original, stdout=subprocess.DEVNULL)
         def query(sql):
             return run(psql, input=sql, stdout=subprocess.PIPE).stdout
+        RESTORE_PHASE = "ledger_readback"
         ledger = query(b"""SELECT count(*) || '|' || max(version) || '|' ||
           encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex')
           FROM supabase_migrations.schema_migrations;""").decode().strip()
         need(ledger == f"{receipt['ledger_count']}|{receipt['ledger_head']}|{receipt['ledger_sha256']}", "Restored ledger mismatch")
+        RESTORE_PHASE = "metadata_readback"
         for path,key in (("scripts/function-manifest.sql","schema_manifest_sha256"),
                          ("scripts/private-crm-backup-integrity.sql","aggregate_sha256"),
                          ("scripts/private-crm-backup-platform.sql","platform_sha256")):
@@ -348,6 +405,7 @@ def main():
         if image_file.exists():
             shutil.rmtree(image_file)
         mount.rmdir()
+    RESTORE_PHASE = "signing"
     if args.vps_transfer:
         receipt_file.write_bytes(receipt_bytes)
         try: run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(receipt_file)],stdout=subprocess.DEVNULL)
@@ -362,5 +420,5 @@ if __name__ == "__main__":
     try:
         main()
     except BaseException:
-        print("Local restore not verified; no accepted proof", file=sys.stderr)
+        print("Local restore not verified; no accepted proof; phase=" + RESTORE_PHASE, file=sys.stderr)
         sys.exit(1)

@@ -63,8 +63,10 @@ test('reject any expanded image arguments, changed authorization or write capabi
  const bad=structuredClone(actual);bad.at(-1).inputSchema.properties.limit.maximum=100;
  assert.throws(()=>verifyPrivateImageCatalogueCandidate(baseline,bad));
 });
-test('production manifest dispatcher still rejects this unadmitted additive delta',()=>{
- assert.equal(DELTAS.has('private-image-read'),false);
- assert.throws(()=>verifyCatalogueDelta('private-image-read',baseline,actual));
+test('production manifest dispatcher admits only the exact reviewed additive delta and cap',()=>{
+ assert.equal(DELTAS.get('private-image-read').imageMaxBytes,1048576);
+ assert.deepEqual(verifyCatalogueDelta('private-image-read',baseline,actual),names);
+ assert.throws(()=>verifyCatalogueDelta('private-image-read',baseline,baseline));
+ assert.throws(()=>verifyCatalogueDelta('private-image-read',baseline,actual.slice(0,-1)));
  assert.throws(()=>verifyCatalogueDelta('scoped-optional-email-intake',baseline,actual));
 });

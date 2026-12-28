@@ -554,6 +554,10 @@ insert into expected_function_acl values
   ('public.record_calendar_sync_result(uuid,integer,boolean,public.calendar_provider,text,text)', false, false, true),
   ('public.claim_calendar_outbox(text,integer,integer)', false, false, true),
   ('public.record_calendar_outbox_result(uuid,text,integer,boolean,text,text)', false, false, true),
+  -- #1596: backend-only calendar recovery after a verified reconnect.
+  ('public.service_record_calendar_attempt(uuid,text,integer,text,text,text)', false, false, true),
+  ('public.service_run_calendar_oauth_recovery(integer)', false, false, true),
+  ('public.service_claim_calendar_recovery_outbox(text,integer,integer)', false, false, true),
   ('public.claim_calendar_availability_outbox(text,integer,integer)', false, false, true),
   ('public.record_calendar_availability_outbox_result(uuid,text,integer,boolean,text,text)', false, false, true),
   ('public.set_calendar_connection_metadata(uuid,text,text,boolean)', false, false, true),
@@ -692,6 +696,7 @@ insert into expected_function_acl values
   ('public.set_communication_conversation_state(uuid,text)', false, true, false),
   ('public.set_conversation_not_crm(uuid,boolean)', false, true, false),
   ('public.get_conversation_attention(uuid)', false, true, false),
+  ('public.get_inbound_attention(uuid,integer)', false, true, false),
   ('public.get_outgoing_message_review_context(uuid,uuid)', false, true, false),
   ('public.get_reply_draft_context(uuid)', false, true, false),
   ('public.link_communication_conversation_client(uuid,uuid)', false, true, false),
@@ -835,6 +840,10 @@ insert into expected_function_acl values
   ('public.service_marketing_creative_observation_identity(text,uuid)', false, false, true),
   ('public.service_store_marketing_creative_observations(jsonb,text,timestamptz,uuid)', false, false, true),
   ('public.get_marketing_creative_observations(uuid,text,text,date,date)', false, true, false),
+  ('public.marketing_geo_list_candidate(uuid)', false, true, false),
+  ('public.marketing_geo_read_candidate(uuid,text,date,date,text,integer)', false, true, false),
+  ('public.service_marketing_geo_snapshot_candidate(uuid,uuid,text,text,jsonb)', false, false, true),
+  ('public.service_marketing_geo_commit_candidate(uuid,uuid,text,bigint,jsonb)', false, false, true),
 
   -- Bounded AI enquiry intake. Worker orchestration is service-only; the CRM
   -- can only read/retry its own result and edit an existing draft in-scope.
@@ -1028,8 +1037,8 @@ insert into expected_function_acl values
   ('public.service_muse_m08_admit(text,jsonb,jsonb,jsonb)', false, false, true),
   ('public.service_muse_m08_reconcile(text,jsonb,jsonb)', false, false, true),
 
-  -- Browser check-in cancellation is authenticated-only and server-default-off.
-  ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, true, false),
+  -- Browser check-in cancellation is dormant: no API role until activation.
+  ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, false, false),
 
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
