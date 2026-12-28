@@ -897,6 +897,7 @@ insert into expected_function_acl values
   -- Narrow client-state contract (20260924040000).
   ('public.service_record_client_reply_state(uuid,text)', false, false, true),
   ('public.service_reserve_clef_reply_shadow(uuid,uuid)', false, false, true),
+  ('public.service_reserve_clef_reply_shadow_residual(uuid,uuid)', false, false, true),
   ('public.service_record_clef_reply_shadow(uuid,uuid,uuid,text,text,text,text,text,text)', false, false, true),
   ('public.service_contract_rule_summary(integer)', false, false, true),
   -- Today pulse (20260924050000). CRM read under the caller's capabilities;
@@ -908,6 +909,7 @@ insert into expected_function_acl values
   ('public.get_statistics(uuid[],timestamptz,timestamptz)', false, true, false),
   -- Net goal rings (20261228060000). Listing and view_finance on both artists checked inside.
   ('public.get_finance_goals()', false, true, false),
+  ('public.get_shared_finance_goals(date)', false, true, false),
   ('public.record_rent_reserve_event(uuid,uuid,uuid,date,text,bigint,bigint,bigint,uuid,text,bigint)', false, true, false),
   ('public.service_telegram_today_pulse(text,integer)', false, false, true),
   -- Unknown-sender triage (20260924060000). Read-only suggestion.

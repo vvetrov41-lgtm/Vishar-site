@@ -7,7 +7,7 @@
 
 import { ApiError, type CrmClient } from './api';
 import { describeApiFailure } from './api-errors';
-import { exactPence, type GoalMonth } from './finance-goals';
+import { exactPence, parseGoalMonth, parseSharedGoals, type GoalMonth, type SharedGoals } from './finance-goals';
 import type { ReserveDeclaration, ReserveEvent, ReservePlan } from './rent-reserve-plan';
 import { currentLanguage } from './i18n';
 
@@ -22,10 +22,7 @@ export interface FinanceGoalsAnswer {
 const NO_MONTH: GoalMonth = { year: 0, month: 0 };
 
 /** A first of the month, or a month no check accepts. */
-export function parseMonth(value: unknown): GoalMonth {
-  const match = typeof value === 'string' ? /^(\d{4})-(0[1-9]|1[0-2])-01$/.exec(value) : null;
-  return match ? { year: Number(match[1]), month: Number(match[2]) } : NO_MONTH;
-}
+export const parseMonth = (value: unknown): GoalMonth => parseGoalMonth(value) ?? NO_MONTH;
 const monthText = ({ year, month }: GoalMonth) => `${year}-${String(month).padStart(2, '0')}-01`;
 
 function parsePlan(value: unknown): ReservePlan | null {
@@ -52,6 +49,16 @@ export function createFinanceGoalsApi(client: CrmClient) {
       return {
         workspaceId: raw.workspaceId, versions: raw.versions, plan: parsePlan(raw.plan), mayRecord: raw.mayRecord === true,
       };
+    },
+
+    /**
+     * One month of totals for a participant the owner has named. The caller sends
+     * no artist and no group; null means "off", as it does everywhere else here.
+     */
+    async loadSharedFinanceGoals(month: GoalMonth): Promise<SharedGoals | null> {
+      const { data, error } = await client.rpc('get_shared_finance_goals', { p_month: monthText(month) });
+      if (error) throw new ApiError(describeApiFailure(error, 'load net goals', currentLanguage()), error);
+      return parseSharedGoals(data, month);
     },
 
     /** The server checks permission, month, cap and key again; it moves no money. */

@@ -50,11 +50,11 @@ gate.verifyGmailJob({total_count:1,jobs:[gmailJob]});
 assert.throws(()=>gate.verifyGmailJob({total_count:1,jobs:[{...gmailJob,steps:gmailSteps.slice(0,2)}]}));
 const workflow=readFileSync(gate.WORKFLOW,'utf8');
 const guard=workflow.split('\n        run: |\n')[1].split('\n      - name: ')[0].replace(/^ {10}/gm,'');
-const env={GITHUB_REF_NAME:gate.REFS.dryRun,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_REPOSITORY_OWNER:'owner',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,APPROVED_SHA:source,DEPLOY_REQUESTED:'false',DEPLOY_ENABLED:'true',APPROVAL_PHRASE:'',IMAGE_SNAPSHOT_ONLY:'false',CHECKIN_SNAPSHOT_ONLY:'false',ATTENTION_IMAGE_ONLY:'false',DAY21_ONLY:'true',CLEF_FINANCE_ONLY:'false',CALENDAR_T09_ONLY:'false',DAY21_APPLY_APPROVAL:'',T07_ONLY:'false',GEO_ONLY:'false',CHECKIN_APPLY_APPROVAL:'',ATTENTION_IMAGE_APPLY_APPROVAL:'',IMAGE_APPLY_APPROVED_SHA:''};
+const env={GITHUB_REF_NAME:gate.REFS.dryRun,GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_REPOSITORY_OWNER:'owner',GITHUB_RUN_ATTEMPT:'1',GITHUB_SHA:source,APPROVED_SHA:source,DEPLOY_REQUESTED:'false',DEPLOY_ENABLED:'true',APPROVAL_PHRASE:'',IMAGE_SNAPSHOT_ONLY:'false',CHECKIN_SNAPSHOT_ONLY:'false',ATTENTION_IMAGE_ONLY:'false',DAY21_ONLY:'true',CLEF_GOALS_PAID_ONLY:'false',CLEF_FINANCE_ONLY:'false',CALENDAR_T09_ONLY:'false',DAY21_APPLY_APPROVAL:'',T07_ONLY:'false',GEO_ONLY:'false',CHECKIN_APPLY_APPROVAL:'',ATTENTION_IMAGE_APPLY_APPROVAL:'',IMAGE_APPLY_APPROVED_SHA:''};
 const passes=change=>spawnSync('bash',['-c',guard],{env:{...process.env,...env,...change}}).status===0;
 assert.ok(passes({}));
 for(const change of [{GITHUB_RUN_ATTEMPT:'2'},{GITHUB_TRIGGERING_ACTOR:'other'},{DEPLOY_REQUESTED:'true'},
- {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{DAY21_ONLY:'false'},{GEO_ONLY:'true'},{T07_ONLY:'true'},{CALENDAR_T09_ONLY:'true'},{CLEF_FINANCE_ONLY:'true'}])assert.ok(!passes(change),JSON.stringify(change));
+ {IMAGE_SNAPSHOT_ONLY:'true'},{CHECKIN_SNAPSHOT_ONLY:'true'},{ATTENTION_IMAGE_ONLY:'true'},{DAY21_ONLY:'false'},{GEO_ONLY:'true'},{T07_ONLY:'true'},{CALENDAR_T09_ONLY:'true'},{CLEF_FINANCE_ONLY:'true'},{CLEF_GOALS_PAID_ONLY:'true'}])assert.ok(!passes(change),JSON.stringify(change));
 const apply={GITHUB_REF_NAME:gate.REFS.apply,DEPLOY_REQUESTED:'true',APPROVAL_PHRASE:'APPLY_DAY21_ONLY',DAY21_APPLY_APPROVAL:gate.approvalText(source)};
 assert.ok(passes(apply));assert.ok(!passes({...apply,DAY21_APPLY_APPROVAL:''}));
 console.log('Exact DAY21 protected ledger/preview/owner dry-run and apply source gate PASS');

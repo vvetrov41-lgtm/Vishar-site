@@ -61,14 +61,15 @@ export type GoalStatus =
 interface ReadyFigures {
   status: 'ready';
   goal: number;
-  gross: number;
-  rent: number;
+  /** Null in the shared view: a participant is not shown the other's detail. */
+  gross: number | null;
+  rent: number | null;
   net: number;
   /** Net above the goal; zero when short. */
   surplus: number;
   /** Goal not covered by the artist's own net. */
   shortfall: number;
-  paidSessions: number;
+  paidSessions: number | null;
   unpaidSessions: number;
   forecast: { net: number; sessions: number; unpricedSessions: number } | null;
 }
@@ -149,15 +150,21 @@ export function parseGoalVersions(value: unknown): FinanceGoalsVersion[] | null 
   const versions: FinanceGoalsVersion[] = [];
   for (const raw of value) {
     const config = parseFinanceGoalsConfig(raw);
-    const match = /^(\d{4})-(0[1-9]|1[0-2])-01$/.exec(String(raw?.from));
-    if (!config || !match) return null;
-    const version = { ...config, from: { year: Number(match[1]), month: Number(match[2]) } };
+    const from = parseGoalMonth(raw?.from);
+    if (!config || !from) return null;
+    const version = { ...config, from };
     const last = versions[versions.length - 1];
     if (last && (monthIndex(last.from) >= monthIndex(version.from)
       || last.participants.some((one, index) => one.artistId !== version.participants[index].artistId))) return null;
     versions.push(version);
   }
   return versions;
+}
+
+/** The first of a month as the server writes it, or null. */
+export function parseGoalMonth(value: unknown): GoalMonth | null {
+  const match = typeof value === 'string' ? /^(\d{4})-(0[1-9]|1[0-2])-01$/.exec(value) : null;
+  return match ? { year: Number(match[1]), month: Number(match[2]) } : null;
 }
 
 export const monthIndex = (month: GoalMonth) => month.year * 12 + month.month;
@@ -288,10 +295,12 @@ function readArtist(participant: FinanceGoalParticipant, result: StatisticsResul
   };
 }
 
+const plus = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+
 function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
   const goal = first.goal + second.goal;
-  // Gross bounds rent and net, so one check covers every money sum here.
-  if (first.status !== 'ready' || second.status !== 'ready' || !Number.isSafeInteger(first.gross + second.gross)) {
+  // Gross, where known, bounds rent and net, so one check covers every sum here.
+  if (first.status !== 'ready' || second.status !== 'ready' || !Number.isSafeInteger((first.gross ?? first.net) + (second.gross ?? second.net))) {
     const either = [first, second];
     return {
       status: either.every((artist) => artist.status !== 'incomplete') || either.some((artist) => artist.status === 'unavailable') ? 'unavailable' : 'incomplete',
@@ -304,11 +313,11 @@ function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
   const net = first.net + second.net;
   return {
     status: 'ready', goal, net,
-    gross: first.gross + second.gross,
-    rent: first.rent + second.rent,
+    gross: plus(first.gross, second.gross),
+    rent: plus(first.rent, second.rent),
     surplus: Math.max(0, net - goal),
     shortfall: Math.max(0, goal - net),
-    paidSessions: first.paidSessions + second.paidSessions,
+    paidSessions: plus(first.paidSessions, second.paidSessions),
     unpaidSessions: first.unpaidSessions + second.unpaidSessions,
     forecast: first.forecast && second.forecast && Number.isSafeInteger(first.forecast.net + second.forecast.net)
       ? {
@@ -325,3 +334,89 @@ function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
 export function goalPercent(value: number, goal: number): number {
   return Math.floor((value * 100) / goal);
 }
+
+/**
+ * What counts towards the ring. For one artist: own net up to the goal, plus the
+ * credit from the other's surplus. Together: both nets once, with no credit.
+ */
+export function goalProgress(goal: Extract<ArtistGoal | CombinedGoal, { status: 'ready' }>): number {
+  return 'creditedIn' in goal ? Math.min(goal.net, goal.goal) + goal.creditedIn : goal.net;
+}
+
+// ---------------------------------------------------------------------------
+// The shared view: totals the server worked out for one named participant
+// ---------------------------------------------------------------------------
+
+/** Planned progress of one artist. `allocated` is null while the plan needs review. */
+export interface PlanTotals {
+  artistId: string;
+  allocated: number | null;
+  debt: number;
+}
+
+export interface SharedGoals {
+  month: GoalMonth;
+  firstMonth: GoalMonth;
+  /** The viewer's own artist. The other one's id is not sent. */
+  artistId: string;
+  /** The server's opaque name for this issued access to this pair. Never shown. */
+  admission: string;
+  names: Record<string, string>;
+  view: FinanceGoalsView;
+  plans: PlanTotals[];
+}
+
+const OTHER = 'other';
+
+/** Null unless the whole answer is for this month and adds up. */
+export function parseSharedGoals(value: unknown, month: GoalMonth): SharedGoals | null {
+  const raw = value as Record<string, unknown> | null;
+  if (!raw || typeof raw !== 'object' || raw.currency !== 'GBP' || typeof raw.artistId !== 'string' || !raw.artistId
+    || typeof raw.admission !== 'string' || !/^[0-9a-f]{64}$/.test(raw.admission)) return null;
+  const shown = parseGoalMonth(raw.month);
+  const firstMonth = parseGoalMonth(raw.firstMonth);
+  if (!shown || !firstMonth || monthIndex(shown) !== monthIndex(month) || monthIndex(firstMonth) > monthIndex(month)) return null;
+  const ready = raw.status === 'ready';
+  if (!ready && raw.status !== 'incomplete') return null;
+  const people: unknown = raw.participants;
+  if (!Array.isArray(people) || people.length !== 2 || people.filter((one) => one?.self === true).length !== 1) return null;
+
+  const names: Record<string, string> = {};
+  const plans: PlanTotals[] = [];
+  const artists: ArtistGoal[] = [];
+  for (const one of people as Record<string, unknown>[]) {
+    const artistId = one?.self === true ? raw.artistId : OTHER;
+    if (!one || typeof one.name !== 'string' || !isGoal(one.goal)) return null;
+    names[artistId] = one.name;
+    const goal = exactPence(one.goal)!;
+    if (one.plan) {
+      const plan = one.plan as Record<string, unknown>;
+      const allocated = plan.allocated === null ? null : nonNegativePence(plan.allocated);
+      const debt = nonNegativePence(plan.debt);
+      if (debt === null || (plan.allocated !== null && allocated === null)) return null;
+      plans.push({ artistId, allocated, debt });
+    }
+    if (!ready) {
+      artists.push({ artistId, status: 'incomplete', goal, incompleteSessions: 0, unpaidSessions: 0 });
+      continue;
+    }
+    const net = nonNegativePence(one.net);
+    const creditedIn = nonNegativePence(one.creditedIn);
+    if (net === null || creditedIn === null) return null;
+    const shortfall = Math.max(0, goal - net);
+    artists.push({
+      artistId, status: 'ready', goal, net, gross: null, rent: null, paidSessions: null, unpaidSessions: 0, forecast: null,
+      surplus: Math.max(0, net - goal), shortfall, creditedIn, creditedOut: 0, remaining: shortfall - creditedIn,
+    });
+  }
+  const [first, second] = artists as [ArtistGoal, ArtistGoal];
+  if (first.status === 'ready' && second.status === 'ready') {
+    first.creditedOut = second.creditedIn;
+    second.creditedOut = first.creditedIn;
+    if ([first, second].some((one) => one.remaining < 0 || one.creditedOut > one.surplus)) return null;
+  }
+  return { month: shown, firstMonth, artistId: raw.artistId, admission: raw.admission, names, plans, view: { combined: combine(first, second), artists: [first, second] } };
+}
+
+/** Both answers belong to one admission of one own artist. */
+export const sameAdmission = (a: SharedGoals, b: SharedGoals) => a.admission === b.admission && a.artistId === b.artistId;

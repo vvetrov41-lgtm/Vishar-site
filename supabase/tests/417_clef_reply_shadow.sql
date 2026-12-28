@@ -166,7 +166,7 @@ select is(pg_temp.states(), 'recorded:unclear:review', 'incomplete context close
 -- One worst case per event, spent for good.
 create function pg_temp.ledger() returns text language sql security definer as
   $$ select count(*) || ':' || coalesce(sum(neurons), 0) from crm_private.clef_reply_shadow_budget_ledger $$;
-select is(pg_temp.ledger(), '1:380', 'the worst case is reserved');
+select is(pg_temp.ledger(), '1:1430', 'the worst case is reserved');
 select is((select count(*)::int from pg_constraint
   where conrelid = 'crm_private.clef_reply_shadow_budget_ledger'::regclass and contype = 'f'), 0,
   'no client, artist or workspace erase can reach the ledger');
@@ -174,7 +174,7 @@ delete from crm_private.clef_reply_shadow_evidence;
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'replayed', 'an erased decision does not allow a second call');
 delete from public.communication_messages where id = 'f4072222-1111-4111-8111-111111111111';
-select is(pg_temp.ledger(), '1:380', 'erasing the message keeps the spend');
+select is(pg_temp.ledger(), '1:1430', 'erasing the message keeps the spend');
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'ineligible', 'a current message recorded for another client is not asked about');
 delete from public.communication_messages where id in ('f4073333-1111-4111-8111-111111111111',
@@ -206,7 +206,7 @@ values (repeat('a', 64), 'earlier-budget', 380);
 select pg_temp.admit(p_day_calls => 1);
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'budget', 'the daily call cap holds across budget names');
-select pg_temp.admit(p_day_neurons => 759);
+select pg_temp.admit(p_day_neurons => 1809);
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'budget', 'the daily Neuron cap holds');
 update crm_private.clef_reply_shadow_budget_ledger
@@ -214,7 +214,7 @@ update crm_private.clef_reply_shadow_budget_ledger
 select pg_temp.admit(p_month_calls => 1);
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'budget', 'the monthly call cap holds');
-select pg_temp.admit(p_month_neurons => 759);
+select pg_temp.admit(p_month_neurons => 1809);
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'budget', 'the monthly Neuron cap holds');
 update crm_private.clef_reply_shadow_budget_ledger set reserved_at = reserved_at - interval '1 second';

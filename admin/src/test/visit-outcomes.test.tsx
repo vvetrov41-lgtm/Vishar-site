@@ -96,6 +96,9 @@ describe('visit outcome arithmetic', () => {
 
   it('refuses to compute money when the ledger needs review', () => {
     expect(previewPayment(finance({ warnings: ['unallocated_deposit'] }), 980, 0, false).state).toBe('needs_review');
+    const settled = finance({ price: 980, due: 0, deposit_paid: 0, invoiced_paid: 980, warnings: ['unallocated_deposit'] });
+    expect(previewPayment(settled, 980, 0, false).state).toBe('paid');
+    expect(previewPayment(settled, 1100, 0, false).state).toBe('needs_review');
   });
 
   it('treats a balance received outside the CRM as paid without new income', () => {
@@ -211,6 +214,34 @@ describe('Today visit outcomes', () => {
     await waitFor(() => expect(recorded[0]).toMatchObject({
       p_details: { received_now: 470, payment_method: 'studio_direct' },
     }));
+  });
+
+  it('keeps the old-deposit notice on a paid session, saved and while editing', async () => {
+    const paid = finance({
+      price: 980, stored_price: 980, due: 0, deposit_paid: 0, invoiced_paid: 980, warnings: ['unallocated_deposit'],
+    });
+    expect(previewPayment({ ...paid, warnings: ['unallocated_deposit', 'overpaid'] }, 980, 0, false).state).toBe('needs_review');
+    renderWithSession(<VisitOutcomeCard sessionId={SESSION_ID} mode="panel" />, {
+      role: 'owner',
+      rpcHandlers: {
+        get_visit_outcome_context: () => ({ data: {
+          ...tattooContext(1), finance: paid, needs_review: false,
+          outcome: {
+            state: 'confirmed', outcome: 'attended', work_result: 'work_complete', worked_minutes: 390,
+            final_price: 980, version: 1,
+          },
+        }, error: null }),
+      },
+    });
+    const notice = /old project deposit record still needs reconciling/;
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    expect(screen.getByText(/Paid in full/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Correct the outcome' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Session happened' }));
+    expect(screen.getByLabelText(/Final price, GBP/)).toHaveValue('980');
+    // The saved summary is gone while editing, so this notice belongs to the form.
+    expect(screen.queryByText(/Paid in full ·|^Confirmed$/)).not.toBeInTheDocument();
+    expect(screen.getByText(notice)).toBeInTheDocument();
   });
 
   it('shows errors by the edited field and never sends invalid payment data', async () => {

@@ -1,20 +1,21 @@
 // The net goal rings over invented figures. Never built into the CRM.
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { FinanceGoals } from '../src/components/FinanceGoals';
+import { FinanceGoals, SharedFinanceGoals } from '../src/components/FinanceGoals';
 import { LanguageProvider, useLanguage } from '../src/lib/i18n';
 import type { StatisticsStudioShare } from '../src/lib/statistics-api';
-import { buildFinanceGoals, goalMonthWindow } from '../src/lib/finance-goals';
+import { buildFinanceGoals, goalMonthWindow, parseSharedGoals } from '../src/lib/finance-goals';
 import { recordReserveEvent, withDeclaration, type ReserveDeclaration, type ReserveEvent, type ReservePlan } from '../src/lib/rent-reserve-plan';
-import { forecasts, septemberShares, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from '../src/test/finance-goals-fixtures';
+import { forecasts, septemberShares, share, shareA, sharedAnswer, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from '../src/test/finance-goals-fixtures';
 import '../src/styles.css';
 import './goals.css';
 
 type Pair = readonly [StatisticsStudioShare | null, StatisticsStudioShare | null];
-const CASES: { id: string; en: string; ru: string; pair: Pair; ahead?: boolean; off?: boolean; plan?: ReservePlan }[] = [
+const CASES: { id: string; en: string; ru: string; pair: Pair; ahead?: boolean; off?: boolean; plan?: ReservePlan; shared?: boolean }[] = [
   { id: 'reserve', en: 'Rent reserve plan for B', ru: 'План из резерва для B', pair: [shareA, shareB], plan: syntheticPlan },
   { id: 'undeclared', en: 'Reserve not declared', ru: 'Резерв не указан', pair: [shareA, shareB], plan: { ...syntheticPlan, declarations: [] } },
   { id: 'credit', en: 'A over, B credited', ru: 'A сверх цели, B в зачёт', pair: [shareA, shareB], ahead: true },
+  { id: 'shared', en: 'What B sees', ru: 'Что видит B', pair: [shareA, shareB], shared: true },
   { id: 'short', en: 'Both short', ru: 'Обоим не хватает', pair: [share(5, 3500, 900), shareB] },
   { id: 'price', en: 'A price is missing', ru: 'Нет цены у сеанса', pair: [shareA, share(5, 2500, 750, { incomplete_sessions: 1 })] },
   { id: 'access', en: 'No finance access', ru: 'Нет доступа к финансам', pair: [shareA, null] },
@@ -49,7 +50,7 @@ function Preview() {
         ))}
         <button type="button" data-case="language" onClick={() => setLanguage(ru ? 'en' : 'ru')}>{ru ? 'English' : 'Русский'}</button>
       </div>
-      <FinanceGoals
+      {chosen.shared ? <SharedFinanceGoals current={parseSharedGoals(sharedAnswer, { year: 2026, month: 10 })!} load={async () => null} /> : <FinanceGoals
         key={chosen.id}
         versions={chosen.off ? null : syntheticVersions}
         scope={syntheticScope}
@@ -63,8 +64,9 @@ function Preview() {
             forecasts: current && chosen.ahead ? forecasts(window) : [],
           };
         }}
-      />
+      />}
       {chosen.plan ? <p>{ru ? 'Открой Artist B и запиши действие: оно останется только на этой странице до перезагрузки.' : 'Open Artist B and record an action: it stays on this page only, until a reload.'}</p> : null}
+      {chosen.shared ? <p>{ru ? 'Только итоги: без цен, аренды, сеансов, резерва и формы. Прошлый месяц в этом примере сервер не отдаёт.' : 'Totals only: no prices, rent, sessions, reserve or form. In this example the server refuses the previous month.'}</p> : null}
       {chosen.off ? <p>{ru ? 'Без приватной настройки карточки нет вообще.' : 'Without a private configuration there is no card at all.'}</p> : null}
       {chosen.ahead ? <p>{ru ? 'Подтверждённые записи здесь тоже синтетика: сервер такую цифру пока не отдаёт.' : 'The confirmed bookings here are invented too: the server does not return that figure yet.'}</p> : null}
     </main>
