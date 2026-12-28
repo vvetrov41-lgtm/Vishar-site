@@ -6,6 +6,9 @@ const settings=[...version,{name:'pilot',type:'plain_text',text:'synthetic'}];
 const plan=planBindings(p,settings,version);
 assert.deepEqual(plan.upload,[{name:'opaque',type:'inherit',version_id:p.previous},{name:'service',type:'inherit',version_id:p.previous},{name:'pilot',type:'plain_text',text:'synthetic'},{name:'PRIVATE_ARRIVAL_GUIDE_ENABLED',type:'plain_text',text:'false'}]);
 verifyResolved(plan.expected,plan.expected);
+assert.deepEqual(plan.rollbackUpload,plan.upload.slice(0,-1));
+assert.equal(plan.rollbackUpload.some(x=>x.name==='PRIVATE_ARRIVAL_GUIDE_ENABLED'),false);
+verifyResolved(plan.prior,settings);
 for(const wrong of [plan.expected.slice(1),[...plan.expected,{name:'PRIVATE_ARRIVAL_CONTENT',type:'r2_bucket'}],
  plan.expected.map(x=>x.name==='PRIVATE_ARRIVAL_GUIDE_ENABLED'?{...x,text:'true'}:x),
  plan.expected.map(x=>x.name==='service'?{...x,type:'inherit'}:x)]) assert.throws(()=>verifyResolved(plan.expected,wrong));

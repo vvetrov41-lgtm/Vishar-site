@@ -14,8 +14,9 @@ const EXTRA='MARKETING_CREATIVE_OBSERVATION_PILOT_AT';
 const P=Object.freeze([
  Object.freeze({name:'vishar-telegram-drain-production',workerId:'8198ec221f264331aea7585577a534d4',host:'telegram.vishartattoo.com',source:'85238c47658dd94a1c13963e98801cf814e0ae8d',
   previous:'7fb44417-1fc4-4ee9-9a75-df2d323d5eac',deployment:'79b0fb85-71ab-4f73-84cb-7cf116288d96',
-  tag:'5eb425890e5a0b821f107c59fca018099ebf0bf9',file:'telegram-drain-worker.js',out:'arrival-telegram-bundle',
-  bundle:'927b62604df8e2ec50d6082e7530ae6d6fb1a273550b7b1ba9d6ccf545c62cea',
+  tag:'5eb425890e5a0b821f107c59fca018099ebf0bf9',file:'telegram-production-scheduler.js',out:'arrival-telegram-bundle',
+  bundle:'df05df3f874b65b0d18e91650162ff7ef379091fa274dbaf71d5e23ebcb15aac',
+  oldBundle:'168348b8ef6a77441f0fb62ff8edf8af8d47842670193cd8821d5f253b99b2b8',
   settings:'b25c229dc59ac73102a4b832df06346706359e673fe262c29f5cae570948eb96',
   bindings:'ad36bb0a832f82915d57277e659a65d0a246a074f84ac7e6045a08fa901dba76',
   versionBindings:'503d8f649341ff7b05ecfc3b9b7d3cd926787f7ed07fdaa16fa0e7757de607de',
@@ -25,6 +26,7 @@ const P=Object.freeze([
   previous:'68b16741-458d-4d8d-9256-944613357adb',deployment:'fd44758a-1a19-4938-8141-9518fbc62d14',
   tag:null,file:'booking-host-production.js',out:'arrival-booking-bundle',
   bundle:'e2e95f85810af879408a6fc7976c5fee368f0354ac445e0b9319129b6716df61',
+  oldBundle:'a22bebaae52f99220c27b5cffcc5b4688b47aed2568ad60385052ea0f710b2e4',
   settings:'a37141c73c8a68b1c17a5d542cccd815fb1d7f5997da2510bee7ec1c717720e8',
   bindings:'73944401a15822e394f80fc9b81094dbf5289d88a50f4530e4697a04530d9d9d',
   versionBindings:'73944401a15822e394f80fc9b81094dbf5289d88a50f4530e4697a04530d9d9d',
@@ -61,7 +63,7 @@ export function planBindings(pin,settingsBindings,versionBindings){
  if(pin.extra)upload.push({name:extra[0].name,type:'plain_text',text:extra[0].text});
  const expected=[...prior];
  if(pin.extra){const flag={name:FLAG,type:'plain_text',text:'false'};upload.push(flag);expected.push(flag);}
- return {upload,expected:bindingSet(expected),prior};
+ return {upload,expected:bindingSet(expected),prior,rollbackUpload:upload.filter(x=>x.name!==FLAG)};
 }
 export function verifyResolved(expected,actual){need(equals(bindingSet(expected),bindingSet(actual)),'resolved_bindings_differ');}
 export function verifyDBEvidence(run,jobs,e){
@@ -132,20 +134,49 @@ function verifyVersion(p,s,version,expected,oldRuntime){
   &&equals(runtimeSettings(s.version.resources.script_runtime),runtimeSettings(oldRuntime)),'new_version_metadata');
  verifyResolved(expected,s.version.resources.bindings);
 }
+function exactModule(p,x,version,hash){
+ need(x?.id===version&&x.main_module===p.file&&x.modules?.length===1
+  &&x.modules[0].name===p.file&&x.modules[0].content_type==='application/javascript+module'
+  &&sha(Buffer.from(x.modules[0].content_base64??'','base64'))===hash,'version_module_drift');
+ return {name:p.file,content_type:'application/javascript+module',content_base64:x.modules[0].content_base64};
+}
+async function prepareRollback(cf,p,plan,old){
+ const resource='/workers/'+p.workerId+'/versions';
+ const raw=await cf(resource+'/'+p.previous+'?include=modules');
+ const module=exactModule(p,raw,p.previous,p.oldBundle);
+ verifyResolved(old.version.resources.bindings,raw.bindings);
+ // Booking's prior version has exactly the live bindings. Telegram has one
+ // additional live scalar missing from its previous version; create a rollback
+ // version with byte-identical old module and ALL current live bindings first.
+ if(!p.extra){verifyResolved(plan.prior,raw.bindings);return p.previous;}
+ const runtime=runtimeSettings(old.version.resources.script_runtime);
+ const tag='arrival-off-rollback:'+p.previous;
+ const x=await cf(resource+'?deploy=false','POST',{main_module:p.file,
+  annotations:{'workers/tag':tag,'workers/message':'Exact prior code and live bindings rollback'},
+  ...runtime,bindings:plan.rollbackUpload,modules:[module]});
+ need(uuid(x?.id)&&x.id!==p.previous,'rollback_version_invalid');
+ const exact=await cf(resource+'/'+x.id+'?include=modules');
+ exactModule(p,exact,x.id,p.oldBundle);verifyResolved(plan.prior,exact.bindings);
+ const snap=await snapshot(cf,p,x.id);
+ stableSettings(p,snap);need(snap.traffic.version===p.previous&&snap.traffic.deployment===p.deployment
+  &&snap.version.annotations?.['workers/tag']===tag
+  &&equals(runtimeSettings(snap.version.resources.script_runtime),runtime),'rollback_version_drift');
+ verifyResolved(plan.prior,snap.version.resources.bindings);
+ verifyResolved(plan.prior,snap.settings.bindings);
+ return x.id;
+}
 async function upload(cf,p,plan,old,e){
  const bytes=readFileSync(join(e.RUNNER_TEMP,p.out,p.file));need(sha(bytes)===p.bundle,'bundle_hash_drift');
  const runtime=old.version.resources.script_runtime;
  // Explicit version inheritance is supported ONLY on the Workers resource
  // version endpoint, not the legacy script version upload endpoint.
  const resource='/workers/'+p.workerId+'/versions';
- const x=await cf(resource,'POST',{main_module:p.file,annotations:{'workers/tag':p.source,'workers/message':'Private arrival OFF exact source'},
+ const x=await cf(resource+'?deploy=false','POST',{main_module:p.file,annotations:{'workers/tag':p.source,'workers/message':'Private arrival OFF exact source'},
   compatibility_date:runtime.compatibility_date,compatibility_flags:runtime.compatibility_flags??[],usage_model:runtime.usage_model,
   bindings:plan.upload,modules:[{name:p.file,content_type:'application/javascript+module',content_base64:bytes.toString('base64')}]});
  need(uuid(x?.id)&&x.id!==p.previous,'upload_version_invalid');
  const exact=await cf(resource+'/'+x.id+'?include=modules');
- need(exact.id===x.id&&exact.main_module===p.file&&exact.modules?.length===1
-  &&exact.modules[0].name===p.file&&exact.modules[0].content_type==='application/javascript+module'
-  &&sha(Buffer.from(exact.modules[0].content_base64??'','base64'))===p.bundle,'uploaded_module_drift');
+ exactModule(p,exact,x.id,p.bundle);
  verifyResolved(plan.expected,exact.bindings);
  const s=await snapshot(cf,p,x.id);
  need(s.traffic.version===p.previous&&s.traffic.deployment===p.deployment,'traffic_changed_on_upload');
@@ -159,7 +190,7 @@ async function unavailable(p){
  need(r.status===404&&/no-store/.test(r.headers.get('cache-control')??'')
   &&/noindex/.test(r.headers.get('x-robots-tag')??'')&&((await r.text()).includes('This link is unavailable')),'off_boundary_drift');
 }
-async function deploy(cf,p,version,plan,old){
+async function deploy(cf,p,version,rollbackVersion,plan,old){
  const baselineNow=await snapshot(cf,p,p.previous);baseline(p,baselineNow);
  const root='/scripts/'+p.name;
  const started=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:version,percentage:100}]});
@@ -173,22 +204,25 @@ async function deploy(cf,p,version,plan,old){
   // One exact rollback only if the new version is known to hold all traffic.
   const live=currentVersion(await cf(root+'/deployments'));
   need(live.version===version&&live.deployment===started.id,'rollback_uncertain');
-  const restored=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:p.previous,percentage:100}]});
-  const s=await snapshot(cf,p,p.previous);need(s.traffic.version===p.previous&&s.traffic.deployment===restored.id,'rollback_readback');
-  stableSettings(p,s);verifyResolved(plan.prior,s.settings.bindings);
-  throw new GateError('rolled_back_exact_previous_version');
+  const restored=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:rollbackVersion,percentage:100}]});
+  const s=await snapshot(cf,p,rollbackVersion);need(s.traffic.version===rollbackVersion&&s.traffic.deployment===restored.id,'rollback_readback');
+  stableSettings(p,s);verifyResolved(plan.prior,s.settings.bindings);verifyResolved(plan.prior,s.version.resources.bindings);
+  const rollback=await cf('/workers/'+p.workerId+'/versions/'+rollbackVersion+'?include=modules');
+  exactModule(p,rollback,rollbackVersion,p.oldBundle);
+  throw new GateError('rolled_back_exact_prior_code_and_bindings');
  }
  console.log(p.name+' exact OFF version active');
 }
 async function main(){
  const e=process.env;verifyOwner(e);verifyOperatorCI(e);await verifyDatabase(e);
- const cf=cfFactory(e), prior=[], plans=[], versions=[];
- // Verify and upload BOTH versions without traffic first; no partial activation.
+ const cf=cfFactory(e), prior=[], plans=[], versions=[], rollbacks=[];
+ // Verify and prepare exact rollback versions, then BOTH candidate versions without traffic.
  for(const p of P){const old=await snapshot(cf,p,p.previous);prior.push(old);plans.push(baseline(p,old));}
+ for(let i=0;i<P.length;i++)rollbacks.push(await prepareRollback(cf,P[i],plans[i],prior[i]));
  for(let i=0;i<P.length;i++)versions.push(await upload(cf,P[i],plans[i],prior[i],e));
  for(let i=0;i<P.length;i++){baseline(P[i],await snapshot(cf,P[i],P[i].previous));}
  // Telegram unavailable route first, then the fixed-origin Booking proxy.
- for(let i=0;i<P.length;i++)await deploy(cf,P[i],versions[i],plans[i],prior[i]);
+ for(let i=0;i<P.length;i++)await deploy(cf,P[i],versions[i],rollbacks[i],plans[i],prior[i]);
  console.log('Both exact predecessor-only arrival Workers OFF; no activation');
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
