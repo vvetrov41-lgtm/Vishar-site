@@ -24,6 +24,9 @@ export interface FinanceGoalParticipant {
   netGoal: number;
 }
 
+/** Goals in force from a month until the next version. */
+export type FinanceGoalsVersion = FinanceGoalsConfig & { from: GoalMonth };
+
 /** A calendar month in Europe/London. `month` is 1 to 12. */
 export interface GoalMonth {
   year: number;
@@ -127,7 +130,7 @@ export function parseFinanceGoalsConfig(value: unknown): FinanceGoalsConfig | nu
   if (!Array.isArray(people) || people.length !== 2) return null;
   if (!people.every((one) => one && typeof one.artistId === 'string' && one.artistId && isGoal(one.netGoal))) return null;
   const [first, second] = people as [FinanceGoalParticipant, FinanceGoalParticipant];
-  if (first.artistId === second.artistId) return null;
+  if (first.artistId === second.artistId || !Number.isSafeInteger(exactPence(first.netGoal)! + exactPence(second.netGoal)!)) return null;
   const surplusFrom = raw.surplusFrom ?? null;
   if (surplusFrom !== null && surplusFrom !== first.artistId && surplusFrom !== second.artistId) return null;
   return {
@@ -138,6 +141,30 @@ export function parseFinanceGoalsConfig(value: unknown): FinanceGoalsConfig | nu
     ],
     surplusFrom,
   };
+}
+
+/** All versions of one group, oldest first. One bad version turns the feature off. */
+export function parseGoalVersions(value: unknown): FinanceGoalsVersion[] | null {
+  if (!Array.isArray(value) || value.length === 0) return null;
+  const versions: FinanceGoalsVersion[] = [];
+  for (const raw of value) {
+    const config = parseFinanceGoalsConfig(raw);
+    const match = /^(\d{4})-(0[1-9]|1[0-2])-01$/.exec(String(raw?.from));
+    if (!config || !match) return null;
+    const version = { ...config, from: { year: Number(match[1]), month: Number(match[2]) } };
+    const last = versions[versions.length - 1];
+    if (last && (monthIndex(last.from) >= monthIndex(version.from)
+      || last.participants.some((one, index) => one.artistId !== version.participants[index].artistId))) return null;
+    versions.push(version);
+  }
+  return versions;
+}
+
+export const monthIndex = (month: GoalMonth) => month.year * 12 + month.month;
+
+/** The goals in force in a month, or null before the first. */
+export function goalsInForce(versions: readonly FinanceGoalsVersion[], month: GoalMonth): FinanceGoalsVersion | null {
+  return versions.filter((one) => monthIndex(one.from) <= monthIndex(month)).pop() ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -208,6 +235,7 @@ type Ahead = NonNullable<ReadyFigures['forecast']>;
 /** One bad, repeated or unknown entry hides the whole forecast. */
 function readForecasts(entries: readonly MonthForecast[], ids: readonly string[], window: Period): Map<string, Ahead> {
   const read = new Map<string, Ahead>();
+  if (!Array.isArray(entries)) return read;
   for (const entry of entries) {
     const net = nonNegativePence(entry?.net);
     const sessions = count(entry?.sessions);
@@ -262,10 +290,11 @@ function readArtist(participant: FinanceGoalParticipant, result: StatisticsResul
 
 function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
   const goal = first.goal + second.goal;
-  if (first.status !== 'ready' || second.status !== 'ready') {
+  // Gross bounds rent and net, so one check covers every money sum here.
+  if (first.status !== 'ready' || second.status !== 'ready' || !Number.isSafeInteger(first.gross + second.gross)) {
     const either = [first, second];
     return {
-      status: either.some((artist) => artist.status === 'unavailable') ? 'unavailable' : 'incomplete',
+      status: either.every((artist) => artist.status !== 'incomplete') || either.some((artist) => artist.status === 'unavailable') ? 'unavailable' : 'incomplete',
       goal,
       incompleteSessions: either.reduce((sum, artist) => sum + (artist.status === 'ready' ? 0 : artist.incompleteSessions), 0),
       unpaidSessions: first.unpaidSessions + second.unpaidSessions,
@@ -281,7 +310,7 @@ function combine(first: ArtistGoal, second: ArtistGoal): CombinedGoal {
     shortfall: Math.max(0, goal - net),
     paidSessions: first.paidSessions + second.paidSessions,
     unpaidSessions: first.unpaidSessions + second.unpaidSessions,
-    forecast: first.forecast && second.forecast
+    forecast: first.forecast && second.forecast && Number.isSafeInteger(first.forecast.net + second.forecast.net)
       ? {
           net: first.forecast.net + second.forecast.net,
           sessions: first.forecast.sessions + second.forecast.sessions,

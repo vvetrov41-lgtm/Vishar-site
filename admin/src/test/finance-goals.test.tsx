@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
 import { FinanceGoals } from '../components/FinanceGoals';
 import type { CrmClient } from '../lib/api';
 import {
@@ -9,7 +10,8 @@ import { LanguageProvider } from '../lib/i18n';
 import type { Period } from '../lib/statistics';
 import { readReserve, recordReserveEvent, type ReserveEvent, type ReservePlan } from '../lib/rent-reserve-plan';
 import { createStatisticsApi, type StatisticsStudioShare } from '../lib/statistics-api';
-import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope } from './finance-goals-fixtures';
+import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from './finance-goals-fixtures';
+import { renderWithSession, statisticsResult } from './fixtures';
 
 const OCT = goalMonthWindow({ year: 2026, month: 10 });
 const build = (a: StatisticsStudioShare | null, b: StatisticsStudioShare | null, config = syntheticConfig) =>
@@ -110,6 +112,8 @@ it('plans from a declared reserve within its cap, once per key, and carries the 
   const low = { ...syntheticPlan, declarations: [{ ...syntheticPlan.declarations[1], availableReserve: 100 }] };
   expect(b(low)).toMatchObject({ available: 10000 });
   expect(recordReserveEvent(low, view, event('allocate', 101))).toEqual({ refused: 'over_cap' });
+  // Unpaid rent caps the plan too.
+  expect(b({ ...low, declarations: [{ ...low.declarations[0], availableReserve: 400, unpaidRent: 60 }] })).toMatchObject({ available: 6000 });
   // The other artist has no opened month and no shortfall.
   expect(recordReserveEvent(syntheticPlan, view, event('allocate', 1, { artistId: A }))).toEqual({ refused: 'ineligible' });
 
@@ -133,7 +137,7 @@ it('plans from a declared reserve within its cap, once per key, and carries the 
   // Unknown, repeated or impossible input stops the plan.
   const [, declared] = syntheticPlan.declarations;
   for (const [declarations, reason] of [
-    [[], 'undeclared'], [[declared, declared], 'conflict'], [[{ ...declared, availableReserve: 541 }], 'invalid'],
+    [[], 'undeclared'], [[declared, declared], 'conflict'], [[{ ...declared, availableReserve: Number.NaN }], 'invalid'],
   ] as const) expect(b({ ...syntheticPlan, declarations: [...declarations] })).toMatchObject({ status: 'review', reason });
   expect(readReserve(planned, build(null, shareB), october)![1]).toMatchObject({ status: 'review', reason: 'figures', debt: { outstanding: 35000 } });
   // A late payment that lowers the shortfall asks for review; the plan is not cut silently.
@@ -182,6 +186,9 @@ it('treats malformed server figures as unknown, never zero, and plans nothing fr
   ]) {
     expect(buildFinanceGoals(syntheticConfig, good, OCT, [first, bad] as typeof first[])).toEqual(build(shareA, shareB));
   }
+  for (const source of [null, {}, 'x', 7]) {
+    expect(buildFinanceGoals(syntheticConfig, good, OCT, source as unknown as typeof first[])).toEqual(build(shareA, shareB));
+  }
 });
 
 it('reads both artists in one get_statistics call', async () => {
@@ -194,12 +201,12 @@ describe('goal rings', () => {
   const now = Date.parse('2026-10-14T09:00:00Z');
   const load = vi.fn(async (window: Period) => ({ statistics: statistics(window, shareA, shareB) }));
   const show = (props: Partial<Parameters<typeof FinanceGoals>[0]> = {}) => render(
-    <LanguageProvider><FinanceGoals config={syntheticConfig} scope={syntheticScope} load={load} now={now} {...props} /></LanguageProvider>,
+    <LanguageProvider><FinanceGoals versions={syntheticVersions} scope={syntheticScope} load={load} now={now} {...props} /></LanguageProvider>,
   );
 
   it('renders and reads nothing without configuration or without both artists in scope', () => {
     load.mockClear();
-    expect(show({ config: null }).container).toBeEmptyDOMElement();
+    expect(show({ versions: null }).container).toBeEmptyDOMElement();
     expect(show({ scope: syntheticScope.slice(0, 1) }).container).toBeEmptyDOMElement();
     expect(load).not.toHaveBeenCalled();
   });
@@ -239,4 +246,62 @@ describe('goal rings', () => {
     fireEvent.click(screen.getByRole('checkbox'));
     expect(screen.getByText('Confirmed ahead, net').nextSibling).toHaveTextContent('£870');
   });
+});
+
+it('mounts on Statistics only, and records one event per intended action', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date('2026-10-14T09:00:00Z'));
+  try {
+    let answer: unknown = null;
+    const writes: Record<string, unknown>[] = [];
+    const rpcHandlers = {
+      list_accessible_artists: () => ({ error: null, data: syntheticScope.map(({ id, name }) => (
+        { id, slug: id, display_name: name, timezone: 'Europe/London', default_currency: 'GBP', is_active: true })) }),
+      get_finance_goals: () => ({ data: answer, error: null }),
+      get_statistics: (args?: Record<string, unknown>) => ({ error: null, data: args?.p_artist_ids
+        ? statistics({ from: String(args.p_from), to: String(args.p_to) }, shareA, shareB) : statisticsResult(true) }),
+      record_rent_reserve_event: (args?: Record<string, unknown>) => {
+        writes.push(args!);
+        // The first answer is lost on the way back.
+        return writes.length === 1 ? { data: null, error: { message: 'Failed to fetch' } } : { data: { status: 'replayed' }, error: null };
+      },
+    };
+    const open = async (path: string) => {
+      const app = renderWithSession(<App />, { role: 'owner', path, rpcHandlers });
+      if (path === '/statistics') await screen.findByRole('heading', { level: 2, name: 'Headline' });
+      else await waitFor(() => expect(app.rpcCalls.some((call) => call.name === 'list_accessible_artists')).toBe(true));
+      return app;
+    };
+
+    // Not configured: the page is as before.
+    const off = await open('/statistics');
+    await waitFor(() => expect(off.rpcCalls.some((call) => call.name === 'get_finance_goals')).toBe(true));
+    expect(screen.queryByRole('heading', { name: 'Net goals' })).toBeNull();
+    expect(off.rpcCalls.filter((call) => call.name === 'get_statistics')).toHaveLength(1);
+    off.unmount();
+
+    answer = {
+      workspaceId: 'synthetic-workspace', versions: syntheticVersions, mayRecord: true,
+      plan: { enabled: true, currency: 'GBP', events: [],
+        declarations: [{ artistId: B, month: '2026-10-01', availableReserve: 400, unpaidRent: 540 }] },
+    };
+    const today = await open('/');
+    expect(today.rpcCalls.some((call) => call.name === 'get_finance_goals')).toBe(false);
+    today.unmount();
+
+    await open('/statistics');
+    fireEvent.click(await screen.findByRole('button', { name: /^Artist B/ }));
+    fireEvent.change(screen.getByLabelText('Amount, £'), { target: { value: '150' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Not confirmed');
+    fireEvent.click(screen.getByRole('button', { name: 'Record' }));
+    await waitFor(() => expect(writes).toHaveLength(2));
+    expect(writes[1]).toEqual(writes[0]);
+    expect(writes[0]).toMatchObject({
+      p_workspace_id: 'synthetic-workspace', p_artist_id: B, p_month: '2026-10-01', p_kind: 'allocate', p_amount_pence: 15000,
+      p_reserve_pence: 40000, p_unpaid_pence: 54000, p_seen_shortfall_pence: 22000, p_reverses: null, p_note: null,
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -5,8 +5,8 @@ import { FinanceGoals } from '../src/components/FinanceGoals';
 import { LanguageProvider, useLanguage } from '../src/lib/i18n';
 import type { StatisticsStudioShare } from '../src/lib/statistics-api';
 import { buildFinanceGoals, goalMonthWindow } from '../src/lib/finance-goals';
-import { recordReserveEvent, type ReserveEvent, type ReservePlan } from '../src/lib/rent-reserve-plan';
-import { forecasts, septemberShares, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope } from '../src/test/finance-goals-fixtures';
+import { recordReserveEvent, withDeclaration, type ReserveDeclaration, type ReserveEvent, type ReservePlan } from '../src/lib/rent-reserve-plan';
+import { forecasts, septemberShares, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope, syntheticVersions } from '../src/test/finance-goals-fixtures';
 import '../src/styles.css';
 import './goals.css';
 
@@ -31,7 +31,8 @@ function Preview() {
   const [plan, setPlan] = useState<ReservePlan | undefined>(CASES[0].plan);
   const ru = language === 'ru';
   const pairFor = (to: string): Pair => (Date.parse(to) > NOW || !(chosen.ahead || chosen.plan) ? chosen.pair : EARLIER);
-  const record = async (event: ReserveEvent) => {
+  const record = async (event: ReserveEvent | ReserveDeclaration) => {
+    if (event.kind === 'declare') return setPlan((before) => before && withDeclaration(before, event));
     const window = goalMonthWindow(event.month);
     const view = buildFinanceGoals(syntheticConfig, statistics(window, ...pairFor(window.to)), window);
     const result = plan && view ? recordReserveEvent(plan, view, event) : { refused: 'invalid' as const };
@@ -50,7 +51,7 @@ function Preview() {
       </div>
       <FinanceGoals
         key={chosen.id}
-        config={chosen.off ? null : syntheticConfig}
+        versions={chosen.off ? null : syntheticVersions}
         scope={syntheticScope}
         now={NOW}
         reservePlan={plan}

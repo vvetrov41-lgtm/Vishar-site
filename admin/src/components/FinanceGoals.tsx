@@ -12,15 +12,17 @@ import {
   goalMonthAt,
   goalMonthWindow,
   goalPercent,
-  parseFinanceGoalsConfig,
+  goalsInForce,
+  monthIndex,
+  parseGoalVersions,
   shiftGoalMonth,
   type ArtistGoal,
   type CombinedGoal,
-  type FinanceGoalsConfig,
+  type FinanceGoalsVersion,
   type MonthForecast,
 } from '../lib/finance-goals';
 import { financeGoalsCopy, type FinanceGoalsCopy } from '../lib/finance-goals-copy';
-import { readReserve, type ReserveEvent, type ReservePlan, type ReserveState } from '../lib/rent-reserve-plan';
+import { readReserve, type ReserveDeclaration, type ReserveEvent, type ReservePlan, type ReserveState } from '../lib/rent-reserve-plan';
 import { RentReservePlan } from './RentReservePlan';
 import { formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
@@ -29,8 +31,8 @@ import type { StatisticsResult } from '../lib/statistics-api';
 import './FinanceGoals.css';
 
 export interface FinanceGoalsProps {
-  /** Private, owner-controlled. Anything but a complete one renders nothing. */
-  config: unknown;
+  /** Private, owner-controlled, by first month. Anything but complete ones renders nothing. */
+  versions: unknown;
   /** Artists in the viewer's current scope. Both participants must be in it. */
   scope: readonly { id: string; name: string }[];
   load: (window: Period, artistIds: readonly string[]) => Promise<{
@@ -40,20 +42,21 @@ export interface FinanceGoalsProps {
   /** Private manual plan over a declared rent reserve. Absent: no trace of it. */
   reservePlan?: ReservePlan | null;
   /** Records one planning event. Without it the plan is read-only. */
-  onReserveEvent?: (event: ReserveEvent) => Promise<void>;
+  onReserveEvent?: (event: ReserveEvent | ReserveDeclaration) => Promise<void>;
   now?: number;
 }
 
-export function FinanceGoals({ config, now, ...rest }: FinanceGoalsProps) {
-  const goals = parseFinanceGoalsConfig(config);
-  if (!goals || !goals.participants.every((one) => rest.scope.some((artist) => artist.id === one.artistId))) return null;
-  return <GoalsCard config={goals} now={now ?? Date.now()} {...rest} />;
+export function FinanceGoals({ versions, now = Date.now(), ...rest }: FinanceGoalsProps) {
+  const goals = parseGoalVersions(versions);
+  if (!goals || !goalsInForce(goals, goalMonthAt(now))
+    || !goals[0].participants.every((one) => rest.scope.some((artist) => artist.id === one.artistId))) return null;
+  return <GoalsCard versions={goals} now={now} {...rest} />;
 }
 
 type RingKey = 'combined' | 0 | 1;
 
-function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Omit<FinanceGoalsProps, 'config' | 'now'> & {
-  config: FinanceGoalsConfig;
+function GoalsCard({ versions, scope, load, now, reservePlan, onReserveEvent }: Omit<FinanceGoalsProps, 'versions' | 'now'> & {
+  versions: FinanceGoalsVersion[];
   now: number;
 }) {
   const { language, locale } = useLanguage();
@@ -62,11 +65,14 @@ function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Om
   const [back, setBack] = useState(0);
   const [open, setOpen] = useState<RingKey | null>(null);
   const [withForecast, setWithForecast] = useState(false);
+  const [refusals, setRefusals] = useState(0);
 
   const month = shiftGoalMonth(goalMonthAt(now), -back);
+  const first = monthIndex(versions[0].from) >= monthIndex(month);
+  const config = goalsInForce(versions, month) ?? versions[0];
   const window = goalMonthWindow(month);
   const ids = config.participants.map((one) => one.artistId);
-  const { data, error, loading, reload } = useAsync(() => load(window, ids), [window.from, window.to, ids.join()]);
+  const { data, error, loading, reload } = useAsync(() => load(window, ids), [window.from, window.to, ids.join(), refusals]);
   // While another month loads, useAsync still holds the previous answer.
   // buildFinanceGoals refuses it, so one month never wears another's name.
   const view = data && !error ? buildFinanceGoals(config, data.statistics, window, data.forecasts) : null;
@@ -79,6 +85,10 @@ function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Om
   const hasForecast = view !== null
     && [view.combined, ...view.artists].some((goal) => goal.status === 'ready' && goal.forecast !== null);
   const showForecast = hasForecast && withForecast;
+
+  // A refusal usually means the figures moved, so read them again.
+  const record = onReserveEvent && ((event: ReserveEvent | ReserveDeclaration) =>
+    onReserveEvent(event).catch((cause: unknown) => { setRefusals((count) => count + 1); throw cause; }));
 
   const closeOnEscape = (event: KeyboardEvent) => {
     if (event.key !== 'Escape' || open === null) return;
@@ -110,7 +120,7 @@ function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Om
       <header className="finance-goals-head">
         <h2 id={`${id}-title`}>{copy.title}</h2>
         <div className="finance-goals-month">
-          <button type="button" aria-label={copy.previous} onClick={() => setBack(back + 1)}>‹</button>
+          <button type="button" aria-label={copy.previous} disabled={first} onClick={() => setBack(back + 1)}>‹</button>
           <span aria-live="polite">{monthName}</span>
           <button type="button" aria-label={copy.next} disabled={back === 0} onClick={() => setBack(back - 1)}>›</button>
         </div>
@@ -136,7 +146,7 @@ function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Om
                   state={openedReserve}
                   month={month}
                   current={back === 0}
-                  onRecord={onReserveEvent}
+                  onRecord={record}
                   copy={copy.reserve}
                   amount={(value) => money(value, language)}
                 />

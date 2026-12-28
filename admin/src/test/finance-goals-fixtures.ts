@@ -16,6 +16,9 @@ export const syntheticConfig: FinanceGoalsConfig = {
   surplusFrom: A,
 };
 
+/** As the server returns it: goals by first month. */
+export const syntheticVersions = [{ from: '2026-08-01', ...syntheticConfig }];
+
 export function share(sessions: number, gross: number, rent: number, extra: Partial<StatisticsStudioShare> = {}): StatisticsStudioShare {
   return {
     currency: 'GBP', gross, studio_fee: rent, artist_net: gross - rent, effective_percent: null,

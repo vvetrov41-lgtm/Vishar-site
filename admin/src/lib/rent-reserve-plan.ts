@@ -9,7 +9,7 @@
 //
 // Input amounts are pounds, results whole pence. Contract: specs/finance-goal-rings.
 
-import { exactPence, type ArtistGoal, type FinanceGoalsView, type GoalMonth } from './finance-goals';
+import { exactPence, monthIndex, type ArtistGoal, type FinanceGoalsView, type GoalMonth } from './finance-goals';
 
 export type ReserveEventKind =
   /** Counts reserve towards the month's goal and adds the same rent debt. */
@@ -35,6 +35,19 @@ export interface ReserveEvent {
   reverses?: string;
   /** Required for `reverse` and `adjust`. */
   note?: string;
+  /** `allocate`: the figures it was decided on, in pounds. Refused if they moved. */
+  seen?: { shortfall: number; availableReserve: number; unpaidRent: number };
+}
+
+/** The owner opens a month to settle it and states both amounts. Never by a date. */
+export interface ReserveDeclaration {
+  key: string;
+  artistId: string;
+  month: GoalMonth;
+  kind: 'declare';
+  /** Pounds; zero is a statement, a blank is not. */
+  availableReserve: number;
+  unpaidRent: number;
 }
 
 export interface ReservePlan {
@@ -83,8 +96,14 @@ export type ReserveState = { artistId: string; allocations: { key: string; amoun
     }
 );
 
-const monthIndex = (month: GoalMonth) => month.year * 12 + month.month;
 const sameMonth = (a: GoalMonth, b: GoalMonth) => monthIndex(a) === monthIndex(b);
+
+/** The plan with one more statement for a month; the latest one counts. */
+export function withDeclaration(plan: ReservePlan, { artistId, month, availableReserve, unpaidRent }: ReserveDeclaration): ReservePlan {
+  const others = plan.declarations.filter((one) => one.artistId !== artistId || !sameMonth(one.month, month));
+  const declarations = [...others, { artistId, month, availableReserve, unpaidRent }];
+  return { ...plan, eligible: declarations, declarations };
+}
 
 /** A typed amount in pounds, or null. */
 export function parsePounds(text: string): number | null {
@@ -148,7 +167,7 @@ function readLog(events: readonly ReserveEvent[], artistId: string, shown: GoalM
       change = -amount;
     }
     running += change;
-    if (running < 0) return null;
+    if (running < 0 || !Number.isSafeInteger(running)) return null;
     if (monthIndex(event.month) > monthIndex(shown)) continue;
     debt.outstanding = running;
     if (!sameMonth(event.month, shown)) debt.carried = running;
@@ -198,12 +217,11 @@ function readArtistReserve(plan: ReservePlan, view: FinanceGoalsView, artist: Ar
   if (declared.length !== 1) return review(declared.length ? 'conflict' : 'undeclared', log);
   const reserve = exactPence(declared[0].availableReserve);
   const unpaid = exactPence(declared[0].unpaidRent);
-  // Money set aside for rent that is still owed cannot exceed that rent.
-  if (reserve === null || unpaid === null || reserve < 0 || reserve > unpaid) return review('invalid', log);
+  if (reserve === null || unpaid === null || reserve < 0 || unpaid < 0) return review('invalid', log);
   // The shortfall depends on the other artist's surplus, so both must be known.
   if (artist.status !== 'ready' || view.combined.status !== 'ready') return review('figures', log);
 
-  const cap = Math.min(artist.remaining, reserve);
+  const cap = Math.min(artist.remaining, reserve, unpaid);
   // Also reached later, when a late payment lowers the shortfall.
   if (allocated > cap) return review('over_cap', log);
   return {

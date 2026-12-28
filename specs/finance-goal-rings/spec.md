@@ -3,8 +3,8 @@
 Three rings for a calendar month: both artists together, then each on their own.
 They answer one question: how close is this month's net to the goal?
 
-Status: source only. Not mounted on any screen, no configuration exists, nothing
-is deployed. All figures, names and ids in this folder, the tests and the preview
+Status: source only, not merged or deployed. The card is mounted on Statistics and stays
+invisible until the owner enters a private configuration ([release](release.md)). All figures, names and ids in this folder, the tests and the preview
 are invented. Real goals and the two participants never enter this public repository.
 
 ## Figures
@@ -34,13 +34,14 @@ Rent is calculated, not proof of a transfer. Deposits and receipts are not read.
 6. Confirmed future work is an optional thin arc, off at first, never part of net.
    One bad, repeated or unknown entry, or another source, hides it whole.
 7. No configuration, a malformed one, or a participant outside the viewer's artist
-   scope: the card does not render and nothing is read.
+   scope: the card does not render and no figure is read. The same when the page is
+   filtered to an artist outside the pair.
 
 Server figures are taken as they are or not at all. Amounts must be real numbers in exact
 pounds and pence, counts whole and not negative, value less rent equal to net, and the
 answer for exactly the two artists, once each. A missing, blank, null or contradictory
 field makes that artist unavailable. It is never read as zero, and nothing can be planned
-from it. The figures are aggregates, so counting each session once is the server's part.
+from it. A sum too large to be exact counts as unknown. The figures are aggregates, so counting each session once is the server's part.
 
 ## What the server cannot answer yet
 
@@ -48,6 +49,20 @@ from it. The figures are aggregates, so counting each session once is the server
 now on with no month boundary, includes estimates, and is before rent. Rent is capped
 per session, so it cannot be taken from the sum. `MonthForecast` is a separate input
 and the switch stays hidden until the server supplies it (plan, step 3).
+
+## Who sees and who records
+
+A group is two artists and the exact workspace of each, private in the database. A viewer
+needs a row naming them **and** `view_finance` on both artists. Three levels:
+
+| Level | Goals and net | Reserve and debt | Record |
+| --- | --- | --- | --- |
+| `goals` | yes | no | no |
+| `plan_view` | yes | yes | no |
+| `plan_record` | yes | yes | only an owner of the installation or of both workspaces |
+
+Every other case gets the same empty answer, with no reason. That includes a delegated
+client token, an artist who moved to another workspace, and a viewer named in two groups.
 
 ## Rent reserve plan
 
@@ -63,21 +78,22 @@ declaration, and neither is ever derived.
 8. Off without an enabled private plan. The owner opens one artist's month to settle it,
    when they decide: no calendar cutoff, since the last working day can come before the
    month ends, and nothing opens or applies itself. It takes one
-   declaration for that month: reserve available and rent unpaid. A reserve above the
-   unpaid rent is refused.
-9. A month's planned total is at most the smaller of the goal shortfall **after credit**
-   and the declared reserve. Every amount is typed and submitted by a person.
+   statement for that month: reserve available and rent unpaid. Restating either adds
+   an event; the latest one counts.
+9. A month's planned total is at most the smallest of the goal shortfall **after credit**,
+   the declared reserve and the declared unpaid rent. Every amount is typed and submitted by a person.
 10. Net, credited progress and planned progress are three separate lines. The percent
     and the combined ring stay earned net only; the combined breakdown names the planned
     sum as not earned. A plan creates no surplus and no credit.
 11. Events are append-only: `allocate`, `reverse` (cancels one allocation, progress and
     debt), `repay` and `adjust` (debt only). `reverse` and `adjust` need a reason.
-12. The same key and content counts once. The same key with other content, a second
-    declaration, or a log that takes debt below zero stops the plan for review.
+12. The same key and content counts once. The same key with other content, or a log that takes debt below zero stops the plan for review.
 13. Unknown figures, no declaration or no access: nothing can be planned. Debt already
     recorded stays visible while its own log is sound.
 14. If a late payment lowers the shortfall below what was planned, the month asks for
     review. The plan is not cut silently; the owner cancels or corrects it.
+    The server checks 8 to 13 again, one writer at a time, on figures it reads itself.
+    It refuses an allocation decided on a shortfall, reserve or rent that has since moved.
 15. Debt at a month is the sum of events up to that month. Repayments and adjustments are
     noted in the current month, so past months do not change.
 
