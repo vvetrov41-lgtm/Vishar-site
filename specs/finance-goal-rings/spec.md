@@ -42,14 +42,50 @@ now on with no month boundary, includes estimates, and is before rent. Rent is c
 per session, so it cannot be taken from the sum. `MonthForecast` is a separate input
 and the switch stays hidden until the server supplies it (plan, step 3).
 
+## Rent reserve plan
+
+When a net salary goal is not reached, the owner may count part of a rent reserve
+towards it by hand. That leaves rent debt, shown on its own line and carried forward
+until a repayment or adjustment is noted.
+
+It is a planning note. It is not a transfer, payment, receipt or ledger entry, and it
+never marks rent as paid. Statistics calculates studio rent; it does not show that a
+reserve exists or that rent is unpaid. Both amounts come only from the owner's
+declaration, and neither is ever derived.
+
+8. Off without an enabled private plan. An artist and month must be opened by the owner,
+   with one declaration for that month: reserve available and rent unpaid. A reserve
+   above the unpaid rent is refused.
+9. A month's planned total is at most the smaller of the goal shortfall **after credit**
+   and the declared reserve. Every amount is typed and submitted by a person.
+10. Net, credited progress and planned progress are three separate lines. The percent
+    and the combined ring stay earned net only; the combined breakdown names the planned
+    sum as not earned. A plan creates no surplus and no credit.
+11. Events are append-only: `allocate`, `reverse` (cancels one allocation, progress and
+    debt), `repay` and `adjust` (debt only). `reverse` and `adjust` need a reason.
+12. The same key and content counts once. The same key with other content, a second
+    declaration, or a log that takes debt below zero stops the plan for review.
+13. Unknown figures, no declaration or no access: nothing can be planned. Debt already
+    recorded stays visible while its own log is sound.
+14. If a late payment lowers the shortfall below what was planned, the month asks for
+    review. The plan is not cut silently; the owner cancels or corrects it.
+15. Debt at a month is the sum of events up to that month. Repayments and adjustments are
+    noted in the current month, so past months do not change.
+
+A declaration means: what is available now, before this month's allocations and after
+everything planned in earlier months.
+
 ## Interaction
 
 - Each ring is a button. Tap, click, Enter or Space opens one breakdown below; Escape
   closes it and keeps focus. Controls are at least 44 px; it fits 320 px.
 - Breakdown: session value, rent, net, goal, short or above, credit, share of the
   combined net, paid and unpaid counts.
-- Own progress is a solid arc, credit is cut into strokes, confirmed work is thin.
+- Own progress is a solid arc, credit is cut into strokes, a planned amount is an
+  outline, confirmed work is thin.
   None relies on colour, and the text says the same. Reduced motion stops the arcs.
+- The plan sits under the artist's breakdown: declared amounts, debt, one form. It offers
+  only what is possible now, and a retry after a lost answer reuses its key.
 - The percent is the artist's own net and rounds down, so 99.9% never reads as reached.
 
 ## Placement

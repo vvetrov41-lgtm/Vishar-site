@@ -2,6 +2,7 @@
 // Prices behind them: A nine sessions at 700 (rent 180 each), B six at 500
 // (rent 150 each).
 import type { FinanceGoalsConfig, MonthForecast } from '../lib/finance-goals';
+import type { ReservePlan } from '../lib/rent-reserve-plan';
 import type { Period } from '../lib/statistics';
 import type { StatisticsResult, StatisticsStudioShare } from '../lib/statistics-api';
 
@@ -38,3 +39,18 @@ export function forecasts(window: Period): MonthForecast[] {
     { artistId: B, ...window, currency: 'GBP', net: 350, sessions: 1, unpricedSessions: 1 },
   ];
 }
+
+/** September: neither artist reaches the goal and there is no surplus to credit. */
+export const septemberShares = [share(7, 4900, 1260), share(8, 4000, 1200)] as const;
+
+/** B planned 150 in September and may plan again in October. */
+export const syntheticPlan: ReservePlan = {
+  enabled: true,
+  currency: 'GBP',
+  eligible: [{ artistId: B, month: { year: 2026, month: 9 } }, { artistId: B, month: { year: 2026, month: 10 } }],
+  declarations: [
+    { artistId: B, month: { year: 2026, month: 9 }, availableReserve: 180, unpaidRent: 240 },
+    { artistId: B, month: { year: 2026, month: 10 }, availableReserve: 400, unpaidRent: 540 },
+  ],
+  events: [{ key: 'synthetic-1', artistId: B, month: { year: 2026, month: 9 }, kind: 'allocate', amount: 150 }],
+};

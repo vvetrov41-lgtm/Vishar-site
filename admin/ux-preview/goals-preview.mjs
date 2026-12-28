@@ -29,7 +29,7 @@ const executablePath = '/opt/pw-browsers/chromium';
 const browser = await chromium.launch(existsSync(executablePath) ? { executablePath } : {});
 const problems = [];
 try {
-  for (const [name, width, language] of [['narrow', 320, 'ru'], ['phone', 390, 'ru'], ['desktop', 1280, 'en']]) {
+  await Promise.all([['narrow', 320, 'ru'], ['phone', 390, 'ru'], ['desktop', 1280, 'en']].map(async ([name, width, language]) => {
     const page = await browser.newPage({ viewport: { width, height: 900 }, deviceScaleFactor: 2, timezoneId: 'America/New_York' });
     page.on('pageerror', (error) => problems.push(`${name}: ${error}`));
     await page.addInitScript((lang) => localStorage.setItem('vishar-crm-language', lang), language);
@@ -49,8 +49,24 @@ try {
     await page.keyboard.press('Enter');
     if (await ring.nth(2).getAttribute('aria-expanded') !== 'true') problems.push(`${name}: Enter did not open the ring`);
     await shot('open');
+    // Plan 150 of the 220 allowed, then try to go over what is left.
+    const form = page.locator('.rent-reserve form');
+    await form.locator('input').fill('150');
+    await form.locator('button').click();
+    await page.locator('.finance-goal .planned').waitFor();
+    await form.locator('input').fill('70.01');
+    await form.locator('button').click();
+    if (!(await form.locator('[role=alert]').count())) problems.push(`${name}: an amount over the cap was accepted`);
+    await shot('planned');
+    if (!/96%/.test(await ring.first().innerText()) || !/70%/.test(await ring.nth(2).innerText())) problems.push(`${name}: planning changed earned progress`);
+    await page.locator('.finance-goals-month button').first().click();
+    await page.waitForTimeout(100);
+    await shot('previous');
+    await page.locator('.finance-goals-month button').last().click();
+    await ring.nth(2).focus();
     await page.keyboard.press('Escape');
     if (await page.locator('.finance-goals-detail').count()) problems.push(`${name}: Escape did not close the detail`);
+    await page.locator('[data-case="credit"]').click();
     await ring.first().click();
     await page.locator('.finance-goals-toggle input').check();
     await shot('forecast');
@@ -64,7 +80,7 @@ try {
     await page.locator('[data-case="off"]').click();
     if (await page.locator('.finance-goals').count()) problems.push(`${name}: the card shows without configuration`);
     await page.close();
-  }
+  }));
 } finally {
   await browser.close();
 }

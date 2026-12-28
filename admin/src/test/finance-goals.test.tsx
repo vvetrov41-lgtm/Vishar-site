@@ -7,8 +7,9 @@ import {
 } from '../lib/finance-goals';
 import { LanguageProvider } from '../lib/i18n';
 import type { Period } from '../lib/statistics';
+import { readReserve, recordReserveEvent, type ReserveEvent, type ReservePlan } from '../lib/rent-reserve-plan';
 import { createStatisticsApi, type StatisticsStudioShare } from '../lib/statistics-api';
-import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticScope } from './finance-goals-fixtures';
+import { A, B, forecasts, share, shareA, shareB, statistics, syntheticConfig, syntheticPlan, syntheticScope } from './finance-goals-fixtures';
 
 const OCT = goalMonthWindow({ year: 2026, month: 10 });
 const build = (a: StatisticsStudioShare | null, b: StatisticsStudioShare | null, config = syntheticConfig) =>
@@ -84,6 +85,63 @@ describe('goal figures', () => {
     expect({ ...ahead.artists[1], forecast: null }).toEqual(plain.artists[1]);
   });
   it('rounds progress down', () => expect(goalPercent(299999, 300000)).toBe(99));
+});
+
+it('plans from a declared reserve within its cap, once per key, and carries the debt', () => {
+  const october = { year: 2026, month: 10 };
+  const view = build(shareA, shareB);
+  const untouched = structuredClone(view);
+  const b = (plan: ReservePlan, month = october) => readReserve(plan, view, month)![1];
+  const event = (kind: ReserveEvent['kind'], amount: number, extra: Partial<ReserveEvent> = {}): ReserveEvent =>
+    ({ key: `${kind}-${amount}`, artistId: B, month: october, kind, amount, ...extra });
+  const after = (plan: ReservePlan, next: ReserveEvent) => {
+    const result = recordReserveEvent(plan, view, next);
+    if ('refused' in result) throw new Error(result.refused);
+    return result.plan;
+  };
+
+  // Off without a plan; nothing is allocated by itself; September's debt is carried.
+  expect(readReserve(null, view, october)).toBeNull();
+  expect(readReserve({ ...syntheticPlan, enabled: false }, view, october)).toBeNull();
+  expect(b(syntheticPlan)).toMatchObject({ status: 'ready', allocated: 0, available: 22000, debt: { carried: 15000, outstanding: 15000 } });
+
+  // Cap: the shortfall after credit (220), then a lower declared reserve.
+  expect(recordReserveEvent(syntheticPlan, view, event('allocate', 220.01))).toEqual({ refused: 'over_cap' });
+  const low = { ...syntheticPlan, declarations: [{ ...syntheticPlan.declarations[1], availableReserve: 100 }] };
+  expect(b(low)).toMatchObject({ available: 10000 });
+  expect(recordReserveEvent(low, view, event('allocate', 101))).toEqual({ refused: 'over_cap' });
+  // The other artist has no opened month and no shortfall.
+  expect(recordReserveEvent(syntheticPlan, view, event('allocate', 1, { artistId: A }))).toEqual({ refused: 'ineligible' });
+
+  // Replay counts once, in the write path and in a log that holds it twice.
+  const planned = after(syntheticPlan, event('allocate', 200));
+  expect(recordReserveEvent(planned, view, event('allocate', 200))).toEqual({ plan: planned });
+  expect(b({ ...planned, events: [...planned.events, event('allocate', 200)] })).toEqual(b(planned));
+  expect(b(planned)).toMatchObject({ allocated: 20000, available: 2000, remaining: 2000, debt: { carried: 15000, added: 20000, outstanding: 35000 } });
+  expect(recordReserveEvent(planned, view, event('allocate', 5, { key: 'allocate-200' }))).toEqual({ refused: 'conflict' });
+
+  // Debt outlives the month until it is repaid or adjusted, never below zero.
+  const repaid = after(planned, event('repay', 120));
+  const settled = after(repaid, event('adjust', -30, { note: 'synthetic' }));
+  expect(b(settled)).toMatchObject({ allocated: 20000, debt: { repaid: 12000, adjusted: -3000, outstanding: 20000 } });
+  expect(b(settled, { year: 2026, month: 11 })).toMatchObject({ allocated: 0, debt: { carried: 20000, added: 0, outstanding: 20000 } });
+  expect(recordReserveEvent(settled, view, event('repay', 200.01))).toEqual({ refused: 'conflict' });
+  // Cancelling removes the progress and its debt together.
+  expect(b(after(planned, event('reverse', 200, { reverses: 'allocate-200', note: 'synthetic' }))))
+    .toMatchObject({ allocated: 0, debt: { added: 0, outstanding: 15000 } });
+
+  // Unknown, repeated or impossible input stops the plan.
+  const [, declared] = syntheticPlan.declarations;
+  for (const [declarations, reason] of [
+    [[], 'undeclared'], [[declared, declared], 'conflict'], [[{ ...declared, availableReserve: 541 }], 'invalid'],
+  ] as const) expect(b({ ...syntheticPlan, declarations: [...declarations] })).toMatchObject({ status: 'review', reason });
+  expect(readReserve(planned, build(null, shareB), october)![1]).toMatchObject({ status: 'review', reason: 'figures', debt: { outstanding: 35000 } });
+  // A late payment that lowers the shortfall asks for review; the plan is not cut silently.
+  expect(readReserve(planned, build(shareA, share(7, 3150, 945)), october)![1]).toMatchObject({ status: 'review', reason: 'over_cap' });
+
+  // Earned net, credit and the combined total never change.
+  expect(view).toEqual(untouched);
+  expect(view.combined).toMatchObject({ net: 678000, shortfall: 22000 });
 });
 
 it('reads both artists in one get_statistics call', async () => {

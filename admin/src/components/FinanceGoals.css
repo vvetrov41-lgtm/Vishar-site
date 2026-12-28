@@ -1,5 +1,6 @@
 /* Net goal rings. Existing tokens only. The own arc is solid, the credited one
- * is cut into strokes and the confirmed one is thin, so none relies on colour. */
+ * is cut into strokes, the planned one is an outline and the confirmed one is
+ * thin, so none relies on colour. */
 
 .finance-goals-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; }
 .finance-goals .finance-goals-head h2 { margin: 0; }
@@ -22,6 +23,8 @@
 .finance-goal .track.is-missing { stroke: var(--border-strong); stroke-width: 2; stroke-dasharray: 2 2; }
 .finance-goal .own { stroke: var(--accent); }
 .finance-goal .credited { stroke: var(--text); }
+.finance-goal .planned { stroke: var(--text); }
+.finance-goal .planned-core { stroke: var(--surface); stroke-width: 6; }
 .finance-goal .ahead { stroke: var(--muted); stroke-width: 2.5; }
 .finance-goal-percent { position: absolute; font-size: 1.15rem; font-weight: 550; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
 .finance-goal-net { font-weight: 550; font-variant-numeric: tabular-nums; }
@@ -35,6 +38,14 @@
 .finance-goals-detail dd { margin: 0; flex: none; font-variant-numeric: tabular-nums; }
 .finance-goals-detail .is-total dt, .finance-goals-detail .is-total dd { color: var(--text); font-weight: 600; }
 .finance-goals-detail p { margin: 10px 0 0; font-size: 0.82rem; color: var(--muted); }
+.rent-reserve { margin-top: 16px; }
+.rent-reserve h3 { margin: 0; }
+.rent-reserve h4 { margin: 16px 0 0; font-size: 0.88rem; font-weight: 600; }
+.rent-reserve p.rent-reserve-review { color: var(--warn); }
+.rent-reserve form { display: grid; gap: 10px; margin-top: 14px; }
+.rent-reserve label { display: grid; gap: 4px; margin: 0; font-size: 0.82rem; color: var(--muted); }
+.rent-reserve form button { justify-self: start; }
+.rent-reserve p[role='alert'] { margin: 0; color: var(--danger); }
 .finance-goals-basis { margin: 10px 0 0; font-size: 0.78rem; color: var(--muted); }
 .finance-goals-toggle { display: flex; align-items: center; gap: 10px; min-height: var(--tap); margin: 4px 0 0; font-size: 0.85rem; }
 .finance-goals-toggle input { width: 20px; height: 20px; min-height: 0; margin: 0; flex: none; }

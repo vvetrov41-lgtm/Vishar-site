@@ -20,6 +20,8 @@ import {
   type MonthForecast,
 } from '../lib/finance-goals';
 import { financeGoalsCopy, type FinanceGoalsCopy } from '../lib/finance-goals-copy';
+import { readReserve, type ReserveEvent, type ReservePlan, type ReserveState } from '../lib/rent-reserve-plan';
+import { RentReservePlan } from './RentReservePlan';
 import { formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import type { Period } from '../lib/statistics';
@@ -35,18 +37,22 @@ export interface FinanceGoalsProps {
     statistics: StatisticsResult;
     forecasts?: readonly MonthForecast[];
   }>;
+  /** Private manual plan over a declared rent reserve. Absent: no trace of it. */
+  reservePlan?: ReservePlan | null;
+  /** Records one planning event. Without it the plan is read-only. */
+  onReserveEvent?: (event: ReserveEvent) => Promise<void>;
   now?: number;
 }
 
-export function FinanceGoals({ config, scope, load, now }: FinanceGoalsProps) {
+export function FinanceGoals({ config, now, ...rest }: FinanceGoalsProps) {
   const goals = parseFinanceGoalsConfig(config);
-  if (!goals || !goals.participants.every((one) => scope.some((artist) => artist.id === one.artistId))) return null;
-  return <GoalsCard config={goals} scope={scope} load={load} now={now ?? Date.now()} />;
+  if (!goals || !goals.participants.every((one) => rest.scope.some((artist) => artist.id === one.artistId))) return null;
+  return <GoalsCard config={goals} now={now ?? Date.now()} {...rest} />;
 }
 
 type RingKey = 'combined' | 0 | 1;
 
-function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config' | 'now'> & {
+function GoalsCard({ config, scope, load, now, reservePlan, onReserveEvent }: Omit<FinanceGoalsProps, 'config' | 'now'> & {
   config: FinanceGoalsConfig;
   now: number;
 }) {
@@ -64,6 +70,8 @@ function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config
   // While another month loads, useAsync still holds the previous answer.
   // buildFinanceGoals refuses it, so one month never wears another's name.
   const view = data && !error ? buildFinanceGoals(config, data.statistics, window, data.forecasts) : null;
+
+  const reserves = view ? readReserve(reservePlan, view, month) : null;
 
   const nameOf = (artistId: string) => scope.find((artist) => artist.id === artistId)?.name ?? '';
   const monthName = new Intl.DateTimeFormat(locale, { month: 'long', year: 'numeric', timeZone: 'UTC' })
@@ -85,6 +93,7 @@ function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config
       controls={`${id}-detail`}
       name={name}
       goal={goal}
+      planned={plannedOf(reserves, goal)}
       open={open === key}
       onToggle={() => setOpen(open === key ? null : key)}
       showForecast={showForecast}
@@ -93,6 +102,8 @@ function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config
     />
   );
   const opened = view === null || open === null ? null : open === 'combined' ? view.combined : view.artists[open];
+  const openedReserve = opened && 'artistId' in opened
+    ? reserves?.find((state) => state.artistId === opened.artistId) : undefined;
 
   return (
     <section className="card finance-goals" aria-labelledby={`${id}-title`} onKeyDown={closeOnEscape}>
@@ -118,7 +129,18 @@ function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config
               role="group"
               aria-labelledby={`${id}-ring-${open}`}
             >
-              <GoalDetail goal={opened} artists={view.artists} nameOf={nameOf} showForecast={showForecast} copy={copy} language={language} />
+              <GoalDetail goal={opened} artists={view.artists} nameOf={nameOf} showForecast={showForecast} reserves={reserves} copy={copy} language={language} />
+              {openedReserve ? (
+                <RentReservePlan
+                  key={`${openedReserve.artistId} ${window.from}`}
+                  state={openedReserve}
+                  month={month}
+                  current={back === 0}
+                  onRecord={onReserveEvent}
+                  copy={copy.reserve}
+                  amount={(value) => money(value, language)}
+                />
+              ) : null}
             </div>
           ) : null}
           <p className="finance-goals-basis">{copy.basis}</p>
@@ -135,14 +157,22 @@ function GoalsCard({ config, scope, load, now }: Omit<FinanceGoalsProps, 'config
   );
 }
 
+/** Planned progress of one artist. The combined ring stays earned net only. */
+function plannedOf(reserves: ReserveState[] | null, goal: ArtistGoal | CombinedGoal): number {
+  if (!('artistId' in goal)) return 0;
+  const state = reserves?.find((one) => one.artistId === goal.artistId);
+  return state?.status === 'ready' ? state.allocated : 0;
+}
+
 const money = (value: number, language: Language) =>
   formatMoney(value / 100, 'GBP', language).replace(/[.,]00(?=\D*$)/, '');
 
-function GoalRing({ id, controls, name, goal, open, onToggle, showForecast, copy, language }: {
+function GoalRing({ id, controls, name, goal, planned, open, onToggle, showForecast, copy, language }: {
   id: string;
   controls: string;
   name: string;
   goal: ArtistGoal | CombinedGoal;
+  planned: number;
   open: boolean;
   onToggle: () => void;
   showForecast: boolean;
@@ -153,8 +183,9 @@ function GoalRing({ id, controls, name, goal, open, onToggle, showForecast, copy
   const credited = ready && 'creditedIn' in goal ? goal.creditedIn : 0;
   const own = ready ? Math.min(100, (goal.net * 100) / goal.goal) : 0;
   const credit = ready ? Math.min(100 - own, (credited * 100) / goal.goal) : 0;
+  const plan = ready ? Math.min(100 - own - credit, (planned * 100) / goal.goal) : 0;
   const ahead = ready && showForecast && goal.forecast
-    ? Math.min(100 - own - credit, (goal.forecast.net * 100) / goal.goal) : 0;
+    ? Math.min(100 - own - credit - plan, (goal.forecast.net * 100) / goal.goal) : 0;
 
   return (
     <button
@@ -171,7 +202,10 @@ function GoalRing({ id, controls, name, goal, open, onToggle, showForecast, copy
           <circle className={ready ? 'track' : 'track is-missing'} cx="50" cy="50" r="42" pathLength="100" />
           {own > 0 ? <circle className="own" cx="50" cy="50" r="42" pathLength="100" strokeDasharray={`${own} 100`} /> : null}
           {credit > 0 ? <circle className="credited" cx="50" cy="50" r="42" pathLength="100" strokeDasharray={segments(own, credit)} /> : null}
-          {ahead > 0 ? <circle className="ahead" cx="50" cy="50" r="42" pathLength="100" strokeDasharray={`0 ${own + credit} ${ahead} 100`} /> : null}
+          {plan > 0 ? ['planned', 'planned-core'].map((part) => (
+            <circle key={part} className={part} cx="50" cy="50" r="42" pathLength="100" strokeDasharray={`0 ${own + credit + 0.8} ${Math.max(0.2, plan - 0.8)} 100`} />
+          )) : null}
+          {ahead > 0 ? <circle className="ahead" cx="50" cy="50" r="42" pathLength="100" strokeDasharray={`0 ${own + credit + plan} ${ahead} 100`} /> : null}
         </svg>
         <span className="finance-goal-percent">{ready ? `${goalPercent(goal.net, goal.goal)}%` : '—'}</span>
       </span>
@@ -180,6 +214,7 @@ function GoalRing({ id, controls, name, goal, open, onToggle, showForecast, copy
           <span className="finance-goal-net">{money(goal.net, language)}</span>
           <span className="finance-goal-of">{copy.of(money(goal.goal, language))}</span>
           {credited > 0 ? <span className="finance-goal-credit">{copy.credited(money(credited, language))}</span> : null}
+          {planned > 0 ? <span className="finance-goal-of">{copy.reserve.planned(money(planned, language))}</span> : null}
         </>
       ) : <span className="finance-goal-of">{goal.status === 'incomplete' ? copy.notComplete : copy.noAccess}</span>}
     </button>
@@ -194,11 +229,12 @@ function segments(start: number, length: number): string {
   return parts.join(' ');
 }
 
-function GoalDetail({ goal, artists, nameOf, showForecast, copy, language }: {
+function GoalDetail({ goal, artists, nameOf, showForecast, reserves, copy, language }: {
   goal: ArtistGoal | CombinedGoal;
   artists: readonly ArtistGoal[];
   nameOf: (artistId: string) => string;
   showForecast: boolean;
+  reserves: ReserveState[] | null;
   copy: FinanceGoalsCopy;
   language: Language;
 }) {
@@ -236,6 +272,9 @@ function GoalDetail({ goal, artists, nameOf, showForecast, copy, language }: {
     if (goal.creditedOut > 0) rows.push([copy.creditedTo(other), amount(goal.creditedOut), 'is-credited']);
     if (bothKnown) rows.push([copy.shareOwn, share(goal.net)]);
   }
+  const planned = (reserves ?? []).reduce((sum, state) => sum + (state.status === 'ready' ? state.allocated : 0), 0);
+  const planInReview = (reserves ?? []).some((state) => state.status === 'review' && state.allocations.length > 0);
+  if (!isArtist && planned > 0 && !planInReview) rows.push([copy.reserve.allocated, amount(planned), 'is-planned']);
   rows.push([copy.paid, goal.paidSessions]);
   if (goal.unpaidSessions > 0) rows.push([copy.unpaid, goal.unpaidSessions]);
   if (showForecast && goal.forecast) rows.push([copy.forecast, amount(goal.forecast.net), 'is-ahead']);
@@ -248,6 +287,7 @@ function GoalDetail({ goal, artists, nameOf, showForecast, copy, language }: {
         ))}
       </dl>
       {isArtist && (goal.creditedIn > 0 || goal.creditedOut > 0) ? <p>{copy.creditNote}</p> : null}
+      {!isArtist && planInReview ? <p>{copy.reserve.combinedReview}</p> : null}
       {goal.unpaidSessions > 0 ? <p>{copy.unpaidNote}</p> : null}
       {showForecast && goal.forecast ? <p>{copy.forecastNote(goal.forecast.sessions, goal.forecast.unpricedSessions)}</p> : null}
     </>

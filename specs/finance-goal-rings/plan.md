@@ -9,6 +9,8 @@ or recent pull requests, branches, specs or source.
 - `admin/src/lib/finance-goals.ts`: configuration check, London months, figures.
 - `admin/src/components/FinanceGoals.tsx`, `.css`, `lib/finance-goals-copy.ts` (en, ru).
 - `statistics-api.ts`: optional `artistIds`, passed as `p_artist_ids`. Other calls are unchanged.
+- `admin/src/lib/rent-reserve-plan.ts`, `components/RentReservePlan.tsx`: the manual plan.
+  Recording goes to a callback; only the preview supplies one, in page memory.
 - Tests, and `node ux-preview/goals-preview.mjs <dir>` for one self-contained page
   checked at 320, 390 and 1280 px.
 
@@ -29,6 +31,26 @@ and browser storage is neither private nor shared between devices.
 - The owner enters values privately. No write function until one is asked for.
 - pgTAP: absent, disabled, unlisted caller, one artist only, past month.
 
+## 2b. Private reserve plan: separate proposal, after step 2
+
+Not written here. Default off; no seed rows; no link to payments, receipts, sessions or
+the Monzo ledger. Tables in `crm_private`, RLS on, no grants to any API role:
+
+| Table | Columns | Rule |
+| --- | --- | --- |
+| `rent_reserve_months` | artist, month, available reserve, unpaid rent, declared by, declared at | A row opens the month. Unique per artist and month |
+| `rent_reserve_events` | id, key, artist, month, kind, amount in pence, reverses, reason, recorded by, recorded at | Append-only: update and delete refused by trigger. Unique `key`; unique `reverses` |
+
+- `get_rent_reserve_plan(p_month)` returns `ReservePlan` under the same conditions as
+  `get_finance_goals`, otherwise null.
+- `record_rent_reserve_event(...)` is for the owner only. It takes a lock per artist,
+  returns the stored event for a repeated key with the same content and refuses other
+  content, then rechecks rules 8 to 14 against `get_statistics` figures read in the same
+  transaction. The browser check is a convenience, not the gate.
+- Author and time are set by the server. Changing a declaration writes an audit row.
+- pgTAP: two concurrent allocations, repeated key, cap, reversal once, repayment above
+  debt, one artist only, no change in any payment, receipt or session row.
+
 ## 3. Month forecast: optional, separate proposal
 
 Per artist: confirmed sessions from now to the end of the month, saved GBP price only,
@@ -45,3 +67,6 @@ section. Then exact-head CI, independent review and the usual release approval.
 1. Who is on the viewer list.
 2. Whether the combined goal equals the two personal goals or is its own number.
 3. Whether step 3 is wanted.
+4. From when a month may be planned. Today opening it is the only gate; there is no
+   fixed "last days of the month" rule.
+5. Whether viewers other than the owner may see the reserve and the debt.
