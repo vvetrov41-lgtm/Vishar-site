@@ -4,7 +4,7 @@ import { isGuidePilotRecipient, isGuidePilotMarketingEnabled, isGuidePublicEnabl
 // server-only database and artist-bound mail dependencies. Never expose to browsers.
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAIL=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const STEPS=new Set([0,3,7,14]);
+const STEPS=new Set([0,3,7,14,21]);
 const DOWNLOAD=/^https:\/\/vishartattoo\.com\/assets\/lead-magnets\/cover-up-guide-v[0-9]+\.pdf$/;
 const OPT_OUT='https://api.vishartattoo.com/api/lead-magnets/unsubscribe';
 function render(text, values){return text.replace(/\{\{([a-z_]+)\}\}/g,(_m,k)=>{if(!Object.hasOwn(values,k))throw Error('template_field_unknown');return values[k]});}
