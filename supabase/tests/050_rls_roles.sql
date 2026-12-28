@@ -897,6 +897,7 @@ insert into expected_function_acl values
   -- Narrow client-state contract (20260924040000).
   ('public.service_record_client_reply_state(uuid,text)', false, false, true),
   ('public.service_reserve_clef_reply_shadow(uuid,uuid)', false, false, true),
+  ('public.service_reserve_clef_reply_shadow_residual(uuid,uuid)', false, false, true),
   ('public.service_record_clef_reply_shadow(uuid,uuid,uuid,text,text,text,text,text,text)', false, false, true),
   ('public.service_contract_rule_summary(integer)', false, false, true),
   -- Today pulse (20260924050000). CRM read under the caller's capabilities;
