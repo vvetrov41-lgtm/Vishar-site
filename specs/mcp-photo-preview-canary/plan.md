@@ -1,6 +1,6 @@
-# MCP photo preview: owner canary (plan, HOLD)
+# MCP photo preview: owner canary (source candidate, not applied)
 
-Status: design only. No code, migration, flag, binding or grant changes. Code facts were read at `8f579c2f86fdaf38025d110c0c132d0759e601eb`; canonical has since moved to `540302c3a0d254943ab4f07d53747006c01c93ae`.
+Status: the source is written; nothing is applied, deployed or switched on. The design facts below were read at `8f579c2f86fdaf38025d110c0c132d0759e601eb`; the source sits on canonical `f198e3d2bb0e49aa5d52b3bab93020666a0db68a`.
 
 ## Why the global flag stays `"false"`
 
@@ -17,7 +17,7 @@ Status: design only. No code, migration, flag, binding or grant changes. Code fa
 | `gpt_resolve_private_image` | `stable`, so it cannot consume anything. |
 | `MCP_RATE_LIMIT`, the in-isolate image lease | Neither is durable or shared by all isolates. |
 
-The MCP Worker also has no service role, KV or Durable Object. A durable consume therefore needs a new narrow RPC called with the actor's own JWT, which needs a protected migration. Implementation waits for that approval.
+The MCP Worker also has no service role, KV or Durable Object. A durable consume therefore needs a new narrow RPC called with the actor's own JWT, which needs a protected migration. Applying it waits for separate approval.
 
 ## Proposed gate, permits and evidence
 
@@ -104,27 +104,41 @@ Operator:
 
 Stop cannot cancel a consume that already committed or a decode already running. No second slot, no resume, no fallback and no reissue without a separate decision.
 
-## Tests to write with the source (none exist yet)
+## What the source candidate holds
 
-One offline file, synthetic IDs:
+`20261228230000_mcp_image_preview_canary.sql`, the Worker path above, `scripts/test-mcp-image-canary.mjs` and `supabase/tests/425_mcp_image_preview_canary.sql`. Nothing is applied, deployed or admitted, and no file sets the canary switch.
 
-- [ ] wrong actor, wrong client, non-owner: no consume, no download
-- [ ] wrong parent, image, object version or size: refused
-- [ ] expired permit, second use, `CLAIMED` or `STOPPED` gate: refused
-- [ ] overlapping call: `image_busy` before consume
-- [ ] unclear consume answer: no download, no second consume call, later calls in the isolate refused
-- [ ] pgTAP: grants; two consumers, one `true`; stop before and after consume; no admission while `READY` or after stop; slot 2 only after a claim; no third slot; permits and events immutable
-- [ ] switch absent: no consume call; `tools/list`, `server/discover` and refusals byte-identical
+Where it differs from the design above:
+
+- the table sketch above is the design; the migration holds the exact constraints, including the `verified` event and `decision_ref`;
+- consume also takes the object version and MIME type, and an object without a version cannot be admitted;
+- admission takes record IDs only and reads the object facts itself;
+- slot 2 needs `service_verify_image_preview_canary(1, ref)` first. It records the operator's statement that the call finished inside its budget; the database cannot check the Worker;
+- `service_read_image_preview_canary()` returns state and history without actor or object IDs.
+
+## Operator calls
+
+Run only from a protected private route, which does not exist yet. The IDs below are placeholders; `decision_ref` is a public review reference and must differ each time.
+
+```sql
+select public.service_admit_image_preview_canary(1,
+  '00000000-0000-4000-8000-000000000001', 'synthetic-oauth-client', 'enquiry',
+  '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003',
+  now() + interval '15 minutes', 'review-0000000001');
+select public.service_read_image_preview_canary();
+select public.service_verify_image_preview_canary(1, 'review-0000000002');
+select public.service_stop_image_preview_canary();
+```
 
 ## Order of work
 
-1. Approve the protected migration, the private admission route and the stop route.
-2. Migration and pgTAP in one PR, with the function and ACL inventory. No migration number is reserved or applied; it is chosen against the canonical head of that day (#1769 is already merged) and ordered with #1669.
-3. Worker source and the test above in a second PR. It needs a new reviewed rollout delta, because `photo-preview-dormant` pins the current files.
+1. Review this source: migration, ACL, Worker path and tests.
+2. Approve the private admission and stop route, and try stop before any admission.
+3. Add a new reviewed rollout delta: `photo-preview-dormant` pins the previous Worker files. The migration goes out through its own private release.
 4. Release with the switch off. Then a separate delta turns on the canary switch only.
 5. Owner creates a synthetic record with two synthetic images over 1 MiB (one JPEG, one PNG, at most 1600x1200) through the normal CRM screens. This is a production write and needs its own approval.
 6. Admit slot 1. In ordinary ChatGPT view its image once, then repeat once. Read back: the answer to both calls, one `claimed` event, gate `CLAIMED`, and the Workers invocation record with CPU time.
-7. Only if every row below passed and no call is still running, approve and admit slot 2 as a separate step. Repeat step 6 for it.
+7. Only if every row below passed and no call is still running, record the verification, then approve and admit slot 2 as a separate step. Repeat step 6 for it.
 8. Run stop, read back `STOPPED`, turn the switch off.
 
 ## Pass and stop
