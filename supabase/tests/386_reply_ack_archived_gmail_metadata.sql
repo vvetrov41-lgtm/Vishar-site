@@ -31,14 +31,17 @@ begin
       'Studio reply',now()-interval '5 minutes',now()-interval '5 minutes',now()-interval '5 minutes');
   end if;
   insert into public.communication_messages
-    (conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,created_at)
+    (conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,created_at,provider_message_id)
   values (v_conv,v_artist,'whatsapp','inbound','contact','received','text',
-    p_body,now()-interval '4 minutes',now()-interval '4 minutes');
+    p_body,now()-interval '4 minutes',now()-interval '4 minutes','wamid.SYNTH386IN'||p_n);
   if p_reaction_origin is not null then
     insert into public.communication_messages
       (conversation_id,artist_id,channel,direction,origin,status,message_type,body,provider_timestamp,sent_at,created_at)
     values (v_conv,v_artist,'whatsapp','outbound',p_reaction_origin::public.communication_origin,'sent',
-      'reaction','',now()-interval '3 minutes',now()-interval '3 minutes',now()-interval '3 minutes');
+      'reaction',null,now()-interval '3 minutes',now()-interval '3 minutes',now()-interval '3 minutes');
+    insert into crm_private.communication_reaction_targets (message_id,integration_key,target_provider_message_id,emoji)
+    select m.id,'ack-test-386','wamid.SYNTH386IN'||p_n,'👍'
+    from public.communication_messages m where m.conversation_id=v_conv and m.message_type='reaction';
   end if;
   return v_conv;
 end;
@@ -65,9 +68,9 @@ where c.id=(select id from ack_cases where n=9);
 select is(crm_private.conversation_awaiting_reply_since((select id from ack_cases where n=1)),
   null::timestamptz, 'Cool after a studio answer does not request a second reply');
 select is(crm_private.conversation_awaiting_reply_since((select id from ack_cases where n=2)),
-  null::timestamptz, 'a manual reaction closes a non-question confirmation (Donovan)');
+  now()-interval '4 minutes', 'a reaction alone does not close an informational message');
 select is(crm_private.conversation_awaiting_reply_since((select id from ack_cases where n=3)),
-  null::timestamptz, 'a manual reaction closes See you tomorrow (Aaron)');
+  now()-interval '4 minutes', 'nor a message that is not clearly closing');
 select ok(crm_private.conversation_awaiting_reply_since((select id from ack_cases where n=4)) is not null,
   'a manual reaction does not hide an explicit appointment-change question');
 select ok(crm_private.conversation_awaiting_reply_since((select id from ack_cases where n=5)) is not null,

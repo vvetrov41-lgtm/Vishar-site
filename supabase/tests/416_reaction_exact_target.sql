@@ -33,6 +33,9 @@ create function pg_temp.waiting() returns boolean language sql stable as $$
   select crm_private.conversation_awaiting_reply_since((pg_temp.conversation()).id) is not null;
 $$;
 
+select pg_temp.client('wamid.SYNTH416FIRST0001', 'Hello', interval '7 hours');
+select public.record_communication_outbound_echo('a1111111-1111-4111-8111-111111111111', 'whatsapp',
+  'vladimir-production', '447700900416', 'wamid.SYNTH416STUDIO001', now() - interval '6 hours', 'text', 'Synthetic studio note');
 select pg_temp.client('wamid.SYNTH416CLIENT001', 'Thank you so much, see you!', interval '5 hours');
 select ok(pg_temp.waiting(), 'the client''s thanks is waiting');
 select pg_temp.react('wamid.SYNTH416REACT0001', 'wamid.SYNTH416OTHER0001', '👍', interval '290 minutes');
@@ -55,27 +58,58 @@ select pg_temp.client('wamid.SYNTH416CLIENT002', 'Can we move Friday?', interval
 select pg_temp.react('wamid.SYNTH416REACT0006', 'wamid.SYNTH416CLIENT002', '👍', interval '230 minutes');
 select ok(pg_temp.waiting(), 'a question stays open');
 
--- A client reaction: recorded, but nothing about the thread moves.
-create temp table before_416 as select last_inbound_at, last_message_at,
-  crm_private.client_ai_watermark(artist_id, client_id) as watermark,
-  (select count(*) from public.crm_agent_jobs where client_id = 'f4162222-2222-4222-8222-222222222222') as jobs
-  from pg_temp.conversation();
-select is((pg_temp.react('wamid.SYNTH416INBOUND01', 'wamid.SYNTH416CLIENT001', '🙏', interval '1 minute', 'inbound')->>'changed')::boolean,
-  true, 'the client reaction is stored');
-select results_eq(
-  $q$select last_inbound_at, last_message_at, crm_private.client_ai_watermark(artist_id, client_id),
-       (select count(*) from public.crm_agent_jobs where client_id = 'f4162222-2222-4222-8222-222222222222')
-     from pg_temp.conversation()$q$,
-  $q$select last_inbound_at, last_message_at, watermark, jobs from before_416$q$,
-  'no new activity, context or job');
+select pg_temp.client('wamid.SYNTH416CLIENT004', 'Можно перенести запись на пятницу', interval '200 minutes');
+select pg_temp.react('wamid.SYNTH416REACT0007', 'wamid.SYNTH416CLIENT004', '👍', interval '190 minutes');
+select ok(pg_temp.waiting(), 'a request without a question mark stays open');
 
--- A reaction stored before this change has no metadata and keeps the old rule.
+-- A mark closes only when it can belong to one message.
+insert into crm_private.client_reply_marks (artist_id, client_id, message_at, reply_state, source)
+values ('a1111111-1111-4111-8111-111111111111', 'f4162222-2222-4222-8222-222222222222',
+  now() - interval '200 minutes', 'no_reply_needed', 'operator');
+select ok(not pg_temp.waiting(), 'a mark on the only message of that time counts');
+select pg_temp.client('wamid.SYNTH416CLIENT005', 'Second message at the same instant', interval '200 minutes');
+select is(crm_private.studio_reaction_acknowledged_at((select id from public.communication_messages
+  where provider_message_id = 'wamid.SYNTH416CLIENT004')), null::timestamptz, 'a shared time makes the mark ambiguous');
+
+-- A reaction stored before this change has no metadata and closes nothing new.
 select pg_temp.client('wamid.SYNTH416CLIENT003', 'Thank you so much!', interval '3 hours');
 insert into public.communication_messages (conversation_id, artist_id, channel, direction, origin, status, message_type,
   provider_message_id, provider_timestamp, sent_at)
 values ((pg_temp.conversation()).id, 'a1111111-1111-4111-8111-111111111111', 'whatsapp', 'outbound', 'provider_app', 'sent',
   'reaction', 'wamid.SYNTH416LEGACY0001', now() - interval '2 hours', now() - interval '2 hours');
-select ok(not pg_temp.waiting(), 'an earlier stored reaction is unchanged');
+select ok(pg_temp.waiting(), 'an unbound earlier reaction leaves fresh input open');
+
+-- A client reaction on an unknown route or target writes nothing at all.
+create function pg_temp.quiet() returns text language sql stable as $$
+  select concat_ws('|',
+    (select jsonb_agg(to_jsonb(c) order by c.id) from public.communication_conversations c),
+    (select count(*) from public.crm_agent_jobs),
+    crm_private.client_ai_watermark('a1111111-1111-4111-8111-111111111111', 'f4162222-2222-4222-8222-222222222222'));
+$$;
+create function pg_temp.stored() returns bigint language sql stable as $$
+  select (select count(*) from public.communication_messages) + (select count(*) from crm_private.communication_reaction_targets);
+$$;
+update public.communication_conversations set integration_key = 'other-account-416' where id = (pg_temp.conversation()).id;
+create temp table before_416 as select pg_temp.quiet() as quiet, pg_temp.stored() as stored;
+select is(public.service_record_whatsapp_reaction('a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  '447700900999', 'wamid.SYNTH416NOROUTE01', now(), 'inbound', 'wamid.SYNTH416STUDIO001', '🙏')->>'reason',
+  'reaction_unbound', 'an absent conversation is refused');
+select is(public.service_record_whatsapp_reaction('a1111111-1111-4111-8111-111111111111', 'vladimir-production',
+  '447700900416', 'wamid.SYNTH416MISMATCH1', now(), 'inbound', 'wamid.SYNTH416STUDIO001', '🙏')->>'reason',
+  'reaction_unbound', 'another account is refused');
+select is(pg_temp.react('wamid.SYNTH416NOTARGET1', 'wamid.SYNTH416OTHER0001', '🙏', interval '1 minute', 'inbound')->>'reason',
+  'reaction_unbound', 'an unknown target is refused');
+select results_eq('select pg_temp.quiet(), pg_temp.stored()', 'select quiet, stored from before_416',
+  'no contact, message, rebind, activity or job');
+update public.communication_conversations set integration_key = 'vladimir-production' where id = (pg_temp.conversation()).id;
+update before_416 set quiet = pg_temp.quiet();
+
+select is((pg_temp.react('wamid.SYNTH416INBOUND01', 'wamid.SYNTH416STUDIO001', '🙏', interval '1 minute', 'inbound')->>'changed')::boolean,
+  true, 'a client reaction to a known studio message is stored');
+select is((pg_temp.react('wamid.SYNTH416INBOUND01', 'wamid.SYNTH416STUDIO001', '🙏', interval '1 minute', 'inbound')->>'changed')::boolean,
+  false, 'and its replay is a duplicate');
+select results_eq('select pg_temp.quiet()', 'select quiet from before_416',
+  'without moving the conversation, context or jobs');
 
 select * from finish();
 rollback;

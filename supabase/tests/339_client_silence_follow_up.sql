@@ -91,14 +91,23 @@ begin
   select artist_id into v_artist from public.communication_conversations where id = pg_temp.conv(p_n, p_channel);
   insert into public.communication_messages (
     id, conversation_id, artist_id, channel, direction, origin, status, message_type, body,
-    provider_timestamp, sent_at, created_at
+    provider_timestamp, sent_at, created_at, provider_message_id
   ) values (
     v_id, pg_temp.conv(p_n, p_channel), v_artist, p_channel::public.communication_channel,
     p_direction::public.communication_direction,
     coalesce(p_origin, case p_direction when 'inbound' then 'contact' else 'provider_app' end)::public.communication_origin,
     (case p_direction when 'inbound' then 'received' else 'read' end)::public.communication_status,
     p_type, case when p_type = 'text' then p_body end,
-    v_at, case when p_direction = 'outbound' then v_at end, v_at);
+    v_at, case when p_direction = 'outbound' then v_at end, v_at, 'wamid.T339.' || v_id);
+  -- A studio reaction is bound to the latest client message of its thread.
+  if p_direction = 'outbound' and p_type = 'reaction' then
+    insert into crm_private.communication_reaction_targets (message_id, integration_key, target_provider_message_id, emoji)
+    select v_id, c.integration_key, i.provider_message_id, '❤️'
+    from public.communication_conversations c
+    join public.communication_messages i on i.conversation_id = c.id and i.direction = 'inbound' and i.provider_timestamp < v_at
+    where c.id = pg_temp.conv(p_n, p_channel)
+    order by i.provider_timestamp desc limit 1;
+  end if;
   return v_id;
 end;
 $$;

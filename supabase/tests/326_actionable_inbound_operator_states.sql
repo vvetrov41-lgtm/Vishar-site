@@ -112,12 +112,16 @@ select is(crm_private.conversation_awaiting_reply_since('d3260000-0000-4000-8000
 select pg_temp.conv('d3260000-0000-4000-8000-00000000000f', '447700326006');
 select pg_temp.msg('d3260000-0000-4000-8000-00000000000f', 'inbound', 'text', now() - interval '3 hours');
 -- Only a plain thank-you or goodbye is closed by a reaction (20261017140000).
-update public.communication_messages set body = 'Thank you!'
+update public.communication_messages set body = 'Thank you!', provider_message_id = 'wamid.SYNTH326THANKS01'
 where conversation_id = 'd3260000-0000-4000-8000-00000000000f' and direction = 'inbound';
 select pg_temp.msg('d3260000-0000-4000-8000-00000000000f', 'outbound', 'edit', now() - interval '150 minutes', 'sent');
 select ok(crm_private.conversation_awaiting_reply_since('d3260000-0000-4000-8000-00000000000f') is not null,
   'an edit from the studio is not a reply');
 select pg_temp.msg('d3260000-0000-4000-8000-00000000000f', 'outbound', 'reaction', now() - interval '2 hours', 'sent');
+insert into crm_private.communication_reaction_targets (message_id, integration_key, target_provider_message_id, emoji)
+select m.id, c.integration_key, 'wamid.SYNTH326THANKS01', '👍'
+from public.communication_messages m join public.communication_conversations c on c.id = m.conversation_id
+where c.id = 'd3260000-0000-4000-8000-00000000000f' and m.message_type = 'reaction';
 select is(crm_private.conversation_awaiting_reply_since('d3260000-0000-4000-8000-00000000000f'), null::timestamptz,
   'a studio reaction after the client''s message is the studio''s turn');
 select pg_temp.msg('d3260000-0000-4000-8000-00000000000f', 'inbound', 'text', now() - interval '90 minutes');

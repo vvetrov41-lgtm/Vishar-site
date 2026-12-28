@@ -2,15 +2,14 @@
 -- sends the same event without an emoji. Both were dropped at ingestion, so
 -- studio_reaction_acknowledged_at matched reactions by time alone.
 --
--- From here a WhatsApp reaction keeps its target, emoji and account:
---  * a studio reaction can close only that exact client message, on the same
---    account and conversation, and not after it was removed. The existing
---    wording rules still apply, so a question stays open;
---  * no readable target or emoji closes nothing;
---  * a client reaction moves neither the conversation's activity times (so it
---    is not unread, and the reply window is not extended) nor the AI context.
--- Reactions stored earlier have no metadata and keep the previous rule; no
--- target is guessed for them. Instagram reaction events are still not stored.
+-- A studio reaction now closes a client message only on positive evidence: a
+-- stored add for that exact provider message id, on the same artist, account,
+-- channel and conversation, not removed since. The message itself must be
+-- clearly closing, or carry a no_reply_needed mark that can belong to it only.
+-- Reactions without metadata (every earlier row) stay as stored and close
+-- nothing. A client reaction is stored only for a known studio message on the
+-- current route and never touches the conversation. Instagram reaction events
+-- are still not stored.
 
 set local lock_timeout = '2s';
 set local statement_timeout = '15s';
@@ -42,7 +41,8 @@ security definer
 set search_path = pg_catalog, public, crm_private
 as $$
 declare
-  v_before public.communication_conversations%rowtype;
+  v_conversation public.communication_conversations%rowtype;
+  v_message_id uuid;
   v_receipt jsonb;
   v_target text;
   v_emoji text;
@@ -56,23 +56,63 @@ begin
   if p_direction is null or p_direction not in ('inbound', 'outbound') then
     raise exception 'a supported direction is required' using errcode = '22023';
   end if;
+  if coalesce(p_provider_message_id, '') !~ '^[A-Za-z0-9_=./-]{8,255}$' then
+    raise exception 'a valid provider message id is required' using errcode = '22023';
+  end if;
+  if p_provider_timestamp is null or p_provider_timestamp > now() + interval '5 minutes' then
+    raise exception 'a valid provider timestamp is required' using errcode = '22023';
+  end if;
+  perform crm_private.require_active_artist(p_artist_id);
+  if not exists (
+    select 1 from public.artist_integrations i
+    where i.artist_id = p_artist_id
+      and i.integration_type = crm_private.communication_integration_type('whatsapp')
+      and i.integration_key = p_integration_key and i.is_enabled
+  ) then
+    raise exception 'artist webhook route is unavailable' using errcode = '23503';
+  end if;
   v_target := case when p_target_provider_message_id ~ '^[A-Za-z0-9_=./-]{8,255}$'
     then p_target_provider_message_id end;
   v_emoji := left(nullif(btrim(p_emoji), ''), 32);
 
-  -- Locked so that restoring the activity times cannot undo a concurrent message.
-  select c.* into v_before from public.communication_conversations c
+  -- A reaction answers an existing thread. It never opens a conversation or
+  -- moves one to another account.
+  select c.* into v_conversation from public.communication_conversations c
   where c.artist_id = p_artist_id and c.channel = 'whatsapp' and c.external_contact_id = p_contact_wa_id
-  for update;
+    and c.integration_key = p_integration_key
+  for share;
+  if not found or (p_direction = 'inbound' and not exists (
+    select 1 from public.communication_messages m
+    where m.conversation_id = v_conversation.id and m.artist_id = p_artist_id and m.channel = 'whatsapp'
+      and m.direction = 'outbound' and m.provider_message_id = v_target
+  )) then
+    return jsonb_build_object('changed', false, 'message_id', null, 'conversation_id', null,
+      'reason', 'reaction_unbound');
+  end if;
 
   if p_direction = 'inbound' then
-    v_receipt := public.record_communication_inbound_message(
-      p_artist_id, 'whatsapp', p_integration_key, p_contact_wa_id,
-      p_provider_message_id, p_provider_timestamp, 'reaction', null);
-    update public.communication_conversations c
-    set last_inbound_at = v_before.last_inbound_at,
-        last_message_at = coalesce(v_before.last_message_at, c.last_message_at)
-    where c.id = (v_receipt->>'conversation_id')::uuid;
+    -- Inserted directly: the general ingest also advances the conversation.
+    insert into public.communication_messages (
+      conversation_id, artist_id, channel, direction, origin, status,
+      message_type, provider_message_id, provider_timestamp
+    ) values (
+      v_conversation.id, p_artist_id, 'whatsapp', 'inbound', 'contact', 'received',
+      'reaction', p_provider_message_id, p_provider_timestamp
+    )
+    on conflict (artist_id, channel, provider_message_id) do nothing
+    returning id into v_message_id;
+    v_receipt := jsonb_build_object('changed', v_message_id is not null,
+      'message_id', v_message_id, 'conversation_id', v_conversation.id);
+    if v_message_id is null then
+      select m.id into v_message_id from public.communication_messages m
+      where m.artist_id = p_artist_id and m.channel = 'whatsapp'
+        and m.provider_message_id = p_provider_message_id
+        and m.conversation_id = v_conversation.id and m.direction = 'inbound';
+      if not found then
+        raise exception 'provider message id conflicts with an existing message' using errcode = '23514';
+      end if;
+      v_receipt := jsonb_set(v_receipt, '{message_id}', to_jsonb(v_message_id));
+    end if;
   else
     v_receipt := public.record_communication_outbound_echo(
       p_artist_id, 'whatsapp', p_integration_key, p_contact_wa_id,
@@ -86,11 +126,9 @@ begin
     -- A removal delivered under the add's own id. It only ever takes away.
     update crm_private.communication_reaction_targets t set emoji = null
     from public.communication_messages m
-    join public.communication_conversations c on c.id = m.conversation_id
-    where t.message_id = m.id and m.artist_id = p_artist_id and m.channel = 'whatsapp'
+    where t.message_id = m.id and m.conversation_id = v_conversation.id and m.artist_id = p_artist_id
       and m.provider_message_id = p_provider_message_id and m.direction::text = p_direction
-      and c.external_contact_id = p_contact_wa_id and t.integration_key = p_integration_key
-      and t.target_provider_message_id = v_target
+      and t.integration_key = p_integration_key and t.target_provider_message_id = v_target
       and p_provider_timestamp >= m.provider_timestamp;
   end if;
 
@@ -102,39 +140,73 @@ revoke all on function public.service_record_whatsapp_reaction(uuid, text, text,
 grant execute on function public.service_record_whatsapp_reaction(uuid, text, text, text, timestamptz, text, text, text)
   to service_role;
 
--- Replace exactly one fragment each; fail closed if a definition moved.
+create or replace function crm_private.studio_reaction_acknowledged_at(p_inbound_id uuid)
+returns timestamptz
+language sql stable security definer
+set search_path = pg_catalog, public, crm_private
+as $fn$
+  select min(coalesce(r.sent_at, r.provider_timestamp, r.created_at))
+  from public.communication_messages i
+  join public.communication_conversations c
+    on c.id = i.conversation_id and c.artist_id = i.artist_id and c.channel = i.channel
+  join public.communication_messages r
+    on r.conversation_id = i.conversation_id and r.artist_id = i.artist_id and r.channel = i.channel
+  join crm_private.communication_reaction_targets t
+    on t.message_id = r.id and t.integration_key = c.integration_key
+    and t.target_provider_message_id = i.provider_message_id
+    and t.emoji ~ '[^\u0001-\u007F]'
+  where i.id = p_inbound_id
+    and i.direction = 'inbound' and i.origin = 'contact'
+    and r.direction = 'outbound'
+    and r.message_type = 'reaction'
+    and r.origin in ('crm', 'provider_app')
+    and r.status in ('sent', 'delivered', 'read')
+    and coalesce(r.sent_at, r.provider_timestamp, r.created_at) >
+        coalesce(i.provider_timestamp, i.created_at)
+    -- A later removal wins. One that names no readable target may be for this one.
+    and not exists (
+      select 1 from crm_private.communication_reaction_targets gone
+      join public.communication_messages x on x.id = gone.message_id
+      where x.conversation_id = i.conversation_id and x.artist_id = i.artist_id and x.direction = 'outbound'
+        and gone.emoji is null and gone.integration_key = c.integration_key
+        and (gone.target_provider_message_id = i.provider_message_id or gone.target_provider_message_id is null)
+        and coalesce(x.provider_timestamp, x.created_at) >= coalesce(r.provider_timestamp, r.created_at))
+    and (
+      crm_private.is_closing_message(i.body)
+      -- A mark is keyed by client and time, so it counts only when nothing
+      -- else of this client carries that time.
+      or (exists (
+          select 1 from crm_private.client_reply_marks m
+          where m.artist_id = c.artist_id and m.client_id = c.client_id
+            and m.message_at = coalesce(i.provider_timestamp, i.created_at)
+            and m.reply_state = 'no_reply_needed')
+        and (
+          select count(*) from crm_private.client_timeline_items(c.artist_id, c.client_id) x
+          where x.occurred_at = coalesce(i.provider_timestamp, i.created_at)
+            and x.source in ('communication', 'email', 'gmail', 'gmail_thread', 'enquiry')) = 1)
+    )
+    and not exists (
+      select 1 from crm_private.client_reply_marks m
+      where m.artist_id = c.artist_id and m.client_id = c.client_id
+        and m.message_at = coalesce(i.provider_timestamp, i.created_at)
+        and m.reply_state = 'reply_required'
+    );
+$fn$;
+revoke all on function crm_private.studio_reaction_acknowledged_at(uuid)
+  from public, anon, authenticated, service_role;
+
+-- A client reaction is not AI context. Replace exactly one fragment; fail closed
+-- if the definition moved.
 do $migration$
 declare
-  v_edit record;
-  v_definition text;
+  v_definition text := pg_get_functiondef('crm_private.client_ai_watermark(uuid,uuid)'::regprocedure);
+  v_old constant text := 'where v.client_id = p_client_id';
 begin
-  for v_edit in select * from (values
-    ('crm_private.studio_reaction_acknowledged_at(uuid)',
-     'and r.message_type = ''reaction''',
-     'and r.message_type = ''reaction''
-    and not exists (
-      select 1 from crm_private.communication_reaction_targets t
-      where t.message_id = r.id and (t.emoji is null
-        or t.integration_key is distinct from c.integration_key
-        or t.target_provider_message_id is distinct from i.provider_message_id))
-    and not exists (
-      select 1 from crm_private.communication_reaction_targets t
-      join public.communication_messages x on x.id = t.message_id
-      where x.conversation_id = i.conversation_id and x.artist_id = i.artist_id and x.direction = ''outbound''
-        and t.emoji is null and t.integration_key = c.integration_key
-        and t.target_provider_message_id = i.provider_message_id
-        and coalesce(x.provider_timestamp, x.created_at) >= coalesce(r.provider_timestamp, r.created_at))'),
-    ('crm_private.client_ai_watermark(uuid,uuid)',
-     'where v.client_id = p_client_id',
-     'where v.client_id = p_client_id
+  if (length(v_definition) - length(replace(v_definition, v_old, ''))) <> length(v_old) then
+    raise exception 'Expected exactly one fragment in client_ai_watermark';
+  end if;
+  execute replace(v_definition, v_old, v_old || '
               and not (m.direction = ''inbound'' and exists (
-                select 1 from crm_private.communication_reaction_targets t where t.message_id = m.id))')
-  ) as e(function_name, old_fragment, new_fragment) loop
-    select pg_get_functiondef(v_edit.function_name::regprocedure) into v_definition;
-    if (length(v_definition) - length(replace(v_definition, v_edit.old_fragment, ''))) <> length(v_edit.old_fragment) then
-      raise exception 'Expected exactly one fragment in %', v_edit.function_name;
-    end if;
-    execute replace(v_definition, v_edit.old_fragment, v_edit.new_fragment);
-  end loop;
+                select 1 from crm_private.communication_reaction_targets t where t.message_id = m.id))');
 end;
 $migration$;
