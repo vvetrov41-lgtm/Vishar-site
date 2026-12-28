@@ -18,11 +18,12 @@ import { accountNeuronReader, hasNeuronHeadroom } from './clef-account-usage.js'
 const TIMEOUT_MS = 3000;
 // Published price (Workers AI pricing page, read 2026-12-28).
 const NEURONS_PER_M_INPUT = 21818;
-// The serialized request, plus a margin for the model's own template. A byte is
-// counted as a whole token. An estimate, not a measured bill; the database
-// reserves the same number before the call.
+// The request size is our own bound; it is not what the vendor caps billing at.
+// The worst case per call is the published context window, output being free,
+// and the database reserves the same number before the call.
 export const MAX_REQUEST_BYTES = 16_384;
-export const MAX_CALL_NEURONS = Math.ceil((MAX_REQUEST_BYTES + 1024) * NEURONS_PER_M_INPUT / 1e6);
+const CONTEXT_TOKENS = 65_536;
+export const MAX_CALL_NEURONS = Math.ceil(CONTEXT_TOKENS * NEURONS_PER_M_INPUT / 1e6);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const RELATIONSHIPS = new Set(['new_contact', 'known_client', 'unknown']);
 

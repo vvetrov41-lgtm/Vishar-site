@@ -74,37 +74,45 @@ create function pg_temp.spent() returns int language sql security definer as
   'select count(*)::int from crm_private.clef_reply_shadow_budget_ledger';
 create function pg_temp.seed(p_count int, p_at timestamptz) returns void language sql security definer as $$
   insert into crm_private.clef_reply_shadow_budget_ledger (event_hash, budget_identity, reserved_at, neurons)
-  select encode(sha256(convert_to(p_at::text || n, 'UTF8')), 'hex'), 'seed', p_at, 380 from generate_series(1, p_count) n;
+  select encode(sha256(convert_to(p_at::text || n, 'UTF8')), 'hex'), 'seed', p_at, 1430 from generate_series(1, p_count) n;
 $$;
 select pg_temp.claim();
 insert into crm_private.communication_message_accounts (message_id, integration_key)
 values ('f4071111-1111-4111-8111-111111111111', 'vladimir-production');
 
 select is(pg_temp.pilot() ->> 'status', 'off', 'disabled as installed');
-update crm_private.clef_reply_shadow_residual_admission set enabled = true,
-  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-staging',
-  channel = 'whatsapp', expires_at = now() + interval '6 days';
+update crm_private.clef_reply_shadow_residual_admission set
+  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-staging', channel = 'whatsapp';
+select throws_ok($$ update crm_private.clef_reply_shadow_residual_admission
+  set enabled = true, expires_at = now() + interval '8 days' $$, '23514', null, 'never past 7 days');
+update crm_private.clef_reply_shadow_residual_admission set enabled = true, expires_at = now() + interval '6 days';
 select is(pg_temp.pilot() ->> 'status', 'out_of_scope', 'another source is refused');
 select is(pg_temp.spent(), 0, 'and spends nothing');
+update crm_private.clef_reply_shadow_residual_admission set enabled = false;
 select throws_ok($$ update crm_private.clef_reply_shadow_residual_admission
-  set expires_at = now() + interval '8 days' $$, '23514', null, 'never past 7 days');
+  set enabled = true, integration_key = 'vladimir-production' $$, '23514', null, 'a re-enable cannot change the scope');
+select throws_ok($$ update crm_private.clef_reply_shadow_residual_admission
+  set expires_at = now() + interval '7 days' $$, '23514', null, 'or move the expiry');
 select throws_ok('delete from crm_private.clef_reply_shadow_residual_admission', '55000', null, 'the start cannot be forgotten');
-update crm_private.clef_reply_shadow_residual_admission set integration_key = 'vladimir-production',
-  expires_at = now() - interval '1 second';
+-- Only to reach the next cases in one transaction.
+alter table crm_private.clef_reply_shadow_residual_admission disable trigger stamp_clef_reply_shadow_residual_admission;
+update crm_private.clef_reply_shadow_residual_admission set enabled = true,
+  integration_key = 'vladimir-production', expires_at = now() - interval '1 second';
 select is(pg_temp.pilot() ->> 'status', 'off', 'expired');
 update crm_private.clef_reply_shadow_residual_admission set expires_at = now() + interval '6 days';
 
 select pg_temp.seed(3, clock_timestamp());
 select is(pg_temp.pilot() ->> 'status', 'budget', 'the fourth of a day is refused');
 select pg_temp.reset();
-select pg_temp.seed(21, now() - interval '40 days');
-select is(pg_temp.pilot() ->> 'status', 'budget', 'the 22nd ever is refused');
+select pg_temp.seed(6, now() - interval '40 days');
+select is(pg_temp.pilot() ->> 'status', 'budget', 'the seventh ever is refused');
 select pg_temp.reset();
-select pg_temp.seed(20, now() - interval '40 days');
+select pg_temp.seed(5, now() - interval '40 days');
 create temp table r as select pg_temp.pilot() as v;
 select is((select v ->> 'status' from r), 'reserved', 'an exact proven event in scope is reserved');
 select ok((select (v ->> 'dispatch_within_ms')::int between 1 and 2000 from r), 'with a bounded dispatch window');
-select is(pg_temp.spent(), 21, 'and spends one');
+select is(pg_temp.spent(), 6, 'and spends one');
+select is((select sum(neurons)::int from crm_private.clef_reply_shadow_budget_ledger), 8580, 'under US$0.10 at the worst case');
 update crm_private.clef_reply_shadow_residual_admission set enabled = false;
 select is(pg_temp.pilot() ->> 'status', 'off', 'revoked');
 

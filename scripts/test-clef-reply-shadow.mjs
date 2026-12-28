@@ -54,7 +54,7 @@ assert.deepEqual([h.calls.length, modelCalls], [0, 0]);
 
 // The reader is held: the repository supplies none, and the worst case is fixed.
 assert.deepEqual([await accountNeuronReader({})(), ACCOUNT_USAGE_HOLD, MAX_REQUEST_BYTES, MAX_CALL_NEURONS],
-  [undefined, 'no_documented_exact_neuron_aggregate', 16384, 380]);
+  [undefined, 'no_documented_exact_neuron_aggregate', 16384, 1430]);
 // No proof of free room on the shared account: nothing is reserved or called.
 const at = Date.UTC(2026, 11, 28, 12);
 const proof = (over) => async () => snapshot(at, over);
@@ -166,17 +166,21 @@ await processCrmAgentJob(env(async () => answer), JOB, { supabase: harness().sup
 // it; unreadable results are unknown. The pilot path asks only its own RPC.
 const sql = (result) => ({ query: async ({ query, params }) => {
   assert.equal(query, ACCOUNT_USAGE_SQL);
-  assert.match(params.dayStart, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/);
+  assert.equal(params.dayStart, `${params.observedAt.slice(0, 10)}T00:00:00.000Z`);
   return result;
 } });
-const reading = await accountNeuronReader({ ANALYTICS_SQL: sql({ data: [{ neurons: 12 }] }) })();
+const reading = await accountNeuronReader({ ANALYTICS_SQL: sql({ rows: 1, data: [{ neurons: 12 }] }) })();
 assert.deepEqual([reading.usedNeurons, reading.sampling, reading.completeThrough], [12, 'adaptive', null]);
-assert.equal(hasNeuronHeadroom(reading, 380, Date.now()), false);
-for (const bad of [{ data: [] }, { data: [{ neurons: null }] }, { data: [{}] }, {}]) {
+assert.equal(hasNeuronHeadroom(reading, MAX_CALL_NEURONS, Date.now()), false);
+const row = (value) => ({ rows: 1, data: [value] });
+for (const bad of [{}, { rows: 0, data: [] }, { data: [{ neurons: 1 }] }, row({ neurons: null }), row({ neurons: '12' }),
+  row({ neurons: -1 }), row({ neurons: 1, modelId: 'x' }), row({})]) {
   assert.equal(await accountNeuronReader({ ANALYTICS_SQL: sql(bad) })(), undefined);
 }
+const ticks = [Date.UTC(2026, 11, 28, 23, 59, 59), Date.UTC(2026, 11, 29, 0, 0, 1)];
+assert.equal(await accountNeuronReader({ ANALYTICS_SQL: sql(row({ neurons: 1 })) }, () => ticks.shift())(), undefined);
 h = harness();
-await runClefReplyShadow({ ...env(async () => { throw new Error('unused'); }), ANALYTICS_SQL: sql({ data: [{ neurons: 0 }] }) },
+await runClefReplyShadow({ ...env(async () => { throw new Error('unused'); }), ANALYTICS_SQL: sql(row({ neurons: 0 })) },
   JOB, h.supabase);
 assert.deepEqual(h.calls, []);
 for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'out_of_scope' }, claim]) {
