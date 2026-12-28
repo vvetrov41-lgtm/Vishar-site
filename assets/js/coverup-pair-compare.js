@@ -109,6 +109,7 @@
         status.textContent = 'Loading...';
       }
 
+      image.style.transition = 'opacity .18s ease'; // the zoom reset above clears the inline transition
       image.style.opacity = '.18';
       image.style.display = 'none';
       image.alt = item.alt;
