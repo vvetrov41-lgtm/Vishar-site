@@ -97,11 +97,17 @@ async function main() {
         checkIdentity: limit => runCandidateChecker(join(e.RUNNER_TEMP, 'check-worker.mjs'), id, deploymentId, {
           cwd: root, stdio: 'inherit', timeout: limit, env: e,
         }),
-        probe: limit => run('scripts/probe-mcp-plugin-production.mjs', ['--classify-predecessor', previousRoot], root, limit, manifest.delta === 'private-image-read'),
+        probe: limit => run(
+          'scripts/probe-mcp-plugin-production.mjs',
+          manifest.delta === 'auth-lookup-status' ? [] : ['--classify-predecessor', previousRoot],
+          root,
+          limit,
+          manifest.delta === 'private-image-read' || manifest.delta === 'auth-lookup-status',
+        ),
       }),
       verifyPrevious: () => {
         run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);
-        run('scripts/probe-mcp-plugin-production.mjs', [], previousRoot);
+        run('scripts/probe-mcp-plugin-production.mjs', [], previousRoot, undefined, manifest.delta === 'auth-lookup-status');
       },
       report: message => console.error(message),
     });

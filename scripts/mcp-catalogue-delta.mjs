@@ -71,6 +71,16 @@ export const DELTAS = new Map([
     previousRuntime: 'ef59770019c97de83f341c3885ba3d1e61cd7c5e',
     previousMcpVersion: '042f0ea7-fd8d-4465-9215-8b1623ccd84e',
   }],
+  ['auth-lookup-status', {
+    requiredMigrations: ['20261223084100', '20261225120000', '20261227100500'],
+    preserveCatalogue: true,
+    imageMaxBytes: 1048576,
+    previousActionVersion: '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8',
+    previousActionSource: 'ef59770019c97de83f341c3885ba3d1e61cd7c5e',
+    previousMcpVersion: 'd5b9e1c2-0b0f-446c-81fe-ea4b8496cd4a',
+    previousRuntime: '417d8dd368cd1c5d16e59646e068c0c84ba00335',
+    reviewedServerBlob: '9f2e063dfa6eea86f0c4c6ad36edeb8003816f35',
+  }],
 ]);
 
 // Same names in the same order; only the delta's named tools may differ, each
@@ -80,6 +90,7 @@ export function verifyCatalogueDelta(id, before, after) {
   const delta = DELTAS.get(id);
   assert.ok(delta, 'unknown catalogue delta ' + id);
   if (delta.additive === true) return verifyPrivateImageCatalogueCandidate(before, after);
+  if (delta.preserveCatalogue === true) return verifyPreservedCatalogue(before, after);
   for (const list of [before, after]) {
     assert.ok(Array.isArray(list) && list.length > 100, 'catalogue must be the broad Plugin surface');
     assert.equal(new Set(list.map(t => t.name)).size, list.length, 'duplicate tool names');
@@ -144,6 +155,19 @@ export function verifyPrivateImageCatalogueCandidate(before, after) {
   return PRIVATE_IMAGE_ADDITIONS.map(t => t.name);
 }
 
+export function verifyPreservedCatalogue(before, after) {
+  for (const list of [before, after]) {
+    assert.ok(Array.isArray(list) && list.length > 100, 'catalogue must be the broad Plugin surface');
+    assert.ok(list.every(t => t && typeof t.name === 'string' && t.name.length > 0), 'invalid tool definition');
+    assert.equal(new Set(list.map(t => t.name)).size, list.length, 'duplicate tool names');
+  }
+  for (const addition of PRIVATE_IMAGE_ADDITIONS) {
+    assert.ok(before.some(t => isDeepStrictEqual(t, addition)), 'predecessor must already include ' + addition.name);
+  }
+  assert.deepEqual(after, before, 'auth-lookup-status must preserve the complete existing catalogue byte-identically');
+  return [];
+}
+
 export function readManifest(root = '.') {
   const manifest = JSON.parse(readFileSync(resolve(root, MANIFEST), 'utf8'));
   assert.deepEqual(Object.keys(manifest).sort(), ['delta', 'previous_source', 'previous_version', 'worker']);
@@ -152,7 +176,7 @@ export function readManifest(root = '.') {
   assert.match(manifest.previous_source, SHA);
   assert.ok(DELTAS.has(manifest.delta), 'manifest names an unknown delta');
   const delta = DELTAS.get(manifest.delta);
-  if (delta.additive) {
+  if (delta.additive || delta.preserveCatalogue) {
     assert.equal(manifest.previous_source, delta.previousRuntime);
     assert.equal(manifest.previous_version, delta.previousMcpVersion);
   }
@@ -242,14 +266,16 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     const delta = DELTAS.get(m.delta);
     process.stdout.write(`BEFORE_VERSION=${m.previous_version}\nREVIEWED_RUNTIME=${m.previous_source}\nCATALOGUE_DELTA=${m.delta}\nREQUIRED_MIGRATIONS=${delta.requiredMigrations.join(',')}\n`);
     if (delta.additive) process.stdout.write(`IMAGE_MAX_BYTES=${delta.imageMaxBytes}\nIMAGE_ACTION_VERSION=${delta.previousActionVersion}\n`);
+    else if (delta.preserveCatalogue) process.stdout.write(`IMAGE_MAX_BYTES=${delta.imageMaxBytes}\nIMAGE_ACTION_VERSION=${delta.previousActionVersion}\nIMAGE_ACTION_SOURCE=${delta.previousActionSource}\n`);
   } else if (process.argv[2] === '--readiness-sql') {
     process.stdout.write(readinessSql(readManifest().delta));
   } else {
     assert.ok(process.argv[2] && process.argv[3], 'usage: <previous-root> <candidate-root>');
     const { delta } = readManifest(process.argv[3]);
-    const before = await loadCatalogue(process.argv[2]);
-    const after = await loadCatalogue(process.argv[3], { privateImage: delta === 'private-image-read' });
+    const spec = DELTAS.get(delta);
+    const before = await loadCatalogue(process.argv[2], { privateImage: Boolean(spec?.preserveCatalogue) });
+    const after = await loadCatalogue(process.argv[3], { privateImage: delta === 'private-image-read' || Boolean(spec?.preserveCatalogue) });
     const changed = verifyCatalogueDelta(delta, before, after);
-    console.log('MCP catalogue delta ' + delta + ' verified: ' + after.length + ' tools, changed only ' + changed.join(', '));
+    console.log('MCP catalogue delta ' + delta + ' verified: ' + after.length + ' tools, changed ' + (changed.length ? 'only ' + changed.join(', ') : 'none (preserved)'));
   }
 }
