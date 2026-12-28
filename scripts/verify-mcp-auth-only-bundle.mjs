@@ -1,7 +1,6 @@
-// Offline proof that the candidate canonical MCP Worker compiles identically
-// (after deterministic root-path normalization) to the live predecessor
-// (417d8dd368cd1c5d16e59646e068c0c84ba00335) plus only the reviewed #1666
-// server blob (9f2e063dfa6eea86f0c4c6ad36edeb8003816f35).
+// Offline proof that the candidate canonical MCP Worker compiles byte-for-byte
+// identically to the live predecessor (417d8dd368cd1c5d16e59646e068c0c84ba00335)
+// plus only the reviewed #1666 server blob (9f2e063dfa6eea86f0c4c6ad36edeb8003816f35).
 // No network, no Cloudflare API, no secrets, no deployment.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -31,33 +30,30 @@ export const FORBIDDEN_COMPILED_DRIFT = [
   'service_record_clef_reply_shadow',
 ];
 
+const DEPLOYABLE_MODULE_RE = /\.(mjs|js|cjs|wasm|txt|bin)$/;
+const NON_DEPLOYABLE_ARTIFACT_RE = /\.(mjs|js|cjs)\.map$/;
+
 function sha256(content) {
   return createHash('sha256').update(content).digest('hex');
 }
 
-export function normalizeCompiledBundle(content, rootDir) {
-  let normalized = content;
-  if (rootDir) {
-    const abs = resolve(rootDir);
-    normalized = normalized.split(abs).join('<ROOT>');
-  }
-  return normalized;
-}
-
-function collectCompiledModules(outdir, rootDir) {
+export function collectCompiledModules(outdir) {
   const entries = [];
   function walk(dir) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       const full = join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (/\.(mjs|js|cjs|wasm)$/.test(entry.name)) {
-        const rel = relative(outdir, full);
-        const raw = readFileSync(full);
-        const text = /\.(mjs|js|cjs)$/.test(entry.name)
-          ? normalizeCompiledBundle(raw.toString('utf8'), rootDir)
-          : raw.toString('base64');
-        entries.push([rel, text]);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
       }
+      const rel = relative(outdir, full);
+      if (NON_DEPLOYABLE_ARTIFACT_RE.test(entry.name)) continue;
+      assert.match(
+        entry.name,
+        DEPLOYABLE_MODULE_RE,
+        `unexpected output artifact in wrangler outdir: ${rel}`,
+      );
+      entries.push([rel, readFileSync(full).toString('base64')]);
     }
   }
   walk(outdir);
@@ -66,7 +62,12 @@ function collectCompiledModules(outdir, rootDir) {
   return Object.fromEntries(entries);
 }
 
-export function assertAuthOnlyCompiledEquivalence(oldModules, expectedModules, candidateModules) {
+export function assertAuthOnlyCompiledEquivalence(
+  oldModules,
+  expectedModules,
+  candidateModules,
+  { forbiddenRootLiterals = [] } = {},
+) {
   const oldKeys = Object.keys(oldModules).sort();
   const expectedKeys = Object.keys(expectedModules).sort();
   const candidateKeys = Object.keys(candidateModules).sort();
@@ -79,12 +80,22 @@ export function assertAuthOnlyCompiledEquivalence(oldModules, expectedModules, c
       expectedModules[key],
       `compiled module ${key} drifted outside auth-only delta`,
     );
-    for (const symbol of FORBIDDEN_COMPILED_DRIFT) {
-      assert.equal(
-        candidateModules[key].includes(symbol),
-        false,
-        `compiled module ${key} retained unrelated drift symbol ${symbol}`,
-      );
+    if (/\.(mjs|js|cjs|txt)$/.test(key)) {
+      const text = Buffer.from(candidateModules[key], 'base64').toString('utf8');
+      for (const symbol of FORBIDDEN_COMPILED_DRIFT) {
+        assert.equal(
+          text.includes(symbol),
+          false,
+          `compiled module ${key} retained unrelated drift symbol ${symbol}`,
+        );
+      }
+      for (const rootLiteral of forbiddenRootLiterals) {
+        assert.equal(
+          text.includes(rootLiteral),
+          false,
+          `compiled module ${key} contains absolute root literal ${rootLiteral}`,
+        );
+      }
     }
   }
   const digest = (mods) => sha256(JSON.stringify(mods));
@@ -117,7 +128,7 @@ function runWranglerDryRun(rootDir, outdir, label) {
         },
       },
     );
-    return collectCompiledModules(outdir, rootDir);
+    return collectCompiledModules(outdir);
   } finally {
     rmSync(tmpState, { recursive: true, force: true });
   }
@@ -162,7 +173,9 @@ async function main() {
     const expectedModules = runWranglerDryRun(expectedRoot, join(work, 'out-expected'), 'expected');
     const candidateModules = runWranglerDryRun(candRoot, join(work, 'out-candidate'), 'candidate');
 
-    const proof = assertAuthOnlyCompiledEquivalence(oldModules, expectedModules, candidateModules);
+    const proof = assertAuthOnlyCompiledEquivalence(oldModules, expectedModules, candidateModules, {
+      forbiddenRootLiterals: [prevRoot, expectedRoot, candRoot],
+    });
 
     const beforeCat = await loadCatalogue(prevRoot, { privateImage: true });
     const afterCat = await loadCatalogue(candRoot, { privateImage: true });

@@ -10,7 +10,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
 import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
 import { readManifest, readinessSql, DELTAS, verifyCatalogueDelta } from './mcp-catalogue-delta.mjs';
-import { assertAuthOnlyCompiledEquivalence, FORBIDDEN_COMPILED_DRIFT } from './verify-mcp-auth-only-bundle.mjs';
+import { assertAuthOnlyCompiledEquivalence, collectCompiledModules, FORBIDDEN_COMPILED_DRIFT } from './verify-mcp-auth-only-bundle.mjs';
 
 const manifest = readManifest(fileURLToPath(new URL('..', import.meta.url)));
 const previous = manifest.previous_version;
@@ -199,19 +199,37 @@ test('probe classifies only the exact manifest predecessor catalogue as stale', 
 });
 
 test('auth-lookup-status guard preserves full catalogue and fails closed on compiled drift', () => {
-  const oldMods = { 'index.js': 'export const auth = () => null;' };
-  const expectedMods = { 'index.js': 'export const auth = () => { throw new Error("unavailable"); };' };
+  const b64 = s => Buffer.from(s, 'utf8').toString('base64');
+  const oldMods = { 'index.js': b64('export const auth = () => null;') };
+  const expectedMods = { 'index.js': b64('export const auth = () => { throw new Error("unavailable"); };') };
   const proof = assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { ...expectedMods });
   assert.equal(proof.expectedSha256, proof.candidateSha256);
   assert.notEqual(proof.oldSha256, proof.candidateSha256);
   assert.throws(
-    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { 'index.js': expectedMods['index.js'] + '/*drift*/' }),
+    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { 'index.js': b64('export const auth = () => "/tmp/cand-root/secret";') }),
     /drifted outside auth-only delta/,
   );
-  const leaky = expectedMods['index.js'] + ` const r = "${FORBIDDEN_COMPILED_DRIFT[0]}";`;
+  const rootLiteralMod = { 'index.js': b64('export const p = "/tmp/cand-root/workers/lib/mcp-plugin-server.js";') };
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, rootLiteralMod, { ...rootLiteralMod }, { forbiddenRootLiterals: ['/tmp/cand-root'] }),
+    /contains absolute root literal/,
+  );
+  assert.throws(
+    () => assertAuthOnlyCompiledEquivalence(oldMods, expectedMods, { ...expectedMods, 'extra.js': b64('export const x = 1;') }),
+    /compiled module file list differs/,
+  );
+  const leaky = b64(`export const r = "${FORBIDDEN_COMPILED_DRIFT[0]}";`);
   assert.throws(
     () => assertAuthOnlyCompiledEquivalence(oldMods, { 'index.js': leaky }, { 'index.js': leaky }),
     /retained unrelated drift symbol/,
   );
+  const out = mkdtempSync(join(tmpdir(), 'mcp-outdir-inv-'));
+  try {
+    writeFileSync(join(out, 'index.js'), 'export default {};');
+    writeFileSync(join(out, 'index.js.map'), '{}');
+    assert.deepEqual(Object.keys(collectCompiledModules(out)), ['index.js']);
+    writeFileSync(join(out, 'unexpected.json'), '{}');
+    assert.throws(() => collectCompiledModules(out), /unexpected output artifact/);
+  } finally { rmSync(out, { recursive: true, force: true }); }
   assert.throws(() => verifyCatalogueDelta('auth-lookup-status', [{ name: 'only_one' }], [{ name: 'only_one' }]), /broad Plugin surface/);
 });
