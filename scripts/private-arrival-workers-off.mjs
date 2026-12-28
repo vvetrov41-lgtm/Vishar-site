@@ -1,0 +1,196 @@
+// Two exact predecessor-only Worker versions, arrival OFF. Protected operator;
+// no script settings, schedules, domains, storage, secrets or provider messages.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { management, LOGICAL_LEDGER_QUERY, LOGICAL_BACKUP } from './private-image-apply-gate.mjs';
+
+export const REF='release/private-crm-rc1769-arrival-workers-off';
+const DB_WORKFLOW='.github/workflows/deploy-private-production-database.yml';
+const FLAG='PRIVATE_ARRIVAL_GUIDE_ENABLED';
+const EXTRA='MARKETING_CREATIVE_OBSERVATION_PILOT_AT';
+const P=Object.freeze([
+ Object.freeze({name:'vishar-telegram-drain-production',workerId:'8198ec221f264331aea7585577a534d4',host:'telegram.vishartattoo.com',source:'85238c47658dd94a1c13963e98801cf814e0ae8d',
+  previous:'7fb44417-1fc4-4ee9-9a75-df2d323d5eac',deployment:'79b0fb85-71ab-4f73-84cb-7cf116288d96',
+  tag:'5eb425890e5a0b821f107c59fca018099ebf0bf9',file:'telegram-drain-worker.js',out:'arrival-telegram-bundle',
+  bundle:'927b62604df8e2ec50d6082e7530ae6d6fb1a273550b7b1ba9d6ccf545c62cea',
+  settings:'b25c229dc59ac73102a4b832df06346706359e673fe262c29f5cae570948eb96',
+  bindings:'ad36bb0a832f82915d57277e659a65d0a246a074f84ac7e6045a08fa901dba76',
+  versionBindings:'503d8f649341ff7b05ecfc3b9b7d3cd926787f7ed07fdaa16fa0e7757de607de',
+  cron:'0d9b7a55fc07de7676e3899558e5ec505f76b6b79ea35da13d2bfdeb0f620145',
+  domain:'3ab73ed09c3bc39995c9cbd1d2d1b1e90c92e97b8960a5d16fd6668063f5f736',count:30,inherit:29,extra:EXTRA}),
+ Object.freeze({name:'vishar-booking-host-production',workerId:'72ed9c8b78134e9e8b0c76150cc5d2f0',host:'booking.vishartattoo.com',source:'e1cd296778c7a1fa7a2a8614317695f2c3465861',
+  previous:'68b16741-458d-4d8d-9256-944613357adb',deployment:'fd44758a-1a19-4938-8141-9518fbc62d14',
+  tag:null,file:'booking-host-production.js',out:'arrival-booking-bundle',
+  bundle:'e2e95f85810af879408a6fc7976c5fee368f0354ac445e0b9319129b6716df61',
+  settings:'a37141c73c8a68b1c17a5d542cccd815fb1d7f5997da2510bee7ec1c717720e8',
+  bindings:'73944401a15822e394f80fc9b81094dbf5289d88a50f4530e4697a04530d9d9d',
+  versionBindings:'73944401a15822e394f80fc9b81094dbf5289d88a50f4530e4697a04530d9d9d',
+  cron:'6daa9ec137a94fc5962f6d05ab16df8dba70096ae34571ccd552ac130cd733c5',
+  domain:'4ad1f06b727a026ab49032ba8f8971cbe687f076d6088a07f8a0d006889bfd41',count:1,inherit:1,extra:null}),
+]);
+const SUBDOMAIN='30e312825bb06c36721a0f40088937653e78764ef3e27582bc25848ef0cd5d3c';
+const hex40=x=>typeof x==='string'&&/^[0-9a-f]{40}$/.test(x);
+const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(x);
+class GateError extends Error{}
+const need=(ok,code)=>{if(!ok)throw new GateError(code);};
+const sha=b=>createHash('sha256').update(b).digest('hex');
+const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
+const digest=x=>sha(JSON.stringify(stable(x)));
+const equals=(a,b)=>digest(a)===digest(b);
+function bindingSet(list){
+ need(Array.isArray(list)&&list.every(x=>x&&typeof x.name==='string'&&typeof x.type==='string')
+  &&new Set(list.map(x=>x.name)).size===list.length,'binding_shape');
+ return list.map(x=>x.type==='secret_text'?{name:x.name,type:x.type}:x).sort((a,b)=>a.name.localeCompare(b.name));
+}
+const runtimeSettings=s=>({compatibility_date:s.compatibility_date,compatibility_flags:s.compatibility_flags??[],usage_model:s.usage_model});
+const scalarSettings=s=>({compatibility_date:s.compatibility_date,compatibility_flags:s.compatibility_flags??[],usage_model:s.usage_model,
+ logpush:s.logpush,tail_consumers:s.tail_consumers??[],observability:s.observability??null});
+const currentVersion=d=>{const a=Array.isArray(d)?d:d?.deployments;need(a?.[0]?.versions?.length===1&&a[0].versions[0].percentage===100,'traffic_not_single');return {deployment:a[0].id,version:a[0].versions[0].version_id};};
+function defaultOffName(x){return x.name===FLAG||x.name==='PRIVATE_ARRIVAL_CONTENT';}
+export function planBindings(pin,settingsBindings,versionBindings){
+ const prior=bindingSet(settingsBindings), version=bindingSet(versionBindings);
+ need(prior.length===pin.count&&version.length===pin.inherit&&!prior.some(defaultOffName)&&!version.some(defaultOffName),'prior_scope');
+ const map=new Map(prior.map(x=>[x.name,x]));
+ need(version.every(x=>map.has(x.name)&&equals(map.get(x.name),x)),'prior_version_binding_drift');
+ const extra=prior.filter(x=>!version.some(y=>y.name===x.name));
+ need(extra.length===(pin.extra?1:0)&&(!pin.extra||(extra[0].name===pin.extra&&extra[0].type==='plain_text'&&typeof extra[0].text==='string')),'extra_binding_drift');
+ const upload=version.map(x=>({name:x.name,type:'inherit',version_id:pin.previous}));
+ if(pin.extra)upload.push({name:extra[0].name,type:'plain_text',text:extra[0].text});
+ const expected=[...prior];
+ if(pin.extra){const flag={name:FLAG,type:'plain_text',text:'false'};upload.push(flag);expected.push(flag);}
+ return {upload,expected:bindingSet(expected),prior};
+}
+export function verifyResolved(expected,actual){need(equals(bindingSet(expected),bindingSet(actual)),'resolved_bindings_differ');}
+export function verifyDBEvidence(run,jobs,e){
+ need(String(run?.id)===e.ARRIVAL_DB_APPLY_RUN_ID&&run.head_sha===e.ARRIVAL_DB_APPLY_SOURCE_SHA
+  &&run.head_branch==='release/private-crm-rc1769-backend-auth-arrival-apply'&&run.path===DB_WORKFLOW
+  &&run.event==='workflow_dispatch'&&run.status==='completed'&&run.conclusion==='success'&&run.run_attempt===1
+  &&run.actor?.login===e.GITHUB_REPOSITORY_OWNER&&run.triggering_actor?.login===e.GITHUB_REPOSITORY_OWNER,'db_run_drift');
+ const j=jobs?.jobs?.filter(x=>x.name==='Private CRM production database gate'&&x.conclusion==='success');
+ const b=jobs?.jobs?.filter(x=>x.name==='Private CRM encrypted backup transfer'&&x.conclusion==='skipped');
+ need(jobs.total_count===2&&j?.length===1&&b?.length===1&&['Verify production state before the ARRIVAL apply','Apply production migrations without seed','Read back the ARRIVAL apply'].every(n=>j[0].steps?.filter(x=>x.name===n&&x.conclusion==='success').length===1),'db_job_drift');
+}
+const approval=e=>`DEPLOY ARRIVAL WORKERS OFF source=${e.GITHUB_SHA} database=${e.ARRIVAL_DB_APPLY_SOURCE_SHA} run=${e.ARRIVAL_DB_APPLY_RUN_ID}`;
+export function verifyOwner(e){
+ need(e.GITHUB_REPOSITORY==='vvetrov41-lgtm/Vishar-site'&&e.GITHUB_REF_NAME===REF&&e.GITHUB_EVENT_NAME==='push'
+  &&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER
+  &&e.PROJECT_REF===LOGICAL_BACKUP.project&&hex40(e.GITHUB_SHA)&&hex40(e.ARRIVAL_DB_APPLY_SOURCE_SHA)&&/^[1-9][0-9]{0,19}$/.test(e.ARRIVAL_DB_APPLY_RUN_ID??'')
+  &&e.ARRIVAL_WORKER_OFF_APPROVAL===approval(e),'owner_gate');
+}
+function gh(path){try{return JSON.parse(execFileSync('gh',['api',path],{encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:8*1024*1024}));}catch{throw new GateError('github_readback');}}
+export function verifySourceCI(runs,sha){
+ const selected=runs?.filter(r=>r.head_sha===sha&&r.event==='pull_request');
+ need(selected?.length>0&&selected.every(r=>r.status==='completed'&&r.conclusion==='success')
+  &&['Static Validation','CRM and booking validation','Vishar skills integrity'].every(n=>selected.filter(r=>r.name===n).length===1),'operator_source_ci');
+}
+function verifyOperatorCI(e){
+ const r=gh(`repos/${e.GITHUB_REPOSITORY}/actions/runs?head_sha=${e.GITHUB_SHA}&event=pull_request&per_page=100`);
+ verifySourceCI(r.workflow_runs,e.GITHUB_SHA);
+}
+async function verifyDatabase(e){
+ const root=`repos/${e.GITHUB_REPOSITORY}/actions/runs/${e.ARRIVAL_DB_APPLY_RUN_ID}`;
+ verifyDBEvidence(gh(root),gh(root+'/jobs?per_page=100'),e);
+ const query=sql=>management('query',{method:'POST',body:JSON.stringify({query:sql,read_only:true})});
+ const l=await query(LOGICAL_LEDGER_QUERY);
+ need(l?.length===1&&l[0].ledger_count===487&&l[0].ledger_head==='20261228220000'
+  &&l[0].ledger_sha256==='73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b','db_ledger_drift');
+ const rows=await query('select (select count(*)::int from crm_private.private_arrival_settings) settings,(select count(*)::int from crm_private.private_arrival_admissions) admissions,(select count(*)::int from crm_private.private_arrival_capabilities) capabilities,(select count(*)::int from crm_private.private_arrival_capability_sessions) capability_sessions');
+ need(rows?.length===1&&['settings','admissions','capabilities','capability_sessions'].every(k=>rows[0][k]===0),'arrival_not_dormant');
+}
+function cfFactory(e){
+ need(/^[0-9a-f]{32}$/.test(e.CLOUDFLARE_ACCOUNT_ID??'')&&sha(e.CLOUDFLARE_ACCOUNT_ID)==='1d4cd1b25f7f387e085b8be8e9b2ae951e072c02f03dfcfad28c14eb61c4721c'&&e.CLOUDFLARE_API_TOKEN,'cf_auth_missing');
+ const base='https://api.cloudflare.com/client/v4/accounts/'+e.CLOUDFLARE_ACCOUNT_ID+'/workers';
+ return async (path,method='GET',body)=>{
+  let r;try{r=await fetch(base+path,{method,headers:{Authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN,
+   ...(body instanceof FormData?{}:body?{'Content-Type':'application/json'}:{})},body:body instanceof FormData?body:body?JSON.stringify(body):undefined,redirect:'error',signal:AbortSignal.timeout(30000)});}
+  catch{throw new GateError('cf_transport');}
+  need(r.ok,'cf_http');let x;try{x=await r.json();}catch{throw new GateError('cf_response');}need(x.success===true,'cf_refusal');return x.result;
+ };
+}
+async function snapshot(cf,p,version){
+ const root='/scripts/'+p.name;
+ const resource=await cf('/workers/'+p.workerId);need(resource.id===p.workerId&&resource.name===p.name,'worker_identity_drift');
+ return {traffic:currentVersion(await cf(root+'/deployments')),settings:await cf(root+'/settings'),
+  version:await cf(root+'/versions/'+version),cron:await cf(root+'/schedules'),subdomain:await cf(root+'/subdomain'),
+  domain:await cf('/domains?hostname='+encodeURIComponent(p.host))};
+}
+function stableSettings(p,s){
+ need(digest(scalarSettings(s.settings))===p.settings&&digest(s.cron)===p.cron
+  &&digest(s.domain)===p.domain&&digest(s.subdomain)===SUBDOMAIN,'script_settings_drift');
+}
+function baseline(p,s){
+ stableSettings(p,s);need(s.traffic.deployment===p.deployment&&s.traffic.version===p.previous&&s.version.id===p.previous
+  &&(s.version.annotations?.['workers/tag']??null)===p.tag,'prior_deployment_drift');
+ need(digest(bindingSet(s.settings.bindings))===p.bindings&&digest(bindingSet(s.version.resources.bindings))===p.versionBindings,'prior_binding_digest');
+ return planBindings(p,s.settings.bindings,s.version.resources.bindings);
+}
+function verifyVersion(p,s,version,expected,oldRuntime){
+ stableSettings(p,s);need(s.version.id===version&&s.version.annotations?.['workers/tag']===p.source
+  &&equals(runtimeSettings(s.version.resources.script_runtime),runtimeSettings(oldRuntime)),'new_version_metadata');
+ verifyResolved(expected,s.version.resources.bindings);
+}
+async function upload(cf,p,plan,old,e){
+ const bytes=readFileSync(join(e.RUNNER_TEMP,p.out,p.file));need(sha(bytes)===p.bundle,'bundle_hash_drift');
+ const runtime=old.version.resources.script_runtime;
+ // Explicit version inheritance is supported ONLY on the Workers resource
+ // version endpoint, not the legacy script version upload endpoint.
+ const resource='/workers/'+p.workerId+'/versions';
+ const x=await cf(resource,'POST',{main_module:p.file,annotations:{'workers/tag':p.source,'workers/message':'Private arrival OFF exact source'},
+  compatibility_date:runtime.compatibility_date,compatibility_flags:runtime.compatibility_flags??[],usage_model:runtime.usage_model,
+  bindings:plan.upload,modules:[{name:p.file,content_type:'application/javascript+module',content_base64:bytes.toString('base64')}]});
+ need(uuid(x?.id)&&x.id!==p.previous,'upload_version_invalid');
+ const exact=await cf(resource+'/'+x.id+'?include=modules');
+ need(exact.id===x.id&&exact.main_module===p.file&&exact.modules?.length===1
+  &&exact.modules[0].name===p.file&&exact.modules[0].content_type==='application/javascript+module'
+  &&sha(Buffer.from(exact.modules[0].content_base64??'','base64'))===p.bundle,'uploaded_module_drift');
+ verifyResolved(plan.expected,exact.bindings);
+ const s=await snapshot(cf,p,x.id);
+ need(s.traffic.version===p.previous&&s.traffic.deployment===p.deployment,'traffic_changed_on_upload');
+ verifyVersion(p,s,x.id,plan.expected,runtime);
+ verifyResolved(plan.prior,s.settings.bindings); // version upload must not alter live settings
+ return x.id;
+}
+async function unavailable(p){
+ const url='https://'+p.host+'/appointments/arrival/'+'0'.repeat(64);
+ let r;try{r=await fetch(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});}catch{throw new GateError('off_http_unavailable');}
+ need(r.status===404&&/no-store/.test(r.headers.get('cache-control')??'')
+  &&/noindex/.test(r.headers.get('x-robots-tag')??'')&&((await r.text()).includes('This link is unavailable')),'off_boundary_drift');
+}
+async function deploy(cf,p,version,plan,old){
+ const baselineNow=await snapshot(cf,p,p.previous);baseline(p,baselineNow);
+ const root='/scripts/'+p.name;
+ const started=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:version,percentage:100}]});
+ need(uuid(started?.id),'deployment_reply_invalid');
+ try {
+  const s=await snapshot(cf,p,version);need(s.traffic.version===version&&s.traffic.deployment===started.id,'new_traffic_drift');
+  verifyVersion(p,s,version,plan.expected,old.version.resources.script_runtime);
+  verifyResolved(plan.expected,s.settings.bindings);
+  await unavailable(p);
+ }catch(err){
+  // One exact rollback only if the new version is known to hold all traffic.
+  const live=currentVersion(await cf(root+'/deployments'));
+  need(live.version===version&&live.deployment===started.id,'rollback_uncertain');
+  const restored=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:p.previous,percentage:100}]});
+  const s=await snapshot(cf,p,p.previous);need(s.traffic.version===p.previous&&s.traffic.deployment===restored.id,'rollback_readback');
+  stableSettings(p,s);verifyResolved(plan.prior,s.settings.bindings);
+  throw new GateError('rolled_back_exact_previous_version');
+ }
+ console.log(p.name+' exact OFF version active');
+}
+async function main(){
+ const e=process.env;verifyOwner(e);verifyOperatorCI(e);await verifyDatabase(e);
+ const cf=cfFactory(e), prior=[], plans=[], versions=[];
+ // Verify and upload BOTH versions without traffic first; no partial activation.
+ for(const p of P){const old=await snapshot(cf,p,p.previous);prior.push(old);plans.push(baseline(p,old));}
+ for(let i=0;i<P.length;i++)versions.push(await upload(cf,P[i],plans[i],prior[i],e));
+ for(let i=0;i<P.length;i++){baseline(P[i],await snapshot(cf,P[i],P[i].previous));}
+ // Telegram unavailable route first, then the fixed-origin Booking proxy.
+ for(let i=0;i<P.length;i++)await deploy(cf,P[i],versions[i],plans[i],prior[i]);
+ console.log('Both exact predecessor-only arrival Workers OFF; no activation');
+}
+if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
+ try{await main();}catch(e){console.error('Arrival Worker operator stopped: '+(e instanceof GateError?e.message:'unexpected_failure'));process.exitCode=1;}
+}
