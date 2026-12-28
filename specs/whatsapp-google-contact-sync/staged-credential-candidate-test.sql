@@ -109,18 +109,29 @@ begin
  if not exists(select 1 from crm_private.google_contacts_credential_stages where generation=g3 and state='erased_reserved' and account_hash is null and envelope_sha256=digest)
  or public.record_observed_google_contacts_credential(a,g3,digest) then raise exception 'erased unknown stage admitted without claim'; end if;
  rows:=public.claim_reserved_google_contacts_credentials(4);
+ -- Execute each state-changing RPC in its own ordered statement. Combining
+ -- a volatile mutation and a subquery in one boolean expression can evaluate
+ -- the EXISTS initplan before the mutation, invalidating the assertion.
  if rows<>jsonb_build_array(jsonb_build_object('artistId',a,'generation',g3,'envelopeSha256',digest))
- or public.claim_reserved_google_contacts_credentials(4)<>'[]'::jsonb
- or public.record_observed_google_contacts_credential(b,g3,digest)
- or public.record_observed_google_contacts_credential(a,g3,repeat('b',64))
- or not public.record_observed_google_contacts_credential(a,g3,digest)
- or not exists(select 1 from crm_private.google_contacts_credential_stages where generation=g3 and state='abandoned' and envelope_sha256 is null)
+ then raise exception 'exact reserved claim identity mismatch'; end if;
+ if public.claim_reserved_google_contacts_credentials(4)<>'[]'::jsonb
+ then raise exception 'reserved claim repeated before lease'; end if;
+ if public.record_observed_google_contacts_credential(b,g3,digest)
+ then raise exception 'cross-artist observation accepted'; end if;
+ if public.record_observed_google_contacts_credential(a,g3,repeat('b',64))
+ then raise exception 'wrong digest observation accepted'; end if;
+ if not public.record_observed_google_contacts_credential(a,g3,digest)
+ then raise exception 'exact positive observation rejected'; end if;
+ if not exists(select 1 from crm_private.google_contacts_credential_stages where generation=g3 and state='abandoned' and envelope_sha256 is null)
  then raise exception 'positive observation did not preserve exact erased-stage fence'; end if;
  raise notice 'PASS 11: exact positive ciphertext read settles scope-bound unknown write without finalization';
  update crm_private.google_contacts_credential_stages set cleanup_completed_at=clock_timestamp()-interval '31 days' where generation=g1;
  if public.compact_google_contacts_credential_tombstones(1)<>1
- or not exists(select 1 from crm_private.google_contacts_credential_stages where generation=g1 and state='retained_fence' and artist_id is null and integration_key is null)
- or public.compact_google_contacts_credential_tombstones(4)<>0 then raise exception 'retention compaction scope failed'; end if;
+ then raise exception 'retention compaction expected one acknowledged stage'; end if;
+ if not exists(select 1 from crm_private.google_contacts_credential_stages where generation=g1 and state='retained_fence' and artist_id is null and integration_key is null)
+ then raise exception 'retention compaction did not remove identity'; end if;
+ if public.compact_google_contacts_credential_tombstones(4)<>0
+ then raise exception 'retention compacted unacknowledged or already compacted stage'; end if;
  latest:=public.inspect_google_contacts_oauth_connection(a,k);
  begin
    perform public.reserve_google_contacts_credential(a,k,email,(latest->>'integrationId')::uuid,(latest->>'bindingUpdatedAt')::timestamptz,null,g1,digest);
