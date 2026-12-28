@@ -55,6 +55,7 @@ enabled = true
 invocation_logs = false
 
 [vars]
+CLEF_REPLY_SHADOW = "pilot"
 # Protected operator GEO import remains OFF until separate reviewed admission.
 MARKETING_GEO_IMPORT_ENABLED = "false"
 # Activated production receiver; signed per-account envelopes only. Secret is pre-provisioned separately.

@@ -26,6 +26,7 @@ import {
   diagnoseReferenceImageAnalysis, normalizeReferenceImageAnalysis, validateReferenceImageAnalysis,
 } from './ai/reference-image-schema.js';
 import { buildAiRunRecord, recordAiRun } from './ai/telemetry.js';
+import { runClefReplyShadow } from './ai/clef-reply-shadow.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const STATE_TASK = 'crm_client_state';
@@ -275,7 +276,7 @@ export function explicitClientContactBoundary(timeline) {
   return null;
 }
 
-async function processClientStateJobV2(env, job, supabase, runTask) {
+async function processClientStateJobV2(env, job, supabase, runTask, readNeuronHeadroom) {
   const record = (routed, outcome, errorCode = null, inputChars = null, task = STATE_TASK) => buildAiRunRecord({
     task, jobKind: 'client_state', jobId: job.job_id,
     promptVersion: task === DRAFT_TASK ? CLIENT_DRAFT_PROMPT_VERSION : CLIENT_STATE_V2_PROMPT_VERSION,
@@ -360,6 +361,10 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
       drafted?.ok ? null : drafted?.errorCode ?? 'draft_rejected', draftInput.length, DRAFT_TASK));
   }
 
+  // Separate observation while this claim is still held; off by default and
+  // it cannot change anything this job writes.
+  await runClefReplyShadow(env, job, supabase, facts, { readNeuronHeadroom });
+
   const applied = await supabase.rpc('service_complete_client_ai_state_job', {
     p_job_id: job.job_id,
     p_lease_token: job.lease_token,
@@ -382,8 +387,8 @@ async function processClientStateJobV2(env, job, supabase, runTask) {
   return { outcome: applied?.status ?? 'completed', aiRun: runs };
 }
 
-async function processClientStateJob(env, job, supabase, runTask) {
-  if (contractVersion(env) === 'v2') return processClientStateJobV2(env, job, supabase, runTask);
+async function processClientStateJob(env, job, supabase, runTask, readNeuronHeadroom) {
+  if (contractVersion(env) === 'v2') return processClientStateJobV2(env, job, supabase, runTask, readNeuronHeadroom);
 
   const telemetry = (routed, outcome, errorCode = null, inputChars = null) => buildAiRunRecord({
     task: STATE_TASK, jobKind: 'client_state', jobId: job.job_id,
@@ -497,7 +502,8 @@ function modelFailureCode(model) {
 }
 
 export async function processCrmAgentJob(env, job, deps = {}) {
-  const { supabase = createSupabaseClient(env), runTask = runModelTask, quotaExhausted = false } = deps;
+  const { supabase = createSupabaseClient(env), runTask = runModelTask, quotaExhausted = false,
+    readNeuronHeadroom } = deps;
 
   // Identifiers come exclusively from the authenticated database claim. There
   // is no path by which a model, a client message or a webhook can name a job.
@@ -522,7 +528,7 @@ export async function processCrmAgentJob(env, job, deps = {}) {
     const result = job.job_type === 'analyze_reference_image'
       ? await processReferenceImageJob(env, job, supabase, runTask, deps)
       : job.job_type === 'refresh_client_ai_state'
-        ? await processClientStateJob(env, job, supabase, runTask)
+        ? await processClientStateJob(env, job, supabase, runTask, readNeuronHeadroom)
         : { outcome: 'ignored' };
 
     // Telemetry goes last, after the job's own state change, and never
