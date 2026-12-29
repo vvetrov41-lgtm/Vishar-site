@@ -48,6 +48,28 @@ describe('next action queue', () => {
     await expect(api.readNextActionQueuePage('artist-a', null)).rejects.toThrow();
   });
 
+  // The row public.read_next_action_queue returns for a Gmail-only client,
+  // asserted verbatim in 425_next_action_rules_s1.sql.
+  const gmail = { unit: { kind: 'client', id: 'f4250007-0000-4000-8000-000000000001' }, rule: 'message_unclear',
+    rank: 22, block: 'review', review: true, also: ['source_stale'], unplaced: 0, target: null,
+    conversation_id: null, evidence: 'provider', missing: ['account_binding'] };
+
+  it('keeps a Gmail duty and every other row of the queue', async () => {
+    show(async () => page([row('1'), gmail]));
+    expect(await screen.findByText('Synthetic 1')).toBeTruthy();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getByText(/Check the message/)).toBeTruthy();
+    expect(screen.getByText(/Also: Check the source/)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('still refuses a pseudo id in either typed field', () => {
+    const pseudo = `gmail:${gmail.unit.id}`;
+    for (const over of [{ conversation_id: pseudo }, { target: pseudo }, { target: `gmail:${pseudo}` }]) {
+      expect(() => parseQueuePage(page([{ ...gmail, ...over }]), 'artist-a')).toThrow(QueueContractError);
+    }
+  });
+
   it('keeps unknown values as null and never calls a review row done', () => {
     const [parsed] = parseQueuePage(page([row('1', { block: 'clear', review: true, unplaced: null })]), 'artist-a').rows;
     expect(parsed).toMatchObject({ block: 'review', unplaced: null, target: null, evidence: null, missing: null });

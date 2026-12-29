@@ -1165,6 +1165,10 @@ begin
     exception when program_limit_exceeded then
       v_rule := 'fact_bound'; v_rank := 22; v_review := true; v_block := 'review';
     end;
+    -- gmail:<client> is a pseudo-conversation inside the facts, not a record to
+    -- point at: the row keeps its client and duty without it
+    if v_target like 'gmail:%' then v_target := null; end if;
+    if v_conversation like 'gmail:%' then v_conversation := null; end if;
     v_rows := v_rows || jsonb_build_object('unit', v_unit, 'rule', v_rule, 'rank', v_rank, 'block', v_block,
       'review', v_review, 'also', v_also, 'unplaced', v_open, 'target', v_target,
       'conversation_id', v_conversation, 'evidence', v_first->'evidence', 'missing', v_first->'missing');
@@ -2239,6 +2243,15 @@ select ok((select doc->'next_after' = doc->'rows'->-1->'unit' from p), 'S4 the c
 select is((select string_agg(x.r->'unit'->>'id', ' ' order by x.n) from paged_at x),
   (select string_agg(x.r->'unit'->>'id', ' ' order by x.r->'unit'->>'kind' collate "C", x.r->'unit'->>'id') from paged_at x),
   'S4 rows arrive in unit order');
+
+-- Gmail is a pseudo-conversation inside the facts: its id never leaves the queue
+-- the same row is the fixture of the client adapter test (next-action-queue.test.tsx)
+select is((select r from paged where r->'unit'->>'id' = pg_temp.id(7)::text), jsonb_build_object(
+    'unit', jsonb_build_object('kind', 'client', 'id', pg_temp.id(7)), 'rule', 'message_unclear', 'rank', 22,
+    'block', 'review', 'review', true, 'also', jsonb_build_array('source_stale'), 'unplaced', 0, 'target', null,
+    'conversation_id', null, 'evidence', 'provider', 'missing', jsonb_build_array('account_binding')),
+  'S5 a Gmail duty keeps its exact client, with no pseudo id');
+select is((select count(*)::int from paged where r::text like '%gmail:%'), 0, 'S5 no pseudo id in any row');
 
 -- a client reaction is not a new message
 create temp table before_reaction on commit drop as select pg_temp.codes3('client', pg_temp.id(4)) codes;

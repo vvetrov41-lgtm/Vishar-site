@@ -1153,6 +1153,10 @@ begin
     exception when program_limit_exceeded then
       v_rule := 'fact_bound'; v_rank := 22; v_review := true; v_block := 'review';
     end;
+    -- gmail:<client> is a pseudo-conversation inside the facts, not a record to
+    -- point at: the row keeps its client and duty without it
+    if v_target like 'gmail:%' then v_target := null; end if;
+    if v_conversation like 'gmail:%' then v_conversation := null; end if;
     v_rows := v_rows || jsonb_build_object('unit', v_unit, 'rule', v_rule, 'rank', v_rank, 'block', v_block,
       'review', v_review, 'also', v_also, 'unplaced', v_open, 'target', v_target,
       'conversation_id', v_conversation, 'evidence', v_first->'evidence', 'missing', v_first->'missing');

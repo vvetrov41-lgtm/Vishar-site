@@ -16,6 +16,8 @@ p_after_kind, p_after_id, p_limit 1..50, default 25)` returning
 - ACL: every `crm_private` object is revoked from all API roles. The RPC is the
   only grant, to `authenticated`. It is `stable`, `security definer`, fixed
   `search_path`, and returns codes and ids, no names, text or figures.
+- Gmail: the facts use a `gmail:<client>` pseudo-conversation. The queue returns
+  `target` and `conversation_id` as null for it; the client unit and the duty stay.
 - UI: route `/next-actions` exists only with
   `VITE_CRM_NEXT_ACTION_QUEUE_ENABLED=true`. No navigation entry. OFF renders
   nothing and calls nothing.
