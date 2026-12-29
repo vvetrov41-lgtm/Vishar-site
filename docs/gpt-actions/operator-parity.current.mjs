@@ -57,6 +57,7 @@ export const PARITY_METADATA = Object.freeze({
     get_meta_booking_diagnostic: 'Status read in the same isolated, default-off diagnostic UI; provider receipt and browser deduplication are deliberately distinct. Revisit parity after the test-session workflow is reviewed.',
     cancel_meta_booking_diagnostic: 'Cancels the same ephemeral diagnostic browser handoff; never cancels normal CRM bookings or provider messages. Revisit parity after the test-session workflow is reviewed.',
     list_accessible_artists: 'Artist scope picker; the GPT equivalent is context.list.',
+    list_unmatched_potential_enquiries: 'Display-only label on the CRM unknown-sender rows; assistants already list those conversations. Its SQL is an unallocated draft, so revisit parity when it gets a migration.',
     marketing_geo_list_candidate: 'Explicit admitted-property picker inside the default-off CRM GEO tab; not generic artist discovery or a new assistant operation. Revisit parity after the browser import/readback release is reviewed.',
     marketing_geo_read_candidate: 'Generation-bound aggregate page in the same explicit browser GEO property scope, not an independent assistant action. No assistant or service-key exposure in this release; revisit bounded read parity after real CRM acceptance.',
     get_finance_goals: 'Private net goals and rent reserve plan for named viewers in the browser, off until configured. The database refuses delegated client tokens, so no assistant can read them.',
