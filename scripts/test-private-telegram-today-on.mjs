@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {FLAG,transition,verifyVersion} from './private-telegram-today-on.mjs';
+import {todayPulseReleaseValue,readTelegramTodayActiveValue} from './marketing-spend-release-mode.mjs';
+const flag=(name,text)=>({name,type:'plain_text',text});
+const bindings=[flag(FLAG,'false'),flag('TELEGRAM_LINKING_ENABLED','true'),flag('CRM_AGENT_TELEGRAM_DIGEST_ENABLED','true'),flag('PRIVATE_ARRIVAL_GUIDE_ENABLED','false'),...Array.from({length:27},(_,i)=>({name:'SYNTHETIC_'+i,type:'secret_text'}))];
+const next=transition(bindings);assert.equal(next.filter(b=>b.name===FLAG)[0].text,'true');assert.deepEqual(next.filter(b=>b.name!==FLAG),bindings.filter(b=>b.name!==FLAG).sort((a,b)=>a.name.localeCompare(b.name)));
+for(const patch of [flag(FLAG,'true'),flag('PRIVATE_ARRIVAL_GUIDE_ENABLED','true'),flag('TELEGRAM_LINKING_ENABLED','false'),flag('CRM_AGENT_TELEGRAM_DIGEST_ENABLED','false')])assert.throws(()=>transition(bindings.map(b=>b.name===patch.name?patch:b)));
+assert.throws(()=>transition([...bindings,flag(FLAG,'false')]));
+assert.throws(()=>verifyVersion({},'',false));
+assert.equal(todayPulseReleaseValue([]),'false');assert.equal(todayPulseReleaseValue([flag(FLAG,'true')]),'true');
+for(const bad of [[flag(FLAG,'yes')],[flag(FLAG,'true'),flag(FLAG,'false')],[{...flag(FLAG,'false'),type:'secret_text'}]])assert.throws(()=>todayPulseReleaseValue(bad));
+const aid='787a19ac4890ba7a114d44cabf085588',id='11111111-1111-4111-8111-111111111111';
+const fake=async url=>Response.json({success:true,result:url.endsWith('/deployments')?{deployments:[{versions:[{version_id:id,percentage:100}]}]}:{id,bindings:[flag(FLAG,'true')]}});
+assert.equal(await readTelegramTodayActiveValue('synthetic',aid,fake),'true');
+await assert.rejects(readTelegramTodayActiveValue('synthetic',aid,async()=>Response.json({success:true,result:{deployments:[{versions:[{version_id:id,percentage:50}]}]}})));
+console.log('Exact one-binding transition and active-version preservation fixture passed; no network');
