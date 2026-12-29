@@ -545,7 +545,8 @@ insert into expected_function_acl values
   ('public.service_resolve_appointment_client_action(text)', false, false, true),
   ('public.service_apply_appointment_client_action(text)', false, false, true),
   ('public.service_resolve_private_arrival_guide(text,integer)', false, false, true),
-  ('public.gpt_consume_image_preview_permit(text,uuid,uuid,uuid,timestamptz,text,bigint,text)', false, true, false),
+  -- 045 removes every gpt_* authenticated grant here; 425 proves the actor grant.
+  ('public.gpt_consume_image_preview_permit(text,uuid,uuid,uuid,timestamptz,text,bigint,text)', false, false, false),
   ('public.service_admit_image_preview_canary(integer,uuid,text,text,uuid,uuid,timestamptz,text)', false, false, true),
   ('public.service_verify_image_preview_canary(integer,text)', false, false, true),
   ('public.service_stop_image_preview_canary()', false, false, true),
