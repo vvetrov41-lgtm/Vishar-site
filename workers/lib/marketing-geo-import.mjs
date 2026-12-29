@@ -28,7 +28,7 @@ export class GeoImportError extends Error {
 const need = (good, code) => { if (!good) throw new GeoImportError(code); };
 
 /** JSON as the exporter writes it: no duplicate keys, whole numbers only. */
-function parseStrict(text) {
+export function parseStrict(text) {
   let at = 0;
   const space = () => { while (' \t\n\r'.includes(text[at]) && at < text.length) at += 1; };
   const token = (pattern) => {
