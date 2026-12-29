@@ -117,4 +117,34 @@ class TransportTest(unittest.TestCase):
         capture=load('private-crm-encrypted-backup.py')
         self.assertEqual(capture.STAGES["clef_context"],stage)
         self.assertEqual(capture.STAGES[None],restore.HISTORIC)
+    def test_photo_scope_custody_stage_and_rehearsal(self):
+        stage=restore.STAGES["photo_scope_custody"]
+        capture=load('private-crm-encrypted-backup.py')
+        self.assertEqual(capture.STAGES["photo_scope_custody"],stage)
+        receipt={"stage":"photo_scope_custody","ledger_count":stage[0],"ledger_head":stage[1],"ledger_sha256":stage[2]}
+        self.assertTrue(restore.receipt_matches_stage(receipt,"photo_scope_custody"))
+        self.assertFalse(restore.receipt_matches_stage(receipt,"clef_context"))
+        self.assertFalse(restore.receipt_matches_stage({**receipt,"stage":"clef_context"},"photo_scope_custody"))
+        old=dict(tables=0,rls=0,table_owners=0,table_grants=0,table_policies=0,private_functions=0,private_grants=0,
+                 wrappers=0,service_only_wrappers=0,triggers=0,all_triggers=0,owner_members=0,pilot_off=True,
+                 reservations=6,photo_closed=True,photo_permits=0,photo_events=0,controls_sha256="a"*64)
+        after={**old,"tables":1,"rls":1,"table_owners":1,"private_functions":5,"wrappers":4,
+               "service_only_wrappers":4,"triggers":2,"all_triggers":2}
+        before_manifest=b"synthetic prior";after_manifest=b"synthetic post";migration=b"synthetic migration"
+        for drift in ({},{"photo_closed":False},{"photo_permits":1},{"controls_sha256":"b"*64},{"table_grants":1}):
+            applied=[]
+            def query(sql):
+                if sql==b"manifest":return after_manifest if applied else before_manifest
+                if sql==b"state":return json.dumps({**after,**drift} if applied else old).encode()
+                if sql==b"integrity":return (b"old_table\\t42\n" + (b"crm_private.mcp_image_preview_switch_receipt\\t0\n" if applied else b""))
+                if sql==b"select count(*) from crm_private.mcp_image_preview_switch_receipt":return b"0"
+                raise AssertionError("unexpected query")
+            with patch.multiple(restore,PHOTO_SCOPE_CUSTODY_SQL=restore.sha(migration),
+                                PHOTO_SCOPE_CUSTODY_PRIOR_MANIFEST=restore.sha(before_manifest),
+                                PHOTO_SCOPE_CUSTODY_MANIFEST=restore.sha(after_manifest)):
+                run=lambda:restore.rehearse_photo_scope_custody(migration,query,applied.append,b"state",b"manifest",b"integrity")
+                if drift:
+                    with self.assertRaises(RuntimeError):run()
+                else:run()
+                self.assertEqual(applied,[migration])
 if __name__=='__main__': unittest.main()

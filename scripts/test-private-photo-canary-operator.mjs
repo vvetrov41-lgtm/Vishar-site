@@ -17,6 +17,19 @@ assert.equal(result.zero_permits,true);
 assert.deepEqual(calls,['service_read_image_preview_canary','zero-permit-readiness']);
 await assert.rejects(operator('admit1',{},async(name)=>{assert.equal(name,'service_read_image_preview_canary');return closed},async()=>{},async()=>{throw Error('nonzero permits')}),/nonzero permits/);
 await assert.rejects(operator('admit1',{},async()=>stopped,async()=>{throw Error('not needed')}),/phase/i);
+// Current protected owner slot1 uses the atomic scoped admission, not legacy RPC.
+const scoped={on_digest:'a'.repeat(64),expected_metadata:{source:'enquiry'},expires_at:'2026-12-29T11:30:00Z',decision_ref:'review-0001'};
+let exactCalls=[];
+const scopedResult=await operator('admit1',scoped,async(name,body)=>{
+ exactCalls.push(name);
+ if(name==='service_read_image_preview_canary')return exactCalls.length===1?closed:admitted;
+ assert.equal(name,'service_admit_image_preview_canary_exact');
+ assert.equal(body.p_on_digest,scoped.on_digest);
+ return {admitted:true,slot:1,onDigest:scoped.on_digest};
+},async p=>assert.equal(p,scoped),async()=>{});
+assert.equal(scopedResult.active,1);
+assert.deepEqual(exactCalls,['service_read_image_preview_canary','service_admit_image_preview_canary_exact','service_read_image_preview_canary']);
+await assert.rejects(operator('admit2',scoped,async()=>claimed,async()=>{},async()=>{}),/phase/i);
 let mutations=0;
 await assert.rejects(operator('stop',null,async(name)=>{if(name.includes('read'))return closed;mutations++;throw Error('transport');},async()=>{}),/UNKNOWN/);
 assert.equal(mutations,1);

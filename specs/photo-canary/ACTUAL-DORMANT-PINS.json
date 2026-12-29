@@ -1,0 +1,15 @@
+{
+  "workerId":"9cc342e2c5574f2d8c29714da9dd1391",
+  "dormantVersion":"1b056d96-1645-47a1-b75f-618f061b5562",
+  "dormantDeployment":"b2284e01-f53e-44aa-afb0-951d38d7016b",
+  "dormantAnnotations":{"workers/message":"MCP catalogue rollout 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a run 52570202088/1","workers/tag":"7408c9c01a64cd23b7b6c8675f9ff853dd093e8a","workers/triggered_by":"version_upload"},
+  "initialScriptAnnotations":{"workers/message":"MCP catalogue rollout 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a run 52570202088/1","workers/tag":"7408c9c01a64cd23b7b6c8675f9ff853dd093e8a","workers/triggered_by":"version_upload"},
+  "modulesSha":"1569df9481ff7d209f64be70489d92a3cfa6fd2c21d10ec6c39429a844098bd7",
+  "configSha":"b71bca981d3526def13d7dbf7ba48d7e0c995591982543cf08c2122b763c846e",
+  "settingsSha":"74767b04e34ee5554d7c0a31e82bb87a3bc0dd9b4cef75d50e6fa342ca1dc186",
+  "bindingsSha":"4a9efcf8a14d3e844457dfca31e1b5b803150c9dbd4d488193015dce56a07cd1",
+  "routeSha":"981a8809722936ebd30def1f5d569ed02d8ce5020673657f1cc90fc3f424c2cc",
+  "subdomainSha":"30e312825bb06c36721a0f40088937653e78764ef3e27582bc25848ef0cd5d3c",
+  "cronSha":"6daa9ec137a94fc5962f6d05ab16df8dba70096ae34571ccd552ac130cd733c5",
+  "actionProofSha":"99f7f12d9fbfa8f7ee08773210c9e1ac27387ef086275649b002fab1bb25e769"
+}

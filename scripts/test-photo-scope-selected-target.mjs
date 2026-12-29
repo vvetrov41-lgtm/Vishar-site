@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {digest} from './private-photo-scope-switch-core.mjs';
+import {createEligibleOwnerTargetVerifier,verifySelectedTargetSnapshot} from './private-photo-scope-protected-adapter.mjs';
+const [id,parent,image,object]=Array.from({length:4},(_,i)=>'00000000-0000-4000-8000-00000000000'+(i+1));
+const fields={user_id:id,actor_profile_id:id,oauth_client_id:'synthetic-client',source:'enquiry',parent_id:parent,image_id:image};
+const exact={...fields,object_id:object,object_version:'synthetic-version',object_updated_at:'2026-12-29T17:00:00Z',byte_size:1365301,mime_type:'image/png',owner_selection_verified:true,owner_acl_verified:true,oauth_session_verified:true,existing_synthetic_proved:false};
+const tuple={...fields,target_mode:'owner_selected_existing',target_receipt:digest(exact)};
+let calls=0;
+const verify=createEligibleOwnerTargetVerifier(async lookup=>{calls++;assert.deepEqual(lookup,{...fields,target_mode:'owner_selected_existing'});return exact});
+assert.equal(await verify(tuple),true);assert.equal(calls,1);
+for(const change of [{mime_type:'image/jpeg'},{byte_size:1365302},{oauth_session_verified:false},{owner_acl_verified:false},{image_id:object},{path:'/private/path'},{object_version:'changed'}])assert.throws(()=>verifySelectedTargetSnapshot(tuple,{...exact,...change}));
+assert.throws(()=>verifySelectedTargetSnapshot({...tuple,target_mode:'existing_synthetic'},exact),/synthetic_target_unproved/);
+console.log('PASS one exact existing PNG lookup, metadata/ACL/OAuth digest, foreign/mutated/no content refusal');

@@ -1,0 +1,38 @@
+# NOT installed in .github/workflows. Requires actual dormant immutable pins,
+# approved narrow private CRM receipt migration and
+# independently verified synthetic owner/fixture proof before mounting.
+name: Private MCP owner-photo scope switch
+on:
+  push:
+    branches:
+      - release/private-crm-photo-owner-scope-on
+      - release/private-crm-photo-owner-scope-off
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vishar-crm-production-schema-worker-write
+  cancel-in-progress: false
+jobs:
+  switch:
+    if: github.actor == github.repository_owner && github.event.before != '0000000000000000000000000000000000000000' && github.run_attempt == 1
+    environment: crm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APPROVED_SHA: ${{ github.event.before }}
+      DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}
+      EVENT_CREATED: ${{ github.event.created }}
+      EVENT_FORCED: ${{ github.event.forced }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      # Never substitute a placeholder live Worker, deployment, receipt, scope,
+      # key or credential. Actual exact pinned source and official local JS
+      # action must be materialized in a later reviewed draft.
+      - name: Refuse incomplete source-only proposal
+        run: exit 1
