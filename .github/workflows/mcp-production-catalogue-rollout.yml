@@ -150,8 +150,7 @@ jobs:
           const settings=await get(prefix+'/settings');
           const dep=await get(prefix+'/deployments');
           const current=(dep.deployments??dep)[0];
-          const phase=process.argv[2];
-          const after=phase==='after';
+          const after=process.argv[2]==='after';
           // Reserved exit status: an observed MCP deployment identity conflict
           // is terminal in the parent, even if a subsequent read shows the candidate.
           function identity(condition) {
@@ -239,10 +238,11 @@ jobs:
           for(const flag of ['META_BOOKING_DIAGNOSTICS_ENABLED','META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED','META_DIAGNOSTIC_PROVIDER_SEND_ENABLED']) {
             if(tattooBindings.get(flag)?.type!=='plain_text'||tattooBindings.get(flag)?.text!=='false')throw Error('TattooAI diagnostic flag mismatch: '+flag);
           }
-          // Owner-scope: script annotations are mutable on upload and survive
+          // Owner-scope dormant: script annotations are mutable on upload and survive
           // rollback. Check exact observed transition separately from all other
           // authenticated script settings and resolved binding values.
           if (process.env.CATALOGUE_DELTA==='photo-canary-owner-scope-dormant') {
+            const phase=process.argv[2];
             const {existsSync,readFileSync,writeFileSync}=await import('node:fs');
             const {join}=await import('node:path');
             const {pathToFileURL}=await import('node:url');
