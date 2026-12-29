@@ -31,6 +31,9 @@ jobs:
           ref: ${{ env.APPROVED_SHA }}
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Prepare immutable dormant catalogue source
         shell: bash
         run: |
@@ -40,6 +43,12 @@ jobs:
           test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
           git worktree add --detach "$PHOTO_CATALOGUE_ROOT" 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a >/dev/null
           test "$(git -C "$PHOTO_CATALOGUE_ROOT" rev-parse HEAD)" = 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a
+          (
+            cd "$PHOTO_CATALOGUE_ROOT"
+            npm ci --ignore-scripts
+            node scripts/build-mcp-plugin-tools.mjs
+            test -s workers/lib/generated/mcp-plugin-tools.js
+          )
       - name: Verify owner marker, exact gates and execute bounded scope switch
         env:
           GH_TOKEN: ${{ github.token }}
