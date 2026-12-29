@@ -26,7 +26,8 @@ function rpcPort(env,fetchImpl,allowed){
  const config=readSupabaseConfig(env);
  return async(name,args)=>{
   if(!allowed.has(name))throw Error('rpc_denied');
-  const response=await fetchImpl(config.url+'/rest/v1/rpc/'+name,{method:'POST',redirect:'error',headers:{...config.authHeaders,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
+  const response=await fetchImpl(config.url+'/rest/v1/rpc/'+name,{method:'POST',redirect:'manual',headers:{...config.authHeaders,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(args),signal:AbortSignal.timeout(6000)});
+  // Workers supports manual, not error; refuse every non-2xx (including redirects).
   if(!response.ok)throw Error('rpc_unknown');
   return readJson(response,16384);
  };
@@ -36,7 +37,8 @@ async function verifiedSession(env,request,fetchImpl){
  const key=env.SUPABASE_PUBLISHABLE_KEY;
  if(!token||typeof key!=='string'||!/^sb_publishable_[A-Za-z0-9_-]+$/.test(key))return null;
  const config=readSupabaseConfig(env);
- const userResponse=await fetchImpl(config.url+'/auth/v1/user',{redirect:'error',headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(6000)});
+ const userResponse=await fetchImpl(config.url+'/auth/v1/user',{redirect:'manual',headers:{apikey:key,Authorization:'Bearer '+token},signal:AbortSignal.timeout(6000)});
+ // Never follow an upstream redirect or send bearer credentials to another URL.
  if(!userResponse.ok)return null;
  const user=await readJson(userResponse,65536);
  // Decode session/assurance claims ONLY after remote Auth verified this exact

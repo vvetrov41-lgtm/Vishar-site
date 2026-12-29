@@ -57,7 +57,7 @@ export async function prepareNeutralPush(subscription,privateJwk,contact,now=Dat
   const ua=unb64(subscription?.keys?.p256dh,65),auth=unb64(subscription?.keys?.auth,16);
   const key=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);
   const body=await encryptSingleRecord(enc.encode('{"v":1}'),ua,auth,key,crypto.getRandomValues(new Uint8Array(16)));
-  return {url:endpoint.href,method:'POST',headers:{Authorization:await vapid(endpoint.origin,privateJwk,contact,now),'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:'60',Urgency:'normal'},body,redirect:'error',signal:AbortSignal.timeout(10000)};
+  return {url:endpoint.href,method:'POST',headers:{Authorization:await vapid(endpoint.origin,privateJwk,contact,now),'Content-Encoding':'aes128gcm','Content-Type':'application/octet-stream',TTL:'60',Urgency:'normal'},body,redirect:'manual',signal:AbortSignal.timeout(10000)};
 }
 // Only a future authorized dispatcher may call fetch. One outcome, no retry.
 export function classifyPushStatus(status){

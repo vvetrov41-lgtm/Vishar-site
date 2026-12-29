@@ -15,12 +15,12 @@ const signPair=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'}
 const jwk=await crypto.subtle.exportKey('jwk',signPair.privateKey);
 const endpoint='https://web.push.apple.com/synthetic-endpoint-123456';
 const request=await prepareNeutralPush({endpoint,keys:{p256dh:b64url(ua),auth:b64url(auth)}},jwk,'mailto:synthetic@example.test',1700000000000);
-assert.equal(request.url,endpoint);assert.equal(request.redirect,'error');assert.equal(request.headers['Content-Encoding'],'aes128gcm');assert.equal(request.body.length,110);
+assert.equal(request.url,endpoint);assert.equal(request.redirect,'manual');assert.equal(request.headers['Content-Encoding'],'aes128gcm');assert.equal(request.body.length,110);
 const jwt=request.headers.Authorization.split('t=')[1].split(',')[0], [h,p,s]=jwt.split('.');
 assert.equal(JSON.parse(Buffer.from(p,'base64url')).aud,'https://web.push.apple.com');
 assert.equal(await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},signPair.publicKey,unb64(s,64),new TextEncoder().encode(h+'.'+p)),true);
 for(const bad of ['https://web.push.apple.com.evil.test/synthetic-endpoint','http://web.push.apple.com/synthetic-endpoint','https://127.0.0.1/synthetic-endpoint-123456','https://web.push.apple.com@evil.test/synthetic-endpoint','https://web.push.apple.com/synthetic-endpoint?token=x'])assert.throws(()=>checkedPushEndpoint(bad));
-assert.equal(classifyPushStatus(201),'accepted_not_delivered');assert.equal(classifyPushStatus(410),'endpoint_gone');assert.equal(classifyPushStatus(503),'unknown_or_refused_no_retry');
+assert.equal(classifyPushStatus(302),'unknown_or_refused_no_retry');assert.equal(classifyPushStatus(201),'accepted_not_delivered');assert.equal(classifyPushStatus(410),'endpoint_gone');assert.equal(classifyPushStatus(503),'unknown_or_refused_no_retry');
 const owner={actorProfileId:'synthetic-owner',artistId:'synthetic-artist',sessionId:'synthetic-session'};
 const endpointSha256=Buffer.from(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(endpoint))).toString('hex');
 const device={...owner,deviceId:'synthetic',deviceVersion:'v1',endpointSha256};

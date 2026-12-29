@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Exact local disposable Supabase CI only; commits synthetic rows.
 set -euo pipefail
-[[ "${WEB_PUSH_DISPOSABLE:-}" == 1 && "${DATABASE_URL:-}" == 'postgresql://postgres:postgres@127.0.0.1:54322/postgres' ]] || { echo 'disposable exact local stack required'; exit 2; }
+[[ "${WEB_PUSH_DISPOSABLE:-}" == 1 && "${DATABASE_URL:-}" == 'postgresql://postgres@127.0.0.1:54322/postgres' && -n "${PGPASSWORD:-}" ]] || { echo 'disposable exact local stack required'; exit 2; }
 q(){ psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 "$@"; }
 here="$(cd "$(dirname "$0")" && pwd)"
 q -f "$here/concurrency-fixture.sql" >/dev/null

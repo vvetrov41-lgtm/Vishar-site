@@ -8,6 +8,7 @@ const env={CRM_WEB_PUSH_CONTROL_ENABLED:'true',SUPABASE_URL:'https://synthetic.s
 const owned={active:true,actorProfileId:profile,artistId:artist,deviceId:device,deviceVersion,endpointSha256:'a'.repeat(64)};
 const calls=[];
 const fetchImpl=async(url,opts)=>{
+ assert.equal(opts.redirect,'manual');
  calls.push(url);
  if(url.endsWith('/auth/v1/user'))return Response.json({id:profile,role:'authenticated',is_anonymous:false});
  const data=JSON.parse(opts.body);
@@ -30,5 +31,10 @@ assert.equal((await handleWebPush(req('POST',{action:'revoke',device:{...owned,a
 assert.equal(calls.length,prior+2); // Auth + context only
 const delegated=encode({alg:'ES256'})+'.'+encode({...claims,client_id:'foreign'})+'.synthetic';
 const before=calls.length;assert.equal((await handleWebPush(req('GET',null,delegated),env,{fetchImpl})).status,401);assert.equal(calls.length,before+1);
+let redirectCalls=0;
+const authRedirect=async(url,opts)=>{redirectCalls++;assert.equal(opts.redirect,'manual');return new Response(null,{status:302,headers:{Location:'https://evil.test/redirect'}})};
+assert.equal((await handleWebPush(req('GET'),env,{fetchImpl:authRedirect})).status,401);assert.equal(redirectCalls,1);
+const rpcRedirect=async(url,opts)=>{redirectCalls++;assert.equal(opts.redirect,'manual');if(url.endsWith('/auth/v1/user'))return Response.json({id:profile,role:'authenticated',is_anonymous:false});return new Response(null,{status:307,headers:{Location:'https://evil.test/redirect'}})};
+redirectCalls=0;assert.equal((await handleWebPush(req('GET'),env,{fetchImpl:rpcRedirect})).status,503);assert.equal(redirectCalls,2);
 assert.deepEqual(await scheduledWebPush({}, {fetchImpl}),{state:'off'});
 console.log('PASS exact route OFF/origin/verified identity/context/revoke/delegated denial and independent scheduler OFF, synthetic Auth/RPC only');
