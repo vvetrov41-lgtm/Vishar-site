@@ -104,4 +104,17 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(out['runner_receipt_sha256'],restore.sha(restore.canonical(inside)))
         self.assertEqual(out['encrypted_sha256'],'e'*64)
         with self.assertRaises(Exception): restore.combine_vps_receipts({**inside,'transfer_nonce':'f'*32},side)
+    def test_backup_stage_is_not_interchangeable(self):
+        def receipt(pin, **extra):
+            return {"ledger_count":pin[0],"ledger_head":pin[1],"ledger_sha256":pin[2],**extra}
+        stage=restore.STAGES["clef_context"]
+        self.assertTrue(restore.receipt_matches_stage(receipt(stage,stage="clef_context"),"clef_context"))
+        self.assertTrue(restore.receipt_matches_stage(receipt(restore.HISTORIC),None))
+        for value,name in ((receipt(stage),"clef_context"),(receipt(stage,stage="clef_context"),None),
+                           (receipt(restore.HISTORIC,stage="clef_context"),"clef_context"),
+                           (receipt(restore.HISTORIC),"clef_context"),(receipt(restore.HISTORIC,stage=None),None)):
+            self.assertFalse(restore.receipt_matches_stage(value,name))
+        capture=load('private-crm-encrypted-backup.py')
+        self.assertEqual(capture.STAGES["clef_context"],stage)
+        self.assertEqual(capture.STAGES[None],restore.HISTORIC)
 if __name__=='__main__': unittest.main()

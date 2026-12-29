@@ -116,3 +116,28 @@ The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete
 - Unstamped paths stay unknown: reactions, applied booking-card taps, Instagram booking quick replies, anything stored before the Worker release. A send whose early echo is unknown or of another account is left unproven.
 - `existing_enquiry` is a relationship of its own. The model also gets open booking, deposit and follow-up booleans. A question, an actionable request, or a deferral with something open is not closed whatever the model says.
 - Order: apply the migration, then release the Workers. A new Worker against the old database falls back to the old RPCs on `PGRST202` and records no account. The pilot's six calls are used up; another run needs its own admission.
+
+## OFF release of `20261228240000`
+
+Prerequisites, in order: the reviewed source is canonical with exact-head CI green; the photo operator has released the release window; `CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL` is unset until the apply.
+
+1. Dry run on `release/private-crm-rc1787-backend-auth-clef-context-dry-run` (`clef_context_only`, `deploy=false`). Pin its run id and SHA in `scripts/private-clef-context-release-dry-run.json` by a reviewed change.
+2. Backup on the existing VPS ref with `backup_only` and `clef_context_only`. The receipt is signed with `stage: clef_context` and the 488 ledger.
+3. Restore on the owner Mac with `--vps-transfer --stage clef_context`. It checks the 488 ledger and prior manifest, applies only this migration to the RAM-only copy, checks ACL, OFF controls, unchanged row counts and the new manifest, then destroys the copy. The photo STOP rehearsal is not run and production photo is never stopped.
+4. Apply on `…-clef-context-apply`. The preflight needs that restored proof; the readback needs 489, unchanged admissions, pilot OFF. On failure keep the additive SQL and the evidence. Never restore over production automatically.
+
+### Workers
+
+Only after the 489 readback. `scripts/clef-context-worker-closure.mjs <base> <head> <wrangler>` (Wrangler 4.153.0 dry runs, base `afa7e7b1`) finds seven production configs with different bytes and no configuration change.
+
+| Worker | Why | Existing route | Check before using it |
+| --- | --- | --- | --- |
+| `vishar-whatsapp-webhook-production` | records the inbound and echo account | `release/private-crm-rc*-whatsapp-webhook-only` | deploy only; no secret write |
+| `vishar-whatsapp-drain-production` | records the send account | `release/private-crm-rc*-backend-auth-whatsapp-drain-*` | writes `SUPABASE_SECRET_KEY` again and sets the `*/5` cron and drain flag |
+| `vishar-instagram-production` | webhook and drain record the account | `release/private-crm-rc*-instagram-code-only-*` | a push sets OAuth, drain and enrichment to `true` and writes secrets again |
+| `tattooai` | new context contract, shadow unset | `release/private-crm-rc*-tattooai-worker` | strict deploy of the tracked `wrangler.toml` |
+| `vishar-telegram-drain-production` | imports `constantTimeEqual` from the webhook module | none needed | bytes only |
+| `vishar-calendar-production` | shared client allow-list and error codes | none needed | bytes only |
+| `vishar-gmail-production` | shared error codes | none needed | bytes only |
+
+For each of the four: before the push, save the active version id, bindings, variables, cron and routes, and compare them with what the route will write. Stop on any difference. After it, read the same items back and require one new version at 100%, the same names and values, and `CLEF_REPLY_SHADOW` absent. Roll back with `wrangler versions deploy <saved-id>@100%`, an owner action that no workflow does. The additive schema stays. No test message, model call or pilot.
