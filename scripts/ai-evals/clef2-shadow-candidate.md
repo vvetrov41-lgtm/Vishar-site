@@ -152,3 +152,59 @@ Release, `.github/workflows/private-clef-workers-off.yml`:
 5. On failure it restores only promotions it confirmed and still finds as it left them, and sends every deployment with `force=false`, and owns one only when the returned id, read back by that id, is exactly the requested version at 100%. A rollback counts only when the live deployment id is that owned one. `FOREIGN deployment` means someone else already put the prior version back. `UNKNOWN state` means a lost reply or another change. Neither is overwritten: check traffic by hand.
 
 Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. After an API promotion the TattooAI release workflow sees a non-Wrangler last deploy and needs that transition audited before its next release. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.
+
+## Separate 3-attempt trial (`20261229120000`, source only)
+
+The consumed pilot stays as it is: 6 reservations, 8,580 Neurons, never reset. The trial has its own admission,
+attempt table and RPCs, and is disabled as installed.
+
+| Bound | Value |
+| --- | --- |
+| Attempts | 3 in the trial's whole life, one per message; a message of the old pilot never counts again |
+| Window | 48 hours from the one enable, stamped by the database; STOP is final |
+| Scope | one artist, one enabled Instagram integration. WhatsApp is refused |
+| Neurons | 1,430 reserved per attempt, 4,290 at most (about US$0.047 at US$0.011 per 1,000, 2026-12-28) |
+| Account | pinned by the recorded fingerprint and checked against the account id the integration is configured with, on every spend and record; a disabled integration or another account refuses before spend |
+| Eligibility | received after the enable, exact live job and claim, and the newest turn sent is that message, readable and proven on the pinned account |
+| Result | observation only; an unknown relationship or incomplete context never closes. An answer after STOP, expiry, rebind, lease or context change is `stale`, with no decision |
+
+The bound is on this trial. The account is on Workers Paid, shared, and its usage figure lags, so zero spend
+cannot be promised. A STOP does not recall a call already dispatched (window at most 2 s).
+
+Watch it, as the database owner: `select crm_private.clef_reply_trial_report();` (counts only: source messages
+with an account, answers by eligibility, decisions; no identifiers or text).
+
+Next gates, each separate and none granted by merging this:
+
+1. Protected release of migration `20261229120000`, admission disabled (needs its own exact-SHA gate).
+2. Protected TattooAI Worker release from that source. The live Worker's RPC allow-list has no trial names, so
+   `CLEF_REPLY_SHADOW=trial` needs this release; until then the live `pilot` mode finds its admission off.
+3. Owner approval of a new budget: 3 attempts, 4,290 Neurons, the artist, integration and channel. At least one
+   message with recorded account evidence must exist for that integration first.
+4. Enable, one update, by the protected operator:
+   `update crm_private.clef_reply_trial_admission set enabled = true, artist_id = …, integration_key = …,
+   channel = 'instagram', account_fingerprint = …;` The fingerprint is copied from that evidence inside the statement, never typed from an
+   account id or shown in a log.
+5. STOP at any time: `update crm_private.clef_reply_trial_admission set enabled = false;`
+
+Decision rules (`clef-reply-enquiry.2026-12-29-v4`, deterministic, towards attention only):
+
+- a first contact's greeting or location question is `potential_enquiry` and `reply_required`; without proven
+  provenance it stays unknown and visible;
+- with an open enquiry, or a known client's booking or deposit on file, an explicit question about date, booking,
+  payment, address, parking or design is `existing_request`; a new piece is left to the model;
+- reactions are not text: the trial accepts only text, so a reaction costs no call and closes nothing.
+
+One historical run of 10 anonymised Clef 2 v3 calls (not repeated): raw reply 9/10, raw enquiry 4/10 with six
+reviews and no false routine; after the guards 8/10 and 1/10, because provenance was missing and context incomplete.
+26,411 input tokens, estimated US$0.00634. The v4 rules have synthetic fixtures only; no model was called for them.
+
+Open gaps, none closed by this source:
+
+- WhatsApp: needs an authoritative current account id per integration (nothing in the database names one; the
+  Worker that runs the trial does not hold the WhatsApp route). Instagram first is temporary.
+- First contact with an unknown relationship: the database has no separate positive first-contact signal. The only
+  one is `new_contact` (proven current message and no prior records); anything else stays unknown and visible.
+- Reactions need no change here: a WhatsApp reaction without an exact target writes nothing
+  (`reaction_unbound`), Instagram reaction events are not stored, and no stored reaction is AI context. Closure
+  stays with the existing exact-own-target rule.

@@ -50,7 +50,7 @@ export function selectClefReplyShadow({mode='off',incumbentReplyState,admitted=f
 // Additive, unvalidated multi-axis contract. The historical reply-only decoder,
 // questions and benchmark are intentionally unchanged. One future call may
 // supply all six questions; there is no executor or second invocation here.
-export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-29-v3';
+export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-29-v4';
 export const CLEF_ENQUIRY_STATES = Object.freeze([
   'new_enquiry','existing_request','potential_enquiry','no_new_enquiry','review',
 ]);
@@ -152,20 +152,32 @@ export const isActionableRequest = text => typeof text==='string' &&
     return ACTIONABLE.some(pattern => pattern.test(s));
   });
 
-function ruledEnquiry({text,relationship,confirmedBooking,enquiry}) {
+// A question that asks the studio to decide something about work already on
+// file: dates, booking, money, getting there or the design. It counts only with a
+// question mark or a question opener, and never when it speaks of another piece.
+const DECISION_TOPIC = /\b(?:book(?:ing)?|appointment|session|date|time|slot|availab\w*|free|resched\w*|pay(?:ment)?|deposit|price|cost|address|parking|park|design|sketch|stencil|size|placement)\b|(?<![а-я])(?:запис|сеанс|дат[аыуе]|врем|свобод|окошк|перенес|оплат|депозит|предоплат|цен[аыу]|стоимост|сколько|адрес|парковк|припарк|дизайн|эскиз|размер|мест[оае])/u;
+const QUESTION = /[?？]|^(?:(?:hi|hello|hey|ok|okay|and|also|so|привет|здравствуйте|а|и)[ ,.!:-]+)*(?:can|could|would|will|may|is|are|do|does|did|what|when|where|how|which|можно|можете|есть|когда|где|как|какой|какая|какие|сколько)(?![a-zа-я])/u;
+const ANOTHER_PIECE = /\b(?:another|a new|second|next|different) (?:tattoo|piece|project|design|one|idea)\b|\bnew (?:tattoo|piece|project)\b|(?<![а-я])(?:еще (?:одн|тату)|нов(?:ую|ый|ое|ая) (?:тату|татуировк|проект|эскиз|работ)|друг(?:ую|ой) (?:тату|татуировк|проект))/u;
+export const isDecisionQuestion = text => typeof text==='string' && (t =>
+  QUESTION.test(t) && DECISION_TOPIC.test(t) && !ANOTHER_PIECE.test(t))(normalizeText(text));
+
+function ruledEnquiry({text,relationship,confirmedBooking,workOnFile,enquiry}) {
   if(typeof text!=='string'||enquiry==='new_enquiry') return null;
   if(isEmojiOnlyText(text)) return enquiry==='no_new_enquiry'?'review':null;
   // A trailing wave or smile does not change a greeting or a question.
   const t=normalizeText(text).replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f ]+$/u,'');
   if(relationship==='new_contact'&&firstContact.test(t)) return 'potential_enquiry';
   if(relationship==='known_client'&&confirmedBooking===true&&bookedLocation.test(t)) return 'existing_request';
+  // An open enquiry, or a known client with a booking or deposit on file.
+  if(enquiry!=='potential_enquiry'&&(relationship==='existing_enquiry'||(relationship==='known_client'&&workOnFile===true))
+    &&isDecisionQuestion(t)) return 'existing_request';
   return null;
 }
 
 // Combined response projection preserves the exact legacy reply decoder and
 // thresholds even if enquiry fields are malformed/missing. Unknown keys make
 // the new axis invalid, not permission to discard the independent reply.
-export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,contextComplete=true,clientInitiates=false,openObligation=true,candidateResult=null}={}) {
+export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,workOnFile=false,contextComplete=true,clientInitiates=false,openObligation=true,candidateResult=null}={}) {
   const writerReplyState=states.has(incumbentReplyState)?incumbentReplyState:'unclear';
   if(mode!=='shadow'||admitted!==true||currentExactEvent!==true)
     return Object.freeze({writerReplyState,shadow:null});
@@ -188,12 +200,17 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
   // closed, and neither is a deferral with something still open.
   const heldReply=reply==='no_reply_needed'&&(isEmojiOnlyText(text)||/[?？]/.test(text??'')||
     isActionableRequest(text)||(clientInitiates===true&&openObligation!==false));
-  const ruled=identityKnown?ruledEnquiry({text,relationship,confirmedBooking,enquiry}):null;
+  const ruled=identityKnown?ruledEnquiry({text,relationship,confirmedBooking,workOnFile,enquiry}):null;
   const overruled=ruled!==null&&ruled!==enquiry;
   let replyState=heldReply?'unclear':reply??'unclear';
   let replyStatus=heldReply?'server_rule':reply===null?'invalid':reply==='unclear'?'abstained':'classified';
   let enquiryState=overruled?ruled:enquiry??'review';
   let enquiryStatus=!identityKnown?'upstream_unknown':overruled?'server_rule':enquiry===null?'invalid':enquiry==='review'?'abstained':'classified';
+  // A first contact's greeting, or a decision asked about work on file, is owed a
+  // reply whatever the model made of it. Both rest on the current text and server facts.
+  if((ruled==='potential_enquiry'||(ruled==='existing_request'&&isDecisionQuestion(text)))&&replyState!=='reply_required'){
+    replyState='reply_required'; replyStatus='server_rule';
+  }
   // "I will get back to you when I'm ready" closes the reply only on complete
   // evidence with nothing left open. The caller decides that it was said.
   if(clientInitiates===true&&contextComplete===true&&openObligation===false){

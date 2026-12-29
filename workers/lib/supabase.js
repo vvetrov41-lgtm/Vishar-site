@@ -134,6 +134,9 @@ export const CRM_AGENT_RPCS = new Set([
   'service_reserve_clef_reply_shadow',
   'service_reserve_clef_reply_shadow_residual',
   'service_record_clef_reply_shadow',
+  // The separate 3-attempt trial; off in the database as installed.
+  'service_reserve_clef_reply_shadow_trial',
+  'service_record_clef_reply_shadow_trial',
   'service_telegram_today_pulse',
 ]);
 

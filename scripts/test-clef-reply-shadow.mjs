@@ -173,7 +173,8 @@ for (const run of [async () => ({ model: 'other' }), async () => { throw new Err
   let calls = 0;
   await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { ...deps, timeoutMs: 20 });
   assert.equal(calls, 1);
-  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'potential_enquiry']);
+  // A first contact's greeting stays owed a reply without any model answer.
+  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['reply_required', 'potential_enquiry']);
 }
 
 // Inside the job: a failing shadow changes nothing in the incumbent outcome or its writes.
@@ -232,6 +233,17 @@ for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'o
   let calls = 0;
   await runClefReplyShadow({ ...env(async () => { calls += 1; return answer; }), CLEF_REPLY_SHADOW: 'pilot' }, JOB, h.supabase);
   assert.equal(h.calls[0].name, 'service_reserve_clef_reply_shadow_residual');
+  assert.equal(calls, reservation === claim ? 1 : 0);
+}
+// The separate trial asks and records only through its own RPCs, and a refusal
+// never falls back to another admission.
+for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'no_account_evidence' }, claim]) {
+  h = harness(reservation);
+  let calls = 0;
+  await runClefReplyShadow({ ...env(async () => { calls += 1; return answer; }), CLEF_REPLY_SHADOW: 'trial' }, JOB, h.supabase);
+  assert.deepEqual(h.calls.map((c) => c.name), reservation === claim
+    ? ['service_reserve_clef_reply_shadow_trial', 'service_record_clef_reply_shadow_trial']
+    : ['service_reserve_clef_reply_shadow_trial']);
   assert.equal(calls, reservation === claim ? 1 : 0);
 }
 console.log('Clef reply shadow tests passed.');
