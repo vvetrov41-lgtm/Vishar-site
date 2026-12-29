@@ -32,62 +32,17 @@ jobs:
           test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
           [[ "$ARRIVAL_DB_APPLY_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ARRIVAL_DB_APPLY_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          test "$ARRIVAL_WORKER_OFF_APPROVAL" = "RESUME ARRIVAL WORKERS OFF after=52429290849 source=$GITHUB_SHA database=$ARRIVAL_DB_APPLY_SOURCE_SHA run=$ARRIVAL_DB_APPLY_RUN_ID"
+          test "$ARRIVAL_WORKER_OFF_APPROVAL" = "RESUME ARRIVAL WORKERS OFF after=52496460077 source=$GITHUB_SHA database=$ARRIVAL_DB_APPLY_SOURCE_SHA run=$ARRIVAL_DB_APPLY_RUN_ID"
       - name: Checkout exact reviewed operator
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Checkout exact dormant Telegram closure
-        uses: actions/checkout@v4
-        with:
-          ref: 85238c47658dd94a1c13963e98801cf814e0ae8d
-          path: arrival-telegram-source
-          persist-credentials: false
-      - name: Checkout exact credential-free Booking closure
-        uses: actions/checkout@v4
-        with:
-          ref: e1cd296778c7a1fa7a2a8614317695f2c3465861
-          path: arrival-booking-source
-          persist-credentials: false
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build exact predecessor-only bundles without credentials or deployment
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          (
-            cd arrival-telegram-source
-            test "$(git rev-parse HEAD)" = 85238c47658dd94a1c13963e98801cf814e0ae8d
-            printf '%s  %s\n' 4c792d7d9e8a6dc56240ca10ac858974f520ebe8979650bdb1b7d318accb3685 package-lock.json | sha256sum -c
-            npm ci --ignore-scripts --no-audit --no-fund
-            test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.153.0
-            # Historical deployment generator uses the shared scheduler wrapper,
-            # not the direct drain. Build only; live settings are preserved by version inheritance.
-            node --input-type=module <<'JS'
-          import fs from 'node:fs';
-          const s=fs.readFileSync('wrangler.telegram-drain.production.toml','utf8');
-          const old='main = "workers/telegram-drain-worker.js"';
-          if(s.split(old).length!==2)process.exit(1);
-          fs.writeFileSync('.wrangler.arrival-scheduler-proof.toml',s.replace(old,'main = "workers/telegram-production-scheduler.js"'));
-          JS
-            trap 'rm -f .wrangler.arrival-scheduler-proof.toml' EXIT
-            env -i PATH="$PATH" HOME="$HOME" WRANGLER_SEND_METRICS=false CI=true ./node_modules/.bin/wrangler deploy --config .wrangler.arrival-scheduler-proof.toml --dry-run --outdir "$RUNNER_TEMP/arrival-telegram-bundle"
-          )
-          (
-            cd arrival-booking-source
-            test "$(git rev-parse HEAD)" = e1cd296778c7a1fa7a2a8614317695f2c3465861
-            printf '%s  %s\n' f2d76c12895b8e648825ab0b12a2cbe33a7cdc75771a4123bea197f2086e9bae package-lock.json | sha256sum -c
-            npm ci --ignore-scripts --no-audit --no-fund
-            test "$(node -p "require('./node_modules/wrangler/package.json').version")" = 4.129.1
-            env -i PATH="$PATH" HOME="$HOME" WRANGLER_SEND_METRICS=false CI=true ./node_modules/.bin/wrangler deploy --config wrangler.booking-host.production.toml --dry-run --outdir "$RUNNER_TEMP/arrival-booking-bundle"
-          )
-          printf '%s  %s\n' df05df3f874b65b0d18e91650162ff7ef379091fa274dbaf71d5e23ebcb15aac "$RUNNER_TEMP/arrival-telegram-bundle/telegram-production-scheduler.js" | sha256sum -c
-          printf '%s  %s\n' e2e95f85810af879408a6fc7976c5fee368f0354ac445e0b9319129b6716df61 "$RUNNER_TEMP/arrival-booking-bundle/booking-host-production.js" | sha256sum -c
-      - name: Verify installed database and release exact isolated OFF versions
+      - name: Verify installed database and promote only existing OFF versions
         env:
           GH_TOKEN: ${{ github.token }}
           SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
