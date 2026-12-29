@@ -17,14 +17,16 @@ test creates it inside a rolled-back transaction. There is no file in
 - Read-only (`stable`), `security definer`, `search_path = pg_catalog, pg_temp`.
   Execute revoked from `public`, `anon`, `authenticated`, `service_role`.
 - More than 2000 messages in scope raises `54000` instead of truncating.
-- Returns `version`, `artist_id`, `unit`, `facts` (S1 shape), `unresolved` (ids
-  and reasons) and `unknown`. No message text, subject, name, contact or amount.
+- Returns `version`, `artist_id`, `unit`, `facts` (S1 shape), `unresolved` and
+  `unknown`. An `unresolved` entry is `kind`, `reason`, `count` with no id,
+  because the record may be another client's. No message text, subject, name, contact or amount.
   Deposit and receipt facts only with `can_view_artist_finance`.
 
 Semantics are S2's (`s2-adapter.md`): recorded identity or NULL, no provider
 account, no freshness, the Today acknowledgement listed and never applied. A
 message recorded for this client but now in another client's conversation is
-listed as `relinked`.
+counted as `relinked`. A client whose only record was that conversation is no
+longer a unit (`42501`); the messages then show under the new client.
 
 ## Before admission
 
@@ -40,6 +42,7 @@ listed as `relinked`.
 
 ## Not exercised
 
-Reactions, operator marks, Gmail, receipts, failed email, relinked messages and
-the message bound have source only. The harness applies row policies to the
-definer's owner, which production does not.
+Reactions, operator marks, Gmail, receipts and refunds, failed email and the
+message bound have source only. The last fixture lifts forced row policies on
+`public` tables to imitate the production definer; `crm_private` tables have no
+forced policies.

@@ -1729,7 +1729,7 @@ begin
   dep as (select p.id, p.deposit_status::text status, p.deposit_amount, p.updated_at from p where v_finance),
   rc as (select t.id, q.project_id, t.occurred_at,
         case when exists (select 1 from public.payment_transactions r where r.payment_request_id = q.id
-          and r.status = 'succeeded' and r.transaction_type in ('refund','partial_refund','adjustment'))
+          and r.artist_id = q.artist_id and r.artist_id = p_artist_id and r.status = 'succeeded' and r.transaction_type in ('refund','partial_refund','adjustment'))
           then 'refunded' else 'succeeded' end status
       from public.payment_transactions t
       join public.payment_requests q on q.id = t.payment_request_id and q.artist_id = t.artist_id
@@ -1815,12 +1815,15 @@ begin
         join c on c.id = r.conversation_id
         join public.communication_messages t on t.conversation_id = r.conversation_id
           and t.artist_id = p_artist_id and t.provider_message_id = rt.target_provider_message_id), '[]')),
-  coalesce((select jsonb_agg(jsonb_build_object('kind', kind, 'id', id, 'reason', problem)
-      order by kind, id) from (
-      select 'project' kind, id, problem from ap where problem is not null
-      union all select 'acknowledgement', id, 'target_unproven' from k
-      union all select 'message', id, 'relinked' from moved
-      union all select kind, id, problem from ref where problem is not null) q), '[]')
+  -- unplaced records may be another client's: report kind, reason and count, never an id
+  coalesce((select jsonb_agg(jsonb_build_object('kind', kind, 'reason', problem, 'count', n)
+      order by kind, problem) from (
+      select kind, problem, count(*) n from (
+        select 'project' kind, problem from ap where problem is not null
+        union all select 'acknowledgement', 'target_unproven' from k
+        union all select 'message', 'relinked' from moved
+        union all select kind, problem from ref where problem is not null) x
+      group by kind, problem) q), '[]')
   into v_facts, v_unresolved;
 
   return jsonb_build_object('version', 'next-action-facts.1', 'artist_id', p_artist_id,
@@ -1891,10 +1894,11 @@ select is(pg_temp.codes3('client', pg_temp.id(5)), 'on_hold+agreement_unproven',
 select is(pg_temp.codes3('conversation', pg_temp.id(19)), 'reply_required+source_stale', 'S3 one unknown sender');
 select is((select count(*)::int from jsonb_array_elements(pg_temp.f('client', pg_temp.id(1))->'facts'->'messages') x
   where x->>'id' <> pg_temp.id(101)::text), 0, 'S3 a client scope returns that client only');
-select is((select string_agg(right(split_part(x->>'id', '-', 1), 4) || ':' || (x->>'reason'), ' ' order by x->>'id')
-  from jsonb_array_elements(pg_temp.f('client', pg_temp.id(6))->'unresolved') x),
-  '0030:no_unit 0041:target_mismatch 0042:conflicting_targets 0051:target_mismatch',
-  'S3 mixed and unplaced records are listed');
+create function pg_temp.unplaced(client int) returns text language sql as $$
+  select string_agg((x->>'kind') || ':' || (x->>'reason') || ':' || (x->>'count'), ' ' order by x->>'kind', x->>'reason')
+  from jsonb_array_elements(pg_temp.f('client', pg_temp.id(client))->'unresolved') x $$;
+select is(pg_temp.unplaced(6), 'email:target_mismatch:1 follow_up:conflicting_targets:1 '
+  || 'follow_up:target_mismatch:1 session:no_unit:1', 'S3 mixed and unplaced records are counted');
 select is((select count(*)::int from unnest(array[1,2,3,4,5,6]) n
   where pg_temp.f('client', pg_temp.id(n))::text ~* 'move it|park|friday|thank you|synthetic|example[.]test|447700'), 0,
   'S3 no message, subject, contact or email text leaves');
@@ -1906,6 +1910,53 @@ select pg_temp.member();
 select is((select jsonb_array_length(x->'facts'->'deposits') || ' ' || (x->'facts'->'deposits'->0->>'amount' is null)::text
   || ' ' || (x->'unknown' ? 'finance')::text from (select pg_temp.f('client', pg_temp.id(5)) x) q),
   '1 true false', 'S3 finance capability returns state without a figure');
+
+-- Production's definer bypasses row policies. Here the owner is made to bypass
+-- them too (rolled back), so only the function's own filters can hold.
+set constraints all immediate;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+-- reverse links into the selected unit: another client's project on its enquiry,
+-- another artist's follow-up for its client, a conversation moved to another client
+insert into public.projects (id, artist_id, client_id, enquiry_id, title, status)
+  select pg_temp.id(27), a, pg_temp.id(4), pg_temp.id(60), 'Synthetic', 'active' from s2;
+-- a client is shared only inside one workspace, so the other artist lives in A's
+insert into public.artists (id, slug, display_name, timezone, workspace_id)
+  select pg_temp.id(70), 'na-synthetic', 'Synthetic', 'Europe/London', workspace_id
+  from public.artists, s2 where id = a;
+insert into public.follow_ups (id, artist_id, client_id, subject, due_at, status)
+  select pg_temp.id(43), pg_temp.id(70), pg_temp.id(5), 'Synthetic', now(), 'open';
+update public.communication_conversations set client_id = pg_temp.id(2) where id = pg_temp.id(13);
+do $$
+declare t regclass;
+begin
+  for t in select oid::regclass from pg_class where relforcerowsecurity and relkind in ('r','p')
+      and relnamespace = 'public'::regnamespace and pg_get_userbyid(relowner) = current_user
+  loop execute format('alter table %s no force row level security', t); end loop;
+end $$;
+select set_config('request.jwt.claims', '{}', true);
+select ok(exists (select 1 from public.follow_ups where id = pg_temp.id(43)),
+  'S3 the owner now reads past row policies');
+select pg_temp.member();
+-- true when the answer for a unit names any of these ids
+create function pg_temp.leaks(client int, variadic ids uuid[]) returns boolean language sql as $$
+  select exists (select 1 from unnest(ids) i where pg_temp.f('client', pg_temp.id(client))::text like '%' || i || '%') $$;
+select ok(not pg_temp.leaks(5, pg_temp.id(6), pg_temp.id(41), pg_temp.id(51), pg_temp.id(43), pg_temp.id(70)),
+  'S3 reverse links leak no other client or artist id');
+select is(pg_temp.unplaced(5), 'email:target_mismatch:1 follow_up:target_mismatch:1',
+  'S3 they are still counted');
+select ok(not pg_temp.leaks(6, pg_temp.id(27), pg_temp.id(4)) and pg_temp.unplaced(6) like '%project:enquiry_mismatch:1%',
+  'S3 another client''s project on this enquiry is counted, not named');
+select ok(not pg_temp.leaks(3, pg_temp.id(103), pg_temp.id(104), pg_temp.id(13), pg_temp.id(2))
+  and pg_temp.unplaced(3) = 'message:relinked:2', 'S3 moved messages are counted, not named');
+select is((select count(*)::int from generate_series(1, 6) n,
+    jsonb_array_elements(pg_temp.f('client', pg_temp.id(n))->'unresolved') x
+  where (select count(*) from jsonb_object_keys(x)) <> 3), 0, 'S3 unresolved entries carry no id');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.artist_memberships set can_view_finance = false where profile_id = (select member from s2);
+select pg_temp.member();
+select is((select count(*)::int from generate_series(1, 6) n, lateral (select pg_temp.f('client', pg_temp.id(n))->'facts' x) q
+  where jsonb_array_length(q.x->'deposits') + jsonb_array_length(q.x->'receipts') > 0), 0,
+  'S3 no finance fact under owner bypass without the capability');
 
 select set_config('request.jwt.claims', '{}', true);
 select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 no session');
