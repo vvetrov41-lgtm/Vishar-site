@@ -85,14 +85,24 @@ async function main() {
     cwd, stdio: 'inherit', timeout: limit,
     env: { ...e, MCP_EXPECT_MARKETING_TOOLS: 'true', MCP_EXPECT_TIMING_TOOL: 'true', MCP_EXPECT_PRIVATE_IMAGE_TOOLS: image ? 'true' : 'false' },
   });
+  let rollbackDeployment;
   try {
     await guardedRelease({
       previousVersion, previousSource,
       source: e.APPROVED_SHA, message: e.MCP_RELEASE_MESSAGE,
-      beforeMutation: () => requireMutationBudget(deadline),
+      beforeMutation: () => {
+        requireMutationBudget(deadline);
+        if(ownerScope){
+          verifyDeployRoot();
+          // Outside the deployment/receipt try-block: any conflict aborts
+          // with zero CLI invocation. Last authenticated check before upload.
+          run(join(e.RUNNER_TEMP,'check-worker.mjs'),['predeploy']);
+          requireMutationBudget(deadline);
+        }
+      },
       beginRecovery: () => { phaseDeadline = deadline; },
       deploy: () => {
-        verifyDeployRoot();
+        if(!ownerScope)verifyDeployRoot();
         execFileSync(command, args, { cwd:deployRoot, stdio: 'inherit', timeout: timeout(240000), env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
         return readFileSync(receipt, 'utf8');
       },
@@ -103,9 +113,14 @@ async function main() {
       readVersion: id => { assert.ok(UUID.test(id)); return request('/versions/' + id); },
       // Force stays disabled: changed secrets or other platform protections
       // must block recovery. No other resource is written.
-      restore: id => {
+      restore: async id => {
         assert.equal(id, previousVersion);
-        return request('/deployments?force=false', { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
+        const result=await request('/deployments?force=false', { strategy:'percentage', versions:[{version_id:id,percentage:100}] });
+        if(ownerScope){
+          assert.ok(UUID.test(result?.id??''),'rollback deployment receipt missing');
+          rollbackDeployment=result.id;
+        }
+        return result;
       },
       verifyCandidate: (id, deploymentId) => verifyCatalogueConvergence({
         deadline: Math.min(phaseDeadline - IDENTITY_RESERVE_MS, Date.now() + CONVERGENCE_MS),
@@ -121,7 +136,7 @@ async function main() {
         ),
       }),
       verifyPrevious: () => {
-        run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ['before']);
+        run(join(e.RUNNER_TEMP, 'check-worker.mjs'), ownerScope?['rollback',rollbackDeployment]:['before']);
         run('scripts/probe-mcp-plugin-production.mjs', [], previousRoot, undefined, DELTAS.get(manifest.delta).preserveCatalogue === true);
       },
       report: message => console.error(message),

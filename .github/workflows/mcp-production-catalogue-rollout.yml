@@ -238,28 +238,30 @@ jobs:
           for(const flag of ['META_BOOKING_DIAGNOSTICS_ENABLED','META_BOOKING_DIAGNOSTICS_CHATGPT_ENABLED','META_DIAGNOSTIC_PROVIDER_SEND_ENABLED']) {
             if(tattooBindings.get(flag)?.type!=='plain_text'||tattooBindings.get(flag)?.text!=='false')throw Error('TattooAI diagnostic flag mismatch: '+flag);
           }
-          // Owner-scope dormant: compare full authenticated settings and resolved
-          // bindings without logging values; exact initial deployment, then only
-          // known candidate or rollback version may satisfy the same digest.
+          // Owner-scope dormant: script annotations are mutable on upload and survive
+          // rollback. Check exact observed transition separately from all other
+          // authenticated script settings and resolved binding values.
           if (process.env.CATALOGUE_DELTA==='photo-canary-owner-scope-dormant') {
-            const {createHash}=await import('node:crypto');
+            const phase=process.argv[2];
             const {existsSync,readFileSync,writeFileSync}=await import('node:fs');
             const {join}=await import('node:path');
+            const {pathToFileURL}=await import('node:url');
+            const {verifyPhotoOwnerScopeIdentity,assertObservedBaseline}=await import(pathToFileURL(join(process.cwd(),'scripts/verify-mcp-photo-owner-scope-annotations.mjs')).href);
             const version=await get(prefix+'/versions/'+current.versions[0].version_id);
-            const bindings=version?.resources?.bindings;
-            assert.ok(Array.isArray(bindings) && bindings.length===m.size);
-            assert.deepEqual(bindings.map(b=>b.name).sort(),[...m.keys()].sort());
-            // Canonicalize object keys and binding order, not any values.
-            const stable=v=>Array.isArray(v)?v.map(stable):v!==null&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,stable(v[k])])):v;
-            const sorted=b=>[...b].sort((a,b)=>a.name.localeCompare(b.name));
-            const digest=createHash('sha256').update(JSON.stringify(stable({settings:{...settings,bindings:sorted(settings.bindings)},bindings:sorted(bindings)}))).digest('hex');
             const file=join(process.env.RUNNER_TEMP,'photo-owner-scope-baseline.sha256');
-            if (!existsSync(file)) {
-              assert.equal(after,false);
-              identity(current.id==='15c62af8-e017-4dfd-bc67-9b340cd900a9');
-              writeFileSync(file,digest,{flag:'wx',mode:0o600});
-            } else {
-              assert.equal(readFileSync(file,'utf8'),digest,'Owner scope dormant settings or resolved bindings drift');
+            try {
+              const digest=verifyPhotoOwnerScopeIdentity({
+                mode:phase,settings,current,version,
+                expectedDeployment:phase==='rollback'?process.argv[3]:process.argv[4],
+                expectedVersion:process.argv[3],
+                approvedSource:process.env.APPROVED_SHA,releaseMessage:process.env.MCP_RELEASE_MESSAGE,
+                baseline:existsSync(file)?readFileSync(file,'utf8'):null,
+              });
+              if(phase==='before'){assertObservedBaseline(digest);writeFileSync(file,digest,{flag:'wx',mode:0o600});}
+            } catch {
+              // Foreign/unknown annotation or settings drift is terminal, not
+              // a convergence retry or permission to restore blindly.
+              identity(false);
             }
           }
           console.log('Verified '+(after?'new':'previous')+' MCP version '+current.versions[0].version_id);
