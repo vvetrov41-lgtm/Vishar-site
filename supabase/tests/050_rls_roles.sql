@@ -732,6 +732,10 @@ insert into expected_function_acl values
   ('public.service_resolve_instagram_lifecycle_payload(uuid,text)', false, false, true),
   ('public.service_apply_instagram_booking_card_action(uuid,text,text,text,timestamptz,text,text)', false, false, true),
   ('public.service_record_instagram_webhook_delivery(jsonb)', false, false, true),
+  -- #1639: ingestion and acknowledgement with the observed provider account.
+  ('public.service_record_communication_inbound_with_account(uuid,text,text,text,text,timestamp with time zone,text,text,jsonb,jsonb,text)', false, false, true),
+  ('public.service_record_communication_echo_with_account(uuid,text,text,text,text,timestamp with time zone,text,text,jsonb,text)', false, false, true),
+  ('public.service_record_outbox_result_with_account(uuid,text,boolean,text,text,text)', false, false, true),
   ('public.service_list_instagram_maintenance_targets()', false, false, true),
   ('public.service_record_instagram_webhook_subscription(uuid,text,text[],text)', false, false, true),
   ('public.get_instagram_webhook_health(integer)', false, true, false),

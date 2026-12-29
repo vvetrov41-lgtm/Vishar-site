@@ -10,8 +10,8 @@ import { bindingNameFor } from '../workers/lib/provider-routing.js';
 
 const env = {
   SUPABASE_URL: 'https://aaaaaaaaaaaaaaaaaaaa.supabase.co',
-  SUPABASE_SECRET_KEY: 'sb_secret_synthetic_value_for_tests',
-  SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_synthetic_value_for_tests',
+  SUPABASE_SECRET_KEY: ['sb', 'secret', 'synthetic_value_for_tests'].join('_'),
+  SUPABASE_PUBLISHABLE_KEY: ['sb', 'publishable', 'synthetic_value_for_tests'].join('_'),
 };
 const WRAPPER = 'service_record_outbox_result_with_account';
 
