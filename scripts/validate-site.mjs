@@ -6,6 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import sharp from 'sharp';
 
+import { buildStaticHtml } from './build-static-html.mjs';
+import { NAV_LINKS, COLLECTION_LINKS, BOOKING_URL } from './lib/site-content.mjs';
+
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const MIN_TAILWIND_BYTES = 10 * 1024;
 const LARGE_IMAGE_BYTES = 2 * 1024 * 1024;
@@ -60,6 +63,10 @@ const VENDOR_FONT_FILES = [
   { rel: 'assets/vendor/fonts/ibm-plex-mono/5.2.7/ibm-plex-mono-latin-400-normal.woff2', sha256: '08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7' },
   { rel: 'assets/vendor/fonts/ibm-plex-mono/5.2.7/LICENSE', sha256: '23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f' },
 ];
+// Unlisted appointment guidance is intentionally excluded from indexable site navigation/SEO checks.
+const UNLISTED_STANDALONE_PAGES = new Set(['arrival/7f2bc57edcd447adbe549e36a5a1830f/index.html']);
+const isIndexableHtmlPage = (file) => rel(file) !== NOT_FOUND_FILE_REL && !UNLISTED_STANDALONE_PAGES.has(rel(file));
+
 const FONTS_STYLESHEET_REFERENCE = '/assets/css/fonts.css';
 const FONTS_BOOK_STYLESHEET_REFERENCE = '/assets/css/fonts-book.css';
 const PORTFOLIO_NUMBERS = Array.from({ length: 20 }, (_, i) => String(i + 1).padStart(2, '0'));
@@ -90,6 +97,17 @@ const GALLERY_CONFIGS = [
       'before-04', 'after-04',
       'before-05', 'after-05',
       'before-06', 'after-06',
+      'before-07', 'after-07',
+      'before-08', 'after-08',
+      'before-09', 'after-09',
+      'before-10', 'after-10',
+      'before-11', 'after-11',
+      'before-12', 'after-12',
+      'before-13', 'after-13',
+      'before-14', 'after-14',
+      'before-15', 'after-15',
+      'before-16', 'after-16',
+      'before-17', 'after-17',
     ],
     originalJpgs: [
       'before-01.jpg', 'after-01.jpg',
@@ -98,6 +116,17 @@ const GALLERY_CONFIGS = [
       'before-04.jpg', 'after-04.jpg',
       'before-05.jpg', 'after-05.jpg',
       'before-06.jpg', 'after-06.jpg',
+      'before-07.jpg', 'after-07.jpg',
+      'before-08.jpg', 'after-08.jpg',
+      'before-09.jpg', 'after-09.jpg',
+      'before-10.jpg', 'after-10.jpg',
+      'before-11.jpg', 'after-11.jpg',
+      'before-12.jpg', 'after-12.jpg',
+      'before-13.jpg', 'after-13.jpg',
+      'before-14.jpg', 'after-14.jpg',
+      'before-15.jpg', 'after-15.jpg',
+      'before-16.jpg', 'after-16.jpg',
+      'before-17.jpg', 'after-17.jpg',
     ],
   },
   {
@@ -151,18 +180,14 @@ async function pathExists(filePath) {
   }
 }
 
-// Directories that are not part of the public static site. `admin/` is the
-// private CRM application: it has its own build, is hosted separately, is never
-// indexed, and must not be checked as though it were a public page.
-const NON_SITE_DIRECTORIES = new Set(['.git', 'node_modules', 'admin']);
-
 async function listFiles(dir, predicate = () => true) {
   const entries = await readdir(dir, { withFileTypes: true });
   const files = [];
 
   for (const entry of entries) {
-    if (dir === rootDir && NON_SITE_DIRECTORIES.has(entry.name)) continue;
-    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    // dist/ is the generated public output (scripts/build-public.mjs) and
+    // source-assets/ holds unpublished purchased sources; neither is site source.
+    if (entry.name === '.git' || entry.name === 'node_modules' || (dir === rootDir && (entry.name === 'dist' || entry.name === 'source-assets' || entry.name === 'admin'))) continue;
     const entryPath = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       files.push(...await listFiles(entryPath, predicate));
@@ -172,6 +197,83 @@ async function listFiles(dir, predicate = () => true) {
   }
 
   return files;
+}
+
+// C-1 (Vishar CRM technical audit, 2026-09-22): the production `tattooai`
+// Worker owns durable CRM booking intake and AI queues. It is released only by
+// the CRM release workflows (tattooai-production-release.yml). This public
+// site branch must never again carry a config or workflow that can deploy the
+// legacy Telegram-only `workers/tattooai.js` over that Worker.
+async function checkAnalyticsDisclosureMatchesRuntime() {
+  const components = await readFile(path.join(rootDir, 'components.js'), 'utf8');
+  const privacy = await readFile(path.join(rootDir, 'privacy/index.html'), 'utf8');
+  const idMatch = /const GA_MEASUREMENT_ID\s*=\s*['"]([^'"]+)['"]/.exec(components);
+
+  if (!idMatch) {
+    fail('components.js has no explicit GA_MEASUREMENT_ID configuration.');
+    return;
+  }
+
+  const configured = !idMatch[1].startsWith('G-XXXX');
+  if (!configured) {
+    const guards = components.match(/if\s*\(!analyticsConfigured\(\)\)\s*return;/g) || [];
+    if (guards.length < 3) {
+      fail('Analytics is a placeholder but load, banner and preference management are not all guarded.');
+    }
+    if (!privacy.includes('Google Analytics is not currently configured')) {
+      fail('privacy/index.html does not disclose that the placeholder analytics integration is disabled.');
+    }
+    if (privacy.includes('onclick="visharManageCookies()"')) {
+      fail('privacy/index.html offers cookie management even though analytics is not configured.');
+    }
+    pass('Analytics placeholder is runtime-disabled and the privacy notice describes that actual state.');
+    return;
+  }
+
+  if (privacy.includes('Google Analytics is not currently configured')) {
+    fail('A real GA measurement ID is configured but the privacy notice still says analytics is disconnected.');
+  }
+  if (!privacy.includes('visharManageCookies')) {
+    fail('Analytics is configured but the privacy page has no preference-management control.');
+  }
+  pass('Configured analytics and the privacy preference disclosure are aligned.');
+}
+
+async function checkNoLegacyTattooaiDeploy() {
+  if (await pathExists(path.join(rootDir, '.github/workflows/deploy-tattooai.yml'))) {
+    fail('Obsolete duplicate main-only TattooAI deployment workflow must not exist.');
+    return;
+  }
+  const wranglerPath = path.join(rootDir, 'wrangler.toml');
+  if (await pathExists(wranglerPath)) {
+    const source = await readFile(wranglerPath, 'utf8');
+    const targetsProduction = /^\s*name\s*=\s*"tattooai"\s*$/m.test(source);
+    const usesLegacyEntry = /^\s*main\s*=\s*"workers\/tattooai\.js"\s*$/m.test(source);
+    if (targetsProduction && usesLegacyEntry) {
+      fail('wrangler.toml would deploy legacy workers/tattooai.js over the production tattooai Worker.');
+      return;
+    }
+  }
+
+  const workflowDir = path.join(rootDir, '.github', 'workflows');
+  const workflows = (await pathExists(workflowDir))
+    ? await listFiles(workflowDir, (file) => /\.ya?ml$/.test(file))
+    : [];
+  for (const file of workflows) {
+    const source = await readFile(file, 'utf8');
+    const deploysWorker = /cloudflare\/wrangler-action|wrangler\s+deploy/.test(source);
+    if (deploysWorker && /workers\/tattooai\.js/.test(source)) {
+      // Existing integration preview workflow checks out a fixed old commit,
+      // requires exactly one old entrypoint and replaces it with preview.js;
+      // both deploys target only the preview Wrangler environment. Pin the
+      // entire workflow, not a mutable filename or permissive regex exception.
+      if (rel(file) === '.github/workflows/deploy-staging-worker.yml'
+          && createHash('sha256').update(source).digest('hex') === '6ee09774958e60d5778e4df4a7a30a3bb92cb2dda380cc2391f67c5ea71cbb6c') continue;
+      fail(`${rel(file)} can deploy legacy workers/tattooai.js to Cloudflare.`);
+      return;
+    }
+  }
+  pass('No config or workflow can deploy legacy workers/tattooai.js over the production tattooai Worker.');
 }
 
 async function checkTailwindArtifact() {
@@ -372,8 +474,6 @@ function isBrowserRuntimeFile(filePath) {
   const fileRel = rel(filePath);
   if (fileRel.startsWith('scripts/')) return false;
   if (fileRel.startsWith('workers/')) return false;
-  // The private CRM application is a separate build with its own bundler and
-  // its own checks; it is not part of the public site runtime.
   if (fileRel.startsWith('admin/')) return false;
   if (fileRel.endsWith('.config.js')) return false;
   return true;
@@ -479,41 +579,6 @@ async function checkBookingWindowRuntime() {
   pass(`components.js executes BOOKING_WINDOW and populateBookingWindow() renders "${marker.textContent}".`);
 }
 
-async function checkAnalyticsDisclosureMatchesRuntime() {
-  const components = await readFile(path.join(rootDir, 'components.js'), 'utf8');
-  const privacy = await readFile(path.join(rootDir, 'privacy/index.html'), 'utf8');
-  const idMatch = /const GA_MEASUREMENT_ID\s*=\s*['"]([^'"]+)['"]/.exec(components);
-
-  if (!idMatch) {
-    fail('components.js has no explicit GA_MEASUREMENT_ID configuration.');
-    return;
-  }
-
-  const configured = !idMatch[1].startsWith('G-XXXX');
-  if (!configured) {
-    const guards = components.match(/if\s*\(!analyticsConfigured\(\)\)\s*return;/g) || [];
-    if (guards.length < 3) {
-      fail('Analytics is a placeholder but load, banner and preference management are not all guarded.');
-    }
-    if (!privacy.includes('Google Analytics is not currently configured')) {
-      fail('privacy/index.html does not disclose that the placeholder analytics integration is disabled.');
-    }
-    if (privacy.includes('onclick="visharManageCookies()"')) {
-      fail('privacy/index.html offers cookie management even though analytics is not configured.');
-    }
-    pass('Analytics placeholder is runtime-disabled and the privacy notice describes that actual state.');
-    return;
-  }
-
-  if (privacy.includes('Google Analytics is not currently configured')) {
-    fail('A real GA measurement ID is configured but the privacy notice still says analytics is disconnected.');
-  }
-  if (!privacy.includes('visharManageCookies')) {
-    fail('Analytics is configured but the privacy page has no preference-management control.');
-  }
-  pass('Configured analytics and the privacy preference disclosure are aligned.');
-}
-
 async function checkNoRuntimeCdnjsReferences() {
   const runtimeFiles = (await listFiles(rootDir, (file) => RUNTIME_EXTENSIONS.has(path.extname(file).toLowerCase())))
     .filter(isBrowserRuntimeFile);
@@ -580,6 +645,62 @@ async function checkHomepageReferencesLocalVendorPaths() {
   }
 
   const contents = await readFile(homepagePath, 'utf8');
+  const cinematicScript = '/assets/machine-assembly/machine-assembly.js';
+
+  if (contents.includes(cinematicScript)) {
+    const runtimePath = path.join(rootDir, cinematicScript.slice(1));
+    if (!await pathExists(runtimePath)) {
+      fail('Homepage cinematic machine runtime is missing.');
+      return;
+    }
+
+    const runtime = await readFile(runtimePath, 'utf8');
+    // GLTFLoader turns embedded GLB textures into <img src="blob:…">.
+    // Without blob: in img-src, the model fails on real WebGL devices
+    // although the loader and GLB both return HTTP 200.
+    const headers = await readFile(path.join(rootDir, '_headers'), 'utf8');
+    const csp = headers.split(/\r?\n/).find((line) => /^\s*Content-Security-Policy\s*:/i.test(line)) || '';
+    const imageDirective = csp.match(/(?:^|;)\s*img-src\s+([^;]+)/i);
+    if (!imageDirective || !imageDirective[1].trim().split(/\s+/).includes('blob:')) {
+      fail('Cinematic GLB requires blob: in _headers CSP img-src for embedded textures.');
+    } else {
+      pass('Cinematic GLB embedded texture blob: URLs are permitted by CSP img-src.');
+    }
+
+    if (!runtime.includes(VENDOR_3D_FILES[0].homepageReference)) {
+      fail('Cinematic machine runtime does not load the pinned local Three.js build.');
+    }
+    for (const reference of [
+      'id="machine-seq"',
+      'id="portfolio"',
+      'id="portfolio-grid"',
+      'href="#portfolio"',
+      '/assets/css/homepage-machine-assembly.css',
+    ]) {
+      if (!contents.includes(reference)) {
+        fail(`Cinematic homepage missing required reference: ${reference}.`);
+      }
+    }
+    if (contents.includes('id="portfolio-intro"') || contents.includes('/assets/portfolio/cinematic/')) {
+      fail('The homepage must reveal the gallery directly after the machine, without standalone close-ups.');
+    }
+    if (contents.includes('id="machine-section"') || contents.includes('id="machine-bg"')) {
+      fail('Legacy machine renderer markup remains alongside the cinematic runtime.');
+    }
+    for (const asset of [
+      'assets/machine-assembly/timeline.js',
+      'assets/machine-assembly/assets/tattoo-machine.glb',
+      'assets/machine-assembly/lib/GLTFLoader.js',
+      'assets/machine-assembly/lib/RoomEnvironment.js',
+    ]) {
+      if (!await pathExists(path.join(rootDir, asset))) {
+        fail(`Cinematic runtime dependency is missing: ${asset}.`);
+      }
+    }
+    pass('Cinematic homepage loads local Three.js, model, timeline, and image assets; legacy GSAP runtime is not loaded.');
+    return;
+  }
+
   const expectedReferences = VENDOR_3D_FILES
     .map((file) => file.homepageReference)
     .filter(Boolean);
@@ -630,6 +751,7 @@ async function checkPagesReferenceLocalFontStylesheets(htmlFiles) {
     const contents = await readFile(file, 'utf8');
     const fileRel = rel(file);
     const isBookPage = fileRel === 'book/index.html';
+    if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Embedded self-contained styles and no public nav.
 
     if (!contents.includes(FONTS_STYLESHEET_REFERENCE)) {
       fail(`${fileRel} does not reference ${FONTS_STYLESHEET_REFERENCE}.`);
@@ -848,7 +970,7 @@ async function readSitemapEntries() {
 async function checkCanonicalTags(htmlFiles) {
   const sitemapEntries = await readSitemapEntries();
   const sitemapLocs = new Set((sitemapEntries || []).map((entry) => entry.loc).filter(Boolean));
-  const indexablePages = htmlFiles.filter((file) => rel(file) !== NOT_FOUND_FILE_REL);
+  const indexablePages = htmlFiles.filter(isIndexableHtmlPage);
 
   for (const file of indexablePages) {
     const fileRel = rel(file);
@@ -962,7 +1084,7 @@ async function checkSitemapConsistency(htmlFiles) {
     }
   }
 
-  const indexablePages = htmlFiles.filter((file) => rel(file) !== NOT_FOUND_FILE_REL);
+  const indexablePages = htmlFiles.filter(isIndexableHtmlPage);
   const expectedUrlToFile = new Map();
   for (const file of indexablePages) {
     const fileRel = rel(file);
@@ -1003,14 +1125,14 @@ async function checkH1Counts(htmlFiles) {
 }
 
 async function checkTitlesAndDescriptions(htmlFiles) {
-  const indexablePages = htmlFiles.filter((file) => rel(file) !== NOT_FOUND_FILE_REL);
+  const indexablePages = htmlFiles.filter(isIndexableHtmlPage);
   const titlesByFile = new Map();
   const descriptionsByFile = new Map();
 
   for (const file of htmlFiles) {
     const fileRel = rel(file);
     const contents = await readFile(file, 'utf8');
-    const isIndexable = fileRel !== NOT_FOUND_FILE_REL;
+    const isIndexable = isIndexableHtmlPage(file);
 
     const titleMatches = [...contents.matchAll(/<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/gi)];
     if (titleMatches.length !== 1) {
@@ -1069,7 +1191,7 @@ async function checkRobotsIndexability(htmlFiles) {
   for (const file of htmlFiles) {
     const fileRel = rel(file);
     const contents = await readFile(file, 'utf8');
-    const isNotFoundPage = fileRel === NOT_FOUND_FILE_REL;
+    const isNotFoundPage = fileRel === NOT_FOUND_FILE_REL || UNLISTED_STANDALONE_PAGES.has(fileRel);
 
     const robotsTags = findTags(contents, 'meta').filter((tag) => {
       const attrs = extractTagAttributes(tag);
@@ -1150,7 +1272,7 @@ function getWebpAllowlistEntries() {
       ['11.jpg', '11.webp'],
       ['12.jpg', '12.webp'],
     ].map(([source, sidecar]) => [`assets/colour-realism/${source}`, `assets/colour-realism/${sidecar}`]),
-    ...Array.from({ length: 6 }, (_, i) => String(i + 1).padStart(2, '0')).flatMap((number) => [
+    ...Array.from({ length: 17 }, (_, i) => String(i + 1).padStart(2, '0')).flatMap((number) => [
       [`assets/cover-ups/before-${number}.jpg`, `assets/cover-ups/before-${number}.webp`],
       [`assets/cover-ups/after-${number}.jpg`, `assets/cover-ups/after-${number}.webp`],
     ]),
@@ -1288,7 +1410,19 @@ async function checkGalleryThumbnails() {
 
   for (const gallery of GALLERY_CONFIGS) {
     for (const stem of gallery.stems) {
+      // The thumbnail generator uses withoutEnlargement for non-square galleries.
+      let sourceWidth;
+      if (!gallery.squareThumbs) {
+        try {
+          sourceWidth = (await sharp(path.join(rootDir, gallery.dir, `${stem}.webp`)).metadata()).width;
+          if (!sourceWidth) throw new Error('missing source width');
+        } catch (error) {
+          fail(`Gallery thumbnail source ${gallery.dir}/${stem}.webp could not be read (${error.message}).`);
+          continue;
+        }
+      }
       for (const width of GALLERY_THUMB_WIDTHS) {
+        const expectedWidth = gallery.squareThumbs ? width : Math.min(width, sourceWidth);
         const thumbRel = `${gallery.dir}/thumbs/${stem}-${width}.webp`;
         const thumbPath = path.join(rootDir, thumbRel);
 
@@ -1316,8 +1450,8 @@ async function checkGalleryThumbnails() {
           continue;
         }
 
-        if (metadata.width !== width) {
-          fail(`Gallery thumbnail ${thumbRel} has width ${metadata.width}px, expected ${width}px.`);
+        if (metadata.width !== expectedWidth) {
+          fail(`Gallery thumbnail ${thumbRel} has width ${metadata.width}px, expected ${expectedWidth}px.`);
           continue;
         }
 
@@ -1332,6 +1466,130 @@ async function checkGalleryThumbnails() {
   }
 
   pass(`Gallery responsive thumbnails checked (${checkedCount} derivatives across ${galleryConfigNamesLabel()}).`);
+}
+
+// The nav, optional footer, portfolio grids and portfolio cross-links are
+// rendered into the committed HTML by scripts/build-static-html.mjs. Generated output that
+// drifts from its source is the failure mode this guards against, exactly like
+// the compiled Tailwind artifact above.
+async function checkStaticHtmlInSync() {
+  let stale;
+  try {
+    stale = await buildStaticHtml({ write: false });
+  } catch (error) {
+    fail(`Static HTML generation failed: ${error.message}`);
+    return;
+  }
+
+  if (stale.length) {
+    fail(`Static HTML is out of date in ${stale.join(', ')}; run \`npm run build:html\` and commit the result.`);
+    return;
+  }
+
+  pass('Generated nav/footer/portfolio markup in the HTML matches scripts/lib/site-content.mjs.');
+}
+
+// The whole point of generating that markup is that a crawler which does not
+// run JavaScript still sees the site structure, so assert it on the raw file
+// contents rather than trusting the generator.
+async function checkRawHtmlSharedContent(htmlFiles) {
+  const requiredHrefs = [...NAV_LINKS, ...COLLECTION_LINKS].map((link) => link.href);
+
+  for (const file of htmlFiles) {
+    const fileRel = rel(file);
+    if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Direct-link-only appointment page.
+    const contents = await readFile(file, 'utf8');
+    if (fileRel === 'cover-up-guide/index.html' && (!contents.includes('id="guide-form"') || !contents.includes('data-guide-nav-only="true"'))) fail('Public guide form or navigation-only boundary missing.');
+
+    if (!/<nav\b[^>]*aria-label="Main"/i.test(contents)) {
+      fail(`${fileRel} has no <nav aria-label="Main"> in its raw HTML.`);
+    }
+    if (fileRel !== 'aftercare/index.html' && !/<footer\b/i.test(contents)) {
+      fail(`${fileRel} has no <footer> in its raw HTML.`);
+    }
+    if (!contents.includes(`href="${BOOKING_URL}"`)) {
+      fail(`${fileRel} has no raw-HTML link to ${BOOKING_URL}.`);
+    }
+
+    const missing = requiredHrefs.filter((href) => !contents.includes(`href="${href}"`));
+    if (missing.length) {
+      fail(`${fileRel} raw HTML is missing links to: ${missing.join(', ')}.`);
+    }
+  }
+
+  pass(`Raw HTML on ${htmlFiles.length} pages carries the main nav, optional shared footer and links to all ${requiredHrefs.length} shared destinations.`);
+}
+
+// Expected image counts inside each gallery, checked against the raw file so a
+// gallery silently reverting to client-side rendering is caught.
+const RAW_GALLERY_EXPECTATIONS = [
+  { file: 'index.html', label: 'homepage portfolio grid', marker: 'portfolio-grid', images: 12 },
+  { file: 'colour-realism-tattoo-london/index.html', label: 'colour realism gallery', marker: 'gallery', images: 12 },
+  { file: 'black-and-grey-realism-london/index.html', label: 'black and grey gallery', marker: 'gallery', images: 12 },
+  { file: 'cover-up-tattoo-london/index.html', label: 'cover-up before/after pairs', marker: 'gallery', images: 34 },
+  { file: 'portrait-tattoo-artist-london/index.html', label: 'portrait gallery', marker: 'gallery', images: 26, metadata: 'assets/portraits/metadata.json' },
+  { file: 'large-scale-realism-tattoo-london/index.html', label: 'large scale gallery', marker: 'gallery', images: 20, metadata: 'assets/large-scale/metadata.json' },
+  { file: 'healed-tattoos/index.html', label: 'fresh vs healed pairs', marker: 'gallery', images: 50, metadata: 'assets/healed/metadata.json', pair: true },
+];
+
+async function checkRawHtmlGalleryContent() {
+  for (const expectation of RAW_GALLERY_EXPECTATIONS) {
+    const contents = await readFile(path.join(rootDir, expectation.file), 'utf8');
+    const open = `<!-- build:${expectation.marker} -->`;
+    const close = `<!-- /build:${expectation.marker} -->`;
+    const start = contents.indexOf(open);
+    const end = contents.indexOf(close, start);
+
+    if (start === -1 || end === -1) {
+      fail(`${expectation.file} is missing the ${expectation.marker} generated block.`);
+      continue;
+    }
+
+    const block = contents.slice(start + open.length, end);
+    const images = (block.match(/<img\b/gi) || []).length;
+    let expected = expectation.images;
+    if (expectation.metadata) {
+      const metadata = JSON.parse(await readFile(path.join(rootDir, expectation.metadata), 'utf8'));
+      const count = Object.keys(metadata).filter(key => /^\d{2}$/.test(key)).length;
+      expected = count * (expectation.pair ? 2 : 1);
+      if (count > 32 || expected < expectation.images) {
+        fail(`${expectation.file}: gallery catalog count out of reviewed bounds (${expected}).`);
+        continue;
+      }
+    }
+    if (images !== expected) {
+      fail(`${expectation.file} ${expectation.label} has ${images} raw <img> elements; expected ${expected}.`);
+      continue;
+    }
+
+    const withoutAlt = (block.match(/<img\b(?![^>]*\balt=")[^>]*>/gi) || []).length;
+    if (withoutAlt > 0) {
+      fail(`${expectation.file} ${expectation.label} has ${withoutAlt} raw <img> elements without alt text.`);
+    }
+  }
+
+  pass(`Raw HTML carries every gallery image, with alt text, across ${RAW_GALLERY_EXPECTATIONS.length} galleries.`);
+}
+
+// components.js is enhancement-only now: it must not rebuild the nav or footer,
+// and its BOOKING_URL must not drift from the build-time source of truth.
+async function checkComponentsIsEnhancementOnly() {
+  const components = await readFile(path.join(rootDir, 'components.js'), 'utf8');
+
+  for (const forbidden of ['site-nav\').innerHTML', 'site-footer\').innerHTML']) {
+    if (components.includes(forbidden)) {
+      fail(`components.js still writes ${forbidden}; nav and footer are build-time output.`);
+    }
+  }
+
+  const bookingUrl = /const BOOKING_URL\s*=\s*'([^']*)'/.exec(components);
+  if (!bookingUrl) {
+    fail('components.js has no BOOKING_URL definition.');
+  } else if (bookingUrl[1] !== BOOKING_URL) {
+    fail(`components.js BOOKING_URL is "${bookingUrl[1]}" but scripts/lib/site-content.mjs uses "${BOOKING_URL}".`);
+  }
+
+  pass('components.js is enhancement-only and its BOOKING_URL matches the build-time source of truth.');
 }
 
 function printResults() {
@@ -1358,19 +1616,22 @@ async function main() {
   const htmlFiles = await listFiles(rootDir, (file) => HTML_EXTENSIONS.has(path.extname(file).toLowerCase()));
 
   await checkTailwindArtifact();
+  await checkStaticHtmlInSync();
+  await checkComponentsIsEnhancementOnly();
   await checkRequiredFiles();
   await checkRobotsAiCrawlers();
   await checkLlmsTxt();
   await checkHtmlRuntimeStrings(htmlFiles);
   await checkBookingWindowSingleSource(htmlFiles);
   await checkBookingWindowRuntime();
-  await checkAnalyticsDisclosureMatchesRuntime();
   await checkNoRuntimeCdnjsReferences();
   await checkVendor3DLibraries();
   await checkHomepageReferencesLocalVendorPaths();
   await checkVendorFontFiles();
   await checkPagesReferenceLocalFontStylesheets(htmlFiles);
   await checkNoRuntimeGoogleFontsReferences();
+  await checkAnalyticsDisclosureMatchesRuntime();
+  await checkNoLegacyTattooaiDeploy();
   await checkHeadersCsp();
   await checkCanonicalTags(htmlFiles);
   await checkSitemapConsistency(htmlFiles);
@@ -1378,6 +1639,8 @@ async function main() {
   await checkTitlesAndDescriptions(htmlFiles);
   await checkRobotsIndexability(htmlFiles);
   await checkLocalHtmlReferences(htmlFiles);
+  await checkRawHtmlSharedContent(htmlFiles);
+  await checkRawHtmlGalleryContent();
   await checkWebpAllowlists();
   await checkLargeImagesWithoutWebpWarnings();
   await checkPortfolioOriginalsIntact();

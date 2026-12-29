@@ -1,0 +1,2 @@
+scripts/calculator-models/**/*.glb -text
+scripts/calculator-models/**/male.regions.json text eol=lf

@@ -7,8 +7,8 @@
     
     <meta name="robots" content="index, follow">
 <!-- SEO -->
-    <title>Realism Tattoo Artist in London | Vladimir Vishar</title>
-    <meta name="description" content="London enquiries are now open with realism tattoo artist Vladimir Vishar. Colour and black-and-grey realism, custom tattoos, portraits and cover-ups.">
+    <title>Realism Tattoo Artist in West London | Vladimir Vishar</title>
+    <meta name="description" content="Custom realism tattoos in West Kensington, London. Explore colour and black-and-grey portfolios, portraits and cover-ups, and plan your tattoo budget.">
     <link rel="canonical" href="https://vishartattoo.com/">
 
     <!-- Favicon -->
@@ -99,23 +99,22 @@
 
     <!-- Open Graph -->
     <meta property="og:type" content="website">
-    <meta property="og:title" content="Realism Tattoo Artist in London | Vladimir Vishar">
+    <meta property="og:title" content="Realism Tattoo Artist in West London | Vladimir Vishar">
     <meta property="og:description" content="London enquiries are now open for bespoke colour and black-and-grey realism tattoos, portraits and cover-ups.">
-    <meta property="og:image" content="https://vishartattoo.com/assets/og/og-2.jpg">
+    <meta property="og:image" content="https://vishartattoo.com/assets/og/og-london-2026-nov.jpg">
+    <meta property="og:image:alt" content="Vladimir Vishar, London tattoo artist specialising in colour and black-and-grey realism">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
     <meta property="og:url" content="https://vishartattoo.com/">
     <meta name="twitter:card" content="summary_large_image">
-    <meta name="twitter:title" content="Realism Tattoo Artist in London | Vladimir Vishar">
+    <meta name="twitter:title" content="Realism Tattoo Artist in West London | Vladimir Vishar">
     <meta name="twitter:description" content="London enquiries are now open for bespoke colour and black-and-grey realism tattoos, portraits and cover-ups.">
-    <meta name="twitter:image" content="https://vishartattoo.com/assets/og/og-2.jpg">
+    <meta name="twitter:image" content="https://vishartattoo.com/assets/og/og-london-2026-nov.jpg">
 
     <!-- Fonts -->
     <link rel="stylesheet" href="/assets/css/fonts.css">
-    <link rel="preload" as="image" href="/assets/hero/hero.webp" type="image/webp" fetchpriority="high">
-
-    <!-- Tailwind CDN -->
     <link rel="stylesheet" href="/assets/css/tailwind.css">
+    <link rel="stylesheet" href="/assets/css/homepage-machine-assembly.css?v=20261223a">
     <style>
     body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
     ::selection{background:rgba(0,113,227,.35);color:#fff}
@@ -123,14 +122,11 @@
     :focus:not(:focus-visible){outline:none}
     ::-webkit-scrollbar{width:6px}::-webkit-scrollbar-track{background:0 0}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:10px}
     .glass{background:rgba(29,29,31,.72);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px)}
-    .hero-title{letter-spacing:-.025em}
 .sticky-cta{position:fixed;bottom:0;left:0;right:0;z-index:90;padding:12px 16px;padding-bottom:max(12px,env(safe-area-inset-bottom));background:rgba(0,0,0,.85);backdrop-filter:saturate(180%) blur(20px);-webkit-backdrop-filter:saturate(180%) blur(20px);border-top:1px solid rgba(255,255,255,.08);transform:translateY(0);transition:transform .35s cubic-bezier(.4,0,.2,1),opacity .35s ease;opacity:1}
     .sticky-cta.hidden-cta{transform:translateY(100%);opacity:0;pointer-events:none}
     .sticky-cta a{display:block;width:100%;text-align:center;padding:14px 24px;background:#fff;color:#000;border-radius:9999px;font-weight:600;font-size:.875rem;transition:background .2s,transform .15s}
     .sticky-cta a:active{transform:scale(.97)}
     @media(min-width:769px){.sticky-cta{display:none}}
-    .fade-in{animation:fadeIn 1s ease-out forwards}
-    @keyframes fadeIn{from{opacity:0;transform:translateY(16px)}to{opacity:1;transform:translateY(0)}}
     .reveal{opacity:0;transform:translateY(24px);transition:opacity .7s cubic-bezier(.4,0,.2,1),transform .7s cubic-bezier(.4,0,.2,1)}
     .reveal.visible{opacity:1;transform:translateY(0)}
     .card-lift{transition:transform .35s cubic-bezier(.4,0,.2,1),box-shadow .35s ease}
@@ -140,633 +136,397 @@
     @media print{body{background:#fff!important;color:#000!important}nav,.sticky-cta,#lightbox,.lb-nav,.lb-counter,footer,.glass{display:none!important}.faq-content{max-height:none!important;overflow:visible!important;visibility:visible!important}}
     </style>
 
+    <link rel="stylesheet" href="/assets/css/studio.css?v=20261224logo">
+    <link rel="stylesheet" href="/assets/css/homepage.css?v=20261223cb">
+    <noscript><style>#machine-seq { display: none; } #portfolio { margin-top: 0; }</style></noscript>
     <script>window.PAGE_ID = 'home';</script>
 </head>
 <body class="antialiased">
     <a class="skip-link" href="#main-content">Skip to main content</a>
 
-    <!-- 3D machine background layer (canvas mounted here by the 3D script). Sits behind all page content. -->
-    <div id="machine-bg" aria-hidden="true" style="position:fixed;inset:0;z-index:0;pointer-events:none;opacity:0;transition:opacity .6s ease;contain:strict;will-change:opacity"></div>
-
-    <!-- Nav (injected by components.js) -->
-    <div id="site-nav"></div>
+    <!-- Static navigation, enhanced by components.js -->
+    <div id="site-nav">
+      <!-- build:nav -->
+      <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+          <div class="site-bar-row h-14 flex items-center">
+            <a href="/" class="site-name" aria-label="Vladimir Vishar — Home"><img src="/assets/brand/vishar-wordmark.webp" width="282" height="200" alt="Vladimir Vishar"></a>
+            <div class="site-links hidden lg:flex items-center">
+              <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
+                <summary class="portfolio-desktop-trigger">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                <div class="portfolio-desktop-menu">
+                  <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                  <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                  <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                  <a href="/portrait-tattoo-artist-london/">Portraits</a>
+                  <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                  <a href="/healed-tattoos/">Fresh vs Healed</a>
+                </div>
+              </details>
+              <a href="/about/" class="hover:text-white transition-colors">About</a>
+              <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
+              <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
+                <summary class="portfolio-desktop-trigger">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                <div class="portfolio-desktop-menu">
+                  <a href="/aftercare/">Aftercare</a>
+                  <a href="/cover-up-guide/">Cover-up Guide</a>
+                  <a href="/faq/">FAQ</a>
+                  <a href="/book/">The Book</a>
+                  <a href="/ai-tools/">Studio Tools</a>
+                </div>
+              </details>
+            </div>
+            <a class="site-enquire" href="/booking/">Enquire</a>
+            <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+                    aria-label="Toggle menu" aria-controls="mobile-overlay"
+                    aria-expanded="false" id="mobile-menu-toggle">
+              <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
+                   viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-16 6h16" />
+              </svg>
+              <svg id="menu-icon-close" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 hidden" fill="none"
+                   viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div id="mobile-overlay"
+               class="hidden fixed inset-0 left-0 right-0 top-14 max-w-full box-border overflow-x-hidden overflow-y-auto bg-black/95 backdrop-blur-md z-[90] flex flex-col px-6 pt-10 pb-8 space-y-5 text-xl font-medium"
+               aria-hidden="true">
+            <a href="/" onclick="toggleMenu()" class="transition-colors text-apple-blue" aria-current="page">Home</a>
+            <details id="mobile-portfolio-menu" class="mobile-portfolio">
+              <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <div class="mobile-portfolio-links">
+                <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+                <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+              </div>
+            </details>
+            <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
+            <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
+            <details id="mobile-guides-menu" class="mobile-portfolio">
+              <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <div class="mobile-portfolio-links">
+                <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
+                <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+                <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+                <a href="/book/" onclick="toggleMenu()">The Book</a>
+                <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
+              </div>
+            </details>
+            <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
+              <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
+              <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="Instagram" title="Instagram">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.25"/><circle cx="17.4" cy="6.6" r="1" fill="currentColor" stroke="none"/></svg>
+              </a>
+              <a href="https://www.tiktok.com/@vladimir.vishar" target="_blank" rel="noopener noreferrer"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="TikTok" title="TikTok">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4v10.2a4.2 4.2 0 1 1-3.6-4.16v2.82a1.6 1.6 0 1 0 1 1.48V4h2.6Zm0 0c.35 2.05 1.55 3.25 3.5 3.6v2.65A6.45 6.45 0 0 1 14.5 8.9"/></svg>
+              </a>
+              <a href="https://www.facebook.com/profile.php?id=100088974927193" target="_blank" rel="noopener noreferrer"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="Facebook" title="Facebook">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.2 8.2h3V4.4c-.52-.07-2.3-.2-4.4-.2-4.1 0-6.9 2.5-6.9 7.1v4H2v4.3h3.9V24h4.8v-4.4h4l.64-4.3h-4.64v-3.58c0-1.25.34-2.1 2.12-2.1h2.38V8.2Z" transform="translate(3 -2) scale(.82)" fill="currentColor" stroke="none"/></svg>
+              </a>
+              <a href="https://uk.pinterest.com/VladimirVisharTatt/" target="_blank" rel="noopener noreferrer"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="Pinterest" title="Pinterest">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 0 0-3.2 17c-.08-1.45-.02-3.2.36-4.83l1.13-4.78s-.28-.58-.28-1.43c0-1.34.77-2.34 1.74-2.34.82 0 1.22.62 1.22 1.36 0 .83-.53 2.06-.8 3.2-.23.96.48 1.75 1.43 1.75 1.72 0 3.04-1.81 3.04-4.43 0-2.32-1.67-3.94-4.05-3.94-2.76 0-4.38 2.07-4.38 4.21 0 .84.32 1.73.72 2.22.08.1.09.18.07.28l-.27 1.1c-.04.18-.14.22-.33.13-1.23-.57-2-2.37-2-3.82 0-3.1 2.25-5.95 6.5-5.95 3.41 0 6.06 2.43 6.06 5.68 0 3.39-2.14 6.12-5.1 6.12-1 0-1.93-.52-2.25-1.13l-.61 2.33c-.22.85-.82 1.92-1.22 2.57.92.28 1.89.43 2.9.43a8.8 8.8 0 1 0 0-17.6Z" fill="currentColor" stroke="none"/></svg>
+              </a>
+              <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="YouTube" title="YouTube">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.6 7.2a2.5 2.5 0 0 0-1.76-1.77C18.3 5 12 5 12 5s-6.3 0-7.84.43A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.76 1.77C5.7 19 12 19 12 19s6.3 0 7.84-.43a2.5 2.5 0 0 0 1.76-1.77A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8Z" fill="currentColor" stroke="none"/><path d="m10 15 5.2-3L10 9v6Z" fill="#000" stroke="none"/></svg>
+              </a>
+              <a href="mailto:info@vishartattoo.com"
+                class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+                aria-label="Email" title="Email">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>
+              </a>
+              </div>
+              <a href="/booking/"
+                 class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
+                 onclick="toggleMenu()">Send a tattoo enquiry</a>
+            </div>
+          </div>
+        </nav>
+      <!-- /build:nav -->
+    </div>
 
     <!-- Hero -->
     <main id="main-content" tabindex="-1" style="position:relative;z-index:1">
-    <header class="relative h-[95vh] flex items-center justify-center text-center px-6 overflow-hidden">
-        <div class="absolute inset-0 z-0">
-            <picture class="block w-full h-full">
-                <source srcset="/assets/hero/hero.webp" type="image/webp">
-                <img src="/assets/hero/hero.jpg" alt="Black and grey realism hannya demon artwork by Vladimir Vishar, London tattoo artist" loading="eager" fetchpriority="high" width="1500" height="1024" class="w-full h-full object-cover scale-105 opacity-60">
-            </picture>
-            <div class="absolute inset-0 bg-gradient-to-b from-black/20 via-black/40 to-black"></div>
-        </div>
-        <div class="relative z-10 max-w-4xl fade-in">
-            <h1 class="hero-title text-5xl md:text-8xl font-semibold mb-6 tracking-tight">Realism, made to last.</h1>
-            <p class="text-xl md:text-2xl text-white/60 mb-10 font-light">Colour and black-and-grey realism. Now accepting enquiries for future London appointments.</p>
-            <div class="flex flex-col sm:flex-row items-center justify-center gap-4">
-                <div class="flex flex-col items-center max-w-xs">
-                    <a href="/booking/" class="px-8 py-3 bg-white text-black rounded-full font-medium hover:bg-white/90 transition-all active:scale-95">Send your concept</a>
-                    <p class="mt-3 text-xs leading-relaxed text-white/60">Your enquiry goes directly to me. I’ll review it before offering a consultation or date.</p>
-                </div>
-                <a href="#portfolio" class="px-8 py-3 text-white font-medium hover:underline flex items-center gap-2">View Work →</a>
+    <header class="showcase" aria-label="Featured tattoos">
+        <div class="showcase-copy">
+            <p class="studio-location">West Kensington, London</p>
+            <h1>Realism tattoos</h1>
+            <p class="studio-intro">Custom colour and black-and-grey work<br> by Vladimir Vishar in a private studio.</p>
+            <div class="studio-actions">
+                <a href="/booking/" class="enquiry-link">Send a tattoo enquiry <span aria-hidden="true">↗</span></a>
+                <a href="#portfolio">View portfolio <span aria-hidden="true">↓</span></a>
             </div>
-            <div class="mt-8 flex flex-col sm:flex-row items-center justify-center gap-4 text-white/60 text-sm">
-                <div class="flex items-center gap-2"><span class="text-white/80">✦</span><span>Custom designs only, no flash</span></div>
-                <div class="flex items-center gap-2"><span class="text-white/80">✦</span><span>London enquiries now open</span></div>
-                <div class="flex items-center gap-2"><span class="text-white/80">✦</span><span>£140/hr · <span data-booking-window>Check current availability</span></span></div>
+            <p class="studio-rate">£140/hour · £980 for 7 hours</p>
+        </div>
+        <div class="featured-work" role="group" aria-label="Selected work">
+            <a class="work-photo" href="/assets/portfolio/09.jpg" aria-label="Enlarge full back tattoo with a horned mask and face">
+                <img src="/assets/portfolio/thumbs/09-960.webp"
+                     srcset="/assets/portfolio/thumbs/09-480.webp 480w, /assets/portfolio/thumbs/09-720.webp 720w, /assets/portfolio/thumbs/09-960.webp 960w, /assets/portfolio/09.webp 1488w"
+                     sizes="(max-width: 767px) 100vw, 50vw" width="960" height="1280" fetchpriority="high"
+                     alt="Full back tattoo with a horned mask and face by Vladimir Vishar">
+                <svg class="work-expand" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6m0 6 7-7"/></svg>
+            </a>
+            <div class="work-controls" hidden>
+                <p aria-live="polite" aria-atomic="true"><span class="work-number"></span> <span class="work-title"></span></p>
+                <button type="button" aria-label="Previous featured tattoo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M20 12H4m7-7-7 7 7 7"/></svg></button>
+                <button type="button" aria-label="Next featured tattoo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg></button>
             </div>
         </div>
     </header>
 
-    <section class="border-y border-white/5 bg-black py-3 px-6 text-center text-sm text-white/60" aria-label="Recognition">
-        Featured in Global Tattoo Mag · Ink Legends Magazine · Big London Tattoo Show 2025
+    <!-- The final machine pose reveals the portfolio in place. -->
+    <section id="machine-seq" class="machine-seq" aria-label="Tattoo machine assembly animation">
+        <div class="machine-stage">
+            <div class="machine-glow" aria-hidden="true"></div>
+            <img class="machine-poster" alt="" aria-hidden="true" decoding="async" loading="lazy" width="1440" height="900">
+            <div class="machine-canvas" aria-hidden="true"></div>
+            <div class="machine-entry-shade" aria-hidden="true"></div>
+            <a class="machine-skip" href="#portfolio">Skip to portfolio ↓</a>
+        </div>
     </section>
 
-    <!-- ═══ 3D INDUCTION TATTOO MACHINE — Scroll Assembly ═══ -->
-    <section id="machine-section" aria-label="3D Tattoo Machine Animation" style="position:relative;height:150vh;background:transparent;overflow:hidden">
-      <div id="machine-canvas-wrap" style="position:sticky;top:0;width:100%;height:100vh;display:flex;align-items:center;justify-content:center;pointer-events:none">
-        <div id="machine-progress" style="position:absolute;left:24px;top:50%;transform:translateY(-50%);width:2px;height:120px;background:rgba(255,255,255,0.06);border-radius:1px;z-index:10">
-          <div id="machine-progress-fill" style="width:100%;height:0%;background:rgba(255,255,255,0.3);border-radius:1px;transition:height 0.1s linear"></div>
+    <!-- Selected work and links to the six collections. -->
+    <section id="portfolio" tabindex="-1" aria-labelledby="portfolio-title">
+        <div class="portfolio-heading">
+            <div>
+                <h2 id="portfolio-title">Selected work</h2>
+                <p class="section-sub">Colour, black-and-grey and cover-up realism</p>
+            </div>
+            <a href="#portfolio-collections">Browse by style ↓</a>
         </div>
-        <div id="machine-label-top" style="position:absolute;z-index:10;pointer-events:none;text-align:center;top:max(80px,10vh);left:50%;transform:translateX(-50%);transition:opacity 0.6s ease">
-          <h2 style="font-family:'Playfair Display',serif;font-size:clamp(1.2rem,3vw,2rem);font-weight:700;color:rgba(255,255,255,0.7);letter-spacing:-0.02em;margin:0">The Instrument.</h2>
-          <p style="font-size:clamp(0.65rem,1.2vw,0.8rem);color:rgba(255,255,255,0.25);text-transform:uppercase;letter-spacing:0.25em;margin:6px 0 0">Scroll to assemble</p>
+        <div id="portfolio-grid" class="max-w-[1400px] mx-auto grid grid-cols-2 md:grid-cols-4 gap-2">
+            <!-- build:portfolio-grid -->
+                        <button type="button" data-portfolio-index="0" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 1 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/01-320.webp 320w, /assets/portfolio/thumbs/01-480.webp 480w, /assets/portfolio/thumbs/01-720.webp 720w, /assets/portfolio/thumbs/01-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/01.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Colour portrait of a dark-haired character with a red scarf" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="1" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 2 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/02-320.webp 320w, /assets/portfolio/thumbs/02-480.webp 480w, /assets/portfolio/thumbs/02-720.webp 720w, /assets/portfolio/thumbs/02-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/02.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Colour portrait with orange hair, neon horns and “God Save the Queen” lettering" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="2" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 3 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/03-320.webp 320w, /assets/portfolio/thumbs/03-480.webp 480w, /assets/portfolio/thumbs/03-720.webp 720w, /assets/portfolio/thumbs/03-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/03.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Red and blue skull with a glowing eye" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="3" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 4 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/04-320.webp 320w, /assets/portfolio/thumbs/04-480.webp 480w, /assets/portfolio/thumbs/04-720.webp 720w, /assets/portfolio/thumbs/04-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/04.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Flaming sword and glowing ring" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="4" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 5 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/05-320.webp 320w, /assets/portfolio/thumbs/05-480.webp 480w, /assets/portfolio/thumbs/05-720.webp 720w, /assets/portfolio/thumbs/05-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/05.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Portrait of a long-haired man smoking" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="5" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 6 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/06-320.webp 320w, /assets/portfolio/thumbs/06-480.webp 480w, /assets/portfolio/thumbs/06-720.webp 720w, /assets/portfolio/thumbs/06-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/06.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Dark hooded figure holding a green glowing orb" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="6" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 7 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/07-320.webp 320w, /assets/portfolio/thumbs/07-480.webp 480w, /assets/portfolio/thumbs/07-720.webp 720w, /assets/portfolio/thumbs/07-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/07.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Veiled woman with a skeletal jaw and rosary" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="7" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 8 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/08-320.webp 320w, /assets/portfolio/thumbs/08-480.webp 480w, /assets/portfolio/thumbs/08-720.webp 720w, /assets/portfolio/thumbs/08-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/08.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Colour film portrait with a white dove" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="8" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 9 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/09-320.webp 320w, /assets/portfolio/thumbs/09-480.webp 480w, /assets/portfolio/thumbs/09-720.webp 720w, /assets/portfolio/thumbs/09-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/09.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Full-back piece with a woman’s face, horns and mask" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="9" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 10 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/10-320.webp 320w, /assets/portfolio/thumbs/10-480.webp 480w, /assets/portfolio/thumbs/10-720.webp 720w, /assets/portfolio/thumbs/10-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/10.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Red reptile eye with scales on the hand" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="10" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 11 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/11-320.webp 320w, /assets/portfolio/thumbs/11-480.webp 480w, /assets/portfolio/thumbs/11-720.webp 720w, /assets/portfolio/thumbs/11-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/11.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Black and grey horror portrait with an “Elm St” sign" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+                        <button type="button" data-portfolio-index="11" class="aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full" aria-label="Open portfolio image 12 of 12"><picture><source type="image/webp" srcset="/assets/portfolio/thumbs/12-320.webp 320w, /assets/portfolio/thumbs/12-480.webp 480w, /assets/portfolio/thumbs/12-720.webp 720w, /assets/portfolio/thumbs/12-960.webp 960w" sizes="(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)"><img src="/assets/portfolio/12.jpg" loading="lazy" decoding="async" width="900" height="1200" alt="Realism tattoo by Vladimir Vishar, London: Warm-toned portrait with a rose on the forearm" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture><div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div></button>
+            <!-- /build:portfolio-grid -->
         </div>
-        <div style="position:absolute;z-index:10;pointer-events:none;text-align:center;bottom:max(40px,6vh);left:50%;transform:translateX(-50%)">
-          <p id="machine-part-label" style="font-size:clamp(0.65rem,1.2vw,0.8rem);color:rgba(255,255,255,0.25);text-transform:uppercase;letter-spacing:0.25em;margin:0">&nbsp;</p>
-        </div>
-      </div>
-    </section>
-
-    <script>
-    (function(){
-      'use strict';
-      var section=document.getElementById('machine-section');
-      var wrap=document.getElementById('machine-canvas-wrap');
-      var librariesPromise=null;
-      var initStarted=false;
-      var prefersRM=window.matchMedia&&window.matchMedia('(prefers-reduced-motion:reduce)').matches;
-
-      function setMachineFallback(message){
-        if(!wrap)return;
-        wrap.innerHTML='<div style="display:flex;align-items:center;justify-content:center;height:60vh;text-align:center;padding:2rem"><p style="color:rgba(255,255,255,0.3);font-size:0.9rem">'+message+'</p></div>';
-        if(section)section.style.height='auto';
-        wrap.style.position='relative';
-        wrap.style.height='60vh';
-      }
-
-      function hasWebGL(){try{var c=document.createElement('canvas');return!!(window.WebGLRenderingContext&&(c.getContext('webgl')||c.getContext('experimental-webgl')))}catch(e){return false}}
-
-      function shouldSkipMachine3DForWeakConditions(){
-        var connection=navigator.connection||navigator.mozConnection||navigator.webkitConnection;
-        if(connection){
-          if(connection.saveData===true)return true;
-          if(connection.effectiveType==='slow-2g'||connection.effectiveType==='2g')return true;
-        }
-        var isMobileViewport=window.matchMedia&&window.matchMedia('(max-width: 767px)').matches;
-        if(!isMobileViewport)return false;
-        if(typeof navigator.hardwareConcurrency==='number'&&navigator.hardwareConcurrency<=2)return true;
-        if(typeof navigator.deviceMemory==='number'&&navigator.deviceMemory<=2)return true;
-        return false;
-      }
-
-      function loadScript(src){
-        return new Promise(function(resolve,reject){
-          var script=document.createElement('script');
-          script.src=src;
-          script.async=false;
-          script.onload=resolve;
-          script.onerror=function(){reject(new Error('Unable to load '+src))};
-          document.head.appendChild(script);
-        });
-      }
-
-      function loadMachineLibraries(){
-        if(librariesPromise)return librariesPromise;
-        librariesPromise=loadScript('/assets/vendor/three/0.128.0/three.min.js')
-          .then(function(){return loadScript('/assets/vendor/gsap/3.12.5/gsap.min.js')})
-          .then(function(){return loadScript('/assets/vendor/gsap/3.12.5/ScrollTrigger.min.js')})
-          .catch(function(error){console.warn(error);setMachineFallback('3D preview could not be loaded.');throw error});
-        return librariesPromise;
-      }
-
-      function initMachineWhenReady(){
-        if(initStarted)return;
-        initStarted=true;
-        if(shouldSkipMachine3DForWeakConditions()){
-          setMachineFallback('3D preview disabled on this device to preserve performance.');
-          return;
-        }
-        /* WebGL probe deferred to this point so no GPU context is created during initial page load. */
-        if(!hasWebGL()){setMachineFallback('3D preview requires WebGL.');return}
-        loadMachineLibraries().then(function(){
-          if(!window.THREE||!window.gsap||!window.ScrollTrigger){setMachineFallback('3D preview could not be loaded.');return}
-          try{initMachine3D()}catch(error){console.warn(error);setMachineFallback('3D preview could not be loaded.')}
-        }).catch(function(){});
-      }
-
-      if('IntersectionObserver'in window){
-        var loadObserver=new IntersectionObserver(function(entries){
-          entries.forEach(function(entry){if(entry.isIntersecting){loadObserver.disconnect();initMachineWhenReady()}});
-        },{rootMargin:'0px 0px -20% 0px',threshold:0});
-        loadObserver.observe(section);
-      }else{
-        var fallbackMargin=300;
-        var fallbackQueued=false;
-        var removeFallbackListeners=function(){
-          window.removeEventListener('scroll',queueFallbackCheck);
-          window.removeEventListener('resize',queueFallbackCheck);
-          window.removeEventListener('orientationchange',queueFallbackCheck);
-        };
-        var checkFallbackProximity=function(){
-          fallbackQueued=false;
-          if(initStarted||!section)return;
-          var rect=section.getBoundingClientRect();
-          var viewportHeight=window.innerHeight||document.documentElement.clientHeight;
-          if(rect.top<=viewportHeight+fallbackMargin&&rect.bottom>=-fallbackMargin){
-            removeFallbackListeners();
-            initMachineWhenReady();
-          }
-        };
-        var queueFallbackCheck=function(){
-          if(fallbackQueued)return;
-          fallbackQueued=true;
-          setTimeout(checkFallbackProximity,100);
-        };
-        window.addEventListener('scroll',queueFallbackCheck,{passive:true});
-        window.addEventListener('resize',queueFallbackCheck);
-        window.addEventListener('orientationchange',queueFallbackCheck);
-        if(window.location.hash==='#machine-section')queueFallbackCheck();
-      }
-
-      function initMachine3D(){
-      var container=document.getElementById('machine-canvas-wrap');
-      var scene=new THREE.Scene();
-      scene.fog=new THREE.FogExp2(0x000000,0.08);
-      var camera=new THREE.PerspectiveCamera(40,container.clientWidth/container.clientHeight,0.1,100);
-      camera.position.set(4,2.5,6);camera.lookAt(0,0.5,0);
-      var bgWrap=document.getElementById('machine-bg');
-      var isMobile=window.matchMedia('(max-width: 767px)').matches;
-      var isTablet=window.matchMedia('(min-width: 768px) and (max-width: 1279px)').matches;
-      var renderer=new THREE.WebGLRenderer({antialias:!isMobile,alpha:true,powerPreference:'high-performance'});
-      renderer.setSize(window.innerWidth,window.innerHeight);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio,isMobile?1.25:1.75));
-      renderer.toneMapping=THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure=1.1;
-      renderer.outputEncoding=THREE.sRGBEncoding;
-      renderer.shadowMap.enabled=!isMobile;
-      renderer.shadowMap.type=THREE.PCFSoftShadowMap;
-      renderer.setClearColor(0x000000,0);
-      bgWrap.appendChild(renderer.domElement);
-
-      /* Lighting */
-      var kl=new THREE.DirectionalLight(0xffeedd,1.4);kl.position.set(5,8,4);kl.castShadow=true;kl.shadow.mapSize.set(1024,1024);kl.shadow.bias=-0.001;scene.add(kl);
-      var fl=new THREE.DirectionalLight(0x8899bb,0.4);fl.position.set(-4,3,-2);scene.add(fl);
-      var rl=new THREE.DirectionalLight(0xffffff,0.8);rl.position.set(-2,5,-5);scene.add(rl);
-      scene.add(new THREE.AmbientLight(0x111122,0.3));
-      var gl=new THREE.PointLight(0x334466,0.3,10);gl.position.set(0,-2,0);scene.add(gl);
-
-      var gp=new THREE.Mesh(new THREE.PlaneGeometry(20,20),new THREE.ShadowMaterial({opacity:0.3}));
-      gp.rotation.x=-Math.PI/2;gp.position.y=-1.8;gp.receiveShadow=true;scene.add(gp);
-
-      /* Materials */
-      var blackSteel=new THREE.MeshStandardMaterial({color:0x1a1a1e,metalness:0.85,roughness:0.35});
-      var darkSteel=new THREE.MeshStandardMaterial({color:0x2a2a2e,metalness:0.9,roughness:0.3});
-      var brass=new THREE.MeshStandardMaterial({color:0x8b7533,metalness:0.95,roughness:0.25});
-      var copper=new THREE.MeshStandardMaterial({color:0x7f4422,metalness:0.9,roughness:0.3});
-      var chrome=new THREE.MeshStandardMaterial({color:0xcccccc,metalness:0.98,roughness:0.1});
-      var darkCopper=new THREE.MeshStandardMaterial({color:0x5a3018,metalness:0.85,roughness:0.4});
-      var rubber=new THREE.MeshStandardMaterial({color:0x111111,metalness:0.0,roughness:0.9});
-
-      function mk(geo,mat){var m=new THREE.Mesh(geo,mat);m.castShadow=true;m.receiveShadow=true;return m}
-
-      var parts={};
-      var mg=new THREE.Group();scene.add(mg);
-
-      /* 1. FRAME */
-      (function(){var g=new THREE.Group();
-      g.add(mk(new THREE.BoxGeometry(0.18,2.6,0.22),blackSteel));
-      var tb=mk(new THREE.BoxGeometry(1.4,0.16,0.2),blackSteel);tb.position.set(0.6,1.2,0);g.add(tb);
-      var fp=mk(new THREE.BoxGeometry(0.16,1.3,0.2),blackSteel);fp.position.set(1.2,0.15,0);fp.rotation.z=0.12;g.add(fp);
-      var yk=mk(new THREE.BoxGeometry(1.0,0.16,0.22),blackSteel);yk.position.set(0.4,-1.15,0);g.add(yk);
-      var br=mk(new THREE.BoxGeometry(0.1,1.1,0.12),darkSteel);br.position.set(0.7,0.05,0);br.rotation.z=-0.5;g.add(br);
-      var cn=mk(new THREE.CylinderGeometry(0.1,0.1,0.22,12),blackSteel);cn.rotation.x=Math.PI/2;cn.position.set(1.3,1.2,0);g.add(cn);
-      parts.frame=g;mg.add(g)})();
-
-      /* 2. COILS */
-      function buildCoil(px){var g=new THREE.Group();
-      g.add(mk(new THREE.CylinderGeometry(0.12,0.12,0.7,16),darkSteel));
-      for(var i=0;i<8;i++){var w=mk(new THREE.TorusGeometry(0.26,0.04,6,24),copper);w.position.y=-0.28+i*0.08;g.add(w)}
-      var c1=mk(new THREE.CylinderGeometry(0.28,0.28,0.06,16),darkSteel);c1.position.y=0.38;g.add(c1);
-      var c2=mk(new THREE.CylinderGeometry(0.28,0.28,0.06,16),darkSteel);c2.position.y=-0.38;g.add(c2);
-      g.position.set(px,-0.35,0);return g}
-      parts.coilFront=buildCoil(0.65);mg.add(parts.coilFront);
-      parts.coilRear=buildCoil(0.2);mg.add(parts.coilRear);
-
-      /* 3. ARMATURE */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.BoxGeometry(1.1,0.06,0.16),darkSteel));
-      var t=mk(new THREE.CylinderGeometry(0.04,0.04,0.2,8),chrome);t.rotation.z=Math.PI/2;t.position.set(0.55,0,0);g.add(t);
-      g.position.set(0.4,0.35,0);parts.armature=g;mg.add(g)})();
-
-      /* 4. FRONT SPRING */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.BoxGeometry(0.8,0.015,0.08),chrome));
-      var t=mk(new THREE.BoxGeometry(0.25,0.012,0.06),chrome);t.position.set(0.5,0.02,0);t.rotation.z=-0.08;g.add(t);
-      g.position.set(0.5,1.38,0);parts.frontSpring=g;mg.add(g)})();
-
-      /* 5. BACK SPRING */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.BoxGeometry(0.6,0.02,0.1),chrome));
-      g.position.set(0.4,1.32,0);parts.backSpring=g;mg.add(g)})();
-
-      /* 6. CONTACT SCREW */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.CylinderGeometry(0.03,0.03,0.5,8),brass));
-      var k=mk(new THREE.CylinderGeometry(0.08,0.08,0.12,12),brass);k.position.y=0.3;g.add(k);
-      var kn=mk(new THREE.CylinderGeometry(0.09,0.09,0.06,6),brass);kn.position.y=0.25;g.add(kn);
-      g.position.set(1.0,1.55,0);parts.contactScrew=g;mg.add(g)})();
-
-      /* 7. CAPACITOR */
-      (function(){var g=new THREE.Group();var b=mk(new THREE.CylinderGeometry(0.12,0.12,0.45,16),darkCopper);b.rotation.z=Math.PI/2;g.add(b);
-      var w1=mk(new THREE.CylinderGeometry(0.015,0.015,0.2,6),copper);w1.position.set(0.3,0,0);w1.rotation.z=Math.PI/2;g.add(w1);
-      var w2=mk(new THREE.CylinderGeometry(0.015,0.015,0.2,6),copper);w2.position.set(-0.3,0,0);w2.rotation.z=Math.PI/2;g.add(w2);
-      g.position.set(0.4,-0.9,-0.2);parts.capacitor=g;mg.add(g)})();
-
-      /* 8. TUBE VISE */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.BoxGeometry(0.35,0.4,0.35),blackSteel));
-      var s=mk(new THREE.CylinderGeometry(0.05,0.05,0.4,8),brass);s.rotation.z=Math.PI/2;s.position.set(0.25,0,0);g.add(s);
-      var h=mk(new THREE.CylinderGeometry(0.09,0.09,0.08,6),brass);h.rotation.z=Math.PI/2;h.position.set(0.46,0,0);g.add(h);
-      g.position.set(0.7,-1.35,0);parts.tubeVise=g;mg.add(g)})();
-
-      /* 9. GRIP (knurled cylindrical holder - thick) */
-      (function(){var g=new THREE.Group();
-      /* Main stainless tube */
-      g.add(mk(new THREE.CylinderGeometry(0.22,0.22,2.4,32),darkSteel));
-      /* Top collet/chuck section */
-      var collet=mk(new THREE.CylinderGeometry(0.32,0.26,0.5,32),chrome);collet.position.y=0.95;g.add(collet);
-      /* Collet ridges */
-      for(var j=0;j<3;j++){var cr=mk(new THREE.TorusGeometry(0.33,0.01,6,32),darkSteel);cr.position.y=0.78+j*0.15;g.add(cr)}
-      /* Knurled grip body - THICK */
-      var knurlBody=mk(new THREE.CylinderGeometry(0.38,0.38,1.4,32),darkSteel);knurlBody.position.y=-0.15;g.add(knurlBody);
-      /* Knurling rings (dense for textured look) */
-      for(var i=0;i<18;i++){var r=mk(new THREE.TorusGeometry(0.39,0.014,8,32),chrome);r.position.y=-0.75+i*0.09;g.add(r)}
-      /* Bottom taper */
-      var btm=mk(new THREE.CylinderGeometry(0.3,0.18,0.5,32),darkSteel);btm.position.y=-1.1;g.add(btm);
-      /* Backstem */
-      var stem=mk(new THREE.CylinderGeometry(0.07,0.07,0.6,12),chrome);stem.position.y=1.45;g.add(stem);
-      g.position.set(0.7,-2.5,0);parts.grip=g;mg.add(g)})();
-
-      /* 10. TIP (tube tip) */
-      (function(){var g=new THREE.Group();
-      var tip=mk(new THREE.CylinderGeometry(0.07,0.03,0.7,12),chrome);g.add(tip);
-      var opening=mk(new THREE.CylinderGeometry(0.04,0.02,0.2,8),darkSteel);opening.position.y=-0.4;g.add(opening);
-      g.position.set(0.7,-3.6,0);parts.tip=g;mg.add(g)})();
-
-      /* 11. NEEDLE BAR */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.CylinderGeometry(0.015,0.015,3.8,8),chrome));
-      var nt=mk(new THREE.ConeGeometry(0.02,0.15,6),chrome);nt.position.y=-1.95;g.add(nt);
-      var lp=mk(new THREE.TorusGeometry(0.04,0.012,6,12),chrome);lp.position.y=1.9;lp.rotation.x=Math.PI/2;g.add(lp);
-      g.position.set(0.7,-1.5,0);parts.needleBar=g;mg.add(g)})();
-
-      /* 12. BINDING POSTS */
-      function buildBP(x,z){var g=new THREE.Group();g.add(mk(new THREE.CylinderGeometry(0.04,0.04,0.35,8),brass));
-      var n=mk(new THREE.CylinderGeometry(0.065,0.065,0.08,6),brass);n.position.y=0.2;g.add(n);
-      var ws=mk(new THREE.CylinderGeometry(0.07,0.07,0.02,12),darkSteel);ws.position.y=0.1;g.add(ws);
-      g.position.set(x,0.9,z);return g}
-      parts.bindingPostL=buildBP(-0.12,-0.18);mg.add(parts.bindingPostL);
-      parts.bindingPostR=buildBP(-0.12,0.18);mg.add(parts.bindingPostR);
-
-      /* 13. CLIP CORD */
-      (function(){var g=new THREE.Group();g.add(mk(new THREE.CylinderGeometry(0.06,0.06,0.25,12),rubber));
-      var p=mk(new THREE.CylinderGeometry(0.025,0.025,0.12,8),chrome);p.position.y=-0.18;g.add(p);
-      var sr=mk(new THREE.CylinderGeometry(0.05,0.07,0.12,10),rubber);sr.position.y=0.18;g.add(sr);
-      g.position.set(-0.12,0.5,-0.25);parts.clipCord=g;mg.add(g)})();
-
-      mg.position.set(-0.4,1.2,0);mg.scale.setScalar(isMobile?0.5:(isTablet?0.6:0.7));
-
-      /* Assembled/Exploded states */
-      var assembled={},exploded={};
-      var keys=Object.keys(parts);
-      keys.forEach(function(k){var p=parts[k];assembled[k]={x:p.position.x,y:p.position.y,z:p.position.z,rx:p.rotation.x,ry:p.rotation.y,rz:p.rotation.z}});
-
-      var offsets={
-        frame:{x:0,y:0,z:0,rx:0,ry:0,rz:0},
-        coilFront:{x:0.9,y:-0.7,z:0.6,rx:0,ry:0.3,rz:0},
-        coilRear:{x:-0.5,y:-0.6,z:0.7,rx:0,ry:-0.3,rz:0},
-        armature:{x:0.3,y:1.2,z:0.5,rx:0,ry:0,rz:0.2},
-        frontSpring:{x:0.7,y:1.5,z:0.3,rx:0,ry:0,rz:-0.15},
-        backSpring:{x:-0.3,y:1.3,z:0.4,rx:0,ry:0,rz:0.1},
-        contactScrew:{x:1.0,y:1.6,z:0.2,rx:0,ry:0,rz:0},
-        capacitor:{x:-0.9,y:-0.3,z:0.9,rx:0,ry:0.5,rz:0},
-        tubeVise:{x:0.6,y:-1.2,z:-0.5,rx:0,ry:-0.3,rz:0},
-        grip:{x:0.2,y:-2.0,z:-0.7,rx:0,ry:0,rz:0.1},
-        tip:{x:0.3,y:-3.0,z:-0.6,rx:0,ry:0,rz:0},
-        needleBar:{x:1.0,y:-1.2,z:-0.9,rx:0.1,ry:0,rz:0.15},
-        bindingPostL:{x:-1.0,y:0.9,z:-0.6,rx:0,ry:0,rz:0},
-        bindingPostR:{x:-0.9,y:1.1,z:0.7,rx:0,ry:0,rz:0},
-        clipCord:{x:-1.3,y:0.3,z:-1.0,rx:0.2,ry:0.4,rz:0}
-      };
-
-      keys.forEach(function(k){var a=assembled[k];var o=offsets[k]||{x:0,y:0,z:0,rx:0,ry:0,rz:0};
-      exploded[k]={x:a.x+o.x,y:a.y+o.y,z:a.z+o.z,rx:a.rx+o.rx,ry:a.ry+o.ry,rz:a.rz+o.rz}});
-
-      /* Start exploded */
-      if(!prefersRM){keys.forEach(function(k){var p=parts[k];var e=exploded[k];p.position.set(e.x,e.y,e.z);p.rotation.set(e.rx,e.ry,e.rz)})}
-
-      var partNames=['Frame','Rear Coil','Front Coil','Binding Posts','Clip Cord','Capacitor','Back Spring','Front Spring','Contact Screw','Armature Bar','Tube Vise','Grip','Needle Bar','Tip'];
-
-      /* Render loop: run only while the 3D background is in range. Under reduced motion the
-         machine stays assembled and static, so a single frame is rendered instead of a loop.
-         Declared before the ScrollTriggers below because their callbacks can fire on creation. */
-      var animId=null;
-      function renderFrame(){renderer.render(scene,camera)}
-      function animate(){animId=requestAnimationFrame(animate);mg.rotation.y+=0.0008;renderFrame()}
-      function startRendering(){if(document.hidden)return;if(prefersRM){renderFrame();return}if(animId===null)animate()}
-      function stopRendering(){if(animId!==null){cancelAnimationFrame(animId);animId=null;renderFrame()}}
-
-      var bgVisible=false,fadeTimer=null;
-      function showBg(){if(bgVisible)return;bgVisible=true;if(fadeTimer){clearTimeout(fadeTimer);fadeTimer=null}bgWrap.style.opacity='1';startRendering()}
-      function hideBg(){if(!bgVisible)return;bgVisible=false;bgWrap.style.opacity='0';if(fadeTimer)clearTimeout(fadeTimer);fadeTimer=setTimeout(function(){if(!bgVisible)stopRendering()},700)}
-
-      document.addEventListener('visibilitychange',function(){if(document.hidden){stopRendering()}else if(bgVisible){startRendering()}});
-
-      /* GSAP ScrollTrigger */
-      gsap.registerPlugin(ScrollTrigger);
-
-      if(!prefersRM){
-        gsap.to({v:0},{v:1,ease:'none',scrollTrigger:{trigger:'#machine-section',start:'top 40px',end:'bottom bottom',scrub:0.8,onUpdate:function(self){updateAsm(self.progress);if(animId===null)renderFrame()}}});
-      }
-      var rangeST=ScrollTrigger.create({trigger:'#machine-section',start:'top 40px',endTrigger:'#ai-assistant',end:'bottom top',onEnter:showBg,onEnterBack:showBg,onLeave:hideBg,onLeaveBack:hideBg,onToggle:function(self){self.isActive?showBg():hideBg()}});
-      if(rangeST&&rangeST.isActive)showBg();
-
-      function updateAsm(t){
-        var n=keys.length;
-        keys.forEach(function(k,i){
-          var ss=i/n*0.35,se=ss+0.65;
-          var lt=Math.max(0,Math.min(1,(t-ss)/(se-ss)));
-          var e2=lt<0.5?4*lt*lt*lt:1-Math.pow(-2*lt+2,3)/2;
-          var p=parts[k],a=assembled[k],ex=exploded[k];
-          p.position.x=ex.x+(a.x-ex.x)*e2;
-          p.position.y=ex.y+(a.y-ex.y)*e2;
-          p.position.z=ex.z+(a.z-ex.z)*e2;
-          p.rotation.x=ex.rx+(a.rx-ex.rx)*e2;
-          p.rotation.y=ex.ry+(a.ry-ex.ry)*e2;
-          p.rotation.z=ex.rz+(a.rz-ex.rz)*e2;
-        });
-
-        var pf=document.getElementById('machine-progress-fill');
-        if(pf)pf.style.height=(t*100)+'%';
-        var li=Math.min(Math.floor(t*partNames.length),partNames.length-1);
-        var le=document.getElementById('machine-part-label');
-        if(le){le.textContent=t>0.02&&t<0.98?partNames[li]:(t<0.02?' ':'Assembled')}
-        var tl=document.getElementById('machine-label-top');
-        if(tl)tl.style.opacity=t<0.15?1:Math.max(0,1-(t-0.15)*5);
-
-        var ang=-0.3+t*0.6;
-        camera.position.x=4*Math.cos(ang)+2*Math.sin(ang);
-        camera.position.z=6*Math.cos(ang*0.5);
-        camera.position.y=2.5-t*0.8;
-        camera.lookAt(0,0.3,0);
-
-        if(t>0.95){var int=(t-0.95)*20;var now=performance.now()*0.001;
-        parts.armature.position.y=assembled.armature.y+Math.sin(now*60)*0.008*int;
-        parts.needleBar.position.y=assembled.needleBar.y+Math.sin(now*60)*0.006*int;
-        parts.frontSpring.position.y=assembled.frontSpring.y+Math.sin(now*60+0.5)*0.003*int}
-      }
-
-      renderFrame();
-
-      /* Debounced: mobile URL-bar show/hide fires resize repeatedly, and setSize reallocates the drawing buffer. */
-      var resizeTimer=null,lastW=window.innerWidth,lastH=window.innerHeight;
-      function applyResize(){
-        resizeTimer=null;
-        if(window.innerWidth===lastW&&window.innerHeight===lastH)return;
-        lastW=window.innerWidth;lastH=window.innerHeight;
-        isMobile=window.matchMedia('(max-width: 767px)').matches;
-        isTablet=window.matchMedia('(min-width: 768px) and (max-width: 1279px)').matches;
-        camera.aspect=window.innerWidth/window.innerHeight;
-        camera.updateProjectionMatrix();
-        renderer.setSize(window.innerWidth,window.innerHeight);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio,isMobile?1.25:1.75));
-        renderer.shadowMap.enabled=!isMobile;
-        mg.scale.setScalar(isMobile?0.5:(isTablet?0.6:0.7));
-        renderFrame();
-      }
-      window.addEventListener('resize',function(){if(resizeTimer)clearTimeout(resizeTimer);resizeTimer=setTimeout(applyResize,150)});
-
-      /* Mobile: hide progress bar */
-      if(window.innerWidth<640){var pb=document.getElementById('machine-progress');if(pb)pb.style.display='none'}
-
-      }
-    })();
-    </script>
-
-    <!-- Portfolio (20 photos) -->
-    <section id="portfolio" class="py-20 md:py-24 px-4 border-y border-violet-400/10">
-        <div class="max-w-[1200px] mx-auto text-center mb-12 md:mb-16">
-            <p class="text-xs uppercase tracking-[0.35em] text-violet-200/50 mb-4">Selected Realism Work</p>
-            <h2 class="text-4xl md:text-5xl font-semibold tracking-tight">Colour, black-and-grey, and cover-up realism</h2>
-            <p class="max-w-2xl mx-auto text-white/50 mt-5 leading-relaxed">Custom realism built around contrast, placement, and how the image will age on skin — from vivid colour work to black-and-grey depth and considered cover-up solutions.</p>
-        </div>
-        <div id="portfolio-grid" class="max-w-[1400px] mx-auto grid grid-cols-2 md:grid-cols-4 gap-2"></div>
-        <div class="max-w-[1400px] mx-auto mt-6 text-center">
-            <p class="text-xs uppercase tracking-[0.28em] text-white/60">More recent work</p>
-            <a href="https://www.instagram.com/vladimir_vishar/" target="_blank" rel="noopener noreferrer" class="inline-block mt-2 text-sm text-white/65 hover:text-white underline underline-offset-4">
-                View Instagram
+        <!-- build:portfolio-collections -->
+        <div id="portfolio-collections">
+          <h2>Portfolio galleries</h2>
+          <div class="shelf">
+            <a href="/colour-realism-tattoo-london/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/colour-realism/thumbs/02-720.webp" alt="Colour realism tattoo by Vladimir Vishar" loading="lazy" decoding="async"></span>
+              <h3>Colour Realism</h3>
+              <p>Vivid photorealistic colour tattoos and custom compositions.</p>
             </a>
+            <a href="/black-and-grey-realism-london/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/black-grey/thumbs/08-720.webp" alt="Black and grey realism tattoo by Vladimir Vishar London - 8" loading="lazy" decoding="async"></span>
+              <h3>Black &amp; Grey</h3>
+              <p>Black and grey realism with strong tonal structure and depth.</p>
+            </a>
+            <a href="/cover-up-tattoo-london/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/cover-ups/thumbs/after-16-720.webp" alt="Completed cover-up tattoo by Vladimir Vishar" loading="lazy" decoding="async"></span>
+              <h3>Cover-ups</h3>
+              <p>Before and after transformations of existing tattoos.</p>
+            </a>
+            <a href="/portrait-tattoo-artist-london/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/portraits/thumbs/05-720.webp" alt="Colour realism Vivienne Westwood portrait tattoo by Vladimir Vishar" loading="lazy" decoding="async"></span>
+              <h3>Portraits</h3>
+              <p>Colour and black-and-grey portrait realism.</p>
+            </a>
+            <a href="/large-scale-realism-tattoo-london/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/large-scale/thumbs/04-720.webp" alt="Large-scale black and grey realism back piece by Vladimir Vishar" loading="lazy" decoding="async" style="object-position:50% 29%"></span>
+              <h3>Large Scale</h3>
+              <p>Sleeves and multi-session realism projects.</p>
+            </a>
+            <a href="/healed-tattoos/" class="shelf-item">
+              <span class="shelf-photo"><img src="/assets/healed/06.webp" alt="Confirmed healed black and grey warrior mask portrait tattoo by Vladimir Vishar" loading="lazy" decoding="async"></span>
+              <h3>Fresh vs Healed</h3>
+              <p>Matched fresh and confirmed healed tattoo comparisons.</p>
+            </a>
+          </div>
         </div>
-    </section>
-
-    <section class="pt-8 pb-6 px-6 border-b border-white/5" aria-labelledby="inquiry-process-title">
-        <div class="max-w-[1100px] mx-auto">
-            <div class="max-w-2xl mb-8">
-                <h2 id="inquiry-process-title" class="text-3xl md:text-4xl font-semibold tracking-tight">What happens after you send the form</h2>
-            </div>
-            <div class="grid gap-4 md:grid-cols-4">
-                <div class="rounded-3xl border border-white/10 bg-white/5 p-5">
-                    <p class="text-xs uppercase tracking-[0.25em] text-white/30 mb-3">Step 1</p>
-                    <h3 class="text-lg font-semibold mb-3">You send your idea</h3>
-                    <p class="text-sm leading-relaxed text-white/50">The personal form goes directly to me. Add your concept, placement, size, references, and whether it is a cover-up.</p>
-                </div>
-                <div class="rounded-3xl border border-white/10 bg-white/5 p-5">
-                    <p class="text-xs uppercase tracking-[0.25em] text-white/30 mb-3">Step 2</p>
-                    <h3 class="text-lg font-semibold mb-3">I review the project</h3>
-                    <p class="text-sm leading-relaxed text-white/50">I review the idea, placement, size and references personally. I may ask for more details before arranging a consultation.</p>
-                </div>
-                <div class="rounded-3xl border border-white/10 bg-white/5 p-5">
-                    <p class="text-xs uppercase tracking-[0.25em] text-white/30 mb-3">Step 3</p>
-                    <h3 class="text-lg font-semibold mb-3">We meet for a consultation</h3>
-                    <p class="text-sm leading-relaxed text-white/50">Your consultation can be in person, by video, or by phone. We discuss the idea, references, placement, time estimate, and what is realistic for the tattoo.</p>
-                </div>
-                <div class="rounded-3xl border border-white/10 bg-white/5 p-5">
-                    <p class="text-xs uppercase tracking-[0.25em] text-white/30 mb-3">Step 4</p>
-                    <h3 class="text-lg font-semibold mb-3">You choose whether to book</h3>
-                    <p class="text-sm leading-relaxed text-white/50">There is no pressure to book during the consultation. If the project is a good fit, I’ll explain the deposit, available dates, studio details and next steps before you decide.</p>
-                </div>
-            </div>
-        </div>
-    </section>
-
-    <!-- About -->
-    <section id="about" class="py-16 px-6 max-w-[900px] mx-auto">
-        <div class="text-center">
-            <h2 class="text-3xl md:text-5xl font-semibold mb-8 tracking-tight">Precision in Every Needle.</h2>
-            <div class="space-y-6 text-xl text-white/50 leading-relaxed font-light">
-                <p>I am <span class="text-white font-medium">Vladimir Vishar</span>, a realism tattoo artist accepting enquiries for future London appointments. My practice focuses on two primary disciplines: vivid <a href="/colour-realism-tattoo-london/" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">Colour Realism</a> and evocative <a href="/black-and-grey-realism-london/" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">Black &amp; Grey</a> works.</p>
-                <p>Every piece is built as a custom collaboration around the client, placement and skin.</p>
-                <p><a href="/about/" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">More about me &amp; the studio →</a></p>
-                <p><a href="/about/#recognition" class="text-white underline underline-offset-4 decoration-white/20 hover:decoration-white/60 transition-colors">Press features &amp; awards →</a></p>
-            </div>
-        </div>
-    </section>
-
-    <!-- Services cross-links -->
-    <section class="py-16 px-6">
-        <div class="max-w-[1000px] mx-auto">
-            <div class="grid sm:grid-cols-3 gap-4">
-                <a href="/colour-realism-tattoo-london/" class="rounded-3xl border border-white/10 bg-white/5 p-8 text-center card-lift group"><h3 class="text-lg font-semibold mb-2 group-hover:text-white transition-colors">Colour Realism</h3><p class="text-sm text-white/40">Portraits, wildlife, florals. Built around your reference, your skin, your placement.</p></a>
-                <a href="/black-and-grey-realism-london/" class="rounded-3xl border border-white/10 bg-white/5 p-8 text-center card-lift group"><h3 class="text-lg font-semibold mb-2 group-hover:text-white transition-colors">Black &amp; Grey</h3><p class="text-sm text-white/40">Contrast and shading. Portraits, mythology, dark realism and horror pieces.</p></a>
-                <a href="/cover-up-tattoo-london/" class="rounded-3xl border border-white/10 bg-white/5 p-8 text-center card-lift group"><h3 class="text-lg font-semibold mb-2 group-hover:text-white transition-colors">Cover-ups</h3><p class="text-sm text-white/40">Old ink into something you'd actually choose. Photo assessment first, no obligation.</p></a>
-            </div>
-        </div>
-    </section>
-
-    <!-- Gallery (6 photos) -->
-    <section id="gallery" class="py-24 px-6">
-        <div class="max-w-[1200px] mx-auto">
-            <div class="flex flex-col md:flex-row justify-between items-center md:items-end text-center md:text-left mb-12 gap-4">
-                <div><h2 class="text-3xl font-semibold tracking-tight">The Studio</h2><p class="text-white/40">Environment &amp; Creative Process</p></div>
-            </div>
-            <div id="gallery-grid" class="grid grid-cols-2 md:grid-cols-3 gap-6"></div>
-        </div>
-    </section>
-
-    <!-- Aftercare -->
-    <section id="aftercare" class="py-24 px-6">
-        <div class="max-w-[900px] mx-auto">
-            <div class="rounded-[32px] border border-white/10 bg-black/80 p-8 md:p-10 shadow-2xl">
-                <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-8">
-                    <div class="max-w-2xl">
-                        <p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-2">Aftercare</p>
-                        <h2 class="text-4xl md:text-5xl font-semibold text-white">Aftercare Guide</h2>
-                        <p class="text-white/50 mt-4 text-lg leading-relaxed">Good healing keeps the tattoo clean, settled, and long-lasting.</p>
-                    </div>
-                    <a href="/aftercare/" class="inline-flex items-center gap-2 text-white/60 hover:text-white transition-colors text-sm font-medium shrink-0">Read the full aftercare guide →</a>
-                </div>
-
-                <div class="mt-10 grid gap-4">
-                    <div class="flex gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-                        <span class="text-blue-300">✓</span>
-                        <span class="text-white/70">Keep it clean and protected</span>
-                    </div>
-                    <div class="flex gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-                        <span class="text-blue-300">✓</span>
-                        <span class="text-white/70">Avoid soaking, sauna, heavy sweating, and direct sun while healing</span>
-                    </div>
-                    <div class="flex gap-3 rounded-2xl border border-white/10 bg-white/5 p-4">
-                        <span class="text-blue-300">✓</span>
-                        <span class="text-white/70">Use SPF after healing to protect contrast and colour</span>
-                    </div>
-                </div>
-            </div>
+        <!-- /build:portfolio-collections -->
+        <div class="portfolio-end">
+            <a href="/booking/" class="enquiry-link">Send a tattoo enquiry <span aria-hidden="true">↗</span></a>
+            <a href="https://www.instagram.com/vladimir_vishar/" target="_blank" rel="noopener noreferrer">More work on Instagram ↗</a>
         </div>
     </section>
 
     <!-- Reviews -->
-    <section id="reviews" class="py-24 px-6">
-        <div class="max-w-[1000px] mx-auto">
-            <div class="rounded-[32px] border border-white/10 bg-black/80 p-8 md:p-10 shadow-2xl">
-                <div class="w-full text-left flex flex-col md:flex-row md:items-center md:justify-between gap-6"><div><p class="text-sm uppercase tracking-[0.3em] text-white/30 mb-2">Reviews</p><h2 class="text-4xl md:text-5xl font-semibold text-white">Client feedback.</h2><p class="text-white/50 mt-3 text-lg">Verified Google reviews from clients I’ve tattooed — every one links to the original on Google Maps.</p></div><div class="flex items-center gap-3 shrink-0"><span class="text-yellow-300 text-lg" aria-hidden="true">★★★★★</span><span class="text-white/60 text-sm"><span id="reviews-count"></span> five-star reviews on Google</span></div></div>
-                <div id="reviews-content" class="mt-10"><div id="reviews-grid" class="grid gap-6 md:grid-cols-2"></div></div>
-                <div class="mt-8 flex justify-center"><button type="button" class="inline-flex items-center gap-3 text-white/70 text-sm font-medium" onclick="toggleReviews()" aria-expanded="false" aria-controls="reviews-content" id="reviews-toggle"><span id="reviews-toggle-label">Show more</span><span id="reviews-toggle-icon" class="transition-transform">⌄</span></button></div>
-                <p class="mt-6 text-center text-sm text-white/40">Tattooed by me? My personal Google profile is new — <a href="https://g.page/r/CRBB4T36uQ6wEBI/review" target="_blank" rel="noopener noreferrer" class="text-white/70 underline decoration-white/30 underline-offset-4 hover:text-white transition-colors">a review there genuinely helps</a>.</p>
+    <section id="reviews" class="band">
+        <div class="wrap">
+            <div class="reviews-head">
+                <div>
+                    <h2>Client feedback.</h2>
+                    <p class="section-sub">Verified Google reviews from clients I’ve tattooed — every one links to the original on Google Maps.</p>
+                </div>
+                <p class="reviews-score"><span aria-hidden="true">★★★★★</span> <span><span id="reviews-count"></span> five-star reviews on Google</span></p>
+            </div>
+            <div id="reviews-content"><div id="reviews-grid"></div></div>
+            <div class="reviews-foot">
+                <button type="button" class="pill pill-quiet" onclick="toggleReviews()" aria-expanded="false" aria-controls="reviews-content" id="reviews-toggle"><span id="reviews-toggle-label">Show more</span>&nbsp;<span id="reviews-toggle-icon" class="transition-transform" aria-hidden="true">⌄</span></button>
+                <p class="fine">Tattooed by me? My personal Google profile is new — <a href="https://g.page/r/CRBB4T36uQ6wEBI/review" target="_blank" rel="noopener noreferrer" class="underline underline-offset-4 text-white">a review there genuinely helps</a>.</p>
+            </div>
+        </div>
+    </section>
+
+    <!-- About: artist, recognition and approach in one concise section -->
+    <section id="about">
+        <div class="about-photos">
+            <img src="/assets/gallery/02.jpg" alt="Portrait of Vladimir Vishar, realism tattoo artist" width="900" height="900" loading="lazy" decoding="async">
+            <img src="/assets/gallery/01.jpg" alt="Vladimir Vishar with a tattoo convention award" width="900" height="900" loading="lazy" decoding="async">
+            <img src="/assets/gallery/03.jpg" alt="Vladimir Vishar featured in Ink Legends Magazine" width="900" height="900" loading="lazy" decoding="async">
+        </div>
+        <div class="about-copy">
+            <h2>Realism built around you.</h2>
+            <p class="lead">I'm Vladimir Vishar, a tattoo artist specialising in Colour Realism and Black &amp; Grey. I create custom portraits, large-scale projects and cover-ups.</p>
+            <div class="prose">
+                <p><span class="text-white font-medium">Designed for your body.</span> Placement, scale and flow come first.</p>
+                <p><span class="text-white font-medium">Guided by your references.</span> Every composition is adapted into a custom tattoo.</p>
+                <p><span class="text-white font-medium">Realistic expectations.</span> I discuss contrast, longevity and cover-up limits before booking.</p>
+            </div>
+            <div class="actions">
+                <a href="/about/" class="plain-link">More about me &amp; the studio →</a>
+                <a href="/about/#recognition" class="plain-link">Press &amp; awards →</a>
+            </div>
+            <p class="fine recognition">Featured in Global Tattoo Mag · Ink Legends Magazine · Big London Tattoo Show 2025</p>
+        </div>
+    </section>
+
+    <!-- Booking: three clear steps -->
+    <section id="booking-process" class="band" aria-labelledby="inquiry-process-title">
+        <div class="wrap split">
+            <div class="sticky-title">
+                <h2 id="inquiry-process-title">How booking works</h2>
+                <div class="actions"><a class="pill" href="/booking/">Discuss your tattoo</a></div>
+            </div>
+            <div class="steps">
+                <div class="step"><span class="step-n" aria-hidden="true">1</span><div>
+                    <h3>Send your concept</h3>
+                    <p>Tell me your idea, placement and approximate size, and upload at least one reference. For cover-ups, include a clear photo of the existing tattoo.</p>
+                </div></div>
+                <div class="step"><span class="step-n" aria-hidden="true">2</span><div>
+                    <h3>We discuss the project</h3>
+                    <p>I review your idea personally and discuss the design, time and possibilities. If a consultation would help, it's completely free.</p>
+                </div></div>
+                <div class="step"><span class="step-n" aria-hidden="true">3</span><div>
+                    <h3>Choose your dates</h3>
+                    <p>Once the project is agreed, I'll explain availability, session costs and the deposit before you decide to book. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront.</p>
+                </div></div>
             </div>
         </div>
     </section>
 
     <!-- FAQ -->
-    <section id="faq" class="py-24 px-6 bg-apple-darkGray/10">
-        <div class="max-w-[800px] mx-auto">
-            <h2 class="text-3xl md:text-4xl font-semibold mb-12 text-center tracking-tight">Questions. Answered.</h2>
-            <div class="space-y-2" id="faq-list"></div>
-            <div class="text-center mt-8"><a href="/faq/" class="inline-flex items-center gap-2 text-white/60 hover:text-white transition-colors text-sm font-medium">View all FAQ →</a></div>
-        </div>
-    </section>
-
-    <!-- AI Assistant -->
-    <section id="ai-assistant" class="py-24 px-6 border-y border-white/5">
-        <div class="max-w-[1000px] mx-auto">
-            <div class="text-center mb-16"><span class="text-apple-blue font-semibold tracking-wide text-sm">Studio Tools</span><h2 class="text-4xl md:text-5xl font-semibold mt-2 tracking-tight">Studio Tools.</h2><p class="text-white/40 mt-4 text-lg">Simple tools to help with tattoo ideas and aftercare questions.</p></div>
-            <div class="grid md:grid-cols-2 gap-8">
-                <div class="glass p-8 rounded-3xl border border-white/10 flex flex-col card-lift">
-                    <h3 class="text-2xl font-semibold mb-2">Concept Consultant</h3>
-                    <p class="text-sm text-white/40 mb-6 uppercase tracking-widest font-medium">Refine your idea</p>
-                    <label for="ai-idea-input" class="block text-xs font-medium text-white/60 mb-2">Your tattoo idea · required</label>
-                    <textarea id="ai-idea-input" placeholder="Describe your tattoo idea (e.g., A lion's portrait with a crown on my shoulder)..." class="w-full h-32 bg-black/40 border border-white/10 rounded-2xl p-4 text-sm focus:border-white outline-none transition-all resize-none mb-6"></textarea>
-                    <button onclick="aiIdea()" id="ai-idea-btn" class="w-full py-4 bg-white text-black rounded-full font-semibold transition-all hover:bg-white/90 active:scale-95">Analyse Concept</button>
-                    <div id="ai-idea-res" class="mt-6 text-sm leading-relaxed text-white/70 hidden p-6 bg-black/40 rounded-2xl border border-white/5 italic whitespace-pre-line break-words overflow-visible" aria-live="polite"></div>
-                    <div id="ai-idea-lead" class="mt-6 hidden rounded-2xl border border-white/10 bg-white/5 p-5">
-                        <div class="space-y-4">
-                            <div>
-                                <label for="ai-idea-name" class="block text-xs font-medium text-white/60 mb-2">Name · optional</label>
-                                <input id="ai-idea-name" type="text" autocomplete="name" placeholder="Your name" class="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-sm text-white outline-none transition-all placeholder:text-white/30 focus:border-white">
-                            </div>
-                            <div>
-                                <label for="ai-idea-contact" class="block text-xs font-medium text-white/60 mb-2">Contact · required</label>
-                                <input id="ai-idea-contact" type="text" autocomplete="email" placeholder="Email or WhatsApp" class="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-sm text-white outline-none transition-all placeholder:text-white/30 focus:border-white">
-                            </div>
-                            <div>
-                                <label for="ai-idea-reply" class="block text-xs font-medium text-white/60 mb-2">Preferred reply</label>
-                                <select id="ai-idea-reply" class="w-full rounded-2xl border border-white/10 bg-black/40 p-4 text-sm text-white outline-none transition-all focus:border-white">
-                                    <option value="Email">Email</option>
-                                    <option value="WhatsApp">WhatsApp</option>
-                                </select>
-                            </div>
-                            <p class="text-xs text-white/60">I'll use this only to reply about your tattoo idea.</p>
-                            <button id="ai-idea-send-btn" type="button" class="w-full rounded-full bg-white py-3 font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Send this idea to Vladimir</button>
-                            <p id="ai-idea-send-status" class="min-h-5 text-sm text-white/60" aria-live="polite"></p>
-                        </div>
-                    </div>
-                </div>
-                <div class="glass p-8 rounded-3xl border border-white/10 flex flex-col card-lift">
-                    <h3 class="text-2xl font-semibold mb-2">Aftercare Assistant</h3>
-                    <p class="text-sm text-white/40 mb-6 uppercase tracking-widest font-medium">Instant healing support</p>
-                    <label for="ai-care-input" class="block text-xs font-medium text-white/60 mb-2">Your aftercare question</label>
-                    <input id="ai-care-input" type="text" placeholder="Ask anything (e.g., Can I go to the gym tomorrow?)" class="w-full bg-black/40 border border-white/10 rounded-2xl p-4 text-sm focus:border-white outline-none transition-all mb-6">
-                    <button onclick="aiCare()" id="ai-care-btn" class="w-full py-4 bg-white/10 text-white rounded-full font-semibold transition-all hover:bg-white/20 active:scale-95 border border-white/10">Ask Assistant</button>
-                    <div id="ai-care-res" class="mt-6 text-sm leading-relaxed text-white/70 hidden p-6 bg-black/40 rounded-2xl border border-white/5 italic whitespace-pre-line break-words overflow-visible" aria-live="polite"></div>
-                </div>
+    <section id="faq" class="band">
+        <div class="wrap split">
+            <div class="sticky-title">
+                <h2>Questions. Answered.</h2>
+                <a href="/faq/" class="plain-link">View all FAQ →</a>
             </div>
-            <div class="text-center mt-8"><a href="/ai-tools/" class="inline-flex items-center gap-2 text-white/60 hover:text-white transition-colors text-sm font-medium">Open full AI Tools page →</a></div>
+            <div id="faq-list"></div>
         </div>
     </section>
 
     <!-- Contact -->
-    <section id="contact" class="py-32 px-6">
-        <div class="max-w-[1000px] mx-auto">
-            <div class="grid md:grid-cols-2 gap-16">
+    <section id="contact" class="closing">
+        <div class="wrap">
+            <h2>Let's build your piece.</h2>
+            <div class="closing-body">
                 <div>
-                    <h2 class="text-5xl font-semibold mb-8 tracking-tighter leading-tight">Let's build your piece.</h2>
-                    <div class="space-y-8">
-                        <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Location</p><p class="text-2xl font-light">London · studio details confirmed with appointment</p></div>
-                        <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Inquiries</p><a href="mailto:info@vishartattoo.com" class="text-2xl font-light hover:text-white transition-colors">info@vishartattoo.com</a></div>
-                        <div><p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-2">Social</p><a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="text-2xl font-light hover:text-white transition-colors">Instagram</a></div>
-                    </div>
+                    <p class="lead">Your enquiry goes directly to me. I’ll review it before offering a consultation or date.</p>
                 </div>
-                <div class="flex items-center justify-center md:justify-end">
-                    <div class="flex flex-col items-center gap-3">
-                        <a href="/booking/" class="w-64 h-64 rounded-full border border-white/10 flex items-center justify-center text-center p-8 group hover:bg-white hover:text-black transition-all duration-500 scale-100 hover:scale-110 glow-border"><span class="text-xl font-medium tracking-tight">Send your concept <br><span class="text-sm font-light opacity-60">£140/hr</span></span></a>
-                        <p class="text-xs leading-relaxed text-white/60 text-center max-w-xs">Your enquiry goes directly to me. I’ll review it before offering a consultation or date.</p>
-                    </div>
-                </div>
+                <a href="/booking/" class="booking-orb"><span>Send a tattoo enquiry<small>£140/hour · £980 for 7 hours</small></span></a>
+                <dl>
+                    <div><dt>Location</dt><dd>West Kensington, London. I’ll confirm the exact address with your appointment.</dd></div>
+                    <div><dt>Enquiries</dt><dd><a class="plain-link" href="mailto:info@vishartattoo.com">info@vishartattoo.com</a></dd></div>
+                    <div><dt>Social</dt><dd><a class="plain-link" href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer">Instagram</a></dd></div>
+                </dl>
             </div>
         </div>
     </section>
     </main>
 
-    <!-- Sticky mobile CTA -->
-    <div id="sticky-cta" data-cta-text="Send your concept — £140/hr"></div>
+    <div id="machine-debug" hidden></div>
 
-    <!-- Footer (injected by components.js) -->
-    <div id="site-footer"></div>
+    <!-- Static footer -->
+    <div id="site-footer">
+      <!-- build:footer -->
+      <footer class="site-foot">
+          <div class="wrap">
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
+              <div>
+                <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
+                <p class="text-sm text-white/60 leading-relaxed">Colour &amp; Black-Grey Realism<br>London enquiries now open</p>
+                <p class="text-sm text-white/60 leading-relaxed mt-3">Private studio details are confirmed with each appointment.<br>By appointment only · No walk-ins</p>
+                <a href="mailto:info@vishartattoo.com" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">info@vishartattoo.com</a>
+              </div>
+              <div>
+                <p class="site-foot-label">Pages</p>
+                <div class="flex flex-col space-y-2 text-sm text-white/60">
+                  <a href="/" class="hover:text-white transition-colors">Home</a>
+                  <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
+                  <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
+                  <a href="/about/" class="hover:text-white transition-colors">About</a>
+                  <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+                  <a href="/aftercare/" class="hover:text-white transition-colors">Aftercare</a>
+                  <a href="/cover-up-guide/" class="hover:text-white transition-colors">Cover-up Guide</a>
+                  <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
+                  <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
+                </div>
+              </div>
+              <div>
+                <p class="site-foot-label">Collections</p>
+                <div class="flex flex-col space-y-2 text-sm text-white/60">
+                  <a href="/colour-realism-tattoo-london/" class="hover:text-white transition-colors">Colour Realism</a>
+                  <a href="/black-and-grey-realism-london/" class="hover:text-white transition-colors">Black &amp; Grey</a>
+                  <a href="/cover-up-tattoo-london/" class="hover:text-white transition-colors">Cover-ups</a>
+                  <a href="/portrait-tattoo-artist-london/" class="hover:text-white transition-colors">Portraits</a>
+                  <a href="/large-scale-realism-tattoo-london/" class="hover:text-white transition-colors">Large Scale</a>
+                  <a href="/healed-tattoos/" class="hover:text-white transition-colors">Fresh vs Healed</a>
+                </div>
+              </div>
+              <div>
+                <p class="site-foot-label">Social</p>
+                <div class="flex flex-col space-y-2 text-sm text-white/60">
+                  <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Instagram</a>
+                  <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">YouTube</a>
+                  <a href="https://www.tiktok.com/@vladimir.vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">TikTok</a>
+                  <a href="https://www.facebook.com/profile.php?id=100088974927193" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Facebook</a>
+                </div>
+              </div>
+            </div>
+            <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
+              <div class="text-xs text-white/60">
+                &copy; <span data-current-year>2026</span> Vladimir Vishar. All rights reserved.
+              </div>
+              <div class="flex items-center gap-6">
+                <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
+                <a href="/booking/"
+                   class="text-xs text-white/60 hover:text-white transition-colors">
+                  Send a tattoo enquiry →
+                </a>
+              </div>
+            </div>
+            <p class="mt-3 text-xs text-white/60 leading-relaxed">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
+          </div>
+        </footer>
+      <!-- /build:footer -->
+    </div>
 
     <!-- Lightbox -->
     <div id="lightbox" class="fixed inset-0 z-[1000] bg-black/98 hidden items-center justify-center p-4 backdrop-blur-xl" onclick="onLbClick(event)" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Portfolio image preview">
@@ -777,12 +537,15 @@
     </div>
 
     <!-- Components.js (nav, footer, sticky CTA, scroll-reveal) -->
-    <script src="/components.js" defer></script>
+    <script src="/components.js?v=20261226" defer></script>
+    <script src="/assets/machine-assembly/machine-assembly.js?v=20261222a" defer></script>
+
+    <script src="/assets/js/homepage.js?v=20261223" defer></script>
 
     <!-- Page scripts -->
     <script>
     /* ── AI Worker ── */
-    const AI_WORKER_ENDPOINT = "https://tattooai.vvetrov41.workers.dev/";
+    const AI_WORKER_ENDPOINT = "https://api.vishartattoo.com/";
     const AI_ERROR_MESSAGE = "Sorry, the AI assistant is temporarily unavailable. Please try again shortly.";
 
     function extractAiResponse(data) {
@@ -927,57 +690,21 @@
     }
 
     /* ── Portfolio + Gallery grids ── */
-    const portfolioImages = ['01.jpg','02.jpg','03.jpg','04.jpg','05.jpg','06.jpg','07.jpg','08.jpg','09.jpg','10.jpg','11.jpg','12.jpg','13.jpg','14.jpg','15.jpg','16.jpg','17.jpg','18.jpg','19.jpg','20.jpg'];
-    const galleryFiles = ['01.jpg','02.jpg','03.jpg','04.jpg','05.jpg','06.jpg'];
-    const galleryAlts = [
-      'Vladimir Vishar holding a tattoo convention award, with a colour realism sleeve visible',
-      'Portrait of Vladimir Vishar, London realism tattoo artist',
-      'Vladimir Vishar featured on the cover of Ink Legends Magazine',
-      'Vladimir Vishar painting a dark realism skull piece',
-      'Vladimir Vishar at a tattoo convention next to a client\'s healed leg tattoo',
-      'Vladimir Vishar tattooing a client\'s arm in the studio'
-    ];
-    const webpPortfolioPilot = new Set(['01.jpg','02.jpg','03.jpg','04.jpg','05.jpg','06.jpg','07.jpg','08.jpg','09.jpg','10.jpg','11.jpg','12.jpg','13.jpg','14.jpg','15.jpg','16.jpg','17.jpg','18.jpg','19.jpg','20.jpg']);
+    /* ── Portfolio lightbox sources ──
+       The portfolio and studio grids are rendered into the HTML at build time
+       by scripts/build-static-html.mjs. This list only feeds the lightbox,
+       which still opens the full-size JPG for a card. */
+    const portfolioImages = ['01.jpg','02.jpg','03.jpg','04.jpg','05.jpg','06.jpg','07.jpg','08.jpg','09.jpg','10.jpg','11.jpg','12.jpg'];
     let lbIdx = 0;
-    function buildPortfolioImage(file, altText) {
-      if (!webpPortfolioPilot.has(file)) {
-        return `<img src="/assets/portfolio/${file}" loading="lazy" decoding="async" width="900" height="1200" alt="${altText}" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105">`;
-      }
-      const base = file.replace(/\.jpg$/i, '');
-      const srcset = [320, 480, 720, 960].map(w => `/assets/portfolio/thumbs/${base}-${w}.webp ${w}w`).join(', ');
-      const sizes = '(min-width: 768px) min(calc((100vw - 56px) / 4), 344px), calc((100vw - 40px) / 2)';
-      return `<picture><source type="image/webp" srcset="${srcset}" sizes="${sizes}"><img src="/assets/portfolio/${file}" loading="lazy" decoding="async" width="900" height="1200" alt="${altText}" class="w-full h-full object-cover transition-transform duration-1000 group-hover:scale-105"></picture>`;
-    }
 
-    function buildStudioGalleryImage(file, altText) {
-      const base = file.replace(/\.jpg$/i, '');
-      const srcset = [320, 480, 720, 960].map(w => `/assets/gallery/thumbs/${base}-${w}.webp ${w}w`).join(', ');
-      const sizes = '(min-width: 768px) min(calc((100vw - 96px) / 3), 384px), calc((100vw - 72px) / 2)';
-      return `<picture><source type="image/webp" srcset="${srcset}" sizes="${sizes}"><img src="/assets/gallery/${file}" loading="lazy" decoding="async" width="900" height="900" alt="${altText}" class="w-full h-full object-cover opacity-60 group-hover:opacity-100 transition-opacity duration-500"></picture>`;
-    }
-
-    function buildImageGrid() {
+    function bindPortfolioGrid() {
       const pg = document.getElementById('portfolio-grid');
-      if (pg) {
-        portfolioImages.forEach((file, i) => {
-          const w = document.createElement('button');
-          w.type = 'button';
-          w.className = 'aspect-[3/4] overflow-hidden bg-apple-darkGray cursor-zoom-in group relative text-left w-full';
-          w.setAttribute('aria-label', `Open portfolio image ${i+1} of ${portfolioImages.length}`);
-          w.addEventListener('click', () => openLb(i));
-          w.innerHTML = `${buildPortfolioImage(file, `Realism tattoo by Vladimir Vishar, London — portfolio piece ${i+1}`)}<div class="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center"><span class="text-xs uppercase tracking-widest font-semibold">View</span></div>`;
-          pg.appendChild(w);
-        });
-      }
-      const gg = document.getElementById('gallery-grid');
-      if (gg) {
-        galleryFiles.forEach((file, i) => {
-          const w = document.createElement('div');
-          w.className = 'aspect-square bg-apple-darkGray rounded-2xl overflow-hidden group';
-          w.innerHTML = buildStudioGalleryImage(file, galleryAlts[i] || 'Vladimir Vishar, London realism tattoo artist');
-          gg.appendChild(w);
-        });
-      }
+      if (!pg) return;
+      pg.querySelectorAll('[data-portfolio-index]').forEach((button) => {
+        const index = Number(button.getAttribute('data-portfolio-index'));
+        if (!Number.isFinite(index) || index < 0 || index >= portfolioImages.length) return;
+        button.addEventListener('click', () => openLb(index));
+      });
     }
 
     /* ── Lightbox ── */
@@ -1001,14 +728,12 @@
     function navLb(d) { lbIdx = (lbIdx + d + portfolioImages.length) % portfolioImages.length; upLb();
   if (typeof window.resetLightboxZoom === 'function') window.resetLightboxZoom(); }
     function upLb() {
-      const img = document.getElementById('lightbox-img');
       const file = portfolioImages[lbIdx];
-      img.src = `/assets/portfolio/${file}`;
-      img.alt = 'Realism tattoo – fullscreen';
+      const card = document.querySelector(`[data-portfolio-index="${lbIdx}"] img`);
+      window.showLightboxImage(`/assets/portfolio/${file.replace('.jpg', '.webp')}`, card && card.alt, `/assets/portfolio/${file}`);
       document.getElementById('lb-counter').textContent = (lbIdx+1) + ' / ' + portfolioImages.length;
     }
     function onLbClick(e) { if (e.target === document.getElementById('lightbox')) closeLightbox(); }
-    (function(){let sx=0;const l=document.getElementById('lightbox');l.addEventListener('touchstart',e=>{sx=e.changedTouches[0].screenX},{passive:true});l.addEventListener('touchend',e=>{const d=e.changedTouches[0].screenX-sx;if(Math.abs(d)>50)navLb(d>0?-1:1);},{passive:true});})();
     document.addEventListener('keydown', e => {
       if (document.getElementById('lightbox').classList.contains('hidden')) return;
       if (e.key === 'ArrowRight') navLb(1);
@@ -1042,20 +767,11 @@
 
     /* ── FAQ (data-driven) ── */
     const faqData = [
-      { q: "Design process — what should I send you?", a: "If you have specific preferences, please describe them in detail and send as many references as possible, so I fully understand what you want. I'll show the design on the day of the appointment. If needed, we can make changes on the spot. If I don't have enough information, I will contact you in advance via WhatsApp." },
-      { q: "How long does it take?", a: "A standard full-day session is up to 7 hours. Approximate estimates: forearm / smaller area usually 1–2 full-day sessions; shoulder / upper arm usually 2–3 full-day sessions; full arm sleeve usually 6–8+ black and grey or 8–10+ colour realism; full leg sleeve is usually around +2 sessions compared with an arm; back, torso, or large multi-area projects are often 6–12+. Cover-ups are assessed individually and usually take similar time to colour realism." },
-      { q: "How should I prepare for the session?", a: "Get a good night's sleep. Eat a proper meal 1–2 hours before and stay hydrated. No alcohol or recreational drugs for at least 24 hours (ideally 48). Keep caffeine moderate. If you take regular medication or have medical conditions, let me know in advance. Bring charged headphones and download films or series." },
-      { q: "Clothing & skin preparation", a: "Wear comfortable clothing with easy access to the area. For shoulder work, a vest is better than a T-shirt. Prep your skin: gentle exfoliation 1–2 times per week and regular moisturising. Shave the area the day before. Avoid oils, self-tan and harsh scrubs for 2–3 days before." },
-      { q: "Pain relief / numbing", a: "I don't recommend numbing creams by default: there is a risk of allergy, the skin can react unpredictably, and the effect is often inconsistent. The first hours are often the least painful, while the most sensitive part is usually the last hour — when cream has already worn off. I can use calming sprays/gels during the session as a gentler option." },
-      { q: "Allergies", a: "If you have allergies (latex, plasters, antiseptics, medications, etc.), tell me in advance so we can choose suitable products. If you've had strong reactions to tattooing or cosmetics before, please let me know before booking." },
-      { q: "Contraindications — when should I reschedule?", a: "If you are unwell (fever/cold), have active skin issues in the area, serious medical conditions, blood-clotting problems, or if you are pregnant/breastfeeding, please message me in advance so we can confirm whether it's safe to proceed." },
-      { q: "Do you do cover-ups?", a: "Yes. A dark tattoo can only be covered with something darker and usually larger. The result depends on the old tattoo's colour, density, size, placement, and healing. Send a clear close-up photo and a wider shot in good natural light." },
-      { q: "Can I bring someone with me?", a: "Yes. A friend or partner can stay until we start the actual session. For large projects, preparation can take up to a couple of hours." },
-      { q: "Photo / video", a: "Yes, I film parts of the process and take final photos of the tattoo, usually without showing your face. If you don't want this, please tell me in advance." },
-      { q: "How long does healing take?", a: "Surface: 10–14 days. Full healing: 4–6 weeks. Gym: avoid heavy sweating for 7–10 days. Sauna/pool: avoid for 2–3 weeks (ideally 4). Sun: avoid until fully healed. After healing — always use SPF." },
-      { q: "Longevity (sun & SPF)", a: "UV is the main reason tattoos fade. Avoid sun exposure until fully healed. After healing, always use SPF on your tattoo, especially in summer and on holidays. Tanning reduces contrast and speeds up fading." }
+      { q: "What does a tattoo session cost?", a: "My rate is £140 per hour, charged for actual tattooing time (£980 for 7 hours). A full-day session lasts up to 7 hours. I can estimate the number of sessions once I understand your idea, placement and size. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront." },
+      { q: "Do I need a consultation?", a: "Not always. We can usually discuss your idea in messages. If an in-person or remote consultation would be useful, it's completely free, with no obligation to book." },
+      { q: "How long will my tattoo take?", a: "It depends on size, complexity and placement. A forearm piece may take 1–2 sessions, while a large sleeve can take several full days. I'll give you a realistic estimate after reviewing your references." },
+      { q: "Can you cover an existing tattoo?", a: "Yes, where the existing tattoo allows it. Cover-ups normally need a larger, darker and more contrasting design. Please send clear photos of your existing tattoo so I can advise what is possible." }
     ];
-
     function buildFaq() {
       const list = document.getElementById('faq-list');
       if (!list) return;
@@ -1091,8 +807,8 @@
       const items = typeof limit === 'number' ? reviewsData.slice(0, limit) : reviewsData;
       items.forEach(r => {
         const c = document.createElement('div');
-        c.className = 'rounded-2xl border border-white/10 bg-white/5 p-6 flex flex-col gap-4';
-        c.innerHTML = `<div class="flex items-center justify-between"><div><p class="text-white font-semibold">${r.author}</p><p class="text-xs text-white/40">${r.date}</p></div><span class="text-sm text-yellow-300">${'★'.repeat(r.rating)}</span></div><p class="text-white/70 text-sm leading-relaxed">${r.text}</p><a href="${r.link}" target="_blank" rel="noopener noreferrer" class="mt-auto inline-flex items-center gap-2 text-sm text-white hover:text-white/80">Open review in Google Maps →</a>`;
+        c.className = 'review';
+        c.innerHTML = `<p class="review-text">${r.text}</p><p class="review-by"><span>${r.author}</span> <span>${r.date}</span></p><a href="${r.link}" target="_blank" rel="noopener noreferrer" class="plain-link">Open review in Google Maps →</a>`;
         g.appendChild(c);
       });
     }
@@ -1106,7 +822,7 @@
 
     /* ── Init ── */
     document.addEventListener('DOMContentLoaded', () => {
-      buildImageGrid();
+      bindPortfolioGrid();
       buildFaq();
       renderReviews(3);
       const rc = document.getElementById('reviews-count');

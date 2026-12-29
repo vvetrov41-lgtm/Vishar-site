@@ -9,11 +9,22 @@ module.exports = {
     './black-and-grey-realism-london/index.html',
     './colour-realism-tattoo-london/index.html',
     './cover-up-tattoo-london/index.html',
+    './large-scale-realism-tattoo-london/index.html',
+    './portrait-tattoo-artist-london/index.html',
+    './healed-tattoos/index.html',
     './book/index.html',
     './booking/index.html',
     './privacy/index.html',
+    './privacy/meta/index.html',
     './404.html',
-    './components.js'
+    './components.js',
+    './assets/js/speciality-gallery.js',
+    // Build-time source of truth for the nav, footer and gallery markup that
+    // scripts/build-static-html.mjs writes into the pages above. The generated
+    // markup also lands in those HTML files, so this is belt-and-braces for the
+    // case where the CSS is rebuilt before the HTML.
+    './scripts/lib/site-content.mjs',
+    './scripts/lib/site-galleries.mjs'
   ],
   theme: {
     extend: {

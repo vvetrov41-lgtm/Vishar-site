@@ -26,6 +26,9 @@ jobs:
       - name: Enforce public repository workflow safety
         run: node scripts/check-public-repo-workflow-safety.mjs
 
+      - name: Scan repository for committed secrets
+        run: node scripts/scan-secrets.mjs
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
@@ -40,11 +43,46 @@ jobs:
       - name: Build Tailwind CSS
         run: npm run build:tailwind
 
+      - name: Automatically prepare gallery photos and generated HTML
+        run: node scripts/prepare-gallery-assets.mjs
+
+      - name: Test gallery upload preparation
+        run: node --test scripts/test-gallery-preparation.mjs
+
       - name: Validate static site
         run: npm run validate:site
 
       - name: Test Meta Ads measurement boundary
         run: node --test workers/meta-ads.test.js
+
+      - name: Check deferred homepage 3D startup
+        run: node --test scripts/test-machine-startup.mjs
+
+      - name: Browser-test real scroll-driven 3D on mobile and desktop
+        run: |
+          npm install --prefix "$RUNNER_TEMP/machine-qa" --no-audit --no-fund playwright@1.58.2
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-machine-browser.mjs
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-photo-viewer-browser.mjs
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/machine-qa/node_modules/playwright/index.mjs" PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" node scripts/test-compare-viewer-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: machine-browser-evidence
+          path: ${{ runner.temp }}/machine-evidence/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Check social share previews
+        run: node scripts/test-social-preview.mjs
+
+      - name: Public deploy boundary self-test
+        run: npm run build:public:self-test
+
+      - name: Public deploy boundary build check
+        run: npm run build:public:check
+
+      - name: CRM scheduler watchdog self-test
+        run: node scripts/crm-scheduler-watchdog.mjs --self-test
 
       - name: Compile GEO runtime and launcher
         run: python -m compileall .geo-topic-agent-runtime scripts
@@ -53,3 +91,26 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}:${{ github.workspace }}/.geo-topic-agent-runtime
         run: python -m pytest tests -q
+
+      - name: Check calculator rules and complete enquiry browser suite
+        run: |
+          node scripts/test-tattoo-pricing.mjs
+          node scripts/prepare-calculator-3d.mjs .
+          npm install --prefix "$RUNNER_TEMP/calculator-qa" --no-audit --no-fund playwright@1.58.2 axe-core@4.10.3
+          mkdir -p "$RUNNER_TEMP/calculator-fixtures"
+          python -m pip install pillow==11.3.0
+          python - <<'PY'
+          import os, random
+          from pathlib import Path
+          from PIL import Image
+          fixtures = Path(os.environ["RUNNER_TEMP"]) / "calculator-fixtures"
+          Image.new("RGB", (640, 480), "#888888").save(fixtures / "design.jpg")
+          Image.new("RGB", (640, 480), "#777777").save(fixtures / "existing.png")
+          Image.new("RGB", (640, 480), "#666666").save(fixtures / "existing2.webp")
+          Image.frombytes("RGB", (4000, 3000), random.Random(42).randbytes(4000 * 3000 * 3)).save(fixtures / "iphone-large.jpg", quality=98)
+          (fixtures / "not-image.jpg").write_text("Not an image")
+          PY
+          TEST_CALCULATOR_3D=1 PLAYWRIGHT_MODULE="$RUNNER_TEMP/calculator-qa/node_modules/playwright/index.mjs" \
+          AXE_PATH="$RUNNER_TEMP/calculator-qa/node_modules/axe-core/axe.min.js" \
+          PLAYWRIGHT_EXECUTABLE="$(command -v google-chrome)" \
+          node scripts/test-enquiry-form-v2-browser.mjs --fixtures "$RUNNER_TEMP/calculator-fixtures"

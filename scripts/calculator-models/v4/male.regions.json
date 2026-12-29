@@ -1,0 +1,2826 @@
+{
+ "model": "male",
+ "units": "m",
+ "up": "+Y",
+ "front": "+Z",
+ "bbox": [
+  [
+   -0.39899998903274536,
+   -0.0003000000142492354,
+   -0.14550000429153442
+  ],
+  [
+   0.39910000562667847,
+   1.6866999864578247,
+   0.14579999446868896
+  ]
+ ],
+ "version": 2,
+ "groups": [
+  {
+   "id": 0,
+   "key": "head",
+   "label": "Head",
+   "side": null,
+   "base": "head",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 1341.6,
+   "center": [
+    0,
+    1.5787,
+    0.0278
+   ],
+   "normal": [
+    -0.007,
+    0.94,
+    0.341
+   ],
+   "radius": 0.1236
+  },
+  {
+   "id": 1,
+   "key": "neck",
+   "label": "Neck",
+   "side": null,
+   "base": "neck",
+   "facets": [
+    "front",
+    "back"
+   ],
+   "area_cm2": 296.7,
+   "center": [
+    0.0001,
+    1.4639,
+    0.0031
+   ],
+   "normal": [
+    0.023,
+    -0.885,
+    -0.465
+   ],
+   "radius": 0.0886
+  },
+  {
+   "id": 2,
+   "key": "chest",
+   "label": "Chest",
+   "side": null,
+   "base": "chest",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 653.7,
+   "center": [
+    0.0001,
+    1.274,
+    0.0794
+   ],
+   "normal": [
+    0,
+    0.263,
+    0.965
+   ],
+   "radius": 0.1665
+  },
+  {
+   "id": 3,
+   "key": "abdomen",
+   "label": "Abdomen",
+   "side": null,
+   "base": "abdomen",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 704.4,
+   "center": [
+    0.0002,
+    1.0485,
+    0.093
+   ],
+   "normal": [
+    0.001,
+    -0.034,
+    0.999
+   ],
+   "radius": 0.1678
+  },
+  {
+   "id": 4,
+   "key": "pelvis",
+   "label": "Pelvis",
+   "side": null,
+   "base": "pelvis",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 162.1,
+   "center": [
+    -0.0002,
+    0.8858,
+    0.0913
+   ],
+   "normal": [
+    -0.002,
+    -0.065,
+    0.998
+   ],
+   "radius": 0.1211
+  },
+  {
+   "id": 5,
+   "key": "upper_back",
+   "label": "Upper back",
+   "side": null,
+   "base": "upper_back",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 992.7,
+   "center": [
+    0,
+    1.2948,
+    -0.1091
+   ],
+   "normal": [
+    0.001,
+    0.195,
+    -0.981
+   ],
+   "radius": 0.2012
+  },
+  {
+   "id": 6,
+   "key": "lower_back",
+   "label": "Lower back",
+   "side": null,
+   "base": "lower_back",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 532.3,
+   "center": [
+    -0.0002,
+    1.0349,
+    -0.0901
+   ],
+   "normal": [
+    -0.001,
+    0.008,
+    -1
+   ],
+   "radius": 0.1581
+  },
+  {
+   "id": 7,
+   "key": "ribs_l",
+   "label": "Left ribs",
+   "side": "l",
+   "base": "ribs",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 255.2,
+   "center": [
+    0.152,
+    1.1205,
+    -0.0031
+   ],
+   "normal": [
+    0.978,
+    -0.152,
+    0.146
+   ],
+   "radius": 0.1326
+  },
+  {
+   "id": 8,
+   "key": "ribs_r",
+   "label": "Right ribs",
+   "side": "r",
+   "base": "ribs",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 256.4,
+   "center": [
+    -0.152,
+    1.1205,
+    -0.0032
+   ],
+   "normal": [
+    -0.978,
+    -0.15,
+    0.146
+   ],
+   "radius": 0.1292
+  },
+  {
+   "id": 9,
+   "key": "hip_l",
+   "label": "Left hip",
+   "side": "l",
+   "base": "hip",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 271.5,
+   "center": [
+    0.1354,
+    0.9279,
+    0.0124
+   ],
+   "normal": [
+    0.943,
+    0.096,
+    0.319
+   ],
+   "radius": 0.1353
+  },
+  {
+   "id": 10,
+   "key": "hip_r",
+   "label": "Right hip",
+   "side": "r",
+   "base": "hip",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 271.3,
+   "center": [
+    -0.1354,
+    0.9279,
+    0.0127
+   ],
+   "normal": [
+    -0.941,
+    0.092,
+    0.325
+   ],
+   "radius": 0.1391
+  },
+  {
+   "id": 11,
+   "key": "glutes_l",
+   "label": "Left glutes",
+   "side": "l",
+   "base": "glutes",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 306.4,
+   "center": [
+    0.0731,
+    0.8525,
+    -0.1105
+   ],
+   "normal": [
+    0.266,
+    -0.13,
+    -0.955
+   ],
+   "radius": 0.1113
+  },
+  {
+   "id": 12,
+   "key": "glutes_r",
+   "label": "Right glutes",
+   "side": "r",
+   "base": "glutes",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 307.4,
+   "center": [
+    -0.0727,
+    0.8519,
+    -0.1105
+   ],
+   "normal": [
+    -0.258,
+    -0.137,
+    -0.956
+   ],
+   "radius": 0.1129
+  },
+  {
+   "id": 13,
+   "key": "shoulder_l",
+   "label": "Left shoulder",
+   "side": "l",
+   "base": "shoulder",
+   "facets": [
+    "front",
+    "back"
+   ],
+   "area_cm2": 418.5,
+   "center": [
+    0.2036,
+    1.3235,
+    -0.0368
+   ],
+   "normal": [
+    0.845,
+    0.534,
+    -0.008
+   ],
+   "radius": 0.1096
+  },
+  {
+   "id": 14,
+   "key": "shoulder_r",
+   "label": "Right shoulder",
+   "side": "r",
+   "base": "shoulder",
+   "facets": [
+    "front",
+    "back"
+   ],
+   "area_cm2": 418.4,
+   "center": [
+    -0.2035,
+    1.3236,
+    -0.0364
+   ],
+   "normal": [
+    -0.844,
+    0.536,
+    -0.005
+   ],
+   "radius": 0.1096
+  },
+  {
+   "id": 15,
+   "key": "armpit_l",
+   "label": "Left armpit (axilla)",
+   "side": "l",
+   "base": "armpit",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 148.8,
+   "center": [
+    0.1924,
+    1.2166,
+    -0.0362
+   ],
+   "normal": [
+    -0.252,
+    -0.961,
+    0.113
+   ],
+   "radius": 0.0876
+  },
+  {
+   "id": 16,
+   "key": "armpit_r",
+   "label": "Right armpit (axilla)",
+   "side": "r",
+   "base": "armpit",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 148.3,
+   "center": [
+    -0.1926,
+    1.2169,
+    -0.0364
+   ],
+   "normal": [
+    0.258,
+    -0.96,
+    0.109
+   ],
+   "radius": 0.0873
+  },
+  {
+   "id": 17,
+   "key": "upper_arm_l",
+   "label": "Left upper arm",
+   "side": "l",
+   "base": "upper_arm",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 353.7,
+   "center": [
+    0.2553,
+    1.169,
+    -0.0357
+   ],
+   "normal": [
+    0.953,
+    -0.304,
+    -0.01
+   ],
+   "radius": 0.091
+  },
+  {
+   "id": 18,
+   "key": "upper_arm_r",
+   "label": "Right upper arm",
+   "side": "r",
+   "base": "upper_arm",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 353.5,
+   "center": [
+    -0.2555,
+    1.1691,
+    -0.0358
+   ],
+   "normal": [
+    -0.959,
+    -0.283,
+    -0.021
+   ],
+   "radius": 0.0888
+  },
+  {
+   "id": 19,
+   "key": "elbow_l",
+   "label": "Left elbow",
+   "side": "l",
+   "base": "elbow",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 206.5,
+   "center": [
+    0.2986,
+    1.0813,
+    -0.0281
+   ],
+   "normal": [
+    0.269,
+    0.645,
+    -0.715
+   ],
+   "radius": 0.0606
+  },
+  {
+   "id": 20,
+   "key": "elbow_r",
+   "label": "Right elbow",
+   "side": "r",
+   "base": "elbow",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 206.3,
+   "center": [
+    -0.2985,
+    1.0812,
+    -0.0281
+   ],
+   "normal": [
+    -0.22,
+    0.644,
+    -0.733
+   ],
+   "radius": 0.0615
+  },
+  {
+   "id": 21,
+   "key": "forearm_l",
+   "label": "Left forearm",
+   "side": "l",
+   "base": "forearm",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 382.7,
+   "center": [
+    0.3383,
+    0.9823,
+    0.0001
+   ],
+   "normal": [
+    0.311,
+    -0.923,
+    0.225
+   ],
+   "radius": 0.0888
+  },
+  {
+   "id": 22,
+   "key": "forearm_r",
+   "label": "Right forearm",
+   "side": "r",
+   "base": "forearm",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 382.7,
+   "center": [
+    -0.3383,
+    0.9823,
+    0.0001
+   ],
+   "normal": [
+    -0.323,
+    -0.921,
+    0.217
+   ],
+   "radius": 0.089
+  },
+  {
+   "id": 23,
+   "key": "hand_l",
+   "label": "Left hand",
+   "side": "l",
+   "base": "hand",
+   "facets": [
+    "palm",
+    "back",
+    "fingers"
+   ],
+   "area_cm2": 363.2,
+   "center": [
+    0.372,
+    0.8042,
+    0.0717
+   ],
+   "normal": [
+    -0.028,
+    -0.963,
+    0.268
+   ],
+   "radius": 0.0851
+  },
+  {
+   "id": 24,
+   "key": "hand_r",
+   "label": "Right hand",
+   "side": "r",
+   "base": "hand",
+   "facets": [
+    "palm",
+    "back",
+    "fingers"
+   ],
+   "area_cm2": 362.8,
+   "center": [
+    -0.3721,
+    0.8041,
+    0.0716
+   ],
+   "normal": [
+    0.008,
+    -0.961,
+    0.277
+   ],
+   "radius": 0.0848
+  },
+  {
+   "id": 25,
+   "key": "thigh_l",
+   "label": "Left thigh",
+   "side": "l",
+   "base": "thigh",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 1506.1,
+   "center": [
+    0.1121,
+    0.6855,
+    -0.0007
+   ],
+   "normal": [
+    0.687,
+    -0.645,
+    0.334
+   ],
+   "radius": 0.1793
+  },
+  {
+   "id": 26,
+   "key": "thigh_r",
+   "label": "Right thigh",
+   "side": "r",
+   "base": "thigh",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 1504.8,
+   "center": [
+    -0.1122,
+    0.6855,
+    -0.0005
+   ],
+   "normal": [
+    -0.695,
+    -0.634,
+    0.339
+   ],
+   "radius": 0.1794
+  },
+  {
+   "id": 27,
+   "key": "knee_l",
+   "label": "Left knee",
+   "side": "l",
+   "base": "knee",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 348.2,
+   "center": [
+    0.1253,
+    0.4893,
+    -0.0292
+   ],
+   "normal": [
+    -0.005,
+    -0.924,
+    0.382
+   ],
+   "radius": 0.0876
+  },
+  {
+   "id": 28,
+   "key": "knee_r",
+   "label": "Right knee",
+   "side": "r",
+   "base": "knee",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 348.2,
+   "center": [
+    -0.1253,
+    0.4893,
+    -0.0292
+   ],
+   "normal": [
+    0.002,
+    -0.927,
+    0.376
+   ],
+   "radius": 0.0881
+  },
+  {
+   "id": 29,
+   "key": "calf_l",
+   "label": "Left lower leg",
+   "side": "l",
+   "base": "calf",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 936.6,
+   "center": [
+    0.1584,
+    0.3085,
+    -0.08
+   ],
+   "normal": [
+    -0.008,
+    -1,
+    -0.016
+   ],
+   "radius": 0.1573
+  },
+  {
+   "id": 30,
+   "key": "calf_r",
+   "label": "Right lower leg",
+   "side": "r",
+   "base": "calf",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 936.6,
+   "center": [
+    -0.1584,
+    0.3085,
+    -0.08
+   ],
+   "normal": [
+    0.01,
+    -1,
+    -0.013
+   ],
+   "radius": 0.1574
+  },
+  {
+   "id": 31,
+   "key": "foot_l",
+   "label": "Left foot",
+   "side": "l",
+   "base": "foot",
+   "facets": [
+    "top",
+    "sole"
+   ],
+   "area_cm2": 598.7,
+   "center": [
+    0.2028,
+    0.0363,
+    -0.0239
+   ],
+   "normal": [
+    0.058,
+    -0.991,
+    0.124
+   ],
+   "radius": 0.1226
+  },
+  {
+   "id": 32,
+   "key": "foot_r",
+   "label": "Right foot",
+   "side": "r",
+   "base": "foot",
+   "facets": [
+    "top",
+    "sole"
+   ],
+   "area_cm2": 599.7,
+   "center": [
+    -0.203,
+    0.0362,
+    -0.0236
+   ],
+   "normal": [
+    -0.05,
+    -0.986,
+    0.161
+   ],
+   "radius": 0.1231
+  },
+  {
+   "id": 33,
+   "key": "nipple_l",
+   "label": "Left nipple / areola",
+   "side": "l",
+   "base": "nipple",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 10.7,
+   "center": [
+    0.1081,
+    1.2134,
+    0.1046
+   ],
+   "normal": [
+    0.44,
+    -0.369,
+    0.818
+   ],
+   "radius": 0.0188
+  },
+  {
+   "id": 34,
+   "key": "nipple_r",
+   "label": "Right nipple / areola",
+   "side": "r",
+   "base": "nipple",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 10.2,
+   "center": [
+    -0.1082,
+    1.2131,
+    0.1045
+   ],
+   "normal": [
+    -0.44,
+    -0.379,
+    0.814
+   ],
+   "radius": 0.0188
+  },
+  {
+   "id": 35,
+   "key": "collarbone_l",
+   "label": "Left collarbone",
+   "side": "l",
+   "base": "collarbone",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 71.2,
+   "center": [
+    0.0952,
+    1.4,
+    0.0052
+   ],
+   "normal": [
+    0.293,
+    0.635,
+    0.715
+   ],
+   "radius": 0.0654
+  },
+  {
+   "id": 36,
+   "key": "collarbone_r",
+   "label": "Right collarbone",
+   "side": "r",
+   "base": "collarbone",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 71.4,
+   "center": [
+    -0.0949,
+    1.4002,
+    0.0051
+   ],
+   "normal": [
+    -0.298,
+    0.632,
+    0.716
+   ],
+   "radius": 0.0667
+  },
+  {
+   "id": 37,
+   "key": "sternum",
+   "label": "Sternum",
+   "side": null,
+   "base": "sternum",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 139.7,
+   "center": [
+    0,
+    1.302,
+    0.0725
+   ],
+   "normal": [
+    -0.001,
+    0.264,
+    0.965
+   ],
+   "radius": 0.1458
+  },
+  {
+   "id": 38,
+   "key": "spine",
+   "label": "Spine",
+   "side": null,
+   "base": "spine",
+   "facets": [
+    "all"
+   ],
+   "area_cm2": 269.2,
+   "center": [
+    0,
+    1.1987,
+    -0.0971
+   ],
+   "normal": [
+    -0.001,
+    0.059,
+    -0.998
+   ],
+   "radius": 0.2459
+  },
+  {
+   "id": 39,
+   "key": "wrist_l",
+   "label": "Left wrist",
+   "side": "l",
+   "base": "wrist",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 60.5,
+   "center": [
+    0.3759,
+    0.89,
+    0.0324
+   ],
+   "normal": [
+    0.972,
+    -0.155,
+    -0.176
+   ],
+   "radius": 0.0381
+  },
+  {
+   "id": 40,
+   "key": "wrist_r",
+   "label": "Right wrist",
+   "side": "r",
+   "base": "wrist",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 60.8,
+   "center": [
+    -0.376,
+    0.8899,
+    0.0324
+   ],
+   "normal": [
+    -0.974,
+    -0.152,
+    -0.165
+   ],
+   "radius": 0.0382
+  },
+  {
+   "id": 41,
+   "key": "ankle_l",
+   "label": "Left ankle",
+   "side": "l",
+   "base": "ankle",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 96,
+   "center": [
+    0.1707,
+    0.1257,
+    -0.0877
+   ],
+   "normal": [
+    -0.045,
+    0.536,
+    -0.843
+   ],
+   "radius": 0.0461
+  },
+  {
+   "id": 42,
+   "key": "ankle_r",
+   "label": "Right ankle",
+   "side": "r",
+   "base": "ankle",
+   "facets": [
+    "front",
+    "back",
+    "inner",
+    "outer"
+   ],
+   "area_cm2": 96.6,
+   "center": [
+    -0.1707,
+    0.1255,
+    -0.088
+   ],
+   "normal": [
+    0.033,
+    0.499,
+    -0.866
+   ],
+   "radius": 0.0463
+  }
+ ],
+ "regions": [
+  {
+   "id": 0,
+   "key": "head",
+   "group": 0,
+   "facet": "all",
+   "area_cm2": 1341.6,
+   "center": [
+    0,
+    1.5787,
+    0.0278
+   ],
+   "normal": [
+    -0.007,
+    0.94,
+    0.341
+   ],
+   "radius": 0.1236
+  },
+  {
+   "id": 1,
+   "key": "neck.front",
+   "group": 1,
+   "facet": "front",
+   "area_cm2": 130,
+   "center": [
+    0,
+    1.4504,
+    0.0429
+   ],
+   "normal": [
+    -0.003,
+    -0.54,
+    0.842
+   ],
+   "radius": 0.0937
+  },
+  {
+   "id": 2,
+   "key": "neck.back",
+   "group": 1,
+   "facet": "back",
+   "area_cm2": 166.8,
+   "center": [
+    0.0001,
+    1.4743,
+    -0.0279
+   ],
+   "normal": [
+    0.008,
+    0.341,
+    -0.94
+   ],
+   "radius": 0.0849
+  },
+  {
+   "id": 3,
+   "key": "chest",
+   "group": 2,
+   "facet": "all",
+   "area_cm2": 653.7,
+   "center": [
+    0.0301,
+    1.264,
+    0.0744
+   ],
+   "normal": [
+    0,
+    0.263,
+    0.965
+   ],
+   "radius": 0.1665
+  },
+  {
+   "id": 4,
+   "key": "abdomen",
+   "group": 3,
+   "facet": "all",
+   "area_cm2": 704.4,
+   "center": [
+    0.0002,
+    1.0485,
+    0.093
+   ],
+   "normal": [
+    0.001,
+    -0.034,
+    0.999
+   ],
+   "radius": 0.1678
+  },
+  {
+   "id": 5,
+   "key": "pelvis",
+   "group": 4,
+   "facet": "all",
+   "area_cm2": 162.1,
+   "center": [
+    -0.0002,
+    0.8858,
+    0.0913
+   ],
+   "normal": [
+    -0.002,
+    -0.065,
+    0.998
+   ],
+   "radius": 0.1211
+  },
+  {
+   "id": 6,
+   "key": "upper_back",
+   "group": 5,
+   "facet": "all",
+   "area_cm2": 992.7,
+   "center": [
+    -0.03,
+    1.2948,
+    -0.1091
+   ],
+   "normal": [
+    0.001,
+    0.195,
+    -0.981
+   ],
+   "radius": 0.2012
+  },
+  {
+   "id": 7,
+   "key": "lower_back",
+   "group": 6,
+   "facet": "all",
+   "area_cm2": 532.3,
+   "center": [
+    -0.0252,
+    1.0374,
+    -0.0901
+   ],
+   "normal": [
+    -0.001,
+    0.008,
+    -1
+   ],
+   "radius": 0.1581
+  },
+  {
+   "id": 8,
+   "key": "ribs_l",
+   "group": 7,
+   "facet": "all",
+   "area_cm2": 255.2,
+   "center": [
+    0.152,
+    1.1205,
+    -0.0031
+   ],
+   "normal": [
+    0.978,
+    -0.152,
+    0.146
+   ],
+   "radius": 0.1326
+  },
+  {
+   "id": 9,
+   "key": "ribs_r",
+   "group": 8,
+   "facet": "all",
+   "area_cm2": 256.4,
+   "center": [
+    -0.152,
+    1.1205,
+    -0.0032
+   ],
+   "normal": [
+    -0.978,
+    -0.15,
+    0.146
+   ],
+   "radius": 0.1292
+  },
+  {
+   "id": 10,
+   "key": "hip_l",
+   "group": 9,
+   "facet": "all",
+   "area_cm2": 271.5,
+   "center": [
+    0.1354,
+    0.9279,
+    0.0124
+   ],
+   "normal": [
+    0.943,
+    0.096,
+    0.319
+   ],
+   "radius": 0.1353
+  },
+  {
+   "id": 11,
+   "key": "hip_r",
+   "group": 10,
+   "facet": "all",
+   "area_cm2": 271.3,
+   "center": [
+    -0.1354,
+    0.9279,
+    0.0127
+   ],
+   "normal": [
+    -0.941,
+    0.092,
+    0.325
+   ],
+   "radius": 0.1391
+  },
+  {
+   "id": 12,
+   "key": "glutes_l",
+   "group": 11,
+   "facet": "all",
+   "area_cm2": 306.4,
+   "center": [
+    0.0731,
+    0.8525,
+    -0.1105
+   ],
+   "normal": [
+    0.266,
+    -0.13,
+    -0.955
+   ],
+   "radius": 0.1113
+  },
+  {
+   "id": 13,
+   "key": "glutes_r",
+   "group": 12,
+   "facet": "all",
+   "area_cm2": 307.4,
+   "center": [
+    -0.0727,
+    0.8519,
+    -0.1105
+   ],
+   "normal": [
+    -0.258,
+    -0.137,
+    -0.956
+   ],
+   "radius": 0.1129
+  },
+  {
+   "id": 14,
+   "key": "shoulder_l.front",
+   "group": 13,
+   "facet": "front",
+   "area_cm2": 178.9,
+   "center": [
+    0.199,
+    1.3228,
+    0.0177
+   ],
+   "normal": [
+    0.614,
+    0.343,
+    0.711
+   ],
+   "radius": 0.0924
+  },
+  {
+   "id": 15,
+   "key": "shoulder_l.back",
+   "group": 13,
+   "facet": "back",
+   "area_cm2": 239.6,
+   "center": [
+    0.2071,
+    1.3221,
+    -0.0774
+   ],
+   "normal": [
+    0.698,
+    0.475,
+    -0.536
+   ],
+   "radius": 0.1028
+  },
+  {
+   "id": 16,
+   "key": "shoulder_r.front",
+   "group": 14,
+   "facet": "front",
+   "area_cm2": 180.4,
+   "center": [
+    -0.1987,
+    1.3254,
+    0.0177
+   ],
+   "normal": [
+    -0.615,
+    0.345,
+    0.709
+   ],
+   "radius": 0.0938
+  },
+  {
+   "id": 17,
+   "key": "shoulder_r.back",
+   "group": 14,
+   "facet": "back",
+   "area_cm2": 238,
+   "center": [
+    -0.2072,
+    1.3222,
+    -0.0775
+   ],
+   "normal": [
+    -0.697,
+    0.477,
+    -0.536
+   ],
+   "radius": 0.1021
+  },
+  {
+   "id": 18,
+   "key": "armpit_l",
+   "group": 15,
+   "facet": "all",
+   "area_cm2": 148.8,
+   "center": [
+    0.1924,
+    1.2166,
+    -0.0362
+   ],
+   "normal": [
+    -0.252,
+    -0.961,
+    0.113
+   ],
+   "radius": 0.0876
+  },
+  {
+   "id": 19,
+   "key": "armpit_r",
+   "group": 16,
+   "facet": "all",
+   "area_cm2": 148.3,
+   "center": [
+    -0.1926,
+    1.2169,
+    -0.0364
+   ],
+   "normal": [
+    0.258,
+    -0.96,
+    0.109
+   ],
+   "radius": 0.0873
+  },
+  {
+   "id": 20,
+   "key": "upper_arm_l.front",
+   "group": 17,
+   "facet": "front",
+   "area_cm2": 80.4,
+   "center": [
+    0.2554,
+    1.1764,
+    0.0116
+   ],
+   "normal": [
+    0.38,
+    0.097,
+    0.92
+   ],
+   "radius": 0.0806
+  },
+  {
+   "id": 21,
+   "key": "upper_arm_l.back",
+   "group": 17,
+   "facet": "back",
+   "area_cm2": 118.6,
+   "center": [
+    0.2588,
+    1.1724,
+    -0.0783
+   ],
+   "normal": [
+    0.355,
+    -0.088,
+    -0.931
+   ],
+   "radius": 0.0811
+  },
+  {
+   "id": 22,
+   "key": "upper_arm_l.inner",
+   "group": 17,
+   "facet": "inner",
+   "area_cm2": 84.2,
+   "center": [
+    0.2219,
+    1.1422,
+    -0.0278
+   ],
+   "normal": [
+    -0.841,
+    -0.528,
+    0.12
+   ],
+   "radius": 0.0621
+  },
+  {
+   "id": 23,
+   "key": "upper_arm_l.outer",
+   "group": 17,
+   "facet": "outer",
+   "area_cm2": 70.6,
+   "center": [
+    0.2893,
+    1.1869,
+    -0.0277
+   ],
+   "normal": [
+    0.881,
+    0.404,
+    0.247
+   ],
+   "radius": 0.0667
+  },
+  {
+   "id": 24,
+   "key": "upper_arm_r.front",
+   "group": 18,
+   "facet": "front",
+   "area_cm2": 80.4,
+   "center": [
+    -0.2552,
+    1.1767,
+    0.0115
+   ],
+   "normal": [
+    -0.383,
+    0.096,
+    0.919
+   ],
+   "radius": 0.0774
+  },
+  {
+   "id": 25,
+   "key": "upper_arm_r.back",
+   "group": 18,
+   "facet": "back",
+   "area_cm2": 118.8,
+   "center": [
+    -0.2584,
+    1.1719,
+    -0.0784
+   ],
+   "normal": [
+    -0.345,
+    -0.093,
+    -0.934
+   ],
+   "radius": 0.0805
+  },
+  {
+   "id": 26,
+   "key": "upper_arm_r.inner",
+   "group": 18,
+   "facet": "inner",
+   "area_cm2": 82.4,
+   "center": [
+    -0.2218,
+    1.1423,
+    -0.0274
+   ],
+   "normal": [
+    0.842,
+    -0.525,
+    0.125
+   ],
+   "radius": 0.0626
+  },
+  {
+   "id": 27,
+   "key": "upper_arm_r.outer",
+   "group": 18,
+   "facet": "outer",
+   "area_cm2": 71.9,
+   "center": [
+    -0.2896,
+    1.1864,
+    -0.0279
+   ],
+   "normal": [
+    -0.882,
+    0.406,
+    0.24
+   ],
+   "radius": 0.0673
+  },
+  {
+   "id": 28,
+   "key": "elbow_l.front",
+   "group": 19,
+   "facet": "front",
+   "area_cm2": 37.3,
+   "center": [
+    0.3035,
+    1.0865,
+    0.0137
+   ],
+   "normal": [
+    -0.25,
+    0.201,
+    0.947
+   ],
+   "radius": 0.0423
+  },
+  {
+   "id": 29,
+   "key": "elbow_l.back",
+   "group": 19,
+   "facet": "back",
+   "area_cm2": 67.8,
+   "center": [
+    0.2999,
+    1.0784,
+    -0.0635
+   ],
+   "normal": [
+    0.25,
+    -0.035,
+    -0.967
+   ],
+   "radius": 0.0519
+  },
+  {
+   "id": 30,
+   "key": "elbow_l.inner",
+   "group": 19,
+   "facet": "inner",
+   "area_cm2": 53.2,
+   "center": [
+    0.2629,
+    1.068,
+    -0.0242
+   ],
+   "normal": [
+    -0.892,
+    -0.358,
+    0.277
+   ],
+   "radius": 0.0476
+  },
+  {
+   "id": 31,
+   "key": "elbow_l.outer",
+   "group": 19,
+   "facet": "outer",
+   "area_cm2": 48.2,
+   "center": [
+    0.3323,
+    1.0958,
+    -0.0152
+   ],
+   "normal": [
+    0.889,
+    0.454,
+    -0.058
+   ],
+   "radius": 0.0463
+  },
+  {
+   "id": 32,
+   "key": "elbow_r.front",
+   "group": 20,
+   "facet": "front",
+   "area_cm2": 38.2,
+   "center": [
+    -0.3038,
+    1.0873,
+    0.0135
+   ],
+   "normal": [
+    0.232,
+    0.206,
+    0.951
+   ],
+   "radius": 0.0416
+  },
+  {
+   "id": 33,
+   "key": "elbow_r.back",
+   "group": 20,
+   "facet": "back",
+   "area_cm2": 67.4,
+   "center": [
+    -0.3004,
+    1.0782,
+    -0.0634
+   ],
+   "normal": [
+    -0.259,
+    -0.03,
+    -0.965
+   ],
+   "radius": 0.053
+  },
+  {
+   "id": 34,
+   "key": "elbow_r.inner",
+   "group": 20,
+   "facet": "inner",
+   "area_cm2": 54,
+   "center": [
+    -0.2628,
+    1.0682,
+    -0.0245
+   ],
+   "normal": [
+    0.895,
+    -0.358,
+    0.266
+   ],
+   "radius": 0.0482
+  },
+  {
+   "id": 35,
+   "key": "elbow_r.outer",
+   "group": 20,
+   "facet": "outer",
+   "area_cm2": 46.7,
+   "center": [
+    -0.3326,
+    1.0955,
+    -0.0155
+   ],
+   "normal": [
+    -0.89,
+    0.449,
+    -0.076
+   ],
+   "radius": 0.0449
+  },
+  {
+   "id": 36,
+   "key": "forearm_l.front",
+   "group": 21,
+   "facet": "front",
+   "area_cm2": 46.9,
+   "center": [
+    0.3455,
+    0.9985,
+    0.0364
+   ],
+   "normal": [
+    0.083,
+    0.212,
+    0.974
+   ],
+   "radius": 0.0906
+  },
+  {
+   "id": 37,
+   "key": "forearm_l.back",
+   "group": 21,
+   "facet": "back",
+   "area_cm2": 65.4,
+   "center": [
+    0.35,
+    0.9794,
+    -0.0325
+   ],
+   "normal": [
+    0.474,
+    -0.169,
+    -0.864
+   ],
+   "radius": 0.0852
+  },
+  {
+   "id": 38,
+   "key": "forearm_l.inner",
+   "group": 21,
+   "facet": "inner",
+   "area_cm2": 172.9,
+   "center": [
+    0.3138,
+    0.9734,
+    -0.0008
+   ],
+   "normal": [
+    -0.881,
+    -0.456,
+    0.125
+   ],
+   "radius": 0.0859
+  },
+  {
+   "id": 39,
+   "key": "forearm_l.outer",
+   "group": 21,
+   "facet": "outer",
+   "area_cm2": 97.5,
+   "center": [
+    0.3705,
+    0.9923,
+    0.0062
+   ],
+   "normal": [
+    0.961,
+    0.273,
+    0.041
+   ],
+   "radius": 0.084
+  },
+  {
+   "id": 40,
+   "key": "forearm_r.front",
+   "group": 22,
+   "facet": "front",
+   "area_cm2": 46.1,
+   "center": [
+    -0.3451,
+    0.9991,
+    0.0364
+   ],
+   "normal": [
+    -0.081,
+    0.211,
+    0.974
+   ],
+   "radius": 0.0903
+  },
+  {
+   "id": 41,
+   "key": "forearm_r.back",
+   "group": 22,
+   "facet": "back",
+   "area_cm2": 65.3,
+   "center": [
+    -0.3498,
+    0.9801,
+    -0.0327
+   ],
+   "normal": [
+    -0.476,
+    -0.169,
+    -0.863
+   ],
+   "radius": 0.0873
+  },
+  {
+   "id": 42,
+   "key": "forearm_r.inner",
+   "group": 22,
+   "facet": "inner",
+   "area_cm2": 173,
+   "center": [
+    -0.3138,
+    0.9734,
+    -0.0008
+   ],
+   "normal": [
+    0.882,
+    -0.455,
+    0.124
+   ],
+   "radius": 0.0855
+  },
+  {
+   "id": 43,
+   "key": "forearm_r.outer",
+   "group": 22,
+   "facet": "outer",
+   "area_cm2": 98.4,
+   "center": [
+    -0.3706,
+    0.9916,
+    0.0066
+   ],
+   "normal": [
+    -0.961,
+    0.273,
+    0.046
+   ],
+   "radius": 0.084
+  },
+  {
+   "id": 44,
+   "key": "hand_l.palm",
+   "group": 23,
+   "facet": "palm",
+   "area_cm2": 99.9,
+   "center": [
+    0.3603,
+    0.8311,
+    0.0548
+   ],
+   "normal": [
+    -0.955,
+    -0.202,
+    -0.219
+   ],
+   "radius": 0.0571
+  },
+  {
+   "id": 45,
+   "key": "hand_l.back",
+   "group": 23,
+   "facet": "back",
+   "area_cm2": 101.3,
+   "center": [
+    0.3868,
+    0.8334,
+    0.0627
+   ],
+   "normal": [
+    0.967,
+    0.1,
+    0.236
+   ],
+   "radius": 0.0585
+  },
+  {
+   "id": 46,
+   "key": "hand_l.fingers",
+   "group": 23,
+   "facet": "fingers",
+   "area_cm2": 162,
+   "center": [
+    0.37,
+    0.7694,
+    0.0876
+   ],
+   "normal": [
+    0.154,
+    -0.913,
+    0.377
+   ],
+   "radius": 0.082
+  },
+  {
+   "id": 47,
+   "key": "hand_r.palm",
+   "group": 24,
+   "facet": "palm",
+   "area_cm2": 99.5,
+   "center": [
+    -0.3602,
+    0.8312,
+    0.0548
+   ],
+   "normal": [
+    0.956,
+    -0.199,
+    -0.214
+   ],
+   "radius": 0.0573
+  },
+  {
+   "id": 48,
+   "key": "hand_r.back",
+   "group": 24,
+   "facet": "back",
+   "area_cm2": 102.6,
+   "center": [
+    -0.3867,
+    0.833,
+    0.063
+   ],
+   "normal": [
+    -0.967,
+    0.099,
+    0.237
+   ],
+   "radius": 0.0586
+  },
+  {
+   "id": 49,
+   "key": "hand_r.fingers",
+   "group": 24,
+   "facet": "fingers",
+   "area_cm2": 160.8,
+   "center": [
+    -0.37,
+    0.769,
+    0.0874
+   ],
+   "normal": [
+    -0.157,
+    -0.923,
+    0.351
+   ],
+   "radius": 0.0814
+  },
+  {
+   "id": 50,
+   "key": "thigh_l.front",
+   "group": 25,
+   "facet": "front",
+   "area_cm2": 285.6,
+   "center": [
+    0.1236,
+    0.6904,
+    0.0729
+   ],
+   "normal": [
+    0.156,
+    -0.119,
+    0.981
+   ],
+   "radius": 0.1717
+  },
+  {
+   "id": 51,
+   "key": "thigh_l.back",
+   "group": 25,
+   "facet": "back",
+   "area_cm2": 386.7,
+   "center": [
+    0.1109,
+    0.686,
+    -0.0741
+   ],
+   "normal": [
+    0.147,
+    -0.044,
+    -0.988
+   ],
+   "radius": 0.1817
+  },
+  {
+   "id": 52,
+   "key": "thigh_l.inner",
+   "group": 25,
+   "facet": "inner",
+   "area_cm2": 425.9,
+   "center": [
+    0.0424,
+    0.6716,
+    0.0135
+   ],
+   "normal": [
+    -0.895,
+    -0.304,
+    0.325
+   ],
+   "radius": 0.1633
+  },
+  {
+   "id": 53,
+   "key": "thigh_l.outer",
+   "group": 25,
+   "facet": "outer",
+   "area_cm2": 407.9,
+   "center": [
+    0.1781,
+    0.6961,
+    0.0027
+   ],
+   "normal": [
+    0.998,
+    0.053,
+    0.029
+   ],
+   "radius": 0.1662
+  },
+  {
+   "id": 54,
+   "key": "thigh_r.front",
+   "group": 26,
+   "facet": "front",
+   "area_cm2": 286.6,
+   "center": [
+    -0.1237,
+    0.6905,
+    0.0729
+   ],
+   "normal": [
+    -0.158,
+    -0.118,
+    0.98
+   ],
+   "radius": 0.1734
+  },
+  {
+   "id": 55,
+   "key": "thigh_r.back",
+   "group": 26,
+   "facet": "back",
+   "area_cm2": 387.4,
+   "center": [
+    -0.1116,
+    0.686,
+    -0.0738
+   ],
+   "normal": [
+    -0.156,
+    -0.038,
+    -0.987
+   ],
+   "radius": 0.1863
+  },
+  {
+   "id": 56,
+   "key": "thigh_r.inner",
+   "group": 26,
+   "facet": "inner",
+   "area_cm2": 426.2,
+   "center": [
+    -0.0424,
+    0.6717,
+    0.0135
+   ],
+   "normal": [
+    0.896,
+    -0.304,
+    0.325
+   ],
+   "radius": 0.1628
+  },
+  {
+   "id": 57,
+   "key": "thigh_r.outer",
+   "group": 26,
+   "facet": "outer",
+   "area_cm2": 404.7,
+   "center": [
+    -0.1783,
+    0.6961,
+    0.0028
+   ],
+   "normal": [
+    -0.998,
+    0.052,
+    0.031
+   ],
+   "radius": 0.1661
+  },
+  {
+   "id": 58,
+   "key": "knee_l.front",
+   "group": 27,
+   "facet": "front",
+   "area_cm2": 100.7,
+   "center": [
+    0.1276,
+    0.4912,
+    0.0236
+   ],
+   "normal": [
+    0.05,
+    -0.402,
+    0.914
+   ],
+   "radius": 0.0692
+  },
+  {
+   "id": 59,
+   "key": "knee_l.back",
+   "group": 27,
+   "facet": "back",
+   "area_cm2": 81.2,
+   "center": [
+    0.1304,
+    0.4884,
+    -0.0876
+   ],
+   "normal": [
+    0.033,
+    0.19,
+    -0.981
+   ],
+   "radius": 0.0638
+  },
+  {
+   "id": 60,
+   "key": "knee_l.inner",
+   "group": 27,
+   "facet": "inner",
+   "area_cm2": 91.8,
+   "center": [
+    0.0764,
+    0.4884,
+    -0.0321
+   ],
+   "normal": [
+    -0.94,
+    -0.333,
+    0.072
+   ],
+   "radius": 0.0682
+  },
+  {
+   "id": 61,
+   "key": "knee_l.outer",
+   "group": 27,
+   "facet": "outer",
+   "area_cm2": 74.6,
+   "center": [
+    0.1767,
+    0.4891,
+    -0.0333
+   ],
+   "normal": [
+    0.993,
+    0.034,
+    0.109
+   ],
+   "radius": 0.0655
+  },
+  {
+   "id": 62,
+   "key": "knee_r.front",
+   "group": 28,
+   "facet": "front",
+   "area_cm2": 100.2,
+   "center": [
+    -0.1286,
+    0.4911,
+    0.0236
+   ],
+   "normal": [
+    -0.073,
+    -0.398,
+    0.915
+   ],
+   "radius": 0.0705
+  },
+  {
+   "id": 63,
+   "key": "knee_r.back",
+   "group": 28,
+   "facet": "back",
+   "area_cm2": 80.1,
+   "center": [
+    -0.1305,
+    0.4884,
+    -0.0877
+   ],
+   "normal": [
+    -0.035,
+    0.189,
+    -0.981
+   ],
+   "radius": 0.063
+  },
+  {
+   "id": 64,
+   "key": "knee_r.inner",
+   "group": 28,
+   "facet": "inner",
+   "area_cm2": 93.8,
+   "center": [
+    -0.0766,
+    0.4884,
+    -0.0318
+   ],
+   "normal": [
+    0.939,
+    -0.336,
+    0.074
+   ],
+   "radius": 0.0687
+  },
+  {
+   "id": 65,
+   "key": "knee_r.outer",
+   "group": 28,
+   "facet": "outer",
+   "area_cm2": 74.1,
+   "center": [
+    -0.1768,
+    0.4891,
+    -0.034
+   ],
+   "normal": [
+    -0.995,
+    0.037,
+    0.098
+   ],
+   "radius": 0.0653
+  },
+  {
+   "id": 66,
+   "key": "calf_l.front",
+   "group": 29,
+   "facet": "front",
+   "area_cm2": 228.9,
+   "center": [
+    0.1644,
+    0.3078,
+    -0.0341
+   ],
+   "normal": [
+    -0.057,
+    -0.207,
+    0.977
+   ],
+   "radius": 0.1561
+  },
+  {
+   "id": 67,
+   "key": "calf_l.back",
+   "group": 29,
+   "facet": "back",
+   "area_cm2": 251.7,
+   "center": [
+    0.159,
+    0.3156,
+    -0.1245
+   ],
+   "normal": [
+    0.076,
+    0.076,
+    -0.994
+   ],
+   "radius": 0.1557
+  },
+  {
+   "id": 68,
+   "key": "calf_l.inner",
+   "group": 29,
+   "facet": "inner",
+   "area_cm2": 247.4,
+   "center": [
+    0.1154,
+    0.3063,
+    -0.0791
+   ],
+   "normal": [
+    -0.974,
+    -0.187,
+    0.125
+   ],
+   "radius": 0.1536
+  },
+  {
+   "id": 69,
+   "key": "calf_l.outer",
+   "group": 29,
+   "facet": "outer",
+   "area_cm2": 208.6,
+   "center": [
+    0.2023,
+    0.3033,
+    -0.0777
+   ],
+   "normal": [
+    0.999,
+    0.049,
+    -0.015
+   ],
+   "radius": 0.1481
+  },
+  {
+   "id": 70,
+   "key": "calf_r.front",
+   "group": 30,
+   "facet": "front",
+   "area_cm2": 228.5,
+   "center": [
+    -0.1644,
+    0.3076,
+    -0.0341
+   ],
+   "normal": [
+    0.056,
+    -0.207,
+    0.977
+   ],
+   "radius": 0.1572
+  },
+  {
+   "id": 71,
+   "key": "calf_r.back",
+   "group": 30,
+   "facet": "back",
+   "area_cm2": 252.9,
+   "center": [
+    -0.1588,
+    0.3152,
+    -0.1244
+   ],
+   "normal": [
+    -0.07,
+    0.076,
+    -0.995
+   ],
+   "radius": 0.1559
+  },
+  {
+   "id": 72,
+   "key": "calf_r.inner",
+   "group": 30,
+   "facet": "inner",
+   "area_cm2": 246.3,
+   "center": [
+    -0.1153,
+    0.3064,
+    -0.0788
+   ],
+   "normal": [
+    0.973,
+    -0.188,
+    0.131
+   ],
+   "radius": 0.1509
+  },
+  {
+   "id": 73,
+   "key": "calf_r.outer",
+   "group": 30,
+   "facet": "outer",
+   "area_cm2": 208.8,
+   "center": [
+    -0.2023,
+    0.3039,
+    -0.0777
+   ],
+   "normal": [
+    -0.999,
+    0.049,
+    -0.016
+   ],
+   "radius": 0.1494
+  },
+  {
+   "id": 74,
+   "key": "foot_l.top",
+   "group": 31,
+   "facet": "top",
+   "area_cm2": 373.7,
+   "center": [
+    0.1959,
+    0.0522,
+    -0.0364
+   ],
+   "normal": [
+    0.025,
+    1,
+    -0.013
+   ],
+   "radius": 0.1276
+  },
+  {
+   "id": 75,
+   "key": "foot_l.sole",
+   "group": 31,
+   "facet": "sole",
+   "area_cm2": 224.9,
+   "center": [
+    0.2144,
+    0.0098,
+    -0.0032
+   ],
+   "normal": [
+    -0.005,
+    -0.999,
+    0.04
+   ],
+   "radius": 0.1225
+  },
+  {
+   "id": 76,
+   "key": "foot_r.top",
+   "group": 32,
+   "facet": "top",
+   "area_cm2": 376.8,
+   "center": [
+    -0.1961,
+    0.0519,
+    -0.0357
+   ],
+   "normal": [
+    -0.017,
+    1,
+    0.004
+   ],
+   "radius": 0.1302
+  },
+  {
+   "id": 77,
+   "key": "foot_r.sole",
+   "group": 32,
+   "facet": "sole",
+   "area_cm2": 222.9,
+   "center": [
+    -0.2147,
+    0.0097,
+    -0.0031
+   ],
+   "normal": [
+    0.001,
+    -0.999,
+    0.036
+   ],
+   "radius": 0.1214
+  },
+  {
+   "id": 78,
+   "key": "nipple_l",
+   "group": 33,
+   "facet": "all",
+   "area_cm2": 10.7,
+   "center": [
+    0.1081,
+    1.2134,
+    0.1046
+   ],
+   "normal": [
+    0.44,
+    -0.369,
+    0.818
+   ],
+   "radius": 0.0188
+  },
+  {
+   "id": 79,
+   "key": "nipple_r",
+   "group": 34,
+   "facet": "all",
+   "area_cm2": 10.2,
+   "center": [
+    -0.1082,
+    1.2131,
+    0.1045
+   ],
+   "normal": [
+    -0.44,
+    -0.379,
+    0.814
+   ],
+   "radius": 0.0188
+  },
+  {
+   "id": 80,
+   "key": "collarbone_l",
+   "group": 35,
+   "facet": "all",
+   "area_cm2": 71.2,
+   "center": [
+    0.0952,
+    1.4,
+    0.0052
+   ],
+   "normal": [
+    0.293,
+    0.635,
+    0.715
+   ],
+   "radius": 0.0654
+  },
+  {
+   "id": 81,
+   "key": "collarbone_r",
+   "group": 36,
+   "facet": "all",
+   "area_cm2": 71.4,
+   "center": [
+    -0.0949,
+    1.4002,
+    0.0051
+   ],
+   "normal": [
+    -0.298,
+    0.632,
+    0.716
+   ],
+   "radius": 0.0667
+  },
+  {
+   "id": 82,
+   "key": "sternum",
+   "group": 37,
+   "facet": "all",
+   "area_cm2": 139.7,
+   "center": [
+    0,
+    1.302,
+    0.0725
+   ],
+   "normal": [
+    -0.001,
+    0.264,
+    0.965
+   ],
+   "radius": 0.1458
+  },
+  {
+   "id": 83,
+   "key": "spine",
+   "group": 38,
+   "facet": "all",
+   "area_cm2": 269.2,
+   "center": [
+    0,
+    1.1987,
+    -0.0971
+   ],
+   "normal": [
+    -0.001,
+    0.059,
+    -0.998
+   ],
+   "radius": 0.2459
+  },
+  {
+   "id": 84,
+   "key": "wrist_l.front",
+   "group": 39,
+   "facet": "front",
+   "area_cm2": 13.7,
+   "center": [
+    0.3688,
+    0.8941,
+    0.0606
+   ],
+   "normal": [
+    -0.222,
+    0.346,
+    0.912
+   ],
+   "radius": 0.0252
+  },
+  {
+   "id": 85,
+   "key": "wrist_l.back",
+   "group": 39,
+   "facet": "back",
+   "area_cm2": 18,
+   "center": [
+    0.372,
+    0.8847,
+    0.0081
+   ],
+   "normal": [
+    -0.009,
+    -0.403,
+    -0.915
+   ],
+   "radius": 0.0277
+  },
+  {
+   "id": 86,
+   "key": "wrist_l.inner",
+   "group": 39,
+   "facet": "inner",
+   "area_cm2": 7.8,
+   "center": [
+    0.3491,
+    0.8863,
+    0.0306
+   ],
+   "normal": [
+    -0.946,
+    -0.32,
+    0.054
+   ],
+   "radius": 0.0203
+  },
+  {
+   "id": 87,
+   "key": "wrist_l.outer",
+   "group": 39,
+   "facet": "outer",
+   "area_cm2": 20.9,
+   "center": [
+    0.3941,
+    0.8932,
+    0.0345
+   ],
+   "normal": [
+    0.984,
+    0.161,
+    0.08
+   ],
+   "radius": 0.0296
+  },
+  {
+   "id": 88,
+   "key": "wrist_r.front",
+   "group": 40,
+   "facet": "front",
+   "area_cm2": 14.3,
+   "center": [
+    -0.369,
+    0.8939,
+    0.0605
+   ],
+   "normal": [
+    0.221,
+    0.345,
+    0.912
+   ],
+   "radius": 0.0252
+  },
+  {
+   "id": 89,
+   "key": "wrist_r.back",
+   "group": 40,
+   "facet": "back",
+   "area_cm2": 17.8,
+   "center": [
+    -0.3721,
+    0.8843,
+    0.0081
+   ],
+   "normal": [
+    0.013,
+    -0.408,
+    -0.913
+   ],
+   "radius": 0.0277
+  },
+  {
+   "id": 90,
+   "key": "wrist_r.inner",
+   "group": 40,
+   "facet": "inner",
+   "area_cm2": 7.8,
+   "center": [
+    -0.349,
+    0.8863,
+    0.0327
+   ],
+   "normal": [
+    0.943,
+    -0.33,
+    0.043
+   ],
+   "radius": 0.0208
+  },
+  {
+   "id": 91,
+   "key": "wrist_r.outer",
+   "group": 40,
+   "facet": "outer",
+   "area_cm2": 20.9,
+   "center": [
+    -0.3941,
+    0.8932,
+    0.034
+   ],
+   "normal": [
+    -0.985,
+    0.162,
+    0.066
+   ],
+   "radius": 0.0307
+  },
+  {
+   "id": 92,
+   "key": "ankle_l.front",
+   "group": 41,
+   "facet": "front",
+   "area_cm2": 19.4,
+   "center": [
+    0.1727,
+    0.1247,
+    -0.0511
+   ],
+   "normal": [
+    -0.064,
+    0.271,
+    0.96
+   ],
+   "radius": 0.0305
+  },
+  {
+   "id": 93,
+   "key": "ankle_l.back",
+   "group": 41,
+   "facet": "back",
+   "area_cm2": 31.6,
+   "center": [
+    0.1693,
+    0.1268,
+    -0.1162
+   ],
+   "normal": [
+    0.026,
+    -0.044,
+    -0.999
+   ],
+   "radius": 0.0362
+  },
+  {
+   "id": 94,
+   "key": "ankle_l.inner",
+   "group": 41,
+   "facet": "inner",
+   "area_cm2": 22.7,
+   "center": [
+    0.1433,
+    0.1254,
+    -0.0845
+   ],
+   "normal": [
+    -0.998,
+    0.01,
+    0.067
+   ],
+   "radius": 0.0355
+  },
+  {
+   "id": 95,
+   "key": "ankle_l.outer",
+   "group": 41,
+   "facet": "outer",
+   "area_cm2": 22.2,
+   "center": [
+    0.1988,
+    0.1251,
+    -0.0825
+   ],
+   "normal": [
+    0.996,
+    0.087,
+    -0.016
+   ],
+   "radius": 0.0333
+  },
+  {
+   "id": 96,
+   "key": "ankle_r.front",
+   "group": 42,
+   "facet": "front",
+   "area_cm2": 19.2,
+   "center": [
+    -0.1724,
+    0.1247,
+    -0.0511
+   ],
+   "normal": [
+    0.075,
+    0.272,
+    0.959
+   ],
+   "radius": 0.0308
+  },
+  {
+   "id": 97,
+   "key": "ankle_r.back",
+   "group": 42,
+   "facet": "back",
+   "area_cm2": 32.5,
+   "center": [
+    -0.1693,
+    0.1262,
+    -0.1162
+   ],
+   "normal": [
+    -0.021,
+    -0.045,
+    -0.999
+   ],
+   "radius": 0.0366
+  },
+  {
+   "id": 98,
+   "key": "ankle_r.inner",
+   "group": 42,
+   "facet": "inner",
+   "area_cm2": 22.5,
+   "center": [
+    -0.1433,
+    0.1255,
+    -0.0845
+   ],
+   "normal": [
+    0.998,
+    0.011,
+    0.065
+   ],
+   "radius": 0.0365
+  },
+  {
+   "id": 99,
+   "key": "ankle_r.outer",
+   "group": 42,
+   "facet": "outer",
+   "area_cm2": 22.5,
+   "center": [
+    -0.1988,
+    0.1252,
+    -0.0821
+   ],
+   "normal": [
+    -0.996,
+    0.088,
+    -0.007
+   ],
+   "radius": 0.0336
+  }
+ ]
+}
