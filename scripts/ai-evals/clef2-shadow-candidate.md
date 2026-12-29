@@ -130,24 +130,25 @@ Prerequisites, in order: the reviewed source is canonical with exact-head CI gre
 
 Only after the 489 readback. `scripts/clef-context-worker-closure.mjs <base> <head> <wrangler>` (Wrangler 4.153.0 dry runs, base `afa7e7b1`) finds seven production configs with different bytes and no configuration change. Calendar, Gmail and Telegram drain gain only `PGRST202` and three RPC names in shared sets (the script checks that); they are not released.
 
-Do not use the tracked deploy routes: the WhatsApp drain and Instagram routes rewrite secrets, cron or flags, and a TattooAI deploy overwrites live settings.
+Do not use the tracked deploy routes: the WhatsApp drain and Instagram routes rewrite secrets, cron or flags, and a TattooAI deploy overwrites live settings. A build from canonical is not used either: WhatsApp and TattooAI live sources are behind or beside it.
 
-The live bundles read on 2026-12-29 reproduce byte for byte from these commits:
+`scripts/clef-worker-overlays.mjs` first reproduces each live module byte for byte from its source commit, then applies only what `scripts/clef-overlays/manifest.json` lists, with a SHA-256 before and after each file:
 
-| Worker | Live source | What promotion adds beyond Clef |
+| Worker | Live source | Overlay |
 | --- | --- | --- |
-| `vishar-instagram-production` | canonical `afa7e7b1` | nothing |
-| `vishar-whatsapp-drain-production` | `f5ec5b36` | shared RPC allow-list and error codes |
-| `vishar-whatsapp-webhook-production` | `284ea5f3` | canonical webhook changes not yet live: #1609 inbound counting, #1665 captions, reaction binding |
-| `tattooai` | `3150ea3c`, not in canonical | HOLD, see below |
+| `vishar-whatsapp-webhook-production` | `284ea5f3` | account helper and `whatsapp.js` as approved; transposed hunks for the webhook and RPC allow-list; `PGRST202` |
+| `vishar-whatsapp-drain-production` | `f5ec5b36` | account helper, `whatsapp.js`, drain as approved; allow-list and `PGRST202` |
+| `vishar-instagram-production` | `afa7e7b1` | the approved files; equals the reviewed build |
+| `tattooai` | `3150ea3c` | the two Clef modules and diagnostics as approved; allow-list |
 
-Release of the first three, `.github/workflows/private-clef-workers-off.yml`:
+A transposed hunk may add only lines the approved diff adds. TattooAI keeps `CLEF_REPLY_SHADOW=pilot` as live. No model call follows from it: the reservation it uses stays disabled, which the database gate and this operator check before every upload and promotion.
+
+Release, `.github/workflows/private-clef-workers-off.yml`:
 
 1. After the apply, pin its run id and SHA in `scripts/private-clef-workers-off-db.json` by a reviewed change and merge. CI on the canonical head must be green.
 2. The owner creates `release/private-crm-rc1787-backend-auth-clef-workers-off` at that head. This runs no release.
-3. The owner pushes one commit with the same tree whose whole message is the line `marker()` builds: canonical SHA, approved `46589f03`, database SHA and run, webhook prior source.
-4. The operator checks the DB run and the live 489 state, the prior versions, and the three built bundles; uploads each version with every binding inherited from the frozen prior version; verifies it without traffic; promotes one at a time. A failure restores only the promoted Workers to the saved version at 100%. Look for `ROLLBACK UNPROVEN`: then check traffic by hand.
+3. The owner pushes one commit with the same tree whose whole message is the line `marker()` builds: canonical SHA, approved `46589f03`, database SHA and run, overlay manifest digest.
+4. The operator checks the DB run, the live 489 state and the prior versions, uploads all four with `deploy=false` and every binding inherited, and verifies them without traffic. Before each promotion it re-reads source, database, deployment, settings and both versions.
+5. On failure it restores only promotions it confirmed and still finds as it left them. `UNKNOWN state` means a lost reply or a change by someone else: nothing is overwritten, check traffic by hand.
 
-Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.
-
-**TattooAI HOLD.** Live TattooAI carries `CLEF_REPLY_SHADOW=pilot` and routes that canonical does not have. Building it from the approved source would remove them, and the flag cannot be made absent without a settings change. No model call follows from the flag: the reservation it uses stays disabled, which the database gate and this operator check. Releasing the TattooAI context code needs a reviewed source based on `3150ea3c` and an owner decision on the flag.
+Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. After an API promotion the TattooAI release workflow sees a non-Wrangler last deploy and needs that transition audited before its next release. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.
