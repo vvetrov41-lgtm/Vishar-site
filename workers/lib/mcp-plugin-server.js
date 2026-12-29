@@ -1,4 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
+import { photoCanaryScope } from './mcp-photo-canary-scope.js';
 import { readPrivateMcpImage, listPrivateConversationImages, createImageLease, createCanaryState } from './mcp-private-image-read.js';
 import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
@@ -483,7 +484,7 @@ async function measureReadLatency(request, env, args, metrics) {
   };
 }
 
-async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, imagePreviewer = null) {
+async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, imagePreviewer = null, actor = null) {
   if (body.method === 'server/discover') {
     if (exactKeys(body.params, ['_meta']).length) return rpcError(body.id, -32602, 'Invalid params.', undefined, 400);
     return rpcResult(body.id, discoverResult(env));
@@ -539,11 +540,14 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
     if (body.params.name === PRIVATE_IMAGE_TOOL.name) {
       const maxBytes = privateImageByteCap(env);
       if (maxBytes === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
-      const canary = privateImageCanary(env, imagePreviewer);
-      const lease = privateImagePreviewer(env, imagePreviewer) || canary ? createImageLease() : null;
+      let lease = null;
       try {
         const args = body.params.arguments ?? {};
         validateSchema(privateImageTool(env, imagePreviewer).inputSchema, args);
+        const scope = await photoCanaryScope(env, actor, args);
+        const candidate = scope?.stillAllowed() ? privateImageCanary(env, imagePreviewer) : null;
+        const canary = candidate ? {...candidate, stillAllowed:scope.stillAllowed} : null;
+        lease = privateImagePreviewer(env, imagePreviewer) || canary ? createImageLease() : null;
         const previewer = privateImagePreviewer(env, imagePreviewer);
         const result = await readPrivateMcpImage({
           supabaseUrl: env.SUPABASE_URL,
@@ -700,7 +704,7 @@ export async function handlePluginMcpRequest(request, env, fetchImpl = fetch, { 
     const limited = await enforceRateLimit(env, token);
     if (limited) return limited;
     const metrics = started === null ? null : { started, authMs, rateMs: durationSince(rateStart), attempts: 0 };
-    return dispatch(request, env, body, metrics, fetchImpl, imagePreviewer);
+    return dispatch(request, env, body, metrics, fetchImpl, imagePreviewer, actor);
   }
 
   return dispatch(request, env, body);

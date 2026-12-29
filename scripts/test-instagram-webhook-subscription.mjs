@@ -13,6 +13,7 @@
 //
 // Everything is synthetic. Nothing contacts Meta or Supabase.
 
+import { legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
@@ -149,7 +150,7 @@ function dbDouble({ targets = [], throwOn = null } = {}) {
   const calls = [];
   return {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (throwOn === name) {
         const error = new Error('synthetic rpc failure');
@@ -472,7 +473,7 @@ await test('a recipient that is another CRM artist account is still refused', as
   payload.entry[0].id = '17841400000000002';
   const routing = {
     ...db,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       if (name === 'service_resolve_instagram_route' && args.p_instagram_user_id === '17841400000000002') {
         db.calls.push({ name, args });
         return [{ artist_id: K_ARTIST, integration_key: 'kristina-instagram', instagram_user_id: '17841400000000002' }];

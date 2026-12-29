@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readMarketingSpendReleaseState } from './marketing-spend-release-mode.mjs';
+import { readMarketingSpendReleaseState, readTelegramTodayActiveValue } from './marketing-spend-release-mode.mjs';
 
 const source = new URL('../wrangler.telegram-drain.production.toml', import.meta.url);
 const args = process.argv.slice(2);
@@ -18,13 +18,16 @@ for (const arg of args) {
   }
 }
 
-let preserveOutageValue='false',preserveHistoryValue='false';
+let preserveOutageValue='false',preserveHistoryValue='false',preserveTodayValue='false';
 if (preserveMarketingSpend) {
   const state = await readMarketingSpendReleaseState(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
   enableMarketingSpend = state.mode === 'enabled';
   disableMarketingSpend = state.mode === 'disabled-bound';
   preserveOutageValue=state.outage;
   preserveHistoryValue=state.history;
+  preserveTodayValue=await readTelegramTodayActiveValue(process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID);
+  if(preserveTodayValue!==state.todayPulse)throw new Error('Telegram Today active/settings drift; refusing ordinary release');
+  if(preserveTodayValue==='true'&&!enableLinking)throw new Error('Cannot disable linking while /today is live');
 }
 
 const output = path.resolve(outputArg);
@@ -116,6 +119,9 @@ if (enableMarketingSpend) {
 }
 if (preserveHistoryValue==='true') {
   text=text.replace('MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "false"','MARKETING_CREATIVE_OBSERVATION_SHARED_REFRESH_ENABLED = "true"');
+}
+if (preserveTodayValue==='true') {
+  text=text.replace('CRM_TODAY_PULSE_ENABLED = "false"','CRM_TODAY_PULSE_ENABLED = "true"');
 }
 if (preserveOutageValue==='true') {
   text=text.replace('MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "false"','MARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "true"');

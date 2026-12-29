@@ -1,6 +1,6 @@
 {
   "worker": "vishar-mcp-production",
-  "previous_version": "8a3dfde7-7157-4762-a9e2-10b981197775",
-  "previous_source": "8f579c2f86fdaf38025d110c0c132d0759e601eb",
-  "delta": "photo-canary-dormant"
+  "previous_version": "54fd6efb-03bd-44ff-8966-d8f9b937e44a",
+  "previous_source": "afa7e7b1466ccd47fc58b17834932939bae68045",
+  "delta": "photo-canary-owner-scope-dormant"
 }

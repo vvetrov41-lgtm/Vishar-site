@@ -104,3 +104,51 @@ Acceptance before any replacement is proposed, measured on recorded shadow rows 
 A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
 
 Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new reservations, and a lowered limit makes an in-flight answer stale. Leave the tables. Never delete or edit ledger rows. No data the CRM shows depends on them.
+
+## Context after the bounded pilot (`20261228240000`)
+
+The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete.
+
+- Account identity is a SHA256 of `vishar-provider-account:v1:<channel>:<id>`: the `phone_number_id` or professional account of a verified webhook entry, or the one in the send endpoint. It is private, append-only and never sent to the model or logged. A plain hash of a numeric id hides it from casual reading, not from guessing.
+- Context is the newest five non-reaction messages. Only text proven to the current message's account is supplied; an unknown, other-account, cut or media item keeps it incomplete. Older history outside the window does not.
+- A send is proven only for the claimed lease while it is live, the claimed artist, client, conversation, channel and key, and a message that ends up holding that exact receipt. An unproven current message states no relationship.
+- The old RPC is retried only on PostgREST's 404 `PGRST202`; a failed hash records nothing and changes no send.
+- Unstamped paths stay unknown: reactions, applied booking-card taps, Instagram booking quick replies, anything stored before the Worker release. A send whose early echo is unknown or of another account is left unproven.
+- `existing_enquiry` is a relationship of its own. The model also gets open booking, deposit and follow-up booleans. A question, an actionable request, or a deferral with something open is not closed whatever the model says.
+- Order: apply the migration, then release the Workers. A new Worker against the old database falls back to the old RPCs on `PGRST202` and records no account. The pilot's six calls are used up; another run needs its own admission.
+
+## OFF release of `20261228240000`
+
+Prerequisites, in order: the reviewed source is canonical with exact-head CI green; the photo operator has released the release window; `CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL` is unset until the apply.
+
+1. Dry run on `release/private-crm-rc1787-backend-auth-clef-context-dry-run` (`clef_context_only`, `deploy=false`). Pin its run id and SHA in `scripts/private-clef-context-release-dry-run.json` by a reviewed change.
+2. Backup on the existing VPS ref with `backup_only` and `clef_context_only`. The receipt is signed with `stage: clef_context` and the 488 ledger.
+3. Restore on the owner Mac with `--vps-transfer --stage clef_context`. It checks the 488 ledger and prior manifest, applies only this migration to the RAM-only copy, checks ACL, OFF controls, unchanged row counts and the new manifest, then destroys the copy. The photo STOP rehearsal is not run and production photo is never stopped.
+4. Apply on `…-clef-context-apply`. The preflight needs that restored proof; the readback needs 489, unchanged admissions, pilot OFF. On failure keep the additive SQL and the evidence. Never restore over production automatically.
+
+### Workers
+
+Only after the 489 readback. `scripts/clef-context-worker-closure.mjs <base> <head> <wrangler>` (Wrangler 4.153.0 dry runs, base `afa7e7b1`) finds seven production configs with different bytes and no configuration change. Calendar, Gmail and Telegram drain gain only `PGRST202` and three RPC names in shared sets (the script checks that); they are not released.
+
+Do not use the tracked deploy routes: the WhatsApp drain and Instagram routes rewrite secrets, cron or flags, and a TattooAI deploy overwrites live settings. A build from canonical is not used either: WhatsApp and TattooAI live sources are behind or beside it.
+
+`scripts/clef-worker-overlays.mjs` first reproduces each live module byte for byte from its source commit, then applies only what `scripts/clef-overlays/manifest.json` lists, with a SHA-256 before and after each file:
+
+| Worker | Live source | Overlay |
+| --- | --- | --- |
+| `vishar-whatsapp-webhook-production` | `284ea5f3` | account helper and `whatsapp.js` as approved; transposed hunks for the webhook and RPC allow-list; `PGRST202` |
+| `vishar-whatsapp-drain-production` | `f5ec5b36` | account helper, `whatsapp.js`, drain as approved; allow-list and `PGRST202` |
+| `vishar-instagram-production` | `afa7e7b1` | the approved files; equals the reviewed build |
+| `tattooai` | `3150ea3c` | the two Clef modules and diagnostics as approved; allow-list |
+
+A transposed hunk may add only lines the approved diff adds. TattooAI keeps `CLEF_REPLY_SHADOW=pilot` as live. No model call follows from it: the reservation it uses stays disabled, which the database gate and this operator check before every upload and promotion.
+
+Release, `.github/workflows/private-clef-workers-off.yml`:
+
+1. The apply is pinned in `scripts/private-clef-workers-off-db.json`: run `52549951202`, source `6d93353a`. Merge this by a reviewed change; CI on the canonical head must be green.
+2. The owner creates `release/private-crm-rc1787-backend-auth-clef-workers-off` at that head. This runs no release.
+3. The owner pushes one commit with the same tree whose whole message is the line `marker()` builds: canonical SHA, approved `46589f03`, database SHA and run, overlay manifest digest.
+4. The operator checks the DB run, the live 489 state and the prior versions, uploads all four with `deploy=false` and every binding inherited, and verifies them without traffic. Before each promotion it first rechecks the promoted Workers and both versions, then re-reads source, CI, database, deployment and settings, and sends nothing if those last reads are older than 30 seconds.
+5. On failure it restores only promotions it confirmed and still finds as it left them, and sends every deployment with `force=false`, and owns one only when the returned id, read back by that id, is exactly the requested version at 100%. A rollback counts only when the live deployment id is that owned one. `FOREIGN deployment` means someone else already put the prior version back. `UNKNOWN state` means a lost reply or another change. Neither is overwritten: check traffic by hand.
+
+Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. After an API promotion the TattooAI release workflow sees a non-Wrangler last deploy and needs that transition audited before its next release. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.

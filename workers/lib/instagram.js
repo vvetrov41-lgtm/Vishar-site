@@ -31,6 +31,7 @@
 // reference documents v25.0; tracking the newest version automatically would
 // change a production contract without review.
 
+import { providerAccountFingerprint } from './provider-account.js';
 import { statusClass } from './logging.js';
 
 export const INSTAGRAM_GRAPH_VERSION = 'v25.0';
@@ -499,6 +500,9 @@ export async function sendInstagramMessage({
     return { delivered: false, errorCode: 'instagram_message_invalid' };
   }
 
+  // Of the very id in the endpoint below.
+  const accountFingerprint = await providerAccountFingerprint('instagram', instagramUserId);
+
   let response;
   try {
     response = await fetchImpl(
@@ -552,7 +556,7 @@ export async function sendInstagramMessage({
 
   // Only the message id crosses back. The rest of Meta's response echoes the
   // recipient id, which must not reach the acknowledgement path.
-  return { delivered: true, providerMessageId };
+  return { delivered: true, providerMessageId, accountFingerprint };
 }
 
 // Webhook delivery for an Instagram Login account is enabled per account.

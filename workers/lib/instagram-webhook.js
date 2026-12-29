@@ -26,6 +26,7 @@
 //
 // Fields subscribed: messages, message_reactions, messaging_seen.
 
+import { providerAccountFingerprint, rpcWithAccount } from './provider-account.js';
 import { isInstagramMediaUrl, queueCommunicationMedia } from './communication-media.js';
 
 export const INSTAGRAM_WEBHOOK_PATH = '/webhook';
@@ -325,17 +326,18 @@ async function ingestEvent(event, entryAccountId, route, supabase, counters, rou
       skip(counters, 'cross_account');
       return;
     }
-    await supabase.rpc('record_communication_outbound_echo', {
-      p_artist_id: route.artist_id,
-      p_channel: 'instagram',
-      p_integration_key: route.integration_key,
-      p_external_contact_id: recipientId,
-      p_provider_message_id: normalised.mid,
-      p_provider_timestamp: providerTimestamp,
-      p_message_type: normalised.messageType,
-      p_body: normalised.body,
-      p_attachments: normalised.attachments,
-    });
+    await rpcWithAccount(supabase, 'service_record_communication_echo_with_account',
+      'record_communication_outbound_echo', {
+        p_artist_id: route.artist_id,
+        p_channel: 'instagram',
+        p_integration_key: route.integration_key,
+        p_external_contact_id: recipientId,
+        p_provider_message_id: normalised.mid,
+        p_provider_timestamp: providerTimestamp,
+        p_message_type: normalised.messageType,
+        p_body: normalised.body,
+        p_attachments: normalised.attachments,
+      }, await providerAccountFingerprint('instagram', entryAccountId));
     if (normalised.mediaUrl) {
       await queueCommunicationMedia(supabase, {
         artistId: route.artist_id, channel: 'instagram', integrationKey: route.integration_key,
@@ -374,18 +376,19 @@ async function ingestEvent(event, entryAccountId, route, supabase, counters, rou
     return;
   }
 
-  await supabase.rpc('record_communication_inbound_message', {
-    p_artist_id: route.artist_id,
-    p_channel: 'instagram',
-    p_integration_key: route.integration_key,
-    p_external_contact_id: senderId,
-    p_provider_message_id: normalised.mid,
-    p_provider_timestamp: providerTimestamp,
-    p_message_type: normalised.messageType,
-    p_body: normalised.body,
-    p_attachments: normalised.attachments,
-    p_provider_referral: normaliseReferral(event.message.referral ?? event.referral),
-  });
+  await rpcWithAccount(supabase, 'service_record_communication_inbound_with_account',
+    'record_communication_inbound_message', {
+      p_artist_id: route.artist_id,
+      p_channel: 'instagram',
+      p_integration_key: route.integration_key,
+      p_external_contact_id: senderId,
+      p_provider_message_id: normalised.mid,
+      p_provider_timestamp: providerTimestamp,
+      p_message_type: normalised.messageType,
+      p_body: normalised.body,
+      p_attachments: normalised.attachments,
+      p_provider_referral: normaliseReferral(event.message.referral ?? event.referral),
+    }, await providerAccountFingerprint('instagram', entryAccountId));
   if (normalised.mediaUrl) {
     await queueCommunicationMedia(supabase, {
       artistId: route.artist_id, channel: 'instagram', integrationKey: route.integration_key,

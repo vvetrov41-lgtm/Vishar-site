@@ -129,6 +129,24 @@ export const DELTAS = new Map([
       ['workers/lib/supabase.js', '100644', 'a0814be4f017bcd48b8790dbcbab194204ac61c7'],
     ],
   }],
+  // #1792: owner-target guard, still dormant. Exact R2 source/test overlay.
+  ['photo-canary-owner-scope-dormant', {
+    requiredMigrations: ['20261223084100', '20261225120000', '20261227100500', '20261228230000'],
+    preserveCatalogue: true,
+    toolCount: 224,
+    imageMaxBytes: 1048576,
+    previousActionVersion: '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8',
+    previousActionSource: 'ef59770019c97de83f341c3885ba3d1e61cd7c5e',
+    previousMcpVersion: '54fd6efb-03bd-44ff-8966-d8f9b937e44a',
+    previousRuntime: 'afa7e7b1466ccd47fc58b17834932939bae68045',
+    modules: ['mozjpeg_dec.wasm', 'mozjpeg_enc.wasm', 'vishar-mcp.js', 'webp_dec.wasm'],
+    overlay: [
+      ['scripts/test-mcp-image-canary.mjs', '100644', 'e1ce47e39bf84cdd8c27ba4ee713275a2ef42ac3'],
+      ['workers/lib/mcp-plugin-server.js', '100644', 'f416cfa7e91033605d4a4fb2d21bc779f137ad0a'],
+      ['workers/lib/mcp-private-image-read.js', '100644', '2d466f5be847bef8597c7dfbb9f4a08d8c9fb5e9'],
+      ['workers/lib/mcp-photo-canary-scope.js', '100644', '58f6bee9755ffdf318500f3e75f9fa83ea401d71'],
+    ],
+  }],
 ]);
 
 // Admission of photo-canary-dormant: the six canary functions exactly as
@@ -288,7 +306,7 @@ export function readinessSql(id) {
       case p.oid when to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)') then 'be95a859e921586456d77e92db5465d1df2db776fe977b8ca15898e87c26fdf0'
       else 'd5fd98a95f023b7292f7b88201bc98c405dee1cf053db079ad706b486b1df5c3' end)
     from pg_proc p where p.oid in (to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)'),to_regprocedure('public.gpt_list_conversation_images(uuid,integer)')))` : '';
-  return 'select ' + ledger + acl + (id === 'photo-canary-dormant' ? canaryReadiness() : '') + ' as available from supabase_migrations.schema_migrations where version in ('
+  return 'select ' + ledger + acl + (['photo-canary-dormant','photo-canary-owner-scope-dormant'].includes(id) ? canaryReadiness() : '') + ' as available from supabase_migrations.schema_migrations where version in ('
     + versions.map(v => "'" + v + "'").join(', ') + ')';
 }
 

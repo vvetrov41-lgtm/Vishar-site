@@ -14,6 +14,9 @@ on:
       - 'scripts/verify-mcp-auth-only-bundle.mjs'
       - 'scripts/verify-mcp-photo-dormant-bundle.mjs'
       - 'scripts/verify-mcp-photo-canary-bundle.mjs'
+      - 'scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs'
+      - 'scripts/verify-mcp-photo-owner-scope-annotations.mjs'
+      - 'scripts/test-mcp-photo-owner-scope-annotations.mjs'
       - 'scripts/test-mcp-image-canary.mjs'
       - 'supabase/tests/426_mcp_image_preview_canary_readiness.sql'
       - 'wrangler.mcp.production.toml'
@@ -90,4 +93,16 @@ jobs:
               node scripts/build-mcp-plugin-tools.mjs
             )
             node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-previous"
+          elif [ "$CATALOGUE_DELTA" = 'photo-canary-owner-scope-dormant' ]; then
+            node --test scripts/test-mcp-image-canary.mjs scripts/test-mcp-photo-owner-scope-annotations.mjs
+            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD" "$RUNNER_TEMP/mcp-owner-scope-stage"
+            # Historical #1779 canary and #1776 preview proofs retain original
+            # exact predecessor/candidate trees rather than accepting new bytes.
+            git worktree add --detach "$RUNNER_TEMP/mcp-canary-previous" 8f579c2f86fdaf38025d110c0c132d0759e601eb
+            git worktree add --detach "$RUNNER_TEMP/mcp-dormant-previous" f2f12b328dd4c13f2b9c464d9302c103ceb86fbd
+            for root in "$RUNNER_TEMP/mcp-canary-previous" "$RUNNER_TEMP/mcp-dormant-previous"; do
+              (cd "$root" && npm ci --ignore-scripts && node scripts/build-mcp-plugin-tools.mjs)
+            done
+            node scripts/verify-mcp-photo-canary-bundle.mjs "$RUNNER_TEMP/mcp-canary-previous" "$RUNNER_TEMP/mcp-previous"
+            node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-canary-previous"
           fi

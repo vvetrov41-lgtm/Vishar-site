@@ -60,6 +60,11 @@ on:
         required: false
         default: false
         type: boolean
+      clef_context_only:
+        description: Explicit owner-only Clef reply context schema, shadow OFF (also selects its backup stage)
+        required: false
+        default: false
+        type: boolean
       day30_only:
         description: Explicit owner-only Cover-up Guide Day30 migration and activation
         required: false
@@ -144,6 +149,8 @@ jobs:
           CLEF_FINANCE_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_FINANCE_APPLY_APPROVAL }}
           ARRIVAL_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_ARRIVAL_APPLY_APPROVAL }}
           PHOTO_CANARY_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_CANARY_APPLY_APPROVAL }}
+          CLEF_CONTEXT_ONLY: ${{ inputs.clef_context_only }}
+          CLEF_CONTEXT_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL }}
           DAY30_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_DAY30_APPLY_APPROVAL }}
           DAY21_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_DAY21_APPLY_APPROVAL }}
           CLEF_GOALS_PAID_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_GOALS_PAID_APPLY_APPROVAL }}
@@ -151,6 +158,9 @@ jobs:
           set -euo pipefail
           required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
 
+          if [ "${CLEF_CONTEXT_ONLY:-}" = 'true' ] && { [ "${PHOTO_CANARY_ONLY:-}" = 'true' ] || [ "${ARRIVAL_ONLY:-}" = 'true' ] || [ "${DAY30_ONLY:-}" = 'true' ] || [ "${DAY21_ONLY:-}" = 'true' ] || [ "${CLEF_GOALS_PAID_ONLY:-}" = 'true' ] || [ "${CLEF_FINANCE_ONLY:-}" = 'true' ] || [ "${CALENDAR_T09_ONLY:-}" = 'true' ] || [ "${T07_ONLY:-}" = 'true' ] || [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
+            echo 'Only one CLEF_CONTEXT database stage may be selected.' >&2; exit 1
+          fi
           if [ "${PHOTO_CANARY_ONLY:-}" = 'true' ] && { [ "${ARRIVAL_ONLY:-}" = 'true' ] || [ "${DAY30_ONLY:-}" = 'true' ] || [ "${DAY21_ONLY:-}" = 'true' ] || [ "${CLEF_GOALS_PAID_ONLY:-}" = 'true' ] || [ "${CLEF_FINANCE_ONLY:-}" = 'true' ] || [ "${CALENDAR_T09_ONLY:-}" = 'true' ] || [ "${T07_ONLY:-}" = 'true' ] || [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
             echo 'Only one PHOTO_CANARY database stage may be selected.' >&2; exit 1
           fi
@@ -187,7 +197,23 @@ jobs:
           fi
 
           # The one 20261223102841 apply. No push trigger names this ref.
-          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1770-backend-auth-clef-goals-paid-apply' ]]; then
+          if [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1787-backend-auth-clef-context-apply' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CLEF_CONTEXT_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
+              || [ "${CLEF_CONTEXT_APPLY_APPROVAL:-}" != "APPLY CLEF_CONTEXT 20261228240000:5e4ed6fafdb5ace3744e0fdc5a7a6340f02752c6a8c809cda22cf5094e53266d ONLY source=$GITHUB_SHA" ]; then
+              echo 'The CLEF_CONTEXT apply ref requires exact first-attempt owner approval.' >&2; exit 1
+            fi
+            required_phrase='APPLY_CLEF_CONTEXT_ONLY'
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1787-backend-auth-clef-context-dry-run' ]]; then
+            if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CLEF_CONTEXT_ONLY:-}" != 'true' ] \
+              || [ "$DEPLOY_REQUESTED" != 'false' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
+              || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ]; then
+              echo 'The CLEF_CONTEXT dry-run ref requires exact first-attempt owner dispatch.' >&2; exit 1
+            fi
+          elif [ "${CLEF_CONTEXT_ONLY:-}" = 'true' ] || [[ "$GITHUB_REF_NAME" == *-clef-context-* ]]; then
+            echo 'CLEF_CONTEXT stage and its exact refs are admitted only together.' >&2; exit 1
+          elif [[ "$GITHUB_REF_NAME" == 'release/private-crm-rc1770-backend-auth-clef-goals-paid-apply' ]]; then
             if [ "$GITHUB_EVENT_NAME" != 'workflow_dispatch' ] || [ "${CLEF_GOALS_PAID_ONLY:-}" != 'true' ] \
               || [ "$DEPLOY_REQUESTED" != 'true' ] || [ "$GITHUB_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] \
               || [ "$GITHUB_TRIGGERING_ACTOR" != "$GITHUB_REPOSITORY_OWNER" ] || [ "$GITHUB_RUN_ATTEMPT" != '1' ] \
@@ -484,7 +510,7 @@ jobs:
           test -z "$(git status --short)"
 
       - name: Verify automatic database-only exact canonical source and CI
-        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only || inputs.geo_only || inputs.t07_only || inputs.calendar_t09_only || inputs.clef_finance_only || inputs.day21_only || inputs.clef_goals_paid_only || inputs.day30_only || inputs.arrival_only || inputs.photo_canary_only
+        if: github.event_name == 'push' || inputs.image_snapshot_only || inputs.checkin_snapshot_only || inputs.attention_image_only || inputs.geo_only || inputs.t07_only || inputs.calendar_t09_only || inputs.clef_finance_only || inputs.day21_only || inputs.clef_goals_paid_only || inputs.day30_only || inputs.arrival_only || inputs.photo_canary_only || inputs.clef_context_only
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -594,6 +620,13 @@ jobs:
         run: node scripts/private-photo-canary-release.mjs --evidence
 
 
+      - name: Verify exact owner approval and pinned CLEF_CONTEXT dry run
+        if: inputs.clef_context_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEF_CONTEXT_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL }}
+        run: node scripts/private-clef-context-release.mjs --evidence
+
       - name: Verify exact owner approval and pinned DAY30 dry run
         if: inputs.day30_only && inputs.deploy
         env:
@@ -672,7 +705,7 @@ jobs:
         run: supabase db lint --local --schema public,crm_private --level error --fail-on error
 
       - name: Generate exact foundation-only manifest from clean local migrations
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only && !inputs.clef_context_only
         shell: bash
         run: |
           set -euo pipefail
@@ -800,6 +833,14 @@ jobs:
           [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
           node scripts/private-photo-canary-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
 
+      - name: Verify exact CLEF_CONTEXT migration ledger
+        if: inputs.clef_context_only
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
+          node scripts/private-clef-context-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
+
       - name: Verify exact DAY30 migration ledger
         if: inputs.day30_only
         shell: bash
@@ -816,7 +857,7 @@ jobs:
           [ "$PROJECT_REF" = 'vfjexhfdbrjmuxfdvbdx' ]
           node scripts/private-day21-release.mjs --stage "$RUNNER_TEMP/production-migrations.txt"
       - name: Stage approved ordered migration scope
-        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only
+        if: (github.event_name == 'push' || inputs.deploy) && !inputs.image_snapshot_only && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only && !inputs.clef_context_only
         shell: bash
         run: |
           set -euo pipefail
@@ -825,7 +866,7 @@ jobs:
 
 
       - name: Verify Today production lineage and approved pending migrations
-        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only
+        if: (github.event_name == 'push' || inputs.deploy || inputs.image_snapshot_only) && !inputs.checkin_snapshot_only && !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only && !inputs.clef_context_only
         shell: bash
         run: |
           set -euo pipefail
@@ -837,7 +878,7 @@ jobs:
           fi
 
       - name: Dry-run production migrations without seed
-        if: ${{ !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only }}
+        if: ${{ !inputs.attention_image_only && !inputs.geo_only && !inputs.t07_only && !inputs.calendar_t09_only && !inputs.clef_finance_only && !inputs.day21_only && !inputs.clef_goals_paid_only && !inputs.day30_only && !inputs.arrival_only && !inputs.photo_canary_only && !inputs.clef_context_only }}
         run: supabase db push --dry-run
 
       - name: Verify exact attention image batch dry run
@@ -914,6 +955,17 @@ jobs:
           supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/photo-canary-preview.txt"
           node scripts/private-photo-canary-release.mjs --preview "$RUNNER_TEMP/photo-canary-preview.txt"
 
+
+      - name: Verify exact CLEF_CONTEXT migration dry run
+        if: inputs.clef_context_only && !inputs.deploy
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          node scripts/private-clef-context-release.mjs --dry-state
+          supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/clef-context-preview.txt"
+          node scripts/private-clef-context-release.mjs --preview "$RUNNER_TEMP/clef-context-preview.txt"
 
       - name: Verify exact DAY30 migration dry run
         if: inputs.day30_only && !inputs.deploy
@@ -1126,6 +1178,26 @@ jobs:
         run: node scripts/private-photo-canary-release.mjs --preflight
 
 
+      - name: Verify production state before the CLEF_CONTEXT apply
+        if: inputs.clef_context_only && inputs.deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE_BACKUP_MODE: ${{ vars.CRM_PRODUCTION_IMAGE_BACKUP_MODE }}
+          IMAGE_BACKUP_WORKFLOW_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_WORKFLOW_RUN_ID }}
+          IMAGE_BACKUP_VPS_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          IMAGE_BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
+          IMAGE_BACKUP_RUN_ID: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RUN_ID }}
+          IMAGE_BACKUP_SOURCE_SHA: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_SOURCE_SHA }}
+          IMAGE_BACKUP_RECEIPT_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SHA256 }}
+          IMAGE_BACKUP_RECEIPT_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_B64 }}
+          IMAGE_BACKUP_RECEIPT_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RECEIPT_SIGNATURE_B64 }}
+          IMAGE_BACKUP_RESTORE_PUBLIC_KEY: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PUBLIC_KEY }}
+          IMAGE_BACKUP_RESTORE_PROOF_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_PROOF_B64 }}
+          IMAGE_BACKUP_RESTORE_SIGNATURE_B64: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_RESTORE_SIGNATURE_B64 }}
+          CLEF_CONTEXT_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL }}
+        run: node scripts/private-clef-context-release.mjs --preflight
+
+
       - name: Verify production state before the DAY30 apply
         if: inputs.day30_only && inputs.deploy
         env:
@@ -1182,6 +1254,7 @@ jobs:
           CLEF_FINANCE_ONLY: ${{ inputs.clef_finance_only }}
           ARRIVAL_ONLY: ${{ inputs.arrival_only }}
           PHOTO_CANARY_ONLY: ${{ inputs.photo_canary_only }}
+          CLEF_CONTEXT_ONLY: ${{ inputs.clef_context_only }}
           DAY30_ONLY: ${{ inputs.day30_only }}
           DAY21_ONLY: ${{ inputs.day21_only }}
           CLEF_GOALS_PAID_ONLY: ${{ inputs.clef_goals_paid_only }}
@@ -1230,6 +1303,10 @@ jobs:
           if [ "$PHOTO_CANARY_ONLY" = 'true' ]; then
             supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/photo-canary-before-push.txt"
             node scripts/private-photo-canary-release.mjs --preview "$RUNNER_TEMP/photo-canary-before-push.txt"
+          fi
+          if [ "$CLEF_CONTEXT_ONLY" = 'true' ]; then
+            supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/clef-context-before-push.txt"
+            node scripts/private-clef-context-release.mjs --preview "$RUNNER_TEMP/clef-context-before-push.txt"
           fi
           if [ "$DAY30_ONLY" = 'true' ]; then
             supabase db push --dry-run 2>&1 | tee "$RUNNER_TEMP/day30-before-push.txt"
@@ -1297,6 +1374,12 @@ jobs:
           PHOTO_CANARY_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_CANARY_APPLY_APPROVAL }}
         run: node scripts/private-photo-canary-release.mjs --readback
 
+
+      - name: Read back the CLEF_CONTEXT apply
+        if: always() && inputs.clef_context_only && inputs.deploy
+        env:
+          CLEF_CONTEXT_APPLY_APPROVAL: ${{ vars.CRM_PRODUCTION_CLEF_CONTEXT_APPLY_APPROVAL }}
+        run: node scripts/private-clef-context-release.mjs --readback
 
       - name: Read back the DAY30 apply
         if: always() && inputs.day30_only && inputs.deploy
@@ -1415,6 +1498,7 @@ jobs:
           CLEF_FINANCE_ONLY: ${{ inputs.clef_finance_only }}
           ARRIVAL_ONLY: ${{ inputs.arrival_only }}
           PHOTO_CANARY_ONLY: ${{ inputs.photo_canary_only }}
+          CLEF_CONTEXT_ONLY: ${{ inputs.clef_context_only }}
           DAY30_ONLY: ${{ inputs.day30_only }}
           DAY21_ONLY: ${{ inputs.day21_only }}
           CLEF_GOALS_PAID_ONLY: ${{ inputs.clef_goals_paid_only }}
@@ -1439,6 +1523,7 @@ jobs:
           test "$CLEF_FINANCE_ONLY" = false
           test "$ARRIVAL_ONLY" = false
           test "$PHOTO_CANARY_ONLY" = false
+          [[ "${CLEF_CONTEXT_ONLY:-false}" = false || "$BACKUP_ONLY" = true ]]
           test "$DAY30_ONLY" = false
           test "$DAY21_ONLY" = false
           test "$CLEF_GOALS_PAID_ONLY" = false
@@ -1512,4 +1597,5 @@ jobs:
           BACKUP_SSH_KNOWN_HOSTS: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_KNOWN_HOSTS }}
           BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
           BACKUP_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
+          BACKUP_STAGE: ${{ inputs.clef_context_only && 'clef_context' || '' }}
         run: python3 -B scripts/private-crm-ci-encrypted-backup.py
