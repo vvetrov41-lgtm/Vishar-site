@@ -19,39 +19,64 @@ set local statement_timeout = '15s';
 
 create table crm_private.communication_send_accounts (
   outbox_id uuid primary key references public.integration_outbox(id) on delete cascade,
+  -- The lease and the message as they were claimed.
+  worker_id text not null,
+  leased_at timestamptz not null,
+  message_id uuid not null,
+  artist_id uuid not null,
+  client_id uuid,
+  conversation_id uuid not null,
+  channel text not null,
   integration_key text not null,
-  -- Set when the send intent is recorded for that same account.
+  -- Set when the send intent is recorded for that same lease and message.
   intent_at timestamptz
 );
 alter table crm_private.communication_send_accounts enable row level security;
 revoke all on crm_private.communication_send_accounts from public, anon, authenticated, service_role;
 
+-- Whether the claimed message still is what was claimed: same artist, client,
+-- conversation, channel and key.
+create function crm_private.communication_send_tuple_holds(p_send crm_private.communication_send_accounts)
+returns boolean
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  select exists (
+    select 1 from public.communication_messages m
+    join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
+    where m.id = p_send.message_id and m.artist_id = p_send.artist_id
+      and m.channel::text = p_send.channel and c.id = p_send.conversation_id
+      and c.client_id is not distinct from p_send.client_id and c.integration_key = p_send.integration_key);
+$$;
+revoke all on function crm_private.communication_send_tuple_holds(crm_private.communication_send_accounts) from public, anon, authenticated, service_role;
+
 -- The Worker checks its signed route against the account the claim returned, so
--- that is the one snapshotted. If it moved before the intent, nothing is proven.
+-- that is the one snapshotted. If anything moved before the intent, nothing is proven.
 create function crm_private.record_communication_send_account()
 returns trigger
 language plpgsql
 security definer
 set search_path = pg_catalog, public, crm_private
 as $$
-declare
-  v_key text;
 begin
-  select c.integration_key into v_key
-  from public.communication_messages m
-  join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
-  where m.id = new.communication_message_id and m.artist_id = new.artist_id;
-
   if new.provider_send_started_at is null then
-    if new.status = 'leased' and (old.status is distinct from 'leased' or new.leased_at is distinct from old.leased_at) then
+    if new.status = 'leased' and (old.status is distinct from 'leased' or new.leased_at is distinct from old.leased_at
+        or new.leased_by is distinct from old.leased_by) then
       delete from crm_private.communication_send_accounts where outbox_id = new.id;
-      if v_key is not null then
-        insert into crm_private.communication_send_accounts (outbox_id, integration_key) values (new.id, v_key);
-      end if;
+      insert into crm_private.communication_send_accounts
+        (outbox_id, worker_id, leased_at, message_id, artist_id, client_id, conversation_id, channel, integration_key)
+      select new.id, new.leased_by, new.leased_at, m.id, m.artist_id, c.client_id, c.id, m.channel::text, c.integration_key
+      from public.communication_messages m
+      join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
+      where m.id = new.communication_message_id and m.artist_id = new.artist_id;
     end if;
   elsif old.provider_send_started_at is null then
-    update crm_private.communication_send_accounts set intent_at = clock_timestamp()
-      where outbox_id = new.id and integration_key = v_key;
+    update crm_private.communication_send_accounts s set intent_at = clock_timestamp()
+      where s.outbox_id = new.id and s.worker_id = new.leased_by and s.leased_at = new.leased_at
+        and s.message_id = new.communication_message_id and new.lease_expires_at > clock_timestamp()
+        and crm_private.communication_send_tuple_holds(s);
     if not found then
       delete from crm_private.communication_send_accounts where outbox_id = new.id;
     end if;
@@ -80,6 +105,8 @@ begin
     select v_job.communication_message_id, s.integration_key
     from crm_private.communication_send_accounts s
     where s.outbox_id = p_outbox_id and s.intent_at is not null
+      and s.message_id = v_job.communication_message_id
+      and crm_private.communication_send_tuple_holds(s)
       and not exists (
         select 1 from public.communication_messages other
         join crm_private.communication_message_accounts a on a.message_id = other.id
@@ -195,9 +222,11 @@ begin
 end;
 $$;
 
--- The legacy acknowledgement does everything it did. The fingerprint is kept only
--- for this worker's live lease and recorded intent, and only if an echo that got
--- there first names the same account. The echo takes the same lock.
+-- The legacy acknowledgement does everything it did and returns what it returned.
+-- The fingerprint is kept only while the claimed lease is live and the claimed
+-- message unchanged, if an echo that got there first proves the same tuple and
+-- account, and the message ends up holding this very receipt. The echo takes the
+-- same lock.
 create function public.service_record_outbox_result_with_account(
   p_outbox_id uuid, p_worker_id text, p_succeeded boolean,
   p_provider_message_id text default null, p_error_code text default null,
@@ -211,6 +240,8 @@ declare
   v_job public.integration_outbox%rowtype;
   v_artist_id uuid;
   v_kind public.outbox_kind;
+  v_send crm_private.communication_send_accounts%rowtype;
+  v_receipt text := nullif(btrim(coalesce(p_provider_message_id, '')), '');
   v_proven boolean := false;
   v_result jsonb;
 begin
@@ -221,23 +252,33 @@ begin
   if v_kind is null or v_kind not in ('whatsapp_message', 'instagram_message') then
     raise exception 'a message outbox job is required' using errcode = '22023';
   end if;
-  if p_succeeded and p_provider_message_id is not null then
+  if p_succeeded and v_receipt is not null then
     perform pg_catalog.pg_advisory_xact_lock(
-      pg_catalog.hashtextextended(v_artist_id::text || ':' || p_provider_message_id, 0));
+      pg_catalog.hashtextextended(v_artist_id::text || ':' || v_receipt, 0));
     select * into v_job from public.integration_outbox o where o.id = p_outbox_id for update;
-    v_proven := v_job.status = 'leased' and v_job.leased_by = p_worker_id
-      and v_job.provider_send_started_at is not null
-      and exists (select 1 from crm_private.communication_send_accounts s
-        where s.outbox_id = p_outbox_id and s.intent_at is not null)
+    -- No rebind between this check and the acknowledgement.
+    perform 1 from public.communication_messages m
+    join public.communication_conversations c on c.id = m.conversation_id
+    where m.id = v_job.communication_message_id
+    for no key update of m, c;
+    select * into v_send from crm_private.communication_send_accounts s where s.outbox_id = p_outbox_id;
+    v_proven := coalesce(v_job.status = 'leased' and v_job.leased_by = p_worker_id
+        and v_send.worker_id = p_worker_id and v_send.leased_at = v_job.leased_at
+        and v_job.lease_expires_at > clock_timestamp()
+        and v_job.provider_send_started_at is not null and v_send.intent_at is not null
+        and v_send.message_id = v_job.communication_message_id, false)
+      and crm_private.communication_send_tuple_holds(v_send)
       and not exists (
-        select 1 from public.communication_messages sent
-        join public.communication_messages echo on echo.artist_id = sent.artist_id
-          and echo.channel = sent.channel and echo.provider_message_id = p_provider_message_id
-          and echo.id <> sent.id
-        left join crm_private.communication_account_evidence e on e.message_id = echo.id
-        where sent.id = v_job.communication_message_id
-          and (e.account_fingerprint is distinct from p_account_fingerprint
-            or e.conversation_id is distinct from sent.conversation_id));
+        select 1 from public.communication_messages echo
+        where echo.artist_id = v_send.artist_id and echo.channel::text = v_send.channel
+          and echo.provider_message_id = v_receipt and echo.id <> v_send.message_id
+          and not exists (
+            select 1 from crm_private.communication_account_evidence e
+            where e.message_id = echo.id and e.account_fingerprint = p_account_fingerprint
+              and e.artist_id = v_send.artist_id and e.client_id is not distinct from v_send.client_id
+              and e.conversation_id = v_send.conversation_id and echo.conversation_id = v_send.conversation_id
+              and e.channel = v_send.channel and e.integration_key = v_send.integration_key
+              and e.provider_message_id = v_receipt));
   end if;
 
   if v_kind = 'whatsapp_message' then
@@ -247,7 +288,10 @@ begin
     v_result := public.record_communication_outbox_result(p_outbox_id, p_worker_id, p_succeeded,
       p_provider_message_id, p_error_code);
   end if;
-  if v_proven and v_result ->> 'status' = 'succeeded' then
+  -- The acknowledgement keeps a provider id the message already had.
+  if v_proven and v_result ->> 'status' = 'succeeded' and exists (
+    select 1 from public.communication_messages m
+    where m.id = v_send.message_id and m.provider_message_id = v_receipt) then
     perform crm_private.record_account_evidence(v_job.communication_message_id, p_account_fingerprint);
   end if;
   return v_result;
@@ -282,7 +326,7 @@ $migration$;
 create function crm_private.clef_reply_turns(
   p_message_id uuid, p_occurred_at timestamptz, p_client_id uuid, p_artist_id uuid,
   p_conversation_id uuid, p_channel text, p_integration_key text,
-  out turns jsonb, out complete boolean
+  out turns jsonb, out complete boolean, out current_proven boolean
 )
 language sql
 stable
@@ -313,7 +357,8 @@ as $$
   )
   select jsonb_agg(jsonb_build_object('speaker', j.speaker, 'text', j.text) order by j.at, j.id)
       filter (where j.id = p_message_id or j.proven),
-    coalesce(bool_and(j.proven and not coalesce(j.cut, false)), false)
+    coalesce(bool_and(j.proven and not coalesce(j.cut, false)), false),
+    coalesce(bool_or(j.proven) filter (where j.id = p_message_id), false)
   from judged j;
 $$;
 revoke all on function crm_private.clef_reply_turns(uuid, timestamptz, uuid, uuid, uuid, text, text) from public, anon, authenticated, service_role;
@@ -345,6 +390,7 @@ declare
   v_deposit_outstanding boolean;
   v_pending_booking boolean;
   v_open_follow_up boolean;
+  v_proven boolean;
 begin
   if not crm_private.is_service_backend() then
     raise exception 'backend only' using errcode = '42501';
@@ -393,7 +439,7 @@ begin
     return jsonb_build_object('status', 'budget');
   end if;
 
-  select t.turns, t.complete into v_turns, v_complete
+  select t.turns, t.complete, t.current_proven into v_turns, v_complete, v_proven
   from crm_private.clef_reply_turns(v_event.message_id, v_event.occurred_at, v_event.job_client_id,
     v_event.job_artist_id, v_event.conversation_id, v_event.channel, v_event.integration_key) t;
 
@@ -420,8 +466,10 @@ begin
         or f.project_id in (select p.id from public.projects p
           where p.client_id = v_event.job_client_id and p.artist_id = v_event.job_artist_id)));
 
-  -- Stated only when the records show it; anything between is unknown.
+  -- Stated only when the records show it, and only for a message proven to an
+  -- account and tuple; anything between is unknown.
   v_relationship := case
+    when not v_proven then 'unknown'
     when exists (select 1 from public.projects p
         where p.client_id = v_event.job_client_id and p.artist_id = v_event.job_artist_id)
       or exists (select 1 from public.sessions s

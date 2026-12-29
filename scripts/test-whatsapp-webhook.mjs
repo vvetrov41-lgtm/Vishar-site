@@ -673,7 +673,7 @@ await test('a reaction keeps its target and removal, and is never recorded unbou
   const names = [];
   const older = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp');
     names.push(name);
-    throw Object.assign(new Error('missing'), { status: 404 });
+    throw Object.assign(new Error('missing'), { status: 404, supabaseCode: 'PGRST202' });
   } };
   const response = await handleWhatsappWebhook(postRequest(payloadFor({
     messages: [reaction('wamid.SYNTHETICREACTION03', {})] }), V_SECRET), env(), older);

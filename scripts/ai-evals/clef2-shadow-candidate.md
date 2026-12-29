@@ -111,6 +111,8 @@ The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete
 
 - Account identity is a SHA256 of `vishar-provider-account:v1:<channel>:<id>`: the `phone_number_id` or professional account of a verified webhook entry, or the one in the send endpoint. It is private, append-only and never sent to the model or logged. A plain hash of a numeric id hides it from casual reading, not from guessing.
 - Context is the newest five non-reaction messages. Only text proven to the current message's account is supplied; an unknown, other-account, cut or media item keeps it incomplete. Older history outside the window does not.
+- A send is proven only for the claimed lease while it is live, the claimed artist, client, conversation, channel and key, and a message that ends up holding that exact receipt. An unproven current message states no relationship.
+- The old RPC is retried only on PostgREST's 404 `PGRST202`; a failed hash records nothing and changes no send.
 - Unstamped paths stay unknown: reactions, applied booking-card taps, Instagram booking quick replies, anything stored before the Worker release. A send whose early echo is unknown or of another account is left unproven.
 - `existing_enquiry` is a relationship of its own. The model also gets open booking, deposit and follow-up booleans. A question, an actionable request, or a deferral with something open is not closed whatever the model says.
-- Order: apply the migration, then release the Workers. A new Worker against the old database falls back to the old RPCs on 404 and records no account. The pilot's six calls are used up; another run needs its own admission.
+- Order: apply the migration, then release the Workers. A new Worker against the old database falls back to the old RPCs on `PGRST202` and records no account. The pilot's six calls are used up; another run needs its own admission.
