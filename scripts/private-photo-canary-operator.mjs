@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {pathToFileURL} from 'node:url';
+import {readinessSql} from './mcp-catalogue-delta.mjs';
 const DB='https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const API='https://api.cloudflare.com/client/v4/accounts/';
 const sha=x=>createHash('sha256').update(x).digest('hex');
@@ -37,12 +38,13 @@ export function assertState(s){
  need(s.state===state&&s.active_slot===active,'Canary state and immutable event history disagree');
  return {state,active,verified,count:s.events.length};
 }
-export async function operator(a,p,rpc,checkRuntime){
+export async function operator(a,p,rpc,checkRuntime,checkClosed){
  const before=assertState(await rpc('service_read_image_preview_canary',{}));
- if(a==='read')return before;
+ if(a==='read'){if(before.state==='CLOSED'){await checkClosed();return {...before,zero_permits:true}}return before}
  if(a.startsWith('admit')){
   need((a==='admit1'&&before.state==='CLOSED')||(a==='admit2'&&before.state==='CLAIMED'&&before.active===1&&before.verified),'Admission phase refused');
   await checkRuntime(p.runtime_version);
+  if(a==='admit1')await checkClosed();
  } else if(a.startsWith('verify'))need(before.state==='CLAIMED'&&before.active===slot(a)&&!before.verified,'Verification phase refused');
  else need(a==='stop','Invalid operation');
  const name=a==='stop'?'service_stop_image_preview_canary':a.startsWith('admit')?'service_admit_image_preview_canary':'service_verify_image_preview_canary';
@@ -61,10 +63,10 @@ export async function operator(a,p,rpc,checkRuntime){
  }catch{throw new GuardError('UNKNOWN: mutation or readback not confirmed; never retry automatically. STOP unconfirmed unless independently read back.')}
 }
 async function main(){
- const e=process.env,a=e.OPERATION,raw=e.PHOTO_PAYLOAD||'';
- need(actions.includes(a)&&e.GITHUB_EVENT_NAME==='workflow_dispatch'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_REF_NAME==='release/private-crm-rc1779-backend-auth-photo-canary-operator-'+a&&/^[0-9a-f]{40}$/.test(e.GITHUB_SHA||'')&&e.GITHUB_SHA===e.APPROVED_SHA,'Exact owner operation refused');
+ const e=process.env,a=e.GITHUB_REF_NAME?.split('-').at(-1),raw=e.PHOTO_PAYLOAD||'';
+ need(actions.includes(a)&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_REF_NAME==='release/private-crm-rc1779-backend-auth-photo-canary-operator-'+a&&/^[0-9a-f]{40}$/.test(e.GITHUB_SHA||'')&&/^[0-9a-f]{40}$/.test(e.APPROVED_SHA||'')&&e.GITHUB_SHA!==e.APPROVED_SHA,'Exact owner operation refused');
  const p=parsePayload(a,raw);
- need(e.PHOTO_APPROVAL===('PHOTO_CANARY '+a+' source='+e.GITHUB_SHA+' payload='+ (raw?sha(raw):'none')),'Exact protected approval absent');
+ need(e.PHOTO_APPROVAL===('PHOTO_CANARY '+a+' source='+e.APPROVED_SHA+' marker='+e.GITHUB_SHA+' payload='+ (raw?sha(raw):'none')),'Exact protected approval absent');
  need(e.SUPABASE_URL===DB&&/^sb_secret_[A-Za-z0-9_-]+$/.test(e.SUPABASE_SECRET_KEY||''),'Production RPC target refused');
  async function rpc(name,body){
   const r=await fetch(DB+'/rest/v1/rpc/'+name,{method:'POST',headers:{apikey:e.SUPABASE_SECRET_KEY,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)});
@@ -79,6 +81,14 @@ async function main(){
   need(v.id===version&&Array.isArray(b),'Runtime bindings unavailable');
   for(const [name,text] of [['VISHAR_ENVIRONMENT','production'],['SUPABASE_URL',DB],['MCP_PRIVATE_IMAGE_PREVIEW_ENABLED','false'],['MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED','true']])need(b.filter(x=>x.name===name).length===1&&b.find(x=>x.name===name)?.text===text,'Unexpected live canary binding');
  }
- const result=await operator(a,p,rpc,checkRuntime);console.log('PHOTO_CANARY '+JSON.stringify(result));
+ async function checkClosed(){
+  need(e.SUPABASE_ACCESS_TOKEN,'Existing protected read-only management credential unavailable');
+  const r=await fetch('https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query',{
+    method:'POST',headers:{Authorization:'Bearer '+e.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},
+    body:JSON.stringify({query:readinessSql('photo-canary-dormant'),read_only:true}),redirect:'error',signal:AbortSignal.timeout(15000)});
+  need(r.ok,'Canary closed readiness unavailable');
+  const rows=await r.json();need(Array.isArray(rows)&&rows.length===1&&rows[0]?.available===true,'Canary CLOSED/zero-permit exact readiness refused');
+ }
+ const result=await operator(a,p,rpc,checkRuntime,checkClosed);console.log('PHOTO_CANARY '+JSON.stringify(result));
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)main().catch(err=>{console.error(err instanceof GuardError?err.message:'Protected canary operation refused');process.exitCode=1});
