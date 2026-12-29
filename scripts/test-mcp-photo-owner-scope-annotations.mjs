@@ -7,6 +7,10 @@ const binding={name:'synthetic',type:'plain_text',text:'false'};
 const baselineSettings={annotations:retained,bindings:[binding],compatibility_date:'2026-08-22',logpush:false};
 const before={mode:'before',settings:baselineSettings,current:{id:PREVIOUS_DEPLOYMENT,versions:[{version_id:PREVIOUS_VERSION,percentage:100}]},version:{id:PREVIOUS_VERSION,annotations:prior,resources:{bindings:[binding]}},baseline:null};
 const digest=verifyPhotoOwnerScopeIdentity(before);
+// Synthetic settings cannot equal the private pinned baseline. Reject predeploy
+// even with otherwise exact prior version and retained upload annotations.
+assert.throws(()=>verifyPhotoOwnerScopeIdentity({...before,mode:'predeploy',baseline:digest}),/photo_owner_scope_identity_conflict/);
+assert.throws(()=>verifyPhotoOwnerScopeIdentity({...before,mode:'predeploy',baseline:EXPECTED_INITIAL_DIGEST}),/photo_owner_scope_identity_conflict/);
 assert.doesNotThrow(()=>assertObservedBaseline(EXPECTED_INITIAL_DIGEST));
 assert.throws(()=>assertObservedBaseline(digest),/photo_owner_scope_identity_conflict/);
 const candidate='11111111-1111-4111-8111-111111111111',deployment='22222222-2222-4222-8222-222222222222',restored='33333333-3333-4333-8333-333333333333';

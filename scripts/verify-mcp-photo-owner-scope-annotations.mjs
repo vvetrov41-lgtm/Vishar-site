@@ -19,7 +19,7 @@ const same=(a,b)=>isDeepStrictEqual(stable(a),stable(b));
 const requireIdentity=ok=>{if(!ok)throw Error('photo_owner_scope_identity_conflict')};
 export function assertObservedBaseline(digest){requireIdentity(digest===EXPECTED_INITIAL_DIGEST)}
 export function verifyPhotoOwnerScopeIdentity({mode,settings,current,version,expectedDeployment,expectedVersion,approvedSource,releaseMessage,baseline}){
- requireIdentity(['before','after','rollback'].includes(mode));
+ requireIdentity(['before','predeploy','after','rollback'].includes(mode));
  requireIdentity(!!settings&&typeof settings==='object'&&!Array.isArray(settings)&&!!current&&!!version);
  const {annotations,...nonannotation}=settings;
  const bindings=version?.resources?.bindings;
@@ -29,8 +29,8 @@ export function verifyPhotoOwnerScopeIdentity({mode,settings,current,version,exp
  requireIdentity(same(bindings.map(b=>b.name).sort(),nonannotation.bindings.map(b=>b.name).sort()));
  requireIdentity(uuid.test(current.id??'')&&current.versions?.length===1&&current.versions[0]?.percentage===100);
  const digest=createHash('sha256').update(JSON.stringify(stable({settings:{...nonannotation,bindings:sorted(nonannotation.bindings)},bindings:sorted(bindings)}))).digest('hex');
- if(mode==='before'){
-  requireIdentity(baseline===null&&current.id===PREVIOUS_DEPLOYMENT&&current.versions[0].version_id===PREVIOUS_VERSION&&version.id===PREVIOUS_VERSION);
+ if(mode==='before'||mode==='predeploy'){
+  requireIdentity((mode==='before'?baseline===null:baseline===EXPECTED_INITIAL_DIGEST&&digest===baseline)&&current.id===PREVIOUS_DEPLOYMENT&&current.versions[0].version_id===PREVIOUS_VERSION&&version.id===PREVIOUS_VERSION);
   requireIdentity(same(annotations,retained)&&same(version.annotations,prior));
  }else{
   requireIdentity(typeof baseline==='string'&&/^[0-9a-f]{64}$/.test(baseline)&&digest===baseline);

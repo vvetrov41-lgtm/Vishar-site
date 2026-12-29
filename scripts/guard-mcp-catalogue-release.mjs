@@ -90,10 +90,19 @@ async function main() {
     await guardedRelease({
       previousVersion, previousSource,
       source: e.APPROVED_SHA, message: e.MCP_RELEASE_MESSAGE,
-      beforeMutation: () => requireMutationBudget(deadline),
+      beforeMutation: () => {
+        requireMutationBudget(deadline);
+        if(ownerScope){
+          verifyDeployRoot();
+          // Outside the deployment/receipt try-block: any conflict aborts
+          // with zero CLI invocation. Last authenticated check before upload.
+          run(join(e.RUNNER_TEMP,'check-worker.mjs'),['predeploy']);
+          requireMutationBudget(deadline);
+        }
+      },
       beginRecovery: () => { phaseDeadline = deadline; },
       deploy: () => {
-        verifyDeployRoot();
+        if(!ownerScope)verifyDeployRoot();
         execFileSync(command, args, { cwd:deployRoot, stdio: 'inherit', timeout: timeout(240000), env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
         return readFileSync(receipt, 'utf8');
       },
