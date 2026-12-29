@@ -107,4 +107,18 @@ const booked={relationship:'known_client',confirmedBooking:true};
 for(const text of ['Where are you based?','Куда мне приехать завтра на сеанс?','How do I get to the studio tomorrow?'])
   assert.deepEqual(pick(text,'review',booked).slice(2),['existing_request','server_rule'],text);
 assert.deepEqual(pick('Where are you based?','review',{relationship:'known_client'}).slice(2),['review','abstained']);
+// A first contact's greeting is owed a reply even when the model abstained.
+assert.deepEqual(pick('Hi','review').slice(0,2),['reply_required','server_rule']);
+// A decision asked about work on file is an existing request despite abstention,
+// with or without the older context.
+const onFile={relationship:'known_client',workOnFile:true};
+for(const text of ['Can I change the date of my session?','Did you get my deposit?','Is there parking near the studio?',
+  'Сколько составит оплата за сеанс?','Можно поправить эскиз'])
+  for(const over of [onFile,{relationship:'existing_enquiry'},{...onFile,contextComplete:false}])
+    assert.deepEqual(pick(text,'review',over),['reply_required',pick(text,'review',over)[1],'existing_request','server_rule'],text);
+// Another piece, no question, nothing on file or an unknown person: the model's answer stands.
+for(const [text,over] of [['Can I book another tattoo?',onFile],['Хочу новую тату, когда есть свободные даты?',onFile],
+  ['Paid the deposit, thanks',onFile],['Is there parking?',{relationship:'known_client'}],['Is there parking?',{relationship:'unknown'}]])
+  assert.equal(pick(text,'review',over).at(2),'review',text);
+assert.equal(pick('Can I book a date for it?','new_enquiry',onFile).at(2),'new_enquiry');
 console.log('PASS: 15 EN/RU synthetic vectors, combined six-question plan, independent reply preservation, reaction admission and fail-open validation.');

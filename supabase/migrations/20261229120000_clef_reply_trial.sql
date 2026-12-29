@@ -7,8 +7,9 @@
 -- pilot, its admissions, ledger and evidence are not read for budget, changed or
 -- reset; its ledger is read only so that no message is ever asked about twice.
 --
--- A message qualifies only if it arrived after the enable, the current writer job
--- holds its live claim, and the account it was seen on was recorded then.
+-- The enable pins one provider account by the fingerprint the Worker recorded for
+-- it. A message qualifies only if it arrived after the enable, the current writer
+-- job holds its live claim, and it is a readable turn proven to be on that account.
 -- Observation only: nothing reads the result. No card, reply, send or reminder.
 set local lock_timeout = '2s';
 set local statement_timeout = '15s';
@@ -19,17 +20,49 @@ create table crm_private.clef_reply_trial_admission (
   artist_id uuid,
   integration_key text,
   channel text check (channel in ('whatsapp', 'instagram')),
+  -- Copied by the operator from recorded account evidence, never typed from an id.
+  account_fingerprint text check (account_fingerprint ~ '^[0-9a-f]{64}$'),
+  -- The integration row as it was at the enable.
+  integration_id uuid,
   -- Both set by the database at the first enable.
   first_enabled_at timestamptz,
   expires_at timestamptz,
   -- Disabling is final.
   stopped_at timestamptz,
   check (not enabled or (artist_id is not null and integration_key is not null and channel is not null
+    and account_fingerprint is not null and integration_id is not null
     and first_enabled_at is not null and expires_at is not null and stopped_at is null))
 );
 alter table crm_private.clef_reply_trial_admission enable row level security;
 revoke all on crm_private.clef_reply_trial_admission from public, anon, authenticated, service_role;
 insert into crm_private.clef_reply_trial_admission default values;
+
+-- Whether the pinned account still is the one behind that enabled integration.
+-- Instagram names its account in the integration. WhatsApp does not, so there the
+-- proof is the recorded evidence alone: nothing newer or later may name another.
+create function crm_private.clef_reply_trial_account_holds(
+  p_integration_id uuid, p_artist_id uuid, p_integration_key text, p_channel text,
+  p_fingerprint text, p_since timestamptz
+) returns boolean
+language sql
+volatile
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  select exists (select 1 from public.artist_integrations i
+      where i.id = p_integration_id and i.artist_id = p_artist_id and i.integration_key = p_integration_key
+        and i.integration_type::text = p_channel and i.is_enabled
+        and (p_channel <> 'instagram' or coalesce(p_fingerprint = encode(sha256(convert_to(
+          'vishar-provider-account:v1:instagram:' || (i.configuration ->> 'instagram_user_id'), 'UTF8')), 'hex'), false)))
+    and coalesce((select e.account_fingerprint = p_fingerprint from crm_private.communication_account_evidence e
+      where e.artist_id = p_artist_id and e.integration_key = p_integration_key and e.channel = p_channel
+      order by e.recorded_at desc limit 1), false)
+    and not exists (select 1 from crm_private.communication_account_evidence e
+      where e.artist_id = p_artist_id and e.integration_key = p_integration_key and e.channel = p_channel
+        and e.account_fingerprint <> p_fingerprint and e.recorded_at >= p_since);
+$$;
+revoke all on function crm_private.clef_reply_trial_account_holds(uuid, uuid, text, text, text, timestamptz)
+  from public, anon, authenticated, service_role;
 
 create function crm_private.stamp_clef_reply_trial_admission()
 returns trigger
@@ -43,19 +76,25 @@ begin
     if not new.enabled then
       new.first_enabled_at := null;
       new.expires_at := null;
+      new.integration_id := null;
       return new;
     end if;
-    if not exists (select 1 from public.artist_integrations i
-        where i.artist_id = new.artist_id and i.integration_key = new.integration_key
-          and i.integration_type::text = new.channel and i.is_enabled) then
-      raise exception 'the trial needs one enabled integration of that artist and channel' using errcode = '23514';
+    select i.id into new.integration_id from public.artist_integrations i
+    where i.artist_id = new.artist_id and i.integration_key = new.integration_key
+      and i.integration_type::text = new.channel and i.is_enabled;
+    if not crm_private.clef_reply_trial_account_holds(new.integration_id, new.artist_id, new.integration_key,
+        new.channel, new.account_fingerprint, clock_timestamp()) then
+      raise exception 'the trial needs one enabled integration and the recorded current account behind it'
+        using errcode = '23514';
     end if;
     new.first_enabled_at := clock_timestamp();
     new.expires_at := new.first_enabled_at + interval '48 hours';
     return new;
   end if;
-  if (new.artist_id, new.integration_key, new.channel, new.first_enabled_at, new.expires_at)
-      is distinct from (old.artist_id, old.integration_key, old.channel, old.first_enabled_at, old.expires_at) then
+  if (new.artist_id, new.integration_key, new.channel, new.account_fingerprint, new.integration_id,
+        new.first_enabled_at, new.expires_at)
+      is distinct from (old.artist_id, old.integration_key, old.channel, old.account_fingerprint, old.integration_id,
+        old.first_enabled_at, old.expires_at) then
     raise exception 'the trial scope and window do not change' using errcode = '23514';
   end if;
   if new.enabled and not old.enabled then
@@ -130,7 +169,8 @@ create trigger keep_clef_reply_trial_attempts
 -- How often the running trial was asked and what it answered. Counts only.
 create table crm_private.clef_reply_trial_outcomes (
   outcome text primary key check (outcome in
-    ('reserved', 'ineligible', 'out_of_scope', 'no_account_evidence', 'replayed', 'budget')),
+    ('reserved', 'ineligible', 'out_of_scope', 'account_changed', 'no_account_evidence', 'unproven_turn',
+     'replayed', 'budget')),
   calls bigint not null default 0
 );
 alter table crm_private.clef_reply_trial_outcomes enable row level security;
@@ -155,7 +195,7 @@ create function crm_private.clef_reply_trial_event(p_job_id uuid, p_lease_token 
 returns table (
   message_id uuid, job_artist_id uuid, job_client_id uuid, conversation_id uuid, channel text,
   integration_key text, context_watermark text, occurred_at timestamptz, received_at timestamptz,
-  job_created_at timestamptz, lease_until timestamptz, provider_message_id text
+  job_created_at timestamptz, lease_until timestamptz, provider_message_id text, body text
 )
 language sql
 volatile
@@ -163,7 +203,8 @@ security definer
 set search_path = pg_catalog, public, crm_private
 as $$
   select m.id, j.artist_id, j.client_id, c.id, c.channel::text, c.integration_key, j.snapshot_hash,
-    coalesce(m.provider_timestamp, m.created_at), m.created_at, j.created_at, j.lease_until, m.provider_message_id
+    coalesce(m.provider_timestamp, m.created_at), m.created_at, j.created_at, j.lease_until, m.provider_message_id,
+    m.body
   from public.crm_agent_jobs j
   join crm_private.conversation_reply_evidence_admission w
     on w.writer_since is not null and j.created_at >= greatest(w.writer_since, w.writer_admitted_at)
@@ -239,11 +280,17 @@ begin
     or v_event.job_created_at < v_trial.first_enabled_at then
     return crm_private.clef_reply_trial_answer('out_of_scope');
   end if;
+  perform 1 from public.artist_integrations i where i.id = v_trial.integration_id for share;
+  if not crm_private.clef_reply_trial_account_holds(v_trial.integration_id, v_trial.artist_id,
+      v_trial.integration_key, v_trial.channel, v_trial.account_fingerprint, v_trial.first_enabled_at) then
+    return crm_private.clef_reply_trial_answer('account_changed');
+  end if;
   if not exists (select 1 from crm_private.communication_account_evidence e
       where e.message_id = v_event.message_id and e.provider_message_id = v_event.provider_message_id
         and e.artist_id = v_event.job_artist_id and e.client_id = v_event.job_client_id
         and e.conversation_id = v_event.conversation_id and e.channel = v_event.channel
-        and e.integration_key = v_event.integration_key and e.recorded_at >= v_trial.first_enabled_at) then
+        and e.integration_key = v_event.integration_key and e.recorded_at >= v_trial.first_enabled_at
+        and e.account_fingerprint = v_trial.account_fingerprint) then
     return crm_private.clef_reply_trial_answer('no_account_evidence');
   end if;
   v_hash := encode(sha256(convert_to(v_event.message_id::text, 'UTF8')), 'hex');
@@ -259,6 +306,11 @@ begin
   select t.turns, t.complete, t.current_proven into v_turns, v_complete, v_proven
   from crm_private.clef_reply_turns(v_event.message_id, v_event.occurred_at, v_event.job_client_id,
     v_event.job_artist_id, v_event.conversation_id, v_event.channel, v_event.integration_key) t;
+  -- The newest supplied turn must be this very message, whole and proven.
+  if v_proven is not true or v_turns -> -1 ->> 'speaker' is distinct from 'client'
+    or v_turns -> -1 ->> 'text' is distinct from v_event.body then
+    return crm_private.clef_reply_trial_answer('unproven_turn');
+  end if;
 
   v_upcoming := exists (select 1 from public.sessions s
     where s.client_id = v_event.job_client_id and s.artist_id = v_event.job_artist_id
@@ -289,7 +341,6 @@ begin
 
   -- Stated only when the records show it; anything between is unknown.
   v_relationship := case
-    when not v_proven then 'unknown'
     when exists (select 1 from public.projects p
         where p.client_id = v_event.job_client_id and p.artist_id = v_event.job_artist_id)
       or exists (select 1 from public.sessions s
@@ -354,10 +405,14 @@ declare
   v_row crm_private.clef_reply_trial_attempts;
   v_status text;
   v_open boolean;
+  v_trial crm_private.clef_reply_trial_admission;
 begin
   if not crm_private.is_service_backend() then
     raise exception 'backend only' using errcode = '42501';
   end if;
+  -- A STOP or a rebind is either visible here or waits for this record.
+  select * into v_trial from crm_private.clef_reply_trial_admission for share;
+  perform 1 from public.artist_integrations i where i.id = v_trial.integration_id for share;
   select * into v_row from crm_private.clef_reply_trial_attempts t
   where t.event_hash = encode(sha256(convert_to(p_message_id::text, 'UTF8')), 'hex')
     and t.job_id = p_job_id and t.lease_token = p_lease_token and t.status = 'reserved'
@@ -365,11 +420,15 @@ begin
   if not found then
     return jsonb_build_object('status', 'not_reserved');
   end if;
-  -- A stop or the expiry does not erase what was already paid for.
-  v_status := case when exists (
-    select 1 from crm_private.clef_reply_trial_event(p_job_id, p_lease_token) v
-    where v.message_id = p_message_id and v.context_watermark = v_row.context_watermark
-  ) then 'recorded' else 'stale' end;
+  -- The attempt stays spent. Its answer counts only while everything it was
+  -- admitted under still holds: the running trial, the account, lease and context.
+  v_status := case when v_trial.enabled and v_trial.expires_at > clock_timestamp()
+    and crm_private.clef_reply_trial_account_holds(v_trial.integration_id, v_trial.artist_id,
+      v_trial.integration_key, v_trial.channel, v_trial.account_fingerprint, v_trial.first_enabled_at)
+    and exists (
+      select 1 from crm_private.clef_reply_trial_event(p_job_id, p_lease_token) v
+      where v.message_id = p_message_id and v.context_watermark = v_row.context_watermark
+    ) then 'recorded' else 'stale' end;
   -- Fail open: without a proven relationship and whole context nothing may say
   -- that no reply is needed or that there is no enquiry.
   v_open := v_row.relationship = 'unknown' or not v_row.context_complete;
@@ -415,6 +474,7 @@ as $$
     'source_messages_with_account', (select count(*) from crm_private.communication_account_evidence e
       join public.communication_messages m on m.id = e.message_id
       where e.artist_id = a.artist_id and e.integration_key = a.integration_key and e.channel = a.channel
+        and e.account_fingerprint = a.account_fingerprint
         and m.direction = 'inbound' and e.recorded_at >= a.first_enabled_at),
     'eligibility', coalesce((select jsonb_object_agg(o.outcome, o.calls) from crm_private.clef_reply_trial_outcomes o), '{}'::jsonb),
     'attempts', (select count(*) from crm_private.clef_reply_trial_attempts),

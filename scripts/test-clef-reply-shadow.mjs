@@ -173,7 +173,8 @@ for (const run of [async () => ({ model: 'other' }), async () => { throw new Err
   let calls = 0;
   await runClefReplyShadow(env((...args) => { calls += 1; return run(...args); }), JOB, h.supabase, {}, { ...deps, timeoutMs: 20 });
   assert.equal(calls, 1);
-  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'potential_enquiry']);
+  // A first contact's greeting stays owed a reply without any model answer.
+  assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['reply_required', 'potential_enquiry']);
 }
 
 // Inside the job: a failing shadow changes nothing in the incumbent outcome or its writes.

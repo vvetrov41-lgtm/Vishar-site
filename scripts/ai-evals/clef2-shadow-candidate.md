@@ -164,8 +164,9 @@ attempt table and RPCs, and is disabled as installed.
 | Window | 48 hours from the one enable, stamped by the database; STOP is final |
 | Scope | one artist, one enabled integration, one channel |
 | Neurons | 1,430 reserved per attempt, 4,290 at most (about US$0.047 at US$0.011 per 1,000, 2026-12-28) |
-| Eligibility | received after the enable, exact live job and claim, account recorded for that message |
-| Result | observation only; an unknown relationship or incomplete context is stored as unclear / review |
+| Account | pinned by the fingerprint recorded for it; a disabled integration or another account refuses before spend. Instagram is also checked against the configured account id; WhatsApp has no id in the database, so its proof is the recorded evidence |
+| Eligibility | received after the enable, exact live job and claim, and the newest turn sent is that message, readable and proven on the pinned account |
+| Result | observation only; an unknown relationship or incomplete context never closes. An answer after STOP, expiry, rebind, lease or context change is `stale`, with no decision |
 
 The bound is on this trial. The account is on Workers Paid, shared, and its usage figure lags, so zero spend
 cannot be promised. A STOP does not recall a call already dispatched (window at most 2 s).
@@ -178,7 +179,22 @@ Next gates, each separate and none granted by merging this:
 1. Protected release of migration `20261229120000`, admission disabled (needs its own exact-SHA gate).
 2. Protected TattooAI Worker release from that source. The live Worker's RPC allow-list has no trial names, so
    `CLEF_REPLY_SHADOW=trial` needs this release; until then the live `pilot` mode finds its admission off.
-3. Owner approval of a new budget: 3 attempts, 4,290 Neurons, the artist, integration and channel.
+3. Owner approval of a new budget: 3 attempts, 4,290 Neurons, the artist, integration and channel. At least one
+   message with recorded account evidence must exist for that integration first.
 4. Enable, one update, by the protected operator:
-   `update crm_private.clef_reply_trial_admission set enabled = true, artist_id = …, integration_key = …, channel = …;`
+   `update crm_private.clef_reply_trial_admission set enabled = true, artist_id = …, integration_key = …, channel = …,
+   account_fingerprint = …;` The fingerprint is copied from that evidence inside the statement, never typed from an
+   account id or shown in a log.
 5. STOP at any time: `update crm_private.clef_reply_trial_admission set enabled = false;`
+
+Decision rules (`clef-reply-enquiry.2026-12-29-v4`, deterministic, towards attention only):
+
+- a first contact's greeting or location question is `potential_enquiry` and `reply_required`; without proven
+  provenance it stays unknown and visible;
+- with an open enquiry, or a known client's booking or deposit on file, an explicit question about date, booking,
+  payment, address, parking or design is `existing_request`; a new piece is left to the model;
+- reactions are not text: the trial accepts only text, so a reaction costs no call and closes nothing.
+
+One historical run of 10 anonymised Clef 2 v3 calls (not repeated): raw reply 9/10, raw enquiry 4/10 with six
+reviews and no false routine; after the guards 8/10 and 1/10, because provenance was missing and context incomplete.
+26,411 input tokens, estimated US$0.00634. The v4 rules have synthetic fixtures only; no model was called for them.
