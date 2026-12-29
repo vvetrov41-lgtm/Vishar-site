@@ -187,6 +187,43 @@ def verify_memory_runtime(tag):
     need(actual == ["0"] + ["tmpfs"] * len(RESTORE_TMPFS), "Memory-only restore runtime not confirmed")
 
 
+
+def restore_database_owner(tag, platform, query):
+    # The signed encrypted platform metadata proves production DB ownership,
+    # which is not part of a normal pg_restore into an existing DB. Do not
+    # compensate by granting postgres CREATE or altering any public schema ACL.
+    def exact_row(name):
+        prefix = name + "\t"
+        rows = [line[len(prefix):] for line in platform.splitlines() if line.startswith(prefix)]
+        need(len(rows) == 1, "Missing or duplicated owner metadata")
+        try:
+            return json.loads(rows[0])
+        except (ValueError, TypeError):
+            raise RuntimeError("Invalid owner metadata")
+    need(exact_row("database_owner") == ["postgres", "postgres"], "Unexpected production database owner")
+    public = exact_row("public_schema_owner_acl")
+    need(isinstance(public,list) and len(public)==4 and public[:2]==["public","pg_database_owner"]
+         and type(public[2]) is bool and isinstance(public[3],list) and len(public[3])>0
+         and all(isinstance(entry,list) and len(entry)==4 and all(isinstance(x,str) for x in entry[:3])
+                 and type(entry[3]) is bool for entry in public[3]), "Unexpected production public schema owner or ACL metadata")
+    # This function is called only on the checked network-none disposable
+    # restore. Recheck actual RAM-only isolation before the local owner repair.
+    verify_memory_runtime(tag)
+    owner_sql = b"""SELECT current_database() || '|' || pg_get_userbyid(d.datdba) || '|' ||
+      pg_get_userbyid(n.nspowner) FROM pg_database d CROSS JOIN pg_namespace n
+      WHERE d.datname=current_database() AND n.nspname='public';"""
+    need(query(owner_sql).strip() == b"postgres|supabase_admin|pg_database_owner",
+         "Unexpected isolated bootstrap database or public schema owner")
+    query(b"ALTER DATABASE postgres OWNER TO postgres;")
+    verification = b"""SELECT current_database() || '|' || pg_get_userbyid(d.datdba) || '|' ||
+      pg_get_userbyid(n.nspowner) || '|' || has_schema_privilege('postgres','public','CREATE')::text
+      FROM pg_database d CROSS JOIN pg_namespace n
+      WHERE d.datname=current_database() AND n.nspname='public';"""
+    need(query(verification).strip() == b"postgres|postgres|pg_database_owner|true",
+         "Isolated database owner or inherited public CREATE not restored")
+    # Exact full platform metadata (including owner and ACL) is subsequently
+    # hashed against the encrypted production snapshot before any rehearsal.
+
 def main():
     global RESTORE_PHASE
     parser = argparse.ArgumentParser()
@@ -368,6 +405,8 @@ def main():
                 stdin=original, stdout=subprocess.DEVNULL)
         def query(sql):
             return run(psql, input=sql, stdout=subprocess.PIPE).stdout
+        RESTORE_PHASE = "database_owner_readback"
+        restore_database_owner(tag, platform, query)
         RESTORE_PHASE = "ledger_readback"
         ledger = query(b"""SELECT count(*) || '|' || max(version) || '|' ||
           encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex')
