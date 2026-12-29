@@ -1,7 +1,7 @@
-// Candidate proof for the two-image preview canary. It is its own release
-// identity (.release/mcp-photo-canary-candidate.json) and changes nothing in the
-// `photo-preview-dormant` proof, pins or manifest. No rollout workflow selects
-// it yet. Wrangler runs are dry runs: no Cloudflare API, secrets or deployment.
+// Proof for the `photo-canary-dormant` rollout: the candidate MCP Worker
+// compiles to the same bytes as the live predecessor with only the pinned files
+// laid over it, and behaves like the predecessor while the canary switch is
+// absent. Wrangler runs are dry runs: no Cloudflare API, secrets or deployment.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -9,11 +9,11 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadCatalogue, verifyPreservedCatalogue } from './mcp-catalogue-delta.mjs';
+import { DELTAS, loadCatalogue, verifyCatalogueDelta } from './mcp-catalogue-delta.mjs';
 import { runWranglerDryRun } from './verify-mcp-auth-only-bundle.mjs';
 import { assertReviewedOverlay } from './verify-mcp-photo-dormant-bundle.mjs';
 
-export const IDENTITY_PATH = '.release/mcp-photo-canary-candidate.json';
+const DELTA = DELTAS.get('photo-canary-dormant');
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const moduleName = (name) => name.replace(/^[0-9a-f]{40}-/, '');
 
@@ -72,11 +72,10 @@ async function main() {
   assert.ok(prevArg && candArg, 'usage: <previous-root> <candidate-root>');
   const prevRoot = resolve(prevArg);
   const candRoot = resolve(candArg);
-  const identity = JSON.parse(readFileSync(join(candRoot, IDENTITY_PATH), 'utf8'));
   assert.equal(execFileSync('git', ['-C', prevRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    identity.previous_source, 'previous-root must be the live predecessor');
-  assertReviewedOverlay(candRoot, identity.overlay);
-  for (const version of identity.required_migrations) {
+    DELTA.previousRuntime, 'previous-root must be the live predecessor');
+  assertReviewedOverlay(candRoot, DELTA.overlay);
+  for (const version of DELTA.requiredMigrations) {
     assert.ok(execFileSync('git', ['-C', candRoot, 'ls-files', `supabase/migrations/${version}_*.sql`], { encoding: 'utf8' }).trim(),
       `required migration ${version} is not in the candidate`);
   }
@@ -93,13 +92,13 @@ async function main() {
       recursive: true,
       filter: (src) => !/^(node_modules|\.wrangler|\.git)(\/|$)/.test(relative(prevRoot, src)),
     });
-    for (const [path, mode, blob] of identity.overlay) {
+    for (const [path, mode, blob] of DELTA.overlay) {
       mkdirSync(dirname(join(expectedRoot, path)), { recursive: true });
       writeFileSync(join(expectedRoot, path), execFileSync('git', ['-C', candRoot, 'cat-file', 'blob', blob]));
       chmodSync(join(expectedRoot, path), mode === '100755' ? 0o755 : 0o644);
     }
     execFileSync('git', ['-C', expectedRoot, 'init', '-q']);
-    assertReviewedOverlay(expectedRoot, identity.overlay);
+    assertReviewedOverlay(expectedRoot, DELTA.overlay);
     execFileSync('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: expectedRoot, stdio: 'inherit' });
 
     const previous = runWranglerDryRun(prevRoot, join(work, 'out-previous'), 'previous');
@@ -110,17 +109,16 @@ async function main() {
       assert.equal(bytes, expected[name], `compiled module ${name} drifted outside the pinned files`);
     }
     const names = (modules) => Object.keys(modules).map(moduleName).sort();
-    assert.deepEqual(names(candidate), identity.modules, 'module inventory differs');
+    assert.deepEqual(names(candidate), DELTA.modules, 'module inventory differs');
     assert.deepEqual(names(candidate), names(previous), 'a module was added or removed');
 
     const before = await loadCatalogue(prevRoot, { privateImage: true });
     const after = await loadCatalogue(candRoot, { privateImage: true });
-    assert.equal(after.length, identity.tool_count, 'catalogue size differs');
-    verifyPreservedCatalogue(before, after);
+    verifyCatalogueDelta('photo-canary-dormant', before, after);
     const live = await offBehaviour(prevRoot);
     assert.deepEqual(await offBehaviour(candRoot), live, 'behaviour differs with the canary switch absent');
 
-    console.log(`PASS photo canary candidate: ${identity.modules.length} module(s), candidate=${sha256(JSON.stringify(candidate))}, `
+    console.log(`PASS dormant photo canary bundle equivalence: ${DELTA.modules.length} module(s), candidate=${sha256(JSON.stringify(candidate))}, `
       + `${after.length} tools preserved, ${live.length} switch-off requests identical`);
   } finally {
     rmSync(work, { recursive: true, force: true });

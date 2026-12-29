@@ -13,6 +13,8 @@ on:
       - 'scripts/test-guard-mcp-catalogue-release.mjs'
       - 'scripts/verify-mcp-auth-only-bundle.mjs'
       - 'scripts/verify-mcp-photo-dormant-bundle.mjs'
+      - 'scripts/verify-mcp-photo-canary-bundle.mjs'
+      - 'scripts/test-mcp-image-canary.mjs'
       - 'wrangler.mcp.production.toml'
       - 'package-lock.json'
       - 'workers/vishar-mcp.js'
@@ -75,4 +77,16 @@ jobs:
             node scripts/verify-mcp-auth-only-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           elif [ "$CATALOGUE_DELTA" = 'photo-preview-dormant' ]; then
             node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+          elif [ "$CATALOGUE_DELTA" = 'photo-canary-dormant' ]; then
+            node --test scripts/test-mcp-image-canary.mjs
+            node scripts/verify-mcp-photo-canary-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+            # The #1776 proof keeps running on its own historical basis: its
+            # candidate is this delta's predecessor.
+            git worktree add --detach "$RUNNER_TEMP/mcp-dormant-previous" f2f12b328dd4c13f2b9c464d9302c103ceb86fbd
+            (
+              cd "$RUNNER_TEMP/mcp-dormant-previous"
+              npm ci --ignore-scripts
+              node scripts/build-mcp-plugin-tools.mjs
+            )
+            node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-previous"
           fi

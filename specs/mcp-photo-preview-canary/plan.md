@@ -1,6 +1,6 @@
 # MCP photo preview: owner canary (source candidate, not applied)
 
-Status: the source is written; nothing is applied, deployed or switched on. The design facts below were read at `8f579c2f86fdaf38025d110c0c132d0759e601eb`; the source sits on canonical `f198e3d2bb0e49aa5d52b3bab93020666a0db68a`.
+Status: the source is written; nothing is applied, deployed or switched on. The design facts below were read at `8f579c2f86fdaf38025d110c0c132d0759e601eb`; the source sits on canonical `9bc2bea2eb964d5aab34980522da5d3093e7164c`.
 
 ## Why the global flag stays `"false"`
 
@@ -116,14 +116,21 @@ Where it differs from the design above:
 - slot 2 needs `service_verify_image_preview_canary(1, ref)` first. It records the operator's statement that the call finished inside its budget; the database cannot check the Worker;
 - `service_read_image_preview_canary()` returns state and history without actor or object IDs.
 
-## Candidate identity
+## Selected release delta
 
-`.release/mcp-photo-canary-candidate.json` pins the live predecessor (`8a3dfde7`, source `8f579c2f`), the compile inputs by blob, the module inventory, 224 tools and preview `"false"`. `scripts/verify-mcp-photo-canary-bundle.mjs` checks them with Wrangler dry runs in its own workflow. No rollout workflow selects this identity, so it cannot be released from here.
+`photo-canary-dormant` in `scripts/mcp-catalogue-delta.mjs` is the selected rollout: predecessor `8a3dfde7` from source `8f579c2f`, compile inputs pinned by blob, four modules, 224 tools, 1 MiB originals, preview `"false"`, canary switch absent, GPT Actions unchanged. `scripts/verify-mcp-photo-canary-bundle.mjs` proves raw module bytes and unchanged behaviour. The `photo-preview-dormant` pins and verifier are untouched; CI still runs that proof on its historical basis.
 
-Two older gates stay as they are and block this draft:
+Admission refuses until the four migrations are recorded, the six canary functions match the committed manifest, the three tables are closed to every API role with their guards on, the gate is `CLOSED` and there is no permit or event. Release still needs the owner's trigger commit on the exact canonical SHA and the live predecessor readback. No marker is committed.
 
-- `private-arrival-release` accepts only the Arrival migration on top of 486 until its dry run is pinned. Merging `20261228230000` before the Arrival apply would also break that apply's evidence check;
-- the `photo-preview-dormant` catalogue proof rejects the changed Worker files while it is the selected rollout.
+## Private database release (plan only)
+
+Nothing here exists as a workflow. It can be written only after the Arrival apply is terminal and a restored backup of that exact ledger (487) exists.
+
+1. Confirm the Arrival outcome by readback. Do not merge `20261228230000` to canonical before that.
+2. Pin the predecessor: ledger 487 with head `20261228220000` and its hash, the function manifest, and a fresh verified backup.
+3. Add a separate gate, 487 to 488, for this one file: tree, SQL and manifest hashes, own release refs, dry run, then apply with the owner's exact approval text.
+4. Read back ledger 488, the six functions, table ACLs, `CLOSED` and no permit or event. An unclear outcome is never retried.
+5. Admission and STOP get their own owner-only route. IDs come from a protected secret and never reach a log. STOP must be tried before the first admission, and each STOP is confirmed by `service_read_image_preview_canary()`.
 
 ## Operator calls
 
@@ -143,7 +150,7 @@ select public.service_stop_image_preview_canary();
 
 1. Review this source: migration, ACL, Worker path and tests.
 2. Approve the private admission and stop route, and try stop before any admission.
-3. After the Arrival release is settled, turn the candidate identity into the selected rollout delta; that moves the current selection off `photo-preview-dormant`. The migration goes out through its own private release.
+3. Release the migration through the private gate above, then the `photo-canary-dormant` rollout. The migration goes out through its own private release.
 4. Release with the switch off. Then a separate delta turns on the canary switch only.
 5. Owner creates a synthetic record with two synthetic images over 1 MiB (one JPEG, one PNG, at most 1600x1200) through the normal CRM screens. This is a production write and needs its own approval.
 6. Admit slot 1. In ordinary ChatGPT view its image once, then repeat once. Read back: the answer to both calls, one `claimed` event, gate `CLAIMED`, and the Workers invocation record with CPU time.
