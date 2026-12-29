@@ -33,6 +33,12 @@ export function createImageLease() {
   };
 }
 
+// Two-image canary. A consume answer that is not an explicit boolean proves
+// nothing about the permit, so this isolate stops asking. Local only: the gate
+// row and the operator's stop are what protect everything else.
+export function createCanaryState() { return { unknown: false }; }
+const CANARY_MIME = new Set(['image/jpeg', 'image/png']);
+
 async function boundedJson(response) {
   if (response.status !== 200 || response.redirected || !response.body ||
       !(response.headers.get('content-type') || '').toLowerCase().startsWith('application/json')) {
@@ -82,7 +88,7 @@ function checkedLocator(value, source, parentId, imageId) {
 }
 
 export async function readPrivateMcpImage({
-  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null
+  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null, canary = null
 }, fetchImpl = fetch) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
       typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
@@ -104,10 +110,34 @@ export async function readPrivateMcpImage({
   try {
     const locator = await resolve();
     const oversized = locator.byte_size > maxBytes;
-    if (oversized && !previewer) throw new McpImageContentError('image_too_large');
+    // The canary only ever applies where today's answer is a refusal, and only
+    // under the caller's lease and with a complete object identity.
+    const permitted = oversized && !previewer && canary && lease &&
+      locator.byte_size <= LIMIT / 2 && CANARY_MIME.has(locator.mime_type) && Boolean(locator.version);
+    if (oversized && !previewer && !permitted) throw new McpImageContentError('image_too_large');
+    // A fenced isolate keeps saying so: an ordinary size refusal would hide it.
+    if (permitted && canary.state.unknown) throw new McpImageContentError('canary_unknown');
     // Taken after authorization, before any large buffer exists. The caller
     // releases it once the result has been serialized.
     if (lease && (oversized || locator.byte_size > SMALL_ORIGINAL)) lease.acquire();
+    // Claimed before the download, so a permit can never pay for two decodes.
+    if (permitted) {
+      let answer;
+      try {
+        answer = await boundedJson(await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_consume_image_preview_permit',{
+          method:'POST',headers:{...headers,'content-type':'application/json',accept:'application/json'},
+          body:JSON.stringify({p_source:source,p_parent_id:parentId,p_image_id:imageId,
+            p_object_id:locator.object_id,p_object_updated_at:locator.updated_at,
+            p_object_version:locator.version,p_byte_size:locator.byte_size,p_mime_type:locator.mime_type}),
+          redirect:'manual',cache:'no-store',...bounded()
+        }));
+      } catch { answer = null; }
+      if (answer === false) throw new McpImageContentError('image_too_large');
+      if (answer !== true) {
+        canary.state.unknown = true;
+        throw new McpImageContentError('canary_unknown');
+      }
+    }
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
     const res = await fetchImpl(supabaseUrl+'/storage/v1/object/authenticated/'+locator.bucket+'/'+path,{
       method:'GET',headers:{...headers,accept:locator.mime_type},redirect:'manual',cache:'no-store',...bounded()
@@ -118,7 +148,7 @@ export async function readPrivateMcpImage({
     const original = {mime_type:mimeType,byte_size:bytes.length};
     let image, representation;
     if (oversized) {
-      const made = await previewer(bytes,mimeType,{maxBytes});
+      const made = await (previewer ?? canary.previewer)(bytes,mimeType,{maxBytes});
       image = made.image;
       representation = {
         representation:'preview',
@@ -144,10 +174,10 @@ export async function readPrivateMcpImage({
     // changed manifests/object versions and active Artist changes.
     const after = await resolve();
     if (!KEYS.every(k => locator[k] === after[k])) throw unavailable();
-    return previewer ? {image,representation} : image;
+    return previewer || permitted ? {image,representation} : image;
   } catch (error) {
     if (error instanceof McpPreviewError) throw error;
-    if (error instanceof McpImageContentError && ['image_too_large','image_busy'].includes(error.code)) throw error;
+    if (error instanceof McpImageContentError && ['image_too_large','image_busy','canary_unknown'].includes(error.code)) throw error;
     throw unavailable();
   }
 }

@@ -9,7 +9,7 @@ import { join, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { guardedRelease, PREVIOUS_VERSION as FIRST_REPLY_VERSION, WORKER } from './guard-first-reply-mcp-release.mjs';
 import { releaseIdentity, MESSAGE_PREFIX } from './guard-mcp-catalogue-release.mjs';
-import { readManifest, readinessSql, DELTAS, verifyCatalogueDelta } from './mcp-catalogue-delta.mjs';
+import { readManifest, readinessSql, DELTAS, verifyCatalogueDelta, CANARY_FUNCTION_PINS } from './mcp-catalogue-delta.mjs';
 import { assertAuthOnlyCompiledEquivalence, collectCompiledModules, FORBIDDEN_COMPILED_DRIFT } from './verify-mcp-auth-only-bundle.mjs';
 import { assertReviewedOverlay, withoutReviewedGuidance, REVIEWED_GUIDANCE_ADDITION } from './verify-mcp-photo-dormant-bundle.mjs';
 
@@ -50,9 +50,12 @@ function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
 test('manifest predecessor is the live MCP v42 source, not a first-reply pin', () => {
   assert.equal(manifest.worker, WORKER);
   assert.notEqual(previous, FIRST_REPLY_VERSION);
-  assert.equal(manifest.delta, 'photo-preview-dormant');
-  assert.equal(manifest.previous_version, '4a8698e7-b691-426c-9ee4-48046823da19');
-  assert.equal(manifest.previous_source, 'f2f12b328dd4c13f2b9c464d9302c103ceb86fbd');
+  assert.equal(manifest.delta, 'photo-canary-dormant');
+  assert.equal(manifest.previous_version, '8a3dfde7-7157-4762-a9e2-10b981197775');
+  assert.equal(manifest.previous_source, '8f579c2f86fdaf38025d110c0c132d0759e601eb');
+  // The released dormant predecessor pins stay as they were.
+  assert.equal(DELTAS.get('photo-preview-dormant').previousMcpVersion, '4a8698e7-b691-426c-9ee4-48046823da19');
+  assert.equal(DELTAS.get('photo-preview-dormant').previousRuntime, 'f2f12b328dd4c13f2b9c464d9302c103ceb86fbd');
   assert.equal(DELTAS.get(manifest.delta).imageMaxBytes, 1048576);
   assert.equal(DELTAS.get(manifest.delta).previousActionVersion, '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8');
   // The historical auth-only predecessor stays pinned for when it is selected.
@@ -112,9 +115,12 @@ test('legacy identity checker remains byte-identical, with exact image-only and 
   const current = extractChecker('mcp-production-catalogue-rollout.yml');
   assert.match(current,/if \(\(after && process\.env\.CATALOGUE_DELTA==='private-image-read'\) \|\| process\.env\.CATALOGUE_DELTA==='auth-lookup-status' \|\| process\.env\.CATALOGUE_DELTA==='photo-preview-dormant'\) \{/);
   assert.match(current,/if \(after && process\.env\.CATALOGUE_DELTA==='photo-preview-dormant'\) vars\.MCP_PRIVATE_IMAGE_PREVIEW_ENABLED='false';/);
+  assert.match(current,/if \(process\.env\.CATALOGUE_DELTA==='photo-canary-dormant'\) \{\n            assert\.equal\(process\.env\.IMAGE_MAX_BYTES,'1048576'\);\n            vars\.MCP_PRIVATE_IMAGE_READ_ENABLED='true';\n            vars\.MCP_PRIVATE_IMAGE_MAX_BYTES=process\.env\.IMAGE_MAX_BYTES;\n            vars\.MCP_PRIVATE_IMAGE_PREVIEW_ENABLED='false';\n          \}\n/);
   assert.match(current,/assert.equal\(active.versions\[0\].version_id,process.env.IMAGE_ACTION_VERSION\)/);
   assert.match(current,/assert.equal\(actionVersion.annotations\?\.\['workers\/message'\],'Vishar GPT Worker rollout '\+process.env.REVIEWED_RUNTIME\)/);
   const old = current.replace(/          \/\/ The image delta alone adds these two bindings;[\s\S]*?          \}\n/, '')
+    // The canary delta's binding block is its own, exact addition.
+    .replace(/          \/\/ photo-canary-dormant:[\s\S]*?          \}\n/, '')
     .replace(/          if \(process.env.CATALOGUE_DELTA==='private-image-read'\) \{[\s\S]*?          \} else \{\n            (assert.equal\(actionVersion.annotations[^\n]+\);)\n          \}/, '          $1');
   assert.equal(old, extractChecker('mcp-production-first-reply.yml'));
 });
@@ -131,7 +137,7 @@ test('readiness query requires every delta migration (review F1)', () => {
   for (const [id, delta] of DELTAS) {
     const sql = readinessSql(id);
     const versions = [...new Set(delta.requiredMigrations)];
-    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + (id === 'private-image-read' ? ' and ' : ' as available ')));
+    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + (id === 'private-image-read' || id === 'photo-canary-dormant' ? ' and ' : ' as available ')));
     if (id === 'private-image-read') {
       assert.match(sql,/p.proacl::text =/);
       assert.match(sql,/not has_function_privilege\('service_role'/);
@@ -247,6 +253,25 @@ test('auth-lookup-status guard preserves full catalogue and fails closed on comp
     assert.throws(() => collectCompiledModules(out), /unexpected output artifact/);
   } finally { rmSync(out, { recursive: true, force: true }); }
   assert.throws(() => verifyCatalogueDelta('auth-lookup-status', [{ name: 'only_one' }], [{ name: 'only_one' }]), /broad Plugin surface/);
+});
+
+test('photo-canary-dormant keeps the switch off and refuses admission without the closed gate', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/mcp-production-catalogue-rollout.yml', import.meta.url), 'utf8');
+  assert.ok(!workflow.includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED'));
+  assert.ok(!readFileSync(new URL('../wrangler.mcp.production.toml', import.meta.url), 'utf8').includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED'));
+  const sql = readinessSql('photo-canary-dormant');
+  for (const needle of ["'20261228230000'", "state = 'CLOSED' and active_slot is null",
+    'not exists (select 1 from crm_private.mcp_image_preview_canary_permit)',
+    'not exists (select 1 from crm_private.mcp_image_preview_canary_event)', 'has_table_privilege']) {
+    assert.ok(sql.includes(needle), needle);
+  }
+  const fixture = readFileSync(new URL('../supabase/tests/426_mcp_image_preview_canary_readiness.sql', import.meta.url), 'utf8');
+  assert.equal(fixture.split('$predicate$')[1], '\n' + sql + '\n', 'the SQL fixture must run the actual admission query');
+  const committed = readFileSync(new URL('../supabase/function-manifest.tsv', import.meta.url), 'utf8')
+    .split('\n').filter((line) => line.includes('image_preview_canary') || line.includes('image_preview_permit'))
+    .map((line) => [line.slice(0, line.indexOf('(')), line.split('\t')[1]]);
+  assert.equal(committed.length, 6);
+  assert.deepEqual([...CANARY_FUNCTION_PINS].sort(), committed.sort());
 });
 
 test('photo-preview-dormant refuses runtime, flag, dependency and mode drift', () => {
