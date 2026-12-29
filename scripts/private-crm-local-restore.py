@@ -227,8 +227,8 @@ def main():
     recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
     def verify_receipt(receipt):
         need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
-             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==486
-             and receipt["ledger_head"]=="20261228210000" and receipt["ledger_sha256"]=="5b8b7b167cfcb853a2db7dfe09d0a0b63e1eb14a9dd3fd545055310845d3d120","Unexpected backup identity")
+             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==487
+             and receipt["ledger_head"]=="20261228220000" and receipt["ledger_sha256"]=="73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b","Unexpected backup identity")
         created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
         need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
         paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS
@@ -379,6 +379,47 @@ def main():
                          ("scripts/private-crm-backup-platform.sql","platform_sha256")):
             need(sha(query((ROOT / path).read_bytes())) == receipt[key], "Restored metadata mismatch")
 
+        # Only this disposable restored DB, already checked for network=none,
+        # no ports, RAM-only PGDATA and exact pre-migration metadata, may ever
+        # rehearse STOP. The normal signed restore proof is emitted only if
+        # this unconditional rehearsal passes and cleanup is confirmed; its
+        # signed source/script hashes bind this step. Production stays CLOSED.
+        RESTORE_PHASE = "photo_canary_rehearsal"
+        verify_memory_runtime(tag)
+        migration = run(["git", "-C", str(ROOT), "show",
+            args.source_sha + ":supabase/migrations/20261228230000_mcp_image_preview_canary.sql"],
+            stdout=subprocess.PIPE).stdout
+        need(sha(migration) == "3fb2239f91221d205948f8795d972b83543bc8f9d6192b55b08a95c5170619d5",
+             "Unexpected photo canary migration bytes")
+        run(psql + ["--single-transaction"], input=b"SET ROLE postgres;\n" + migration,
+            stdout=subprocess.DEVNULL)
+        state_query = b"""SET ROLE service_role;
+        SELECT (s->>'state') || '|' || coalesce(s->>'active_slot','none') || '|' ||
+          jsonb_array_length(s->'events') || '|' ||
+          (SELECT count(*) FROM jsonb_array_elements(s->'events') e WHERE e->>'kind'='stopped')
+          FROM (SELECT public.service_read_image_preview_canary() s) q;"""
+        need(query(state_query).strip() == b"CLOSED|none|0|0", "Isolated photo gate not CLOSED")
+        stop_query = b"SET ROLE service_role; SELECT public.service_stop_image_preview_canary();"
+        need(query(stop_query).strip() == b"STOPPED", "Isolated photo STOP refused")
+        need(query(stop_query).strip() == b"STOPPED", "Isolated photo STOP not idempotent")
+        need(query(state_query).strip() == b"STOPPED|none|1|1", "Isolated photo STOP readback drift")
+        # A committed STOPPED gate refuses a new admission before testing the
+        # actor or object; all IDs here are synthetic invalid placeholders.
+        probe = b"""SET ROLE service_role;
+        DO $probe$ BEGIN
+          BEGIN
+            PERFORM public.service_admit_image_preview_canary(1,
+              '00000000-0000-4000-8000-000000000001','synthetic-client','enquiry',
+              '00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003',
+              now()+interval '1 minute','isolated-stop-proof');
+            RAISE EXCEPTION 'Unexpected admission after STOPPED';
+          EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+          END;
+        END $probe$;
+        """
+        run(psql, input=probe, stdout=subprocess.DEVNULL)
+        need(query(state_query).strip() == b"STOPPED|none|1|1", "Isolated post-STOP state changed")
+
         # Recheck actual complete artifact bytes after restore.
         need(hash_file(ciphertext) == receipt["encrypted_sha256"], "Ciphertext changed")
         proof = {"version":1,"backup_receipt_sha256":sha(receipt_bytes),
@@ -414,7 +455,7 @@ def main():
     proof_file.write_bytes(canonical(proof))
     run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
         stdout=subprocess.DEVNULL)
-    print("Encrypted local restore verified and signed. Run: " + receipt["local_run_id"])
+    print("Encrypted local restore verified and signed; isolated photo canary STOP rehearsal passed. Run: " + receipt["local_run_id"])
 
 if __name__ == "__main__":
     try:
