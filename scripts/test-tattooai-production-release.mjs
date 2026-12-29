@@ -5,11 +5,11 @@ const privateProductionWorkflow = fs.readFileSync(new URL('../.github/workflows/
 const tattooConfig = fs.readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8').replace(/^\s*#.*$/gm, '');
 const probeKristinaContract = fs.readFileSync(new URL('./probe-kristina-live-booking-contract.mjs', import.meta.url), 'utf8');
 
-// The main-only dispatch deploys the same root Worker as the release lane.
-const mainDeployWorkflow = fs.readFileSync(new URL('../.github/workflows/deploy-tattooai.yml', import.meta.url), 'utf8');
+// Canonical release is the sole guarded deploy lane, not an additional legacy main dispatch.
+const obsoleteMainDeployWorkflow = new URL('../.github/workflows/deploy-tattooai.yml', import.meta.url);
 const sharedWriterGate = /^concurrency:\n  group: vishar-crm-production-schema-worker-write\n  cancel-in-progress: false$/m;
-if (!sharedWriterGate.test(workflow) || !sharedWriterGate.test(mainDeployWorkflow)) {
-  throw new Error('Both TattooAI production deploy routes must use the shared non-cancelling writer group');
+if (!sharedWriterGate.test(workflow) || fs.existsSync(obsoleteMainDeployWorkflow)) {
+  throw new Error('TattooAI must retain the shared non-cancelling writer gate and no duplicate main deploy route');
 }
 
 const expectIncludes = (needle, label) => {

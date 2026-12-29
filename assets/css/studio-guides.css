@@ -1,0 +1,115 @@
+/* Aftercare and Cover-up Guide: the shared type, spacing and rules over their
+   own markup. Instructions, forms and healing-route logic are untouched. */
+#site-nav { font-family: inherit; }
+
+/* ── Aftercare ── */
+#mobile-fallback.mf { max-width: none; overflow: clip; font-family: inherit; --muted: #a9a8a5; }
+#mobile-fallback .mf-hero { min-height: min(100svh, 60rem); padding: 7rem var(--gutter) 8rem; }
+#mobile-fallback .mf-hero h1 { margin: 0 0 1.5rem; font-size: clamp(3.5rem, 11.5vw, 11rem); font-weight: 500; line-height: .9; letter-spacing: -.065em; }
+#mobile-fallback .mf-hero h1 span { color: var(--accent) !important; }
+#mobile-fallback .mf-hero > p { font-size: clamp(1.125rem, 1.6vw, 1.5rem); max-width: 32rem; letter-spacing: -.02em; }
+#mobile-fallback .mf-hero > small { font-size: .9375rem; color: var(--muted); }
+#mobile-fallback .mf-hero:after { left: var(--gutter); right: var(--gutter); }
+#mobile-fallback :is(.mf-kicker, .mf-step, .mf-route-label) { font-size: .9375rem; font-weight: 500; letter-spacing: -.01em; text-transform: none; }
+#mobile-fallback .mf-kicker { margin-bottom: 1.5rem; }
+#mobile-fallback .mf-route-label { margin-top: 2.5rem; }
+#mobile-fallback .vv-route-choice { min-height: 72px; padding: 1rem 1.25rem; border-radius: 10px; font-size: 1.0625rem; }
+#mobile-fallback .vv-unsure summary { font-size: .9375rem; font-weight: 500; letter-spacing: 0; color: var(--paper); min-height: 44px; }
+#mobile-fallback .vv-unsure-panel { max-width: 690px; border-radius: 10px; }
+#mobile-fallback :is(.vv-unsure-panel b, .vv-unsure-panel span, .vv-route-status b, .vv-route-status span) { font-size: .9375rem; }
+#mobile-fallback .mf-swipe-hint { font-size: .875rem; font-weight: 500; letter-spacing: 0; color: var(--muted); }
+
+#mobile-fallback .mf-section { min-height: 0; padding: clamp(4.5rem, 9vw, 9rem) var(--gutter); }
+#mobile-fallback .mf-section.route { overflow: clip; }
+#mobile-fallback .mf-section:not(.route)::before { display: none; }
+#mobile-fallback .mf-section h2 { max-width: none; margin: .5rem 0 .9rem; font-size: clamp(2.25rem, 4.2vw, 4rem); font-weight: 500; line-height: 1; letter-spacing: -.05em; text-wrap: balance; }
+#mobile-fallback .mf-section .lead { max-width: 26rem; margin-bottom: 1.75rem; font-size: 1.0625rem; line-height: 1.5; }
+#mobile-fallback .mf-section h3 { margin: 2.75rem 0 1rem; font-size: 1.5rem; font-weight: 500; letter-spacing: -.035em; color: var(--paper); }
+#mobile-fallback .mf-section p { font-size: 1rem; line-height: 1.6; }
+
+/* Steps are numbered again; checklists are ruled rows. */
+#mobile-fallback .mf-section :is(ol, .check) { margin: 0 0 1.75rem; padding: 0; list-style: none; counter-reset: step; }
+#mobile-fallback .mf-section :is(ol, .check) > li { position: relative; padding: .8rem 0; border-top: 1px solid var(--line); font-size: 1.0625rem; line-height: 1.5; color: var(--paper); }
+#mobile-fallback .mf-section ol:not(.check) > li { counter-increment: step; padding-left: 2.5rem; }
+#mobile-fallback .mf-section ol > li::before { content: counter(step); position: absolute; left: 0; color: var(--accent); font-variant-numeric: tabular-nums; }
+
+#mobile-fallback .mf-section :is(.rule, .warning, .grid2 article, .tiles article, .timeline > div) { border-radius: 10px; padding: 1.25rem; min-height: 0; }
+#mobile-fallback .mf-section:not(.route) :is(.grid2 article, .tiles article, .rule, .timeline > div) { background: none !important; border: 0 !important; border-top: 1px solid var(--line) !important; border-radius: 0; box-shadow: none; padding: 1rem 0 1.25rem; }
+#mobile-fallback .mf-section:not(.route) .rule { border-top: 2px solid var(--accent) !important; }
+#mobile-fallback .mf-section:not(.route) .good { border-top: 2px solid var(--green) !important; }
+#mobile-fallback .mf-section:not(.route) .bad { border-top: 2px solid var(--red) !important; animation: none; }
+#mobile-fallback .mf-section :is(.rule, .warning) b { margin-bottom: .4rem; font-size: .9375rem; font-weight: 500; letter-spacing: 0; text-transform: none; }
+#mobile-fallback .mf-section .rule span { font-size: 1.125rem; line-height: 1.45; letter-spacing: -.015em; }
+#mobile-fallback .mf-section :is(.grid2, .tiles) { gap: 1rem 1.5rem; margin-block: 1rem; }
+#mobile-fallback .mf-section :is(.grid2, .tiles) article > b { font-size: 1.0625rem; font-weight: 500; }
+#mobile-fallback .mf-section :is(.grid2, .tiles) article :is(p, li), #mobile-fallback .mf-section .warning li { font-size: 1rem; line-height: 1.55; color: #c9c7c4; }
+#mobile-fallback .mf-section :is(.grid2, .tiles) article li + li, #mobile-fallback .warning li + li { margin-top: .4rem; }
+#mobile-fallback .mf-section .stat { font-size: clamp(3rem, 6.5vw, 6.5rem); font-weight: 500; line-height: 1; letter-spacing: -.06em; margin: 1.5rem 0 2rem; }
+#mobile-fallback .mf-section .stat span { margin-top: .75rem; font-size: 1.0625rem; font-weight: 400; line-height: 1.45; letter-spacing: -.01em; color: var(--muted); }
+#mobile-fallback .mf-section .timeline b { font-size: 1.25rem; font-weight: 500; letter-spacing: -.03em; }
+#mobile-fallback .mf-section .timeline span { font-size: 1rem; }
+#mobile-fallback .mf-section .photo { max-width: none; border-radius: 6px; filter: none; }
+#mobile-fallback .mf-section .product-img { border-radius: 6px; }
+#mobile-fallback .mf-section .review { background: none; border: 0; border-block: 1px solid var(--line); border-radius: 0; padding: 1.5rem 0; }
+#mobile-fallback .mf-section .review p { font-size: .9375rem; }
+#mobile-fallback .mf-section .review a { display: inline-flex; min-height: 48px; padding: .75rem 1.4rem; border-radius: 99px; border: 0; background: var(--paper); color: #000; font-size: .9375rem; font-weight: 500; }
+#mobile-fallback .mf-section .links a { min-height: 44px; display: inline-flex; align-items: center; font-size: .9375rem; background: none; }
+#mobile-fallback .mf-section small { font-size: .875rem; color: var(--muted); }
+#mobile-fallback .mf-dock a { font-size: .75rem; color: #c9c7c4; }
+#mobile-fallback .mf-dock a span { font-size: .6875rem; letter-spacing: 0; color: #969490; }
+#mobile-fallback .finish { padding-bottom: 9rem; }
+
+@media (min-width: 960px) {
+  html:has(#mobile-fallback) { scroll-snap-type: none; }
+  #mobile-fallback .mf-swipe-hint { display: none; }
+  #mobile-fallback .mf-section:not([hidden]) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: clamp(2rem, 5vw, 6rem); align-items: start; }
+  #mobile-fallback .mf-section > * { grid-column: 2; min-width: 0; }
+  #mobile-fallback .mf-section > .mf-head { grid-column: 1; grid-row: 1 / span 24; position: sticky; top: 7rem; }
+  #mobile-fallback .mf-section > .mf-head + * { margin-top: 0; }
+  #mobile-fallback .route-nofilm::before, #mobile-fallback .route-nofilm::after { display: none; }
+}
+
+/* ── Cover-up Guide ── */
+.guide-main { max-width: none; padding: 56px var(--gutter) 0; background: none; }
+.guide-main p { color: var(--muted); }
+.guide-main .eyebrow { font-size: .9375rem; font-weight: 500; letter-spacing: -.01em; color: var(--accent); }
+.guide-main h1 { font-size: clamp(3rem, 7.6vw, 8rem); font-weight: 500; line-height: .92; letter-spacing: -.06em; }
+.guide-main .hero h1 .no-break { color: var(--accent); }
+.guide-main h2 { font-size: clamp(2.25rem, 4.2vw, 4rem); font-weight: 500; line-height: 1; letter-spacing: -.05em; text-wrap: balance; }
+.guide-main h3 { font-size: 1.1875rem; font-weight: 500; }
+.guide-main .intro { color: var(--paper); letter-spacing: -.02em; }
+.guide-main .hero { grid-template-columns: minmax(0, 7fr) minmax(0, 4fr); min-height: calc(min(100svh, 62rem) - 56px); padding-block: 3rem; }
+.guide-main .cover { max-width: 30rem; justify-self: end; }
+.guide-main .cover img { border: 0; }
+.guide-main :is(.learn, .case, .form-section, .bottom) { border: 0; padding-block: calc(var(--band) / 2); }
+.guide-main .button { justify-content: center; gap: .6rem; min-height: 52px; padding: .8rem 1.6rem; border: 0; border-radius: 99px; background: var(--paper); color: #000; }
+.guide-main .button:hover { background: #dedbd6; }
+.guide-main .text-link { color: var(--paper); text-decoration: underline; text-decoration-color: rgb(255 255 255 / 35%); }
+.guide-main .topics article { padding: 1.1rem 0 0; background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.guide-main .topics span { font-size: .9375rem; letter-spacing: 0; }
+.guide-main .case { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: end; }
+.guide-main .pair { gap: 2px; margin-right: calc(var(--gutter) * -1); }
+.guide-main .pair img { border-radius: 0; object-fit: cover; }
+.guide-main .pair figcaption { font-size: .9375rem; letter-spacing: 0; text-transform: none; }
+.guide-main form { padding: 0; border: 0; border-radius: 0; background: none; }
+.guide-main form > label:not(.check) { font-weight: 500; }
+.guide-main input:not([type=checkbox]) { min-height: 54px; padding-inline: 1rem; border-color: rgb(255 255 255 / 40%); border-radius: 10px; background: #0b0c0c; }
+.guide-main .check { padding-top: 1rem; margin-top: 1rem; border-top: 1px solid var(--line); }
+.guide-main .check small, .guide-main .fine { font-size: .875rem; }
+.guide-main form .button { margin-top: 1rem; }
+.guide-main .bottom { padding-bottom: var(--band); }
+.guide-footer { max-width: none; padding: 1.75rem var(--gutter); font-size: .875rem; }
+.guide-footer a { color: var(--paper); display: inline-flex; align-items: center; min-height: 44px; }
+@media (max-width: 700px) {
+  .guide-main :is(.hero, .case, .form-section) { grid-template-columns: minmax(0, 1fr); }
+  .guide-main .hero { min-height: 0; }
+  .guide-main .cover { max-width: none; justify-self: stretch; }
+  .guide-main .pair { margin-inline: calc(var(--gutter) * -1); }
+  .guide-main .pair figcaption { padding-left: var(--gutter); }
+}
+.guide-main .hero-copy p:not(.eyebrow) { margin-bottom: 1.25rem; }
+.guide-main .hero-copy .fine { margin: 1rem 0 0; }
+.guide-main :is(.case, .bottom) .text-link { display: inline-block; margin-top: 1.25rem; }
+.guide-main .eyebrow + h2 { margin-top: .5rem; }
+.guide-main .fine a { color: var(--paper); text-decoration: underline; text-underline-offset: .25em; }
+#mobile-fallback .amazon-inline { display: inline-flex; align-items: center; min-height: 44px; font-size: .9375rem; }

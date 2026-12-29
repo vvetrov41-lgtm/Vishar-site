@@ -1,7 +1,7 @@
 /* Self-hosted Bodoni Moda + IBM Plex Mono faces used only on /book/,
    replacing the former Google Fonts runtime requests. Loaded in addition
    to fonts.css, which supplies Inter. See scripts/vendor-fonts.mjs for
-   provenance and assets/vendor/fonts/*/LICENSE for the OFL license text. */
+   provenance and the LICENSE file in each assets/vendor/fonts folder for the OFL license text. */
 
 @font-face {
   font-family: 'Bodoni Moda';
