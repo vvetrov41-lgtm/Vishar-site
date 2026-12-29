@@ -32,7 +32,7 @@ jobs:
           test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
           [[ "$ARRIVAL_DB_APPLY_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$ARRIVAL_DB_APPLY_RUN_ID" =~ ^[1-9][0-9]{0,19}$ ]]
-          test "$ARRIVAL_WORKER_OFF_APPROVAL" = "DEPLOY ARRIVAL WORKERS OFF source=$GITHUB_SHA database=$ARRIVAL_DB_APPLY_SOURCE_SHA run=$ARRIVAL_DB_APPLY_RUN_ID"
+          test "$ARRIVAL_WORKER_OFF_APPROVAL" = "RESUME ARRIVAL WORKERS OFF after=52429290849 source=$GITHUB_SHA database=$ARRIVAL_DB_APPLY_SOURCE_SHA run=$ARRIVAL_DB_APPLY_RUN_ID"
       - name: Checkout exact reviewed operator
         uses: actions/checkout@v4
         with:
