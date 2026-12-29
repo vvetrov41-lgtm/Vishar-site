@@ -130,7 +130,7 @@ jobs:
             node scripts/verify-mcp-photo-canary-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
           elif [ "$CATALOGUE_DELTA" = 'photo-canary-owner-scope-dormant' ]; then
             node --test scripts/test-mcp-image-canary.mjs
-            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD" "$RUNNER_TEMP/mcp-owner-scope-stage"
           fi
           node --test scripts/test-guard-mcp-catalogue-release.mjs
           # Retain the pinned previous checkout for rollback catalogue acceptance.
@@ -296,4 +296,8 @@ jobs:
             --var MCP_PLUGIN_OAUTH_CLIENT_ID:"$PLUGIN_CLIENT_ID" \
             --var SUPABASE_URL:"$SUPABASE_URL" --var SUPABASE_PUBLISHABLE_KEY:"$SUPABASE_PUBLISHABLE_KEY" \
             --var MCP_READ_TIMING_DIAGNOSTICS:true --var MCP_META_BOOKING_DIAGNOSTICS_ENABLED:false --var MCP_MARKETING_READS_ENABLED:true "${image_args[@]}"
-          echo "MCP catalogue delta $CATALOGUE_DELTA deployed from $APPROVED_SHA over $BEFORE_VERSION. Binding topology, exact public catalogue and OAuth challenges verified." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$CATALOGUE_DELTA" = 'photo-canary-owner-scope-dormant' ]; then
+            echo "MCP owner-scope exact predecessor + reviewed photo overlay deployed under approval $APPROVED_SHA over $BEFORE_VERSION (not the unrelated canonical runtime)." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "MCP catalogue delta $CATALOGUE_DELTA deployed from $APPROVED_SHA over $BEFORE_VERSION. Binding topology, exact public catalogue and OAuth challenges verified." >> "$GITHUB_STEP_SUMMARY"
+          fi

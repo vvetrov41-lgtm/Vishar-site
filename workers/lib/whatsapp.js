@@ -15,6 +15,7 @@
 // newest version automatically would change a production contract without
 // review.
 
+import { providerAccountFingerprint } from './provider-account.js';
 import { statusClass } from './logging.js';
 import { ProviderRouteError, resolveProviderBinding } from './provider-routing.js';
 
@@ -157,6 +158,9 @@ export async function sendWhatsappMessage(env, route, message, fetchImpl = fetch
     return { delivered: false, errorCode: 'whatsapp_message_invalid' };
   }
 
+  // Of the very id in the endpoint below.
+  const accountFingerprint = await providerAccountFingerprint('whatsapp', binding.phoneNumberId);
+
   let response;
   try {
     response = await fetchImpl(
@@ -202,7 +206,7 @@ export async function sendWhatsappMessage(env, route, message, fetchImpl = fetch
 
   // Only the message id crosses back. The rest of Meta's response echoes the
   // recipient's phone number, which must not reach the acknowledgement path.
-  return { delivered: true, providerMessageId };
+  return { delivered: true, providerMessageId, accountFingerprint };
 }
 
 
@@ -275,6 +279,9 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
   ) {
     return { delivered: false, errorCode: 'whatsapp_template_invalid' };
   }
+
+  // Of the very id in the endpoint below.
+  const accountFingerprint = await providerAccountFingerprint('whatsapp', binding.phoneNumberId);
 
   let response;
   try {
@@ -349,7 +356,7 @@ export async function sendWhatsappTemplate(env, route, message, fetchImpl = fetc
     return { delivered: false, errorCode: 'whatsapp_response_invalid' };
   }
 
-  return { delivered: true, providerMessageId };
+  return { delivered: true, providerMessageId, accountFingerprint };
 }
 
 // Body-only WhatsApp Utility templates for lifecycle messages. An upstream
@@ -401,6 +408,9 @@ export async function sendWhatsappUtilityTemplate(env, route, message, fetchImpl
     return { delivered: false, errorCode: 'whatsapp_template_invalid' };
   }
 
+  // Of the very id in the endpoint below.
+  const accountFingerprint = await providerAccountFingerprint('whatsapp', binding.phoneNumberId);
+
   let response;
   try {
     response = await fetchImpl(
@@ -446,7 +456,7 @@ export async function sendWhatsappUtilityTemplate(env, route, message, fetchImpl
   if (typeof providerMessageId !== 'string' || !providerMessageId) {
     return { delivered: false, errorCode: 'whatsapp_response_invalid' };
   }
-  return { delivered: true, providerMessageId };
+  return { delivered: true, providerMessageId, accountFingerprint };
 }
 
 export const __testing = {

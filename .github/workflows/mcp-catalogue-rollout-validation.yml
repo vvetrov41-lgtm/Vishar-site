@@ -93,7 +93,7 @@ jobs:
             node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-previous"
           elif [ "$CATALOGUE_DELTA" = 'photo-canary-owner-scope-dormant' ]; then
             node --test scripts/test-mcp-image-canary.mjs
-            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD"
+            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD" "$RUNNER_TEMP/mcp-owner-scope-stage"
             # Historical #1779 canary and #1776 preview proofs retain original
             # exact predecessor/candidate trees rather than accepting new bytes.
             git worktree add --detach "$RUNNER_TEMP/mcp-canary-previous" 8f579c2f86fdaf38025d110c0c132d0759e601eb

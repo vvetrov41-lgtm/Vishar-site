@@ -11,6 +11,7 @@
 // token never leaves the connector; and Meta's messaging window is reported
 // as an explicit state rather than retried into a wall.
 
+import { accountHash, legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import {
   INSTAGRAM_SCOPES,
@@ -398,7 +399,7 @@ function dbDouble({
       }
       return { id: TEST_PROFILE };
     },
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (throwOn === name) {
         const error = new Error('synthetic_rpc_failure');
@@ -959,7 +960,7 @@ function drainDouble({ jobs = [claimedJob()], routeRow = route() } = {}) {
   const calls = [];
   return {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (name === 'claim_communication_outbox') return jobs;
       if (name === 'service_begin_communication_send') return { proceed: true };
@@ -1012,6 +1013,7 @@ await test('a delivered message acknowledges with the provider message id only',
   const ack = db.calls.find((call) => call.name === 'record_communication_outbox_result');
   assert.equal(ack.args.p_succeeded, true);
   assert.equal(ack.args.p_provider_message_id, 'ig_mid_SENT000000001');
+  assert.equal(ack.args.accountFingerprint, accountHash('instagram', V_ACCOUNT));
 });
 
 await test('the recipient always comes from the claimed job, never from the queue payload', async () => {
@@ -1101,7 +1103,7 @@ await test('an acknowledgement failure after a provider accept is reported as un
   await storeToken(environment, tokenRecord());
   const db = {
     calls: [],
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       this.calls.push({ name, args });
       if (name === 'claim_communication_outbox') return [claimedJob()];
       if (name === 'service_begin_communication_send') return { proceed: true };
@@ -1127,7 +1129,7 @@ await test('a job retried after an unrecorded send is dead-lettered, never resen
   const calls = [];
   let delivered = 0;
   const db = {
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (name === 'claim_communication_outbox') return [claimedJob()];
       if (name === 'resolve_outbox_route') return [route()];
@@ -1181,8 +1183,11 @@ await test('the connector service credential can call only the intended RPCs', (
     'service_list_instagram_maintenance_targets',
     'service_list_unenriched_participants',
     'service_queue_communication_media',
+    'service_record_communication_echo_with_account',
+    'service_record_communication_inbound_with_account',
     'service_record_instagram_webhook_delivery',
     'service_record_instagram_webhook_subscription',
+    'service_record_outbox_result_with_account',
     'service_resolve_instagram_booking_card_cancel_payload',
     'service_resolve_instagram_booking_card_payload',
     'service_resolve_instagram_lifecycle_payload',
@@ -1232,7 +1237,7 @@ function cardDrainDouble(payloadRow, { cancelPayload = null, lifecycleRow = null
   const calls = [];
   return {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (name === 'claim_communication_outbox') return [claimedJob({ body: 'Your consultation is booked.' })];
       if (name === 'resolve_outbox_route') return [route()];

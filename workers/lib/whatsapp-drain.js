@@ -7,6 +7,7 @@
 // a later attempt may resend rather than silently losing the message; that
 // outcome is reported as `unrecorded` instead of being claimed as a rollback.
 
+import { rpcWithAccount } from './provider-account.js';
 import { ProviderRouteError } from './provider-routing.js';
 import { createSupabaseClient } from './supabase.js';
 import { sendWhatsappMessage, sendWhatsappTemplate, sendWhatsappUtilityTemplate } from './whatsapp.js';
@@ -206,14 +207,15 @@ function safeErrorCode(error) {
 async function recordResult(supabase, outboxId, workerId, succeeded, {
   providerMessageId = null,
   errorCode = null,
+  accountFingerprint = null,
 } = {}) {
-  return supabase.rpc('record_whatsapp_outbox_result', {
+  return rpcWithAccount(supabase, 'service_record_outbox_result_with_account', 'record_whatsapp_outbox_result', {
     p_outbox_id: outboxId,
     p_worker_id: workerId,
     p_succeeded: succeeded,
     p_provider_message_id: succeeded ? providerMessageId : null,
     p_error_code: succeeded ? null : errorCode,
-  });
+  }, succeeded ? accountFingerprint : null);
 }
 
 async function recordFailure(supabase, outboxId, workerId, errorCode) {
@@ -363,6 +365,7 @@ export async function processClaimedWhatsappJob(env, {
   try {
     await recordResult(supabase, job.outbox_id, workerId, true, {
       providerMessageId: delivery.providerMessageId,
+      accountFingerprint: delivery.accountFingerprint,
     });
     return { outcome: 'succeeded' };
   } catch {

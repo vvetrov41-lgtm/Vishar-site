@@ -14,6 +14,7 @@ import {
   guardedRelease, runCandidateChecker, verifyCatalogueConvergence, requireMutationBudget,
   remainingTimeout, RECOVERY_RESERVE_MS, CONVERGENCE_MS, IDENTITY_RESERVE_MS, CHILD_MAX_MS, WORKER,
 } from './guard-first-reply-mcp-release.mjs';
+import { assertOwnerScopeStage } from './verify-mcp-photo-canary-owner-scope-bundle.mjs';
 import { DELTAS, readManifest } from './mcp-catalogue-delta.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -51,6 +52,19 @@ async function main() {
   const [command, ...args] = process.argv.slice(3);
   assert.equal(command, 'npx');
   assert.deepEqual(args.slice(0, 2), ['wrangler', 'deploy']);
+  const ownerScope=manifest.delta==='photo-canary-owner-scope-dormant';
+  const deployRoot=ownerScope?resolve(e.RUNNER_TEMP,'mcp-owner-scope-stage'):root;
+  function verifyDeployRoot(){
+    if(!ownerScope)return;
+    assertOwnerScopeStage(deployRoot,root,previousRoot);
+    const proof=JSON.parse(readFileSync(deployRoot+'.proof.json','utf8'));
+    assert.equal(proof.canonical,e.APPROVED_SHA);
+    assert.equal(proof.stage,previousSource);
+    assert.match(proof.compiled,/^[0-9a-f]{64}$/);
+    assert.equal(proof.generated,execFileSync('git',['-C',deployRoot,'hash-object','--no-filters','workers/lib/generated/mcp-plugin-tools.js'],{encoding:'utf8'}).trim());
+    assert.equal(args[args.indexOf('--config')+1],'wrangler.mcp.production.toml');
+  }
+  verifyDeployRoot();
   const temporary = mkdtempSync(join(e.RUNNER_TEMP, 'mcp-catalogue-receipt-'));
   const receipt = join(temporary, 'deploy.ndjson');
   const prefix = 'https://api.cloudflare.com/client/v4/accounts/' + e.CLOUDFLARE_ACCOUNT_ID + '/workers/scripts/' + WORKER;
@@ -78,7 +92,8 @@ async function main() {
       beforeMutation: () => requireMutationBudget(deadline),
       beginRecovery: () => { phaseDeadline = deadline; },
       deploy: () => {
-        execFileSync(command, args, { stdio: 'inherit', timeout: timeout(240000), env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
+        verifyDeployRoot();
+        execFileSync(command, args, { cwd:deployRoot, stdio: 'inherit', timeout: timeout(240000), env: { ...e, WRANGLER_OUTPUT_FILE_PATH: receipt } });
         return readFileSync(receipt, 'utf8');
       },
       readActive: async () => {

@@ -7,6 +7,7 @@
 // reconciliation planner. The end-to-end route behaviour is covered by
 // scripts/test-booking-flow.mjs.
 
+import { legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -355,8 +356,11 @@ test('the RPC allow-list is exactly the intake surface', () => {
     'service_record_booking_card_template_status',
     // Issue #1596: attempt receipt and bounded requeue after a Google reconnect.
     'service_record_calendar_attempt',
+    'service_record_communication_echo_with_account',
+    'service_record_communication_inbound_with_account',
     'service_record_lifecycle_whatsapp_template_failure',
     'service_record_lifecycle_whatsapp_template_status',
+    'service_record_outbox_result_with_account',
     'service_record_video_booking_template_status',
     'service_record_whatsapp_coexistence_state',
     'service_record_whatsapp_media_caption',
@@ -539,7 +543,7 @@ test('reconciliation plans a whole batch', () => {
 await (async () => {
   const calls = [];
   const stub = {
-    rpc: async (name, args) => {
+    rpc: async (name, args) => { name = legacyRpcName(name, args, 'whatsapp');
       calls.push({ name, args });
       if (name === 'list_incomplete_intakes') {
         return [
@@ -675,7 +679,7 @@ await (async () => {
 await (async () => {
   const calls = [];
   const service = email.createEmailService({
-    rpc: async (name, args) => { calls.push({ name, args }); return {}; },
+    rpc: async (name, args) => { name = legacyRpcName(name, args, 'whatsapp'); calls.push({ name, args }); return {}; },
   });
 
   await service.createDraft({ toEmail: 'x@example.test', subject: 's', body: 'b', origin: 'ai' });

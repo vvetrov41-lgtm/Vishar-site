@@ -336,7 +336,8 @@ function verifyVpsBackupDocuments({ selected, project, scriptHashes, receipt, re
     'Protected VPS backup selection or canonical script pins are missing');
   const receiptBytes = strictBase64(receipt, 8192);
   const r = canonicalObject(receiptBytes);
-  requireThat(digest(receiptBytes) === selected.receipt && exactKeys(r, VPS_RECEIPT_KEYS) && r.version === 1
+  requireThat(digest(receiptBytes) === selected.receipt && exactKeys(r, pin?.stage ? [...VPS_RECEIPT_KEYS, 'stage'] : VPS_RECEIPT_KEYS) && r.version === 1
+    && r.stage === pin?.stage
     && r.project_ref === project && r.source_sha === selected.source && r.local_run_id === selected.run && r.transfer_nonce === selected.run
     && r.backup_kind === VPS_BACKUP.kind && sameLedger(r, pin) && strictUtc(r.created_at) && strictUtc(r.received_at)
     && Date.parse(r.created_at) <= Date.parse(r.received_at) && Date.parse(r.received_at) <= now
@@ -360,7 +361,7 @@ function verifyVpsBackupDocuments({ selected, project, scriptHashes, receipt, re
     'VPS receiver or encrypted runner receipt is not bound to the owner-signed receipt');
   const proofBytes = strictBase64(restoreProof, 8192);
   const p = canonicalObject(proofBytes);
-  requireThat(exactKeys(p, VPS_PROOF_KEYS) && p.version === 1 && p.backup_receipt_sha256 === selected.receipt
+  requireThat(exactKeys(p, pin?.stage ? [...VPS_PROOF_KEYS, 'stage'] : VPS_PROOF_KEYS) && p.stage === pin?.stage && p.version === 1 && p.backup_receipt_sha256 === selected.receipt
     && ['project_ref','source_sha','local_run_id','encrypted_sha256','ledger_count','ledger_head','ledger_sha256',
       'schema_manifest_sha256','aggregate_sha256','platform_sha256','backup_script_sha256','restore_script_sha256',
       'transfer_nonce','backup_workflow_run_id','receiver_receipt_sha256','runner_receipt_sha256',

@@ -13,7 +13,7 @@ export const OBSERVED_RPCS = Object.freeze({
   claim_calendar_availability_outbox: 'calendar_availability',
   claim_email_outbox: 'gmail_outbox',
 });
-const CODES = new Set(['PGRST300', 'PGRST301', 'PGRST302', 'PGRST303', '42501', '28000', '28P01',
+const CODES = new Set(['PGRST202', 'PGRST300', 'PGRST301', 'PGRST302', 'PGRST303', '42501', '28000', '28P01',
   'bad_jwt', 'invalid_jwt', 'invalid_api_key', 'missing_api_key']);
 const REASONS = Object.freeze({
   'JWT expired': 'jwt_expired', 'JWT is expired': 'jwt_expired',

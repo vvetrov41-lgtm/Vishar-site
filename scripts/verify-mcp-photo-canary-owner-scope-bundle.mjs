@@ -1,11 +1,12 @@
 // Proof for the `photo-canary-owner-scope-dormant` rollout: the candidate MCP Worker
-// compiles to the same bytes as the live predecessor with only the pinned files
-// laid over it, and behaves like the predecessor while the canary switch is
+// deployment worktree is the live predecessor with only the pinned files
+// laid over it, not the advanced canonical runtime. Compiled bytes are proved
+// against a second independently materialized overlay, and it behaves like the predecessor while the canary switch is
 // absent. Wrangler runs are dry runs: no Cloudflare API, secrets or deployment.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, lstatSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -15,6 +16,39 @@ import { assertReviewedOverlay } from './verify-mcp-photo-dormant-bundle.mjs';
 
 const DELTA = DELTAS.get('photo-canary-owner-scope-dormant');
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+const PACKAGE_BEFORE='1cb21b4277e7028124b2a6cb167de46379cbcab7';
+const PACKAGE_AFTER='2f3d6def43cdcaa7b3df4d5547ea3a1c0cb53b29';
+const LOCK='a01ee58e4fa1e998786938988dccff78d8db3fc7';
+const git=(root,args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
+const blob=(root,file)=>git(root,['hash-object','--no-filters',file]);
+export function assertExactScriptOnlyPackage(prev,candidate){
+  assert.equal(blob(prev,'package.json'),PACKAGE_BEFORE);
+  assert.equal(blob(candidate,'package.json'),PACKAGE_AFTER);
+  assert.equal(blob(prev,'package-lock.json'),LOCK);
+  assert.equal(blob(candidate,'package-lock.json'),LOCK);
+  const before=JSON.parse(readFileSync(join(prev,'package.json'),'utf8'));
+  const after=JSON.parse(readFileSync(join(candidate,'package.json'),'utf8'));
+  assert.notEqual(before.scripts['test:worker'],after.scripts['test:worker']);
+  delete before.scripts['test:worker'];delete after.scripts['test:worker'];
+  assert.deepEqual(after,before,'only exact reviewed test:worker change is permitted');
+}
+export function assertOwnerScopeStage(stage,canonical,previous){
+  assert.equal(realpathSync(stage),stage,'stage must be an exact real path');
+  assert.ok(lstatSync(stage).isDirectory());
+  assert.equal(git(stage,['rev-parse','HEAD']),DELTA.previousRuntime);
+  assert.equal(git(previous,['rev-parse','HEAD']),DELTA.previousRuntime);
+  assert.equal(git(stage,['rev-parse','--show-toplevel']),stage);
+  assertReviewedOverlay(canonical,DELTA.overlay);
+  assertReviewedOverlay(stage,DELTA.overlay);
+  assertExactScriptOnlyPackage(previous,canonical);
+  assert.equal(blob(stage,'package.json'),PACKAGE_BEFORE);
+  assert.equal(blob(stage,'package-lock.json'),LOCK);
+  const paths=new Set(DELTA.overlay.map(x=>x[0]));
+  const diff=git(stage,['diff','--name-only','HEAD']).split('\n').filter(Boolean);
+  const untracked=git(stage,['ls-files','--others','--exclude-standard']).split('\n').filter(Boolean);
+  assert.ok([...diff,...untracked].every(x=>paths.has(x)),'stage contains changes outside exact overlay');
+  assert.deepEqual(readFileSync(join(stage,'wrangler.mcp.production.toml')),readFileSync(join(previous,'wrangler.mcp.production.toml')));
+}
 const moduleName = (name) => name.replace(/^[0-9a-f]{40}-/, '');
 
 // Synthetic requests against one tree's handler with no canary switch set.
@@ -68,8 +102,8 @@ async function offBehaviour(root) {
 }
 
 async function main() {
-  const [prevArg, candArg] = process.argv.slice(2);
-  assert.ok(prevArg && candArg, 'usage: <previous-root> <candidate-root>');
+  const [prevArg, candArg, stageArg] = process.argv.slice(2);
+  assert.ok(prevArg && candArg && stageArg, 'usage: <previous-root> <canonical-root> <create-only-stage>');
   const prevRoot = resolve(prevArg);
   const candRoot = resolve(candArg);
   assert.equal(execFileSync('git', ['-C', prevRoot, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
@@ -83,9 +117,19 @@ async function main() {
   assert.equal(config, readFileSync(join(prevRoot, 'wrangler.mcp.production.toml'), 'utf8'), 'Worker configuration changed');
   assert.match(config, /^MCP_PRIVATE_IMAGE_PREVIEW_ENABLED = "false"$/m);
   assert.ok(!config.includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED') && !config.includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE'), 'the canary switch and owner scope must be absent');
-  for (const file of ['package.json','package-lock.json']) {
-    assert.deepEqual(readFileSync(join(candRoot,file)),readFileSync(join(prevRoot,file)),file+' drifted');
+  assertExactScriptOnlyPackage(prevRoot,candRoot);
+  // The canonical branch also advanced unrelated shared Worker modules. It is
+  // not the deploy root. Materialize the exact live predecessor and only the
+  // four approved photo blobs, as an isolated worktree held for the guard.
+  const stage=resolve(stageArg);
+  execFileSync('git',['-C',candRoot,'worktree','add','--detach',stage,DELTA.previousRuntime],{stdio:'inherit'});
+  for(const [path,mode,hash] of DELTA.overlay){
+    mkdirSync(dirname(join(stage,path)),{recursive:true});
+    writeFileSync(join(stage,path),execFileSync('git',['-C',candRoot,'cat-file','blob',hash]));
+    chmodSync(join(stage,path),mode==='100755'?0o755:0o644);
   }
+  assertOwnerScopeStage(stage,candRoot,prevRoot);
+  execFileSync('npm',['ci','--ignore-scripts','--no-audit','--no-fund'],{cwd:stage,stdio:'inherit'});
 
   const work = mkdtempSync(join(tmpdir(), 'mcp-canary-bundle-proof-'));
   try {
@@ -106,7 +150,7 @@ async function main() {
 
     const previous = runWranglerDryRun(prevRoot, join(work, 'out-previous'), 'previous');
     const expected = runWranglerDryRun(expectedRoot, join(work, 'out-expected'), 'expected');
-    const candidate = runWranglerDryRun(candRoot, join(work, 'out-candidate'), 'candidate');
+    const candidate = runWranglerDryRun(stage, join(work, 'out-candidate'), 'candidate');
     assert.deepEqual(Object.keys(candidate), Object.keys(expected), 'compiled module list differs from the pinned files');
     for (const [name, bytes] of Object.entries(candidate)) {
       assert.equal(bytes, expected[name], `compiled module ${name} drifted outside the pinned files`);
@@ -121,11 +165,15 @@ async function main() {
     assert.notEqual(candidate['vishar-mcp.js'],previous['vishar-mcp.js'],'owner-scope JS change absent');
 
     const before = await loadCatalogue(prevRoot, { privateImage: true });
-    const after = await loadCatalogue(candRoot, { privateImage: true });
+    const after = await loadCatalogue(stage, { privateImage: true });
     verifyCatalogueDelta('photo-canary-owner-scope-dormant', before, after);
     const live = await offBehaviour(prevRoot);
-    assert.deepEqual(await offBehaviour(candRoot), live, 'behaviour differs with the canary switch absent');
+    assert.deepEqual(await offBehaviour(stage), live, 'behaviour differs with the canary switch absent');
 
+    assertOwnerScopeStage(stage,candRoot,prevRoot);
+    const generated='workers/lib/generated/mcp-plugin-tools.js';
+    assert.equal(blob(stage,generated),blob(expectedRoot,generated),'generated tool bytes differ');
+    writeFileSync(stage+'.proof.json',JSON.stringify({canonical:git(candRoot,['rev-parse','HEAD']),stage:DELTA.previousRuntime,generated:blob(stage,generated),compiled:sha256(JSON.stringify(candidate))})+'\n',{flag:'wx',mode:0o600});
     console.log(`PASS dormant photo canary bundle equivalence: ${DELTA.modules.length} module(s), candidate=${sha256(JSON.stringify(candidate))}, `
       + `${after.length} tools preserved, ${live.length} switch-off requests identical`);
   } finally {
