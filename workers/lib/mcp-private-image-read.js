@@ -112,16 +112,17 @@ export async function readPrivateMcpImage({
     const oversized = locator.byte_size > maxBytes;
     // The canary only ever applies where today's answer is a refusal, and only
     // under the caller's lease and with a complete object identity.
-    const permitted = oversized && !previewer && canary && lease &&
+    const permitted = oversized && !previewer && canary?.stillAllowed?.() === true && lease &&
       locator.byte_size <= LIMIT / 2 && CANARY_MIME.has(locator.mime_type) && Boolean(locator.version);
     if (oversized && !previewer && !permitted) throw new McpImageContentError('image_too_large');
     // A fenced isolate keeps saying so: an ordinary size refusal would hide it.
     if (permitted && canary.state.unknown) throw new McpImageContentError('canary_unknown');
     // Taken after authorization, before any large buffer exists. The caller
     // releases it once the result has been serialized.
-    if (lease && (oversized || locator.byte_size > SMALL_ORIGINAL)) lease.acquire();
+    if (lease && (permitted || (!canary && (oversized || locator.byte_size > SMALL_ORIGINAL)))) lease.acquire();
     // Claimed before the download, so a permit can never pay for two decodes.
     if (permitted) {
+      if (canary.stillAllowed() !== true) throw new McpImageContentError('image_too_large');
       let answer;
       try {
         answer = await boundedJson(await fetchImpl(supabaseUrl+'/rest/v1/rpc/gpt_consume_image_preview_permit',{

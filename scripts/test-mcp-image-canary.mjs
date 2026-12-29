@@ -2,6 +2,8 @@
 // supabase/tests/425_mcp_image_preview_canary.sql.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {photoCanaryScope} from '../workers/lib/mcp-photo-canary-scope.js';
 import { handlePluginMcpRequest, PRIVATE_IMAGE_TOOL } from '../workers/lib/mcp-plugin-server.js';
 import { readPrivateMcpImage, createImageLease, createCanaryState } from '../workers/lib/mcp-private-image-read.js';
 import { MCP_PROTOCOL_VERSION } from '../workers/lib/mcp-server.js';
@@ -44,7 +46,7 @@ function supabase(consume) {
 }
 const read = (fake, state, extra = {}) => readPrivateMcpImage({ supabaseUrl: SUPABASE, publishableKey: KEY,
   accessToken: TOKEN, source: 'message', parentId: PARENT, imageId: IMAGE, maxBytes: 1048576,
-  lease: createImageLease(), canary: { previewer: preview, state }, ...extra }, fake.fetch);
+  lease: createImageLease(), canary: { previewer: preview, state, stillAllowed:()=>true }, ...extra }, fake.fetch);
 
 test('only an explicit true reaches the download', async () => {
   const fake = supabase(() => Response.json(true));
@@ -106,14 +108,16 @@ function request(method, params, token) {
 const ask = async (vars, method, params = {}, fake = supabase(), token = null) =>
   (await (await handlePluginMcpRequest(request(method, params, token), env(vars), fake.fetch,
     { imagePreviewer: preview })).json()).result;
-const ON = { MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED: 'true' };
+const hash = createHash('sha256').update(JSON.stringify(['vishar-photo-canary-scope-v1',USER,CLIENT,'message',PARENT,IMAGE])).digest('hex');
+const NOW = Date.now();
+const ON = { MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED: 'true', MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE:JSON.stringify({v:1,issuedMs:NOW-1000,expiresMs:NOW+600000,subjects:[hash]}) };
 
 test('the switch changes no discovery answer and is off unless exactly "true"', async () => {
   for (const method of ['tools/list', 'server/discover']) {
     assert.deepEqual(await ask(ON, method), await ask({}, method));
   }
   const args = { name: PRIVATE_IMAGE_TOOL.name, arguments: { source: 'message', parent_id: PARENT, image_id: IMAGE } };
-  for (const vars of [{}, { MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED: true }]) {
+  for (const vars of [{}, { MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED: true }, {MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED:'true'}]) {
     const fake = supabase(() => Response.json(true));
     const out = await ask(vars, 'tools/call', args, fake, TOKEN);
     assert.equal(JSON.parse(out.content[0].text).error, 'image_too_large');
@@ -124,6 +128,39 @@ test('the switch changes no discovery answer and is off unless exactly "true"', 
   assert.equal(JSON.parse(out.content[0].text).representation, 'preview');
   assert.equal(out.content[1].type, 'image');
   assert.deepEqual(fake.seen, { consume: 1, download: 1 });
+});
+
+test('matched scope expires/changes during resolver and in-cap original never takes canary lease', async () => {
+  for (const mode of ['expiry','changed','in-cap']) {
+    let clock = NOW;
+    const vars = env(ON);
+    const scope = await photoCanaryScope(vars,{userId:USER,clientId:CLIENT},{source:'message',parent_id:PARENT,image_id:IMAGE},()=>clock);
+    assert.ok(scope);
+    let acquires=0;
+    const lease={held:false,acquire(){acquires++;throw new Error('unexpected canary lease');}};
+    const fake=supabase(()=>Response.json(true));
+    const baseFetch=fake.fetch;
+    fake.fetch=async(url,opts)=>{
+      if(url.endsWith('/rpc/gpt_resolve_private_image')) {
+        if(mode==='expiry') clock=NOW+600000;
+        if(mode==='changed') vars.MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE='{}';
+      }
+      return baseFetch(url,opts);
+    };
+    const options={lease,canary:{previewer:preview,state:createCanaryState(),stillAllowed:scope.stillAllowed}};
+    if(mode==='in-cap') {
+      const out=await read(fake,createCanaryState(),{...options,maxBytes:BIG.length});
+      assert.equal(out.type,'image');
+      assert.deepEqual(fake.seen,{consume:0,download:1});
+    } else {
+      await assert.rejects(read(fake,createCanaryState(),options),{code:'image_too_large'});
+      assert.deepEqual(fake.seen,{consume:0,download:0});
+    }
+    assert.equal(acquires,0);
+  }
+  // A clock that advances during the asynchronous digest must refuse the token.
+  let calls=0;
+  assert.equal(await photoCanaryScope(env(ON),{userId:USER,clientId:CLIENT},{source:'message',parent_id:PARENT,image_id:IMAGE},()=>++calls===1?NOW:NOW+600000),null);
 });
 
 // Last on purpose: it fences the module-wide canary state for this process.
