@@ -70,8 +70,33 @@ const version=(cf,id)=>cf(versionPath+'/'+id+'?include=modules');
 const promote=(cf,id)=>cf(script+'/deployments?force=false','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
 // Only the deployment receipt returned by our own mutation can authorize rollback.
 export function deploymentReceipt(result,id){
- need(uuid(result?.id)&&result.versions?.length===1&&result.versions[0].version_id===id&&result.versions[0].percentage===100,'deployment_receipt_unknown');
+ need(uuid(result?.id),'deployment_receipt_missing_id');
+ // If the write response contains a traffic assertion, it must be exact.
+ // Some versions of the API return an ID-only successful response.
+ if(Object.hasOwn(result,'versions'))need(result.versions?.length===1&&result.versions[0].version_id===id&&result.versions[0].percentage===100,'deployment_receipt_conflict');
+ if(Object.hasOwn(result,'strategy'))need(result.strategy==='percentage','deployment_receipt_strategy');
  return result.id;
+}
+export function exactDeploymentRecord(record,receipt,id){
+ need(uuid(receipt)&&record?.id===receipt&&record.strategy==='percentage'&&record.versions?.length===1&&record.versions[0].version_id===id&&record.versions[0].percentage===100,'deployment_readback_conflict');
+ return receipt;
+}
+// A positive returned UUID, not an ID guessed from current traffic, names our
+// own write. Authenticate it through the provider's exact GET before use.
+export async function authenticateDeploymentReceipt(cf,result,id){
+ const receipt=deploymentReceipt(result,id);
+ return exactDeploymentRecord(await cf(script+'/deployments/'+receipt),receipt,id);
+}
+export async function observeUnknownPromotion(cf,candidate,canonical){
+ try{
+  const s=await snapshot(cf);verifySettings(s,[P.newBindings]);
+  need(s.latest===candidate&&s.traffic.version===candidate&&uuid(s.traffic.deployment),'not_exact_candidate');
+  verifyVersion(await version(cf,candidate),candidate,true,canonical);
+  exactDeploymentRecord(await cf(script+'/deployments/'+s.traffic.deployment),s.traffic.deployment,candidate);
+  const final=await snapshot(cf);verifySettings(final,[P.newBindings]);need(final.latest===candidate&&final.traffic.version===candidate&&final.traffic.deployment===s.traffic.deployment,'observation_moved');
+  // Observation only: never manufacture ownership from the active ID.
+  return 'exact desired version OBSERVED '+candidate+' deployment '+s.traffic.deployment;
+ }catch{return 'current desired deployment not proved';}
 }
 export function requireOwnedDeployment(snapshot,id,receipt){
  need(uuid(receipt)&&snapshot?.traffic?.version===id&&snapshot.traffic.deployment===receipt,'foreign_or_unknown_deployment');
@@ -93,7 +118,7 @@ export async function runActivation(cf,canonical,verifyCurrent,verifyDatabase){
  await baseline(cf,id,allowed);verifyVersion(await version(cf,id),id,true,canonical);
  let own=null;
  try{
-  own=deploymentReceipt(await promote(cf,id),id);
+  own=await authenticateDeploymentReceipt(cf,await promote(cf,id),id);
   need(own!==P.deployment,'deployment_receipt_unknown');
   const immediate=await snapshot(cf);verifySettings(immediate,[P.newBindings]);need(immediate.latest===id,'promotion_latest_drift');
   requireOwnedDeployment(immediate,id,own);verifyVersion(await version(cf,id),id,true,canonical);
@@ -103,12 +128,16 @@ export async function runActivation(cf,canonical,verifyCurrent,verifyDatabase){
  }catch(e){
   // An unknown write response or foreign same-version deployment is not
   // authority to overwrite traffic. Only roll back our own exact receipt.
-  if(!own||own===P.deployment)throw new GateError('PROMOTION UNKNOWN; stop; no rollback without own receipt');
+  if(!own||own===P.deployment){
+   const reason=e instanceof GateError?e.message:'write_or_read_transport_unknown';
+   const observed=await observeUnknownPromotion(cf,id,canonical);
+   throw new GateError('PROMOTION RECEIPT UNKNOWN ('+reason+'); '+observed+'; no own receipt, no rollback, no retry');
+  }
   try{
    const s=await snapshot(cf);verifySettings(s,[P.newBindings]);need(s.latest===id,'rollback_latest_drift');requireOwnedDeployment(s,id,own);
    verifyVersion(await version(cf,id),id,true,canonical);verifyVersion(await version(cf,P.version),P.version,false);
    const current=await snapshot(cf);verifySettings(current,[P.newBindings]);need(current.latest===id,'rollback_latest_drift');requireOwnedDeployment(current,id,own);
-   const restored=deploymentReceipt(await promote(cf,P.version),P.version);
+   const restored=await authenticateDeploymentReceipt(cf,await promote(cf,P.version),P.version);
    need(restored!==own&&restored!==P.deployment,'rollback_receipt_unknown');
    const after=await snapshot(cf);verifySettings(after,allowed);requireOwnedDeployment(after,P.version,restored);
    verifyVersion(await version(cf,P.version),P.version,false);
@@ -130,7 +159,13 @@ async function verifyDatabase(){
 function cfFactory(e){
  need(e.CLOUDFLARE_ACCOUNT_ID&&sha(e.CLOUDFLARE_ACCOUNT_ID)==='1d4cd1b25f7f387e085b8be8e9b2ae951e072c02f03dfcfad28c14eb61c4721c'&&e.CLOUDFLARE_API_TOKEN,'cloudflare_auth');
  const base='https://api.cloudflare.com/client/v4/accounts/'+e.CLOUDFLARE_ACCOUNT_ID+'/workers';
- return async(p,method='GET',body)=>{const r=await fetch(base+p,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});need(r.ok,'cloudflare_http_'+r.status);const x=await r.json();need(x?.success===true,'cloudflare_refusal');return x.result;};
+ return async(p,method='GET',body)=>{
+  let r;try{r=await fetch(base+p,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});}
+  catch{throw new GateError('cloudflare_transport');}
+  need(r.ok,'cloudflare_http_'+r.status);
+  let x;try{x=await r.json();}catch{throw new GateError('cloudflare_reply_invalid');}
+  need(x?.success===true,'cloudflare_refusal');return x.result;
+ };
 }
 async function main(){
  const e=process.env;need(e.GITHUB_REPOSITORY===REPO&&e.GITHUB_REF_NAME===REF&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.EVENT_CREATED==='false'&&e.EVENT_FORCED==='false'&&e.PROJECT_REF===LOGICAL_BACKUP.project&&hex40(e.GITHUB_SHA),'owner_gate');
