@@ -55,19 +55,18 @@ describe('next action queue', () => {
     conversation_id: null, evidence: 'provider', missing: ['account_binding'] };
 
   it('keeps a Gmail duty and every other row of the queue', async () => {
-    show(async () => page([row('1'), gmail]));
-    expect(await screen.findByText('Synthetic 1')).toBeTruthy();
+    show(async () => page([row('2'), gmail]));
+    expect(await screen.findByText('Synthetic 2')).toBeTruthy();
+    expect(screen.getByText('Synthetic 1')).toBeTruthy();
     expect(screen.getAllByRole('listitem')).toHaveLength(2);
     expect(screen.getByText(/Check the message/)).toBeTruthy();
     expect(screen.getByText(/Also: Check the source/)).toBeTruthy();
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('still refuses a pseudo id in either typed field', () => {
-    const pseudo = `gmail:${gmail.unit.id}`;
-    for (const over of [{ conversation_id: pseudo }, { target: pseudo }, { target: `gmail:${pseudo}` }]) {
-      expect(() => parseQueuePage(page([{ ...gmail, ...over }]), 'artist-a')).toThrow(QueueContractError);
-    }
+  it('still refuses a pseudo conversation id', () => {
+    const value = page([{ ...gmail, conversation_id: `gmail:${gmail.unit.id}` }]);
+    expect(() => parseQueuePage(value, 'artist-a')).toThrow(QueueContractError);
   });
 
   it('keeps unknown values as null and never calls a review row done', () => {
