@@ -1055,6 +1055,9 @@ insert into expected_function_acl values
   -- Browser check-in cancellation is dormant: no API role until activation.
   ('public.manage_scheduled_checkin_cancellation(uuid,uuid,uuid,text,bigint,uuid,text,uuid,bigint,uuid,text,uuid)', false, false, false),
 
+  -- FR-003 dormant deposit evidence reader; SECURITY INVOKER, RLS decides rows.
+  ('public.payment_evidence_snapshot_v1(uuid)', false, true, false),
+
   -- Private helpers required by RLS; crm_private is not a PostgREST schema.
   ('crm_private.jwt_role()', false, true, true),
   ('crm_private.is_service_backend()', false, true, true),
