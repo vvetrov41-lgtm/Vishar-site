@@ -1,0 +1,76 @@
+name: Private photo canary owner operator
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Exact canonical reviewed source SHA
+        required: true
+        type: string
+      operation:
+        description: One separately approved operator operation
+        required: true
+        type: choice
+        options:
+          - read
+          - admit1
+          - verify1
+          - admit2
+          - verify2
+          - stop
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vishar-crm-production-schema-worker-write
+  cancel-in-progress: false
+jobs:
+  operate:
+    if: github.actor == github.repository_owner && github.run_attempt == 1
+    environment: crm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      APPROVED_SHA: ${{ inputs.approved_sha }}
+      OPERATION: ${{ inputs.operation }}
+      DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact owner ref, canonical source and normal CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == vvetrov41-lgtm/Vishar-site ]]
+          [[ "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$OPERATION" =~ ^(read|admit1|verify1|admit2|verify2|stop)$ ]]
+          [[ "$GITHUB_REF_NAME" == "release/private-crm-rc1779-backend-auth-photo-canary-operator-$OPERATION" ]]
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$APPROVED_SHA" && "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          [[ -z "$(git status --short)" ]]
+          [[ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" == "$APPROVED_SHA" ]]
+          canonical="$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR==1{print $1}')"
+          [[ "$canonical" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$OPERATION" == read || "$OPERATION" == stop ]]; then
+            git merge-base --is-ancestor "$APPROVED_SHA" "$canonical"
+          else
+            [[ "$canonical" == "$APPROVED_SHA" ]]
+          fi
+          if [[ "$OPERATION" != read && "$OPERATION" != stop ]]; then [[ "$DEPLOY_ENABLED" == true ]]; fi
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&per_page=100" --jq '.workflow_runs[]|{name,head_sha,status,conclusion}' | jq -s . > "$RUNNER_TEMP/photo-ci.json"
+          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation'; do
+            jq -e --arg name "$workflow" --arg sha "$APPROVED_SHA" 'any(.[]; .name==$name and .head_sha==$sha and .status=="completed" and .conclusion=="success")' "$RUNNER_TEMP/photo-ci.json" >/dev/null
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: One approved operation and aggregate readback
+        env:
+          PHOTO_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_APPROVAL }}
+          PHOTO_PAYLOAD: ${{ secrets.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_PAYLOAD }}
+          SUPABASE_URL: https://vfjexhfdbrjmuxfdvbdx.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.CRM_PRODUCTION_SUPABASE_SECRET_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+        run: node scripts/private-photo-canary-operator.mjs

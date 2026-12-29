@@ -71,7 +71,7 @@ Three functions, each `volatile security definer` with a fixed `search_path`, ea
 - **admit** (`service_role` only): refused when the gate is `READY` or `STOPPED`, or the slot was used. Slot 2 only after slot 1 was claimed. It never replaces or reissues a permit. An expired, unclaimed permit leaves the gate `READY` but unusable; the way out is stop, and the slot is not given back.
 - **stop** (`service_role` only, idempotent): any state → `STOPPED`, with a `stopped` event. This is also how a permit is revoked.
 
-The migration inserts only the `CLOSED` gate row. This repository and its Actions logs are public, so real IDs must not appear in a migration, workflow input or log. The admit step has to read them from a protected environment secret or run from the private release lane. Choosing which is part of the approval. Stop needs no IDs, and its route must be ready and tried before the first admission.
+The migration inserts only the `CLOSED` gate row. This repository and its Actions logs are public, so real IDs must not appear in a migration, workflow input or log. The admit step has to read them from a protected environment secret or run from the private release lane. Choosing which is part of the approval. Stop needs no IDs. Rehearse the irreversible STOP only on the disposable isolated restored copy; never stop production before the pilot. Production pre-admission checks are read-only and must show CLOSED with no permits or events.
 
 ## Worker path
 
@@ -122,19 +122,19 @@ Where it differs from the design above:
 
 Admission refuses until the four migrations are recorded, the six canary functions match the committed manifest, the three tables are closed to every API role with their guards on, the gate is `CLOSED` and there is no permit or event. Release still needs the owner's trigger commit on the exact canonical SHA and the live predecessor readback. No marker is committed.
 
-## Private database release (plan only)
+## Private database release (protected source candidate)
 
-Nothing here exists as a workflow. It can be written only after the Arrival apply is terminal and a restored backup of that exact ledger (487) exists.
+Arrival OFF release completed and ledger 487 was read back. The source-only gate pins this predecessor. The exact owner dry run, fresh encrypted backup, actual local restore and protected apply have not yet run. The existing release queue remains serialized.
 
 1. Confirm the Arrival outcome by readback. Do not merge `20261228230000` to canonical before that.
 2. Pin the predecessor: ledger 487 with head `20261228220000` and its hash, the function manifest, and a fresh verified backup.
 3. Add a separate gate, 487 to 488, for this one file: tree, SQL and manifest hashes, own release refs, dry run, then apply with the owner's exact approval text.
 4. Read back ledger 488, the six functions, table ACLs, `CLOSED` and no permit or event. An unclear outcome is never retried.
-5. Admission and STOP get their own owner-only route. IDs come from a protected secret and never reach a log. STOP must be tried before the first admission, and each STOP is confirmed by `service_read_image_preview_canary()`.
+5. The owner-only operator uses a protected ephemeral payload and approval binding action, exact source and payload hash; no identifiers reach workflow inputs, logs or public evidence. Read-only CLOSED evidence precedes admission. STOP is rehearsed only on the isolated disposable restored copy, with repeat STOP and denied post-STOP admission; the signed restore proof is generated only after this passes and cleanup succeeds. Each real STOP must later be confirmed by `service_read_image_preview_canary()`. Release owner removes the one-shot secret, approval and release ref after each operation.
 
 ## Operator calls
 
-Run only from a protected private route, which does not exist yet. The IDs below are placeholders; `decision_ref` is a public review reference and must differ each time.
+Run only via the dedicated protected workflow in the reviewed source candidate; never paste SQL into the live console. The IDs below are placeholders; `decision_ref` is a public review reference and must differ each time.
 
 ```sql
 select public.service_admit_image_preview_canary(1,
@@ -149,7 +149,7 @@ select public.service_stop_image_preview_canary();
 ## Order of work
 
 1. Review this source: migration, ACL, Worker path and tests.
-2. Approve the private admission and stop route, and try stop before any admission.
+2. Approve the private admission and stop route. After the fresh backup is restored on an isolated disposable instance, rehearse STOP there, never in production. Before any real admission, read production CLOSED/no permits/events without mutation.
 3. Release the migration through the private gate above, then the `photo-canary-dormant` rollout. The migration goes out through its own private release.
 4. Release with the switch off. Then a separate delta turns on the canary switch only.
 5. Owner creates a synthetic record with two synthetic images over 1 MiB (one JPEG, one PNG, at most 1600x1200) through the normal CRM screens. This is a production write and needs its own approval.

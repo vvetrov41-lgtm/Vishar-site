@@ -342,6 +342,8 @@ jobs:
           node scripts/test-private-day21-release.mjs
           node scripts/test-private-day30-release.mjs
           node scripts/test-private-arrival-release.mjs
+          node scripts/test-private-photo-canary-release.mjs
+          node scripts/test-private-photo-canary-operator.mjs
           node scripts/test-private-clef-goals-paid-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
