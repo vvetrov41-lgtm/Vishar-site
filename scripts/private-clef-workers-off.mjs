@@ -225,27 +225,40 @@ async function verifyPromoted(cf, plan, source) {
   verifyCandidate(plan.target, await version(cf, plan.target, plan.candidate), plan.prior, plan.candidate, source);
 }
 
-// Restores only a promotion this run confirmed and still finds exactly as it left
-// it. Anything else is someone else's change or unknown, and is not overwritten.
+// Undoes only a promotion this run confirmed and still finds as it left it.
+// 'restored': the live deployment is the one our rollback POST returned.
+// 'foreign': someone else already serves the prior version; nothing was changed.
+// Anything else throws and the Worker is left as it is.
 async function restore(cf, plan, source) {
   const { target } = plan;
+  const live = async () => liveVersion(await cf(`/scripts/${target.name}/deployments`));
   need(plan.deployment, 'promotion_reply_unknown');
-  const live = liveVersion(await cf(`/scripts/${target.name}/deployments`));
   await priorVersion(cf, target);
-  if (live.version !== target.prior.version) {
+  let own = null;
+  if ((await live()).version !== target.prior.version) {
     await verifyPromoted(cf, plan, source);
+    // Read again right before the write: the checks above take a while.
+    const last = await live();
+    need(last.deployment === plan.deployment && last.version === plan.candidate, 'promoted_traffic_drift');
     const reply = await deploy(cf, target, target.prior.version);
     need(uuid(reply?.id), 'rollback_reply_unknown');
+    own = reply.id;
   }
+  await priorVersion(cf, target);
   const now = await snapshot(cf, target);
   verifySettings(target, now);
-  need(now.traffic.version === target.prior.version, 'rollback_readback');
+  need(now.traffic.version === target.prior.version && (!own || now.traffic.deployment === own), 'rollback_readback');
+  return own ? 'restored' : 'foreign';
 }
 
-// Uploads all four first, then promotes one at a time, re-proving source, database
-// and both versions immediately before each. A failure restores the confirmed
-// promotions only. The database is never touched.
-export async function release(cf, plans, source, { verifyCurrent, verifyDatabase, log = console.log }) {
+// The source, CI and database proof and the target's own deployment and settings
+// read must together be this fresh when the promotion is sent.
+export const GUARD_MS = 30_000;
+
+// Uploads all four first, then promotes one at a time. The slow checks come first;
+// source, database and the target are then re-read right before each promotion.
+// A failure restores the confirmed promotions only. The database is never touched.
+export async function release(cf, plans, source, { verifyCurrent, verifyDatabase, log = console.log, now = Date.now }) {
   for (const plan of plans) plan.prior = await baseline(cf, plan.target);
   const controls = await verifyDatabase();
   const gate = async () => {
@@ -260,12 +273,14 @@ export async function release(cf, plans, source, { verifyCurrent, verifyDatabase
   const attempted = [];
   try {
     for (const plan of plans) {
-      await gate();
       for (const done of attempted) await verifyPromoted(cf, done, source);
       await priorVersion(cf, plan.target);
       verifyCandidate(plan.target, await version(cf, plan.target, plan.candidate), plan.prior, plan.candidate, source);
-      // Last, so the least time separates this read from the change.
+      // Nothing slow from here to the POST.
+      const started = now();
+      await gate();
       await untouched(cf, plan.target, [plan.candidate, plan.target.prior.version]);
+      need(now() - started <= GUARD_MS, 'guard_stale');
       attempted.push(plan);
       const reply = await deploy(cf, plan.target, plan.candidate);
       need(uuid(reply?.id), 'promotion_reply_invalid');
@@ -278,11 +293,16 @@ export async function release(cf, plans, source, { verifyCurrent, verifyDatabase
   } catch (error) {
     const cause = error instanceof GateError ? error.message : 'unexpected_failure';
     const unknown = [];
+    const foreign = [];
     for (const plan of attempted.reverse()) {
-      try { await restore(cf, plan, source); log(plan.target.name + ' on the exact prior version at 100%'); }
-      catch { unknown.push(plan.target.name); }
+      try {
+        if (await restore(cf, plan, source) === 'foreign') foreign.push(plan.target.name);
+        else log(plan.target.name + ' rolled back to the exact prior version at 100%');
+      } catch { unknown.push(plan.target.name); }
     }
-    throw new GateError(unknown.length ? `UNKNOWN state for ${unknown.join(' ')}, not overwritten, after ${cause}` : `stopped and restored: ${cause}`);
+    const report = [unknown.length && `UNKNOWN state for ${unknown.join(' ')}, not overwritten`,
+      foreign.length && `FOREIGN deployment of the prior version on ${foreign.join(' ')}, not changed by this run`].filter(Boolean);
+    throw new GateError(report.length ? `${report.join('; ')}, after ${cause}` : `stopped and restored: ${cause}`);
   }
 }
 
@@ -308,7 +328,7 @@ export function cfFactory(e, fetchImpl = fetch) {
 function github(path) {
   try {
     return JSON.parse(execFileSync('gh', ['api', `repos/${REPO}/${path}`],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 }));
+      { encoding: 'utf8', timeout: 20_000, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 }));
   } catch { throw new GateError('github_readback'); }
 }
 const head = (branch) => github('git/ref/heads/' + branch).object?.sha;

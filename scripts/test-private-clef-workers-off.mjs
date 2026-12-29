@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { pushBranches, filterMatches } from './check-release-ref-routing.mjs';
 import { normalise, moduleRecord } from './clef-context-worker-closure.mjs';
 import { verifyTransposed } from './clef-worker-overlays.mjs';
-import { APPROVED, CANONICAL, DB_PIN, REF, TARGETS, digest, bindingSet, marker, release, uploadBody,
+import { APPROVED, CANONICAL, DB_PIN, GUARD_MS, REF, TARGETS, digest, bindingSet, marker, release, uploadBody,
   verifyDbEvidence, verifyDbPin, verifyOwner, verifySourceCI, verifySourceMarker } from './private-clef-workers-off.mjs';
 
 const sha = (b) => createHash('sha256').update(b).digest('hex');
@@ -192,5 +192,52 @@ await assert.rejects(run2(external), /UNKNOWN state for one,/);
 assert.equal(external.live('one'), UUIDS(997));
 assert.equal(external.posts('/scripts/one/deployments').length, 1);
 assert.equal(external.live('two'), external.targets[1].target.prior.version);
+
+// The database flips after the already promoted Worker was rechecked: the second
+// promotion is never sent and the first is rolled back.
+let controls = 'controls';
+const late = world();
+const lateCf = async (path, method, body) => {
+  const reply = await late.cf(path, method, body);
+  if (late.posts('/deployments').length === 1 && path.startsWith('/workers/w0/versions/' + late.live('one'))) controls = 'on';
+  return reply;
+};
+await assert.rejects(release(lateCf, late.targets, C, { ...gates, verifyDatabase: async () => controls }),
+  /stopped and restored: database_controls_changed/);
+assert.equal(late.posts('/scripts/two/deployments').length, 0);
+assert.equal(late.live('one'), late.targets[0].target.prior.version);
+
+// A guard older than its bound sends nothing.
+let clock = 0;
+const slow = world();
+await assert.rejects(run2(slow, { ...gates, now: () => (clock += GUARD_MS + 1) }), /guard_stale/);
+assert.equal(slow.posts('/deployments').length, 0);
+
+// Someone else puts the prior version back: reported, not counted as our rollback,
+// and not written to.
+const prior = (api, id) => api.workers.get('one').deployments.unshift(
+  { id: UUIDS(id), versions: [{ version_id: api.targets[0].target.prior.version, percentage: 100 }] });
+const samePrior = world({ hook: (event, name, api) => { if (event === 'promoted' && name === 'two') prior(api, 996); } });
+await assert.rejects(run2(samePrior), /FOREIGN deployment of the prior version on one, not changed/);
+assert.equal(samePrior.posts('/scripts/one/deployments').length, 1);
+assert.equal(samePrior.workers.get('one').deployments[0].id, UUIDS(996));
+assert.equal(samePrior.live('two'), samePrior.targets[1].target.prior.version);
+
+// A competing prior-version deployment right after our rollback POST, or a reply
+// without an id, leaves that Worker UNKNOWN and writes nothing more.
+for (const damage of [(api) => prior(api, 995), (api, reply) => { delete reply.id; }]) {
+  const x = world({ hook: (event, name, api) => { if (event === 'promoted' && name === 'two') api.workers.get('two').settings.logpush = true; } });
+  const cf = async (path, method, body) => {
+    const reply = await x.cf(path, method, body);
+    if (method === 'POST' && path === '/scripts/one/deployments' && body.versions[0].version_id === x.targets[0].target.prior.version) {
+      const copy = { ...reply };
+      damage(x, copy);
+      return copy;
+    }
+    return reply;
+  };
+  await assert.rejects(release(cf, x.targets, C, gates), /UNKNOWN state for two one, not overwritten/);
+  assert.equal(x.posts('/scripts/one/deployments').length, 2);
+}
 
 console.log('Clef Worker operator: overlay projection, inherited bindings, pre-promotion drift and unknown-state rollback verified');
