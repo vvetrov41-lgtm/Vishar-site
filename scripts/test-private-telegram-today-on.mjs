@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {FLAG,transition,verifyVersion} from './private-telegram-today-on.mjs';
+import {FLAG,transition,verifyVersion,deploymentReceipt,requireOwnedDeployment} from './private-telegram-today-on.mjs';
 import {todayPulseReleaseValue,readTelegramTodayActiveValue} from './marketing-spend-release-mode.mjs';
 const flag=(name,text)=>({name,type:'plain_text',text});
 const bindings=[flag(FLAG,'false'),flag('TELEGRAM_LINKING_ENABLED','true'),flag('CRM_AGENT_TELEGRAM_DIGEST_ENABLED','true'),flag('PRIVATE_ARRIVAL_GUIDE_ENABLED','false'),...Array.from({length:27},(_,i)=>({name:'SYNTHETIC_'+i,type:'secret_text'}))];
@@ -7,10 +7,16 @@ const next=transition(bindings);assert.equal(next.filter(b=>b.name===FLAG)[0].te
 for(const patch of [flag(FLAG,'true'),flag('PRIVATE_ARRIVAL_GUIDE_ENABLED','true'),flag('TELEGRAM_LINKING_ENABLED','false'),flag('CRM_AGENT_TELEGRAM_DIGEST_ENABLED','false')])assert.throws(()=>transition(bindings.map(b=>b.name===patch.name?patch:b)));
 assert.throws(()=>transition([...bindings,flag(FLAG,'false')]));
 assert.throws(()=>verifyVersion({},'',false));
-assert.equal(todayPulseReleaseValue([]),'false');assert.equal(todayPulseReleaseValue([flag(FLAG,'true')]),'true');
+assert.throws(()=>todayPulseReleaseValue([]));assert.equal(todayPulseReleaseValue([],{historicalMissing:true}),'false');assert.equal(todayPulseReleaseValue([flag(FLAG,'true')]),'true');
 for(const bad of [[flag(FLAG,'yes')],[flag(FLAG,'true'),flag(FLAG,'false')],[{...flag(FLAG,'false'),type:'secret_text'}]])assert.throws(()=>todayPulseReleaseValue(bad));
 const aid='787a19ac4890ba7a114d44cabf085588',id='11111111-1111-4111-8111-111111111111';
 const fake=async url=>Response.json({success:true,result:url.endsWith('/deployments')?{deployments:[{versions:[{version_id:id,percentage:100}]}]}:{id,bindings:[flag(FLAG,'true')]}});
 assert.equal(await readTelegramTodayActiveValue('synthetic',aid,fake),'true');
 await assert.rejects(readTelegramTodayActiveValue('synthetic',aid,async()=>Response.json({success:true,result:{deployments:[{versions:[{version_id:id,percentage:50}]}]}})));
+const candidate='22222222-2222-4222-8222-222222222222',own='33333333-3333-4333-8333-333333333333',foreign='44444444-4444-4444-8444-444444444444';
+assert.equal(deploymentReceipt({id:own,versions:[{version_id:candidate,percentage:100}]},candidate),own);
+for(const response of [undefined,{versions:[{version_id:candidate,percentage:100}]},{id:own,versions:[{version_id:candidate,percentage:50}]},{id:own,versions:[{version_id:foreign,percentage:100}]}])assert.throws(()=>deploymentReceipt(response,candidate));
+assert.doesNotThrow(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:own}},candidate,own));
+assert.throws(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:foreign}},candidate,own));
+assert.throws(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:foreign}},candidate,null));
 console.log('Exact one-binding transition and active-version preservation fixture passed; no network');

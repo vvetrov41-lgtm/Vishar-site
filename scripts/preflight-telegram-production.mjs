@@ -255,7 +255,7 @@ export function evaluatePreflight({
   // /today is an independent binding-only activation. Ordinary releases may
   // preserve its exact existing literal but may not toggle it.
   try {
-    const liveToday=todayPulseReleaseValue(live.bindings||[]);
+    const liveToday=todayPulseReleaseValue(live.bindings||[],{historicalMissing:live.todayActiveValue===undefined});
     if(live.todayActiveValue!==undefined&&live.todayActiveValue!==liveToday)throw new Error('active/settings drift');
     const desiredToday=desired.vars.CRM_TODAY_PULSE_ENABLED??'false';
     if(!['true','false'].includes(desiredToday)||desiredToday!==liveToday||

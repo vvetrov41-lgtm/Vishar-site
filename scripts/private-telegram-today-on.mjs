@@ -37,12 +37,13 @@ export function transition(bindings){
 }
 const META_IGNORED=['id','number','created_on','modules','annotations','source','author_id','author_email','urls','startup_time_ms','bindings'];
 const meta=v=>Object.fromEntries(Object.entries(v).filter(([k])=>!META_IGNORED.includes(k)));
-export function verifyVersion(v,id,on){
+export function verifyVersion(v,id,on,canonical){
  need(v?.id===id&&v.main_module===P.file&&v.modules?.length===1&&v.modules[0].name===P.file&&v.modules[0].content_type==='application/javascript+module','version_shape');
  const b=Buffer.from(v.modules[0].content_base64??'','base64');
  need(b.length===P.bytes&&sha(b)===P.module,'code_drift');
  need(digest(bindingSet(v.bindings))===(on?P.newBindings:P.oldBindings),'version_bindings_drift');
  need(digest(meta(v))===(on?P.newMeta:P.oldMeta),'version_meta_drift');
+ if(on)need(hex40(canonical)&&v.annotations?.['workers/tag']===canonical&&v.annotations?.['workers/message']==='Enable on-demand Telegram Today only','candidate_source_tag');
  if(!on)need(digest(transition(v.bindings))===P.newBindings,'transition_drift');
  return b;
 }
@@ -66,7 +67,15 @@ async function snapshot(cf){
    settings:await cf(script+'/settings'),cron:await cf(script+'/schedules'),subdomain:await cf(script+'/subdomain'),domain:await cf('/domains?service='+P.name)};
 }
 const version=(cf,id)=>cf(versionPath+'/'+id+'?include=modules');
-const promote=(cf,id)=>cf(script+'/deployments','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
+const promote=(cf,id)=>cf(script+'/deployments?force=false','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]});
+// Only the deployment receipt returned by our own mutation can authorize rollback.
+export function deploymentReceipt(result,id){
+ need(uuid(result?.id)&&result.versions?.length===1&&result.versions[0].version_id===id&&result.versions[0].percentage===100,'deployment_receipt_unknown');
+ return result.id;
+}
+export function requireOwnedDeployment(snapshot,id,receipt){
+ need(uuid(receipt)&&snapshot?.traffic?.version===id&&snapshot.traffic.deployment===receipt,'foreign_or_unknown_deployment');
+}
 async function baseline(cf,latest=P.version,allow=[P.oldBindings]){
  const s=await snapshot(cf);verifySettings(s,allow);
  need(s.traffic.version===P.version&&s.traffic.deployment===P.deployment&&s.latest===latest,'baseline_drift');
@@ -76,27 +85,37 @@ export async function runActivation(cf,canonical,verifyCurrent,verifyDatabase){
  const prior=await baseline(cf);await verifyCurrent();await verifyDatabase();
  const created=await cf(versionPath+'?deploy=false','POST',uploadBody(prior,canonical));
  need(uuid(created?.id)&&created.id!==P.version,'upload_reply_unknown');
- let id=created.id;
- const allowed=[P.oldBindings,P.newBindings];
- // The settings endpoint may describe the latest uploaded version. The live
- // binding is proved independently by its exact immutable active version.
- await baseline(cf,id,allowed);verifyVersion(await version(cf,id),id,true);
+ const id=created.id,allowed=[P.oldBindings,P.newBindings];
+ // Settings can describe the latest uploaded version; prior traffic and
+ // immutable version independently prove that activation has not happened.
+ await baseline(cf,id,allowed);verifyVersion(await version(cf,id),id,true,canonical);
  await verifyCurrent();await verifyDatabase();
- await baseline(cf,id,allowed);verifyVersion(await version(cf,id),id,true);
+ await baseline(cf,id,allowed);verifyVersion(await version(cf,id),id,true,canonical);
+ let own=null;
  try{
-  await promote(cf,id);
-  const s=await snapshot(cf);verifySettings(s,[P.newBindings]);need(s.latest===id&&s.traffic.version===id,'promotion_unknown');
-  verifyVersion(await version(cf,id),id,true);await verifyDatabase();
+  own=deploymentReceipt(await promote(cf,id),id);
+  need(own!==P.deployment,'deployment_receipt_unknown');
+  const immediate=await snapshot(cf);verifySettings(immediate,[P.newBindings]);need(immediate.latest===id,'promotion_latest_drift');
+  requireOwnedDeployment(immediate,id,own);verifyVersion(await version(cf,id),id,true,canonical);
+  await verifyDatabase();await verifyCurrent();
+  const final=await snapshot(cf);verifySettings(final,[P.newBindings]);need(final.latest===id,'promotion_latest_drift');
+  requireOwnedDeployment(final,id,own);verifyVersion(await version(cf,id),id,true,canonical);
  }catch(e){
+  // An unknown write response or foreign same-version deployment is not
+  // authority to overwrite traffic. Only roll back our own exact receipt.
+  if(!own||own===P.deployment)throw new GateError('PROMOTION UNKNOWN; stop; no rollback without own receipt');
   try{
-   const s=await snapshot(cf);verifySettings(s,allowed);need(s.latest===id&&(s.traffic.version===id||s.traffic.version===P.version),'rollback_unknown');
-   if(s.traffic.version===id){verifyVersion(await version(cf,id),id,true);verifyVersion(await version(cf,P.version),P.version,false);await promote(cf,P.version);}
-   const after=await snapshot(cf);verifySettings(after,allowed);need(after.traffic.version===P.version,'rollback_readback_unknown');
+   const s=await snapshot(cf);verifySettings(s,[P.newBindings]);need(s.latest===id,'rollback_latest_drift');requireOwnedDeployment(s,id,own);
+   verifyVersion(await version(cf,id),id,true,canonical);verifyVersion(await version(cf,P.version),P.version,false);
+   const current=await snapshot(cf);verifySettings(current,[P.newBindings]);need(current.latest===id,'rollback_latest_drift');requireOwnedDeployment(current,id,own);
+   const restored=deploymentReceipt(await promote(cf,P.version),P.version);
+   need(restored!==own&&restored!==P.deployment,'rollback_receipt_unknown');
+   const after=await snapshot(cf);verifySettings(after,allowed);requireOwnedDeployment(after,P.version,restored);
    verifyVersion(await version(cf,P.version),P.version,false);
-  }catch{throw new GateError('ROLLBACK UNKNOWN; stop; no retry');}
-  throw new GateError('Activation stopped; exact prior version restored at 100%');
+  }catch{throw new GateError('ROLLBACK UNKNOWN; stop; no retry or overwrite');}
+  throw new GateError('Activation stopped; exact own rollback receipt verified at 100%');
  }
- return id;
+ return {version:id,deployment:own};
 }
 const marker=c=>'TELEGRAM TODAY ON canonical='+c+' prior='+P.version+' flag='+FLAG+':false->true';
 function gh(p){return JSON.parse(execFileSync('gh',['api','repos/'+REPO+'/'+p],{encoding:'utf8',stdio:['ignore','pipe','ignore'],maxBuffer:8*1024*1024}));}
@@ -124,7 +143,7 @@ async function main(){
   need(selected.length>0&&selected.every(r=>r.status==='completed'&&r.conclusion==='success'),'canonical_ci');
  }
  const verifyCurrent=async()=>need(head(BRANCH)===canonical&&head(REF)===e.GITHUB_SHA,'source_moved');
- const id=await runActivation(cfFactory(e),canonical,verifyCurrent,verifyDatabase);
- console.log('Telegram Today ON; code and all other settings unchanged; active version '+id+'; rollback '+P.version);
+ const done=await runActivation(cfFactory(e),canonical,verifyCurrent,verifyDatabase);
+ console.log('Telegram Today ON; code and all other settings unchanged; active version '+done.version+' deployment '+done.deployment+'; rollback '+P.version);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href)try{await main();}catch(e){console.error('Telegram Today stopped: '+(e instanceof GateError?e.message:'unexpected failure; no retry'));process.exitCode=1;}

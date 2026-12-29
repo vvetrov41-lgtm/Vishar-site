@@ -302,7 +302,7 @@ console.log('Telegram production preflight tests passed, including gated Meta CA
     assert.throws(()=>marketingSpendReleaseMode(bad));
   }
   const account='787a19ac4890ba7a114d44cabf085588';
-  assert.equal(await readMarketingSpendReleaseMode('test-token',account,async()=>Response.json({success:true,result:{bindings:[flag('true'),service]}})),'enabled');
+  assert.equal(await readMarketingSpendReleaseMode('test-token',account,async()=>Response.json({success:true,result:{bindings:[flag('true'),service,{name:'CRM_TODAY_PULSE_ENABLED',type:'plain_text',text:'false'}]}})),'enabled');
   await assert.rejects(readMarketingSpendReleaseMode('test-token',account,async()=>new Response(null,{status:403})));
   await assert.rejects(readMarketingSpendReleaseMode('test-token','wrong-account',async()=>{throw Error('must not call');}));
   const config = (state,bound) => parseDeployConfig(GENERATED
@@ -331,7 +331,7 @@ console.log('Marketing spend preservation checks passed.');
   assert.equal(marketingSpendOutageReleaseValue([flag('false')]),'false');
   assert.equal(marketingSpendOutageReleaseValue([flag('true'),receiver]),'true');
   for(const bad of [[flag('true')],[flag('maybe')],[flag('false'),flag('false')],[flag('true'),{...receiver,service:'wrong'}]])assert.throws(()=>marketingSpendOutageReleaseValue(bad));
-  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[flag('true'),receiver,refresh,meta]}})),{mode:'enabled',outage:'true',history:'false',todayPulse:'false'});
+  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[flag('true'),receiver,refresh,meta,{name:'CRM_TODAY_PULSE_ENABLED',type:'plain_text',text:'false'}]}})),{mode:'enabled',outage:'true',history:'false',todayPulse:'false'});
   const config=value=>parseDeployConfig(GENERATED
     .replace('META_ADS_DRAIN_ENABLED = "false"','META_ADS_DRAIN_ENABLED = "false"\nMARKETING_SPEND_SHARED_REFRESH_ENABLED = "true"\nMARKETING_SPEND_OUTAGE_ALERTS_ENABLED = "'+value+'"')
     .replace('[triggers]','[[services]]\nbinding = "META_ANALYTICS_SERVICE"\nservice = "vishar-meta-analytics"\n\n[[services]]\nbinding = "TATTOOAI_SERVICE"\nservice = "tattooai"\n\n[triggers]'));
@@ -373,7 +373,7 @@ console.log('Marketing outage activation remains explicit and ordinary releases 
   assert.ok(preserve(live([flag('false'),pilot]),noPilot).failures.some(f=>f.includes('REMOVE live binding '+pilotName)));
   assert.equal(preserve(live([flag('false'),pilot]),pinned).ok,false);
   assert.equal(evaluatePreflight({live:live([flag('true')]),desired:config('true'),allowMarketingSpend:true}).ok,false);
-  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[spend,meta,flag('true')]}})),{mode:'enabled',outage:'false',history:'true',todayPulse:'false'});
+  assert.deepEqual(await readMarketingSpendReleaseState('test-token','787a19ac4890ba7a114d44cabf085588',async()=>Response.json({success:true,result:{bindings:[spend,meta,flag('true'),{name:'CRM_TODAY_PULSE_ENABLED',type:'plain_text',text:'false'}]}})),{mode:'enabled',outage:'false',history:'true',todayPulse:'false'});
   console.log('Creative observation release preserves verified enabled/disabled state; unauthorized transitions rejected');
 }
 

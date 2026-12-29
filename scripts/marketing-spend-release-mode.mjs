@@ -50,12 +50,13 @@ export function creativeObservationReleaseValue(bindings) {
 }
 
 // /today on-demand read-only state. Missing defaults false only before first activation.
-export function todayPulseReleaseValue(bindings) {
+export function todayPulseReleaseValue(bindings,{historicalMissing=false}={}) {
   if (!Array.isArray(bindings)) throw new Error('Telegram Today bindings unavailable');
   const flags=bindings.filter(b=>b.name==='CRM_TODAY_PULSE_ENABLED');
   if(flags.length>1)throw new Error('Duplicate Telegram Today flag');
   const flag=flags[0];
   if(flag&&(flag.type!=='plain_text'||!['true','false'].includes(flag.text)))throw new Error('Invalid Telegram Today flag');
+  if(!flag&&!historicalMissing)throw new Error('Missing explicit Telegram Today flag');
   return flag?.text??'false';
 }
 
