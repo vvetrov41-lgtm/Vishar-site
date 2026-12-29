@@ -1610,5 +1610,314 @@ select is((select string_agg(distinct d->>'status', ',') || ' ' || bool_and(d->>
   from s2, jsonb_array_elements(pg_temp.na_evidence(a, now())->'facts'->'deposits') d),
   'not_required true', 'S2 finance access returns state, never a figure');
 
+-- ---------------------------------------------------------------------------
+-- S3: the facts interface proposed for the database. The block between the
+-- markers is the single source of the future migration (slot unassigned). Here it
+-- is created inside this rolled-back transaction only and granted to no role.
+-- Contract: specs/next-action-authority/s3-interface.md
+-- ---------------------------------------------------------------------------
+-- BEGIN proposed migration: next_action_facts
+create function crm_private.next_action_facts(p_artist_id uuid, p_unit_kind text, p_unit_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $fn$
+declare
+  v_finance boolean; v_facts jsonb; v_unresolved jsonb;
+  v_client uuid; v_conversation uuid;
+begin
+  -- 1. The caller, before any CRM record is read. service_role is not a caller.
+  if auth.uid() is null or auth.role() is distinct from 'authenticated' or not exists (
+      select 1 from public.artist_memberships am
+      join public.profiles pr on pr.id = am.profile_id and pr.is_active
+      join public.artists a on a.id = am.artist_id and a.is_active
+      where am.profile_id = auth.uid() and am.artist_id = p_artist_id and am.is_active)
+    or not coalesce(public.can_access_artist(p_artist_id), false)
+  then
+    raise exception 'next-action facts are not available' using errcode = '42501';
+  end if;
+
+  -- 2. Exactly one unit of that artist: a client it has records for, or one
+  -- conversation that has no client. Unknown and foreign ids answer alike. Links
+  -- are kept inside the artist's workspace by guard_client_workspace_link.
+  if p_unit_kind = 'client' and (
+       exists (select 1 from public.enquiries where artist_id = p_artist_id and client_id = p_unit_id)
+    or exists (select 1 from public.projects where artist_id = p_artist_id and client_id = p_unit_id)
+    or exists (select 1 from public.sessions where artist_id = p_artist_id and client_id = p_unit_id)
+    or exists (select 1 from public.communication_conversations where artist_id = p_artist_id and client_id = p_unit_id)
+    or exists (select 1 from public.follow_ups where artist_id = p_artist_id and client_id = p_unit_id)
+    or exists (select 1 from public.email_messages where artist_id = p_artist_id and client_id = p_unit_id))
+  then v_client := p_unit_id;
+  elsif p_unit_kind = 'conversation' and exists (select 1 from public.communication_conversations
+      where artist_id = p_artist_id and id = p_unit_id and client_id is null)
+  then v_conversation := p_unit_id;
+  else
+    raise exception 'next-action facts are not available' using errcode = '42501';
+  end if;
+  v_finance := coalesce(public.can_view_artist_finance(p_artist_id), false);
+
+  -- 3. A bounded answer or none: a truncated history could close what is open.
+  if (select count(*) from public.communication_messages m
+        join public.communication_conversations c on c.id = m.conversation_id and c.artist_id = m.artist_id
+        where m.artist_id = p_artist_id and (c.client_id = v_client or c.id = v_conversation)) > 2000
+  then raise exception 'next-action fact bound exceeded' using errcode = '54000'; end if;
+
+  with
+  art as (select id, timezone from public.artists where id = p_artist_id),
+  e as (select * from public.enquiries where artist_id = p_artist_id and client_id = v_client),
+  -- includes another client's project that names this client's enquiry, to report it
+  ap as (select p.*, case when e.client_id = p.client_id
+          and count(*) over (partition by p.enquiry_id) = 1 then e.id end link,
+        case when p.enquiry_id is null then null
+             when e.id is null or e.client_id <> p.client_id then 'enquiry_mismatch'
+             when count(*) over (partition by p.enquiry_id) > 1 then 'enquiry_has_several_projects' end problem
+      from public.projects p left join e on e.id = p.enquiry_id
+      where p.artist_id = p_artist_id and (p.client_id = v_client or p.enquiry_id in (select id from e))),
+  p as (select * from ap where client_id = v_client),
+  rec as (select x.* from (
+        select 'session' kind, id, project_id, enquiry_id, client_id from public.sessions
+          where artist_id = p_artist_id
+        union all select 'follow_up', id, project_id, enquiry_id, client_id from public.follow_ups
+          where artist_id = p_artist_id and status = 'open'
+        union all select 'email', id, project_id, enquiry_id, client_id from public.email_messages
+          where artist_id = p_artist_id and status in ('failed','draft')) x
+      where x.client_id = v_client or x.enquiry_id in (select id from e) or x.project_id in (select id from p)),
+  ref as (select x.kind, x.id, case
+        when x.client_id <> v_client then 'target_mismatch'
+        when x.project_id is null and x.enquiry_id is null then
+          case when x.kind = 'session' then 'no_unit'
+               when not exists (select 1 from (
+                   select client_id from e union all select client_id from p
+                   union all select client_id from public.sessions where artist_id = p_artist_id and client_id = v_client
+                   union all select client_id from public.communication_conversations
+                     where artist_id = p_artist_id and client_id = v_client) known) then 'client_unproven' end
+        when x.project_id is not null and p.id is null then 'target_mismatch'
+        when x.enquiry_id is not null and e.id is null then 'target_mismatch'
+        when x.project_id is not null and x.enquiry_id is not null and p.link is distinct from e.id
+          then 'conflicting_targets' end problem
+      from rec x left join p on p.id = x.project_id left join e on e.id = x.enquiry_id),
+  s as (select s.* from public.sessions s join ref r on r.kind = 'session' and r.id = s.id and r.problem is null),
+  fu as (select f.* from public.follow_ups f join ref r on r.kind = 'follow_up' and r.id = f.id and r.problem is null),
+  em as (select m.* from public.email_messages m join ref r on r.kind = 'email' and r.id = m.id and r.problem is null),
+  c as (select * from public.communication_conversations
+      where artist_id = p_artist_id and (client_id = v_client or id = v_conversation)),
+  -- identity as recorded at receipt; NULL unless every recorded value still agrees
+  m as (select m.id, m.conversation_id, m.direction::text direction, m.origin::text origin,
+        m.status::text status, m.message_type, m.body, m.sent_at, m.created_at, c.client_id,
+        case when m.direction = 'inbound' then m.provider_timestamp
+             else coalesce(m.sent_at, m.provider_timestamp) end at,
+        coalesce(m.provider_timestamp, m.created_at) marked_at,
+        case when a.artist_id = m.artist_id and a.conversation_id = m.conversation_id
+          and a.channel = m.channel::text and a.client_id is not distinct from c.client_id
+          then a.integration_key end own_key
+      from public.communication_messages m
+      join c on c.id = m.conversation_id
+      left join crm_private.communication_message_accounts a on a.message_id = m.id
+      where m.artist_id = p_artist_id),
+  moved as (select a.message_id id from crm_private.communication_message_accounts a
+      join public.communication_messages m on m.id = a.message_id and m.artist_id = p_artist_id
+      where a.artist_id = p_artist_id and a.client_id = v_client
+        and m.conversation_id not in (select id from c)),
+  mk as (select m.id, (select k.reply_state from crm_private.client_reply_marks k
+          where k.artist_id = p_artist_id and k.client_id = m.client_id and k.message_at = m.marked_at
+            and k.source = 'operator' order by k.created_at desc, k.id desc limit 1) mark
+      from m where m.direction = 'inbound' and 1 = (select count(*) from m x
+        where x.direction = 'inbound' and x.client_id = m.client_id and x.marked_at = m.marked_at)),
+  g as (select * from crm_private.gmail_client_email_activity
+      where artist_id = p_artist_id and client_id = v_client and last_inbound_at is not null),
+  -- a Today acknowledgement proves neither account nor message: listed, never applied
+  k as (select distinct k.entity_id id from public.attention_acknowledgements k
+      join c on c.id = k.entity_id
+      where k.artist_id = p_artist_id and k.item_kind = 'conversation_reply'),
+  dep as (select p.id, p.deposit_status::text status, p.deposit_amount, p.updated_at from p where v_finance),
+  rc as (select t.id, q.project_id, t.occurred_at,
+        case when exists (select 1 from public.payment_transactions r where r.payment_request_id = q.id
+          and r.status = 'succeeded' and r.transaction_type in ('refund','partial_refund','adjustment'))
+          then 'refunded' else 'succeeded' end status
+      from public.payment_transactions t
+      join public.payment_requests q on q.id = t.payment_request_id and q.artist_id = t.artist_id
+      join p on p.id = q.project_id and p.client_id = q.client_id
+      where v_finance and t.artist_id = p_artist_id and q.purpose = 'deposit' and t.status = 'succeeded'
+        and t.transaction_type in ('payment','manual_payment'))
+  select jsonb_build_object(
+    'artists', (select jsonb_agg(jsonb_build_object('id', id, 'timezone', timezone,
+        'finance_access', v_finance)) from art),
+    'enquiries', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'client_id', client_id, 'status', status,
+        'intake_complete', case intake_state when 'complete' then true when 'pending' then false
+          when 'files_pending' then false end,
+        'created_at', created_at, 'received_at', created_at, 'status_changed_at', updated_at)) from e), '[]'),
+    'projects', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'client_id', client_id, 'enquiry_id', link, 'status', status, 'activated_at', created_at,
+        'status_changed_at', updated_at)) from p), '[]'),
+    'sessions', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'project_id', project_id, 'enquiry_id', case when project_id is null then enquiry_id end,
+        'kind', case appointment_type when 'tattoo_session' then 'tattoo' when 'touch_up' then 'touch_up'
+          else 'consultation' end,
+        'status', status, 'starts_at', start_at, 'version', calendar_version::text,
+        'accepted_version', case when client_response = 'attendance_confirmed'
+          then client_response_calendar_version::text end,
+        'reschedule_version', case when client_response = 'reschedule_requested'
+          then client_response_calendar_version::text end,
+        'changed_at', updated_at)) from s), '[]'),
+    'deposits', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'project_id', id, 'status', status, 'changed_at', updated_at,
+        'amount', case when deposit_amount is null then null when deposit_amount = 0 then 0 else 1 end))
+        from dep), '[]'),
+    'receipts', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'project_id', project_id, 'status', status, 'at', occurred_at)) from rc), '[]'),
+    'follow_ups', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'project_id', project_id, 'enquiry_id', case when project_id is null then enquiry_id end,
+        'client_id', client_id, 'status', status, 'due_at', due_at)) from fu), '[]'),
+    'emails', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', id,
+        'project_id', project_id, 'enquiry_id', case when project_id is null then enquiry_id end,
+        'client_id', client_id, 'status', status, 'at', coalesce(failed_at, created_at))) from em), '[]'),
+    'conversations', coalesce((select jsonb_agg(v) from (
+        select jsonb_build_object('artist_id', p_artist_id, 'id', id, 'client_id', client_id,
+          'channel', channel, 'integration_key', integration_key, 'not_crm_at', not_crm_at) v from c
+        union all
+        select jsonb_build_object('artist_id', p_artist_id, 'id', 'gmail:' || client_id,
+          'client_id', client_id, 'channel', 'gmail') from g) q), '[]'),
+    'messages', coalesce((select jsonb_agg(v) from (
+        select jsonb_build_object('artist_id', p_artist_id, 'id', m.id,
+          'conversation_id', m.conversation_id, 'direction', m.direction, 'at', m.at,
+          'received_at', m.created_at, 'sent_at', m.sent_at,
+          'content', case when m.message_type = 'reaction' then 'reaction'
+            when m.message_type = 'text' then 'text' else m.message_type end,
+          'has_question', case when mk.mark = 'reply_required' or m.body ~ '[?¿؟]' then true
+            when crm_private.is_closing_message(m.body) then false end,
+          'closing', crm_private.is_closing_message(m.body),
+          'short_ack', crm_private.is_short_reply_acknowledgement(m.body),
+          'no_reply_needed', mk.mark = 'no_reply_needed',
+          'origin', case when m.direction = 'outbound' then m.origin end,
+          'delivery', case when m.direction = 'outbound' then
+            case when m.status in ('sent','delivered','read') then 'accepted' else m.status end end,
+          'integration_key', m.own_key,
+          'channel', case when m.own_key is not null then c.channel::text end) v
+        from m join c on c.id = m.conversation_id left join mk on mk.id = m.id
+        union all
+        select jsonb_build_object('artist_id', p_artist_id, 'id', 'gmail:' || client_id || ':in',
+          'conversation_id', 'gmail:' || client_id, 'direction', 'inbound', 'at', last_inbound_at,
+          'received_at', greatest(last_inbound_at, updated_at)) from g
+        union all
+        select jsonb_build_object('artist_id', p_artist_id, 'id', 'gmail:' || client_id || ':out',
+          'conversation_id', 'gmail:' || client_id, 'direction', 'outbound', 'at', last_message_at,
+          'received_at', updated_at, 'sent_at', last_message_at, 'origin', 'provider_app',
+          'delivery', 'accepted') from g where last_direction = 'outbound') q), '[]'),
+    'reactions', coalesce((select jsonb_agg(jsonb_build_object('artist_id', p_artist_id, 'id', r.id,
+        'message_id', t.id, 'actor', case when r.direction = 'outbound' then 'studio' else 'client' end,
+        'integration_key', r.own_key, 'channel', case when r.own_key is not null then c.channel::text end,
+        'conversation_id', r.conversation_id,
+        'removed_at', (select min(x.created_at) from m x join crm_private.communication_reaction_targets gone
+            on gone.message_id = x.id
+          where x.conversation_id = r.conversation_id and x.direction = r.direction and gone.emoji is null
+            and coalesce(gone.target_provider_message_id, rt.target_provider_message_id)
+              = rt.target_provider_message_id and x.marked_at >= r.marked_at)))
+        from m r
+        join crm_private.communication_reaction_targets rt on rt.message_id = r.id and rt.emoji is not null
+        join c on c.id = r.conversation_id
+        join public.communication_messages t on t.conversation_id = r.conversation_id
+          and t.artist_id = p_artist_id and t.provider_message_id = rt.target_provider_message_id), '[]')),
+  coalesce((select jsonb_agg(jsonb_build_object('kind', kind, 'id', id, 'reason', problem)
+      order by kind, id) from (
+      select 'project' kind, id, problem from ap where problem is not null
+      union all select 'acknowledgement', id, 'target_unproven' from k
+      union all select 'message', id, 'relinked' from moved
+      union all select kind, id, problem from ref where problem is not null) q), '[]')
+  into v_facts, v_unresolved;
+
+  return jsonb_build_object('version', 'next-action-facts.1', 'artist_id', p_artist_id,
+    'unit', jsonb_build_object('kind', p_unit_kind, 'id', p_unit_id),
+    'facts', v_facts, 'unresolved', v_unresolved,
+    'unknown', to_jsonb(array['provider_account','source_state','seen_ids','turns','agreements','overrides',
+      'bare_agreement'] || case when v_finance then '{}'::text[] else array['finance'] end));
+end
+$fn$;
+revoke all on function crm_private.next_action_facts(uuid, text, uuid)
+  from public, anon, authenticated, service_role;
+-- END proposed migration: next_action_facts
+
+select is((select prosecdef::text || ' ' || provolatile::text || ' ' || array_to_string(proconfig, ';')
+    || ' ' || (pg_get_userbyid(proowner) = current_user)::text
+  from pg_proc where oid = 'crm_private.next_action_facts(uuid,text,uuid)'::regprocedure),
+  'true s search_path=pg_catalog, pg_temp true', 'S3 definer, read-only, fixed path, owned by the applier');
+select is((select count(*)::int from unnest(array['anon','authenticated','service_role']) r
+  where has_function_privilege(r, 'crm_private.next_action_facts(uuid,text,uuid)', 'execute')), 0,
+  'S3 no API role may execute it');
+select is((select count(*)::int from pg_proc p, aclexplode(p.proacl) x
+  where p.oid = 'crm_private.next_action_facts(uuid,text,uuid)'::regprocedure and x.grantee <> p.proowner),
+  0, 'S3 no grantee besides the owner');
+
+-- The member also joins artist B, so row policies cannot stand in for the
+-- function's own artist filter; one unknown sender for the conversation scope.
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.artist_memberships (profile_id, artist_id, access_level, can_view_finance, is_active)
+  select member, b, 'manager', false, true from s2;
+update public.artist_memberships set can_view_finance = false
+  where profile_id = (select member from s2);
+insert into public.communication_conversations (id, artist_id, channel, integration_key, external_contact_id, link_state)
+  select pg_temp.id(19), a, 'whatsapp', 'na-key-1', '447700900499', 'unmatched' from s2;
+select pg_temp.say(106, 9, 'How much is a sleeve?', 1);
+create function pg_temp.member() returns void language sql as $$
+  select set_config('request.jwt.claims', jsonb_build_object('sub', member, 'role', 'authenticated')::text, true)::void
+  from s2 $$;
+select pg_temp.member();
+
+create function pg_temp.f(kind text, unit uuid, artist uuid default null) returns jsonb language sql as $$
+  select crm_private.next_action_facts(coalesce(artist, s2.a), kind, unit) from s2 $$;
+create function pg_temp.denied(kind text, unit uuid, artist uuid default null) returns text language plpgsql as $$
+begin
+  perform pg_temp.f(kind, unit, artist);
+  return 'answered';
+exception when insufficient_privilege then return 'denied';
+end $$;
+-- the resolver's answer for one scope, as "rule+rule" per unit
+create function pg_temp.codes3(kind text, unit uuid) returns text language sql as $$
+  select string_agg((select string_agg(o->>'rule_code', '+' order by i)
+    from jsonb_array_elements(u->'obligations') with ordinality x(o, i)), '; ' order by u->>'unit_key')
+  from jsonb_array_elements(pg_temp.na_resolve(pg_temp.f(kind, unit)->'facts', now())->'units') u $$;
+
+select is(pg_temp.denied('client', pg_temp.id(1), b) || pg_temp.denied('conversation', pg_temp.id(19), b),
+  'denieddenied', 'S3 a member of both artists cannot read one artist''s unit through the other')
+from s2;
+select is(pg_temp.denied('client', gen_random_uuid()) || pg_temp.denied('conversation', pg_temp.id(11))
+  || pg_temp.denied('client', pg_temp.id(19)) || pg_temp.denied('project', pg_temp.id(25))
+  || pg_temp.denied('client', null) || pg_temp.denied(null, pg_temp.id(1)),
+  repeat('denied', 6), 'S3 unknown, linked-as-anonymous, wrong-kind and missing units are refused alike')
+from s2;
+
+select is(pg_temp.codes3('client', pg_temp.id(1)), 'reply_required+source_stale', 'S3 legacy acknowledgement closes nothing');
+select is(pg_temp.codes3('client', pg_temp.id(2)), 'reply_required+source_stale', 'S3 rebound stays open');
+select is(split_part(pg_temp.codes3('client', pg_temp.id(3)), '+', 1), 'reply_required', 'S3 a new question leads over the pause');
+select is(pg_temp.codes3('client', pg_temp.id(4)), 'message_unclear+source_stale', 'S3 missing binding stays in review');
+select is(pg_temp.codes3('client', pg_temp.id(5)), 'on_hold+agreement_unproven', 'S3 paused review is kept');
+select is(pg_temp.codes3('conversation', pg_temp.id(19)), 'reply_required+source_stale', 'S3 one unknown sender');
+select is((select count(*)::int from jsonb_array_elements(pg_temp.f('client', pg_temp.id(1))->'facts'->'messages') x
+  where x->>'id' <> pg_temp.id(101)::text), 0, 'S3 a client scope returns that client only');
+select is((select string_agg(right(split_part(x->>'id', '-', 1), 4) || ':' || (x->>'reason'), ' ' order by x->>'id')
+  from jsonb_array_elements(pg_temp.f('client', pg_temp.id(6))->'unresolved') x),
+  '0030:no_unit 0041:target_mismatch 0042:conflicting_targets 0051:target_mismatch',
+  'S3 mixed and unplaced records are listed');
+select is((select count(*)::int from unnest(array[1,2,3,4,5,6]) n
+  where pg_temp.f('client', pg_temp.id(n))::text ~* 'move it|park|friday|thank you|synthetic|example[.]test|447700'), 0,
+  'S3 no message, subject, contact or email text leaves');
+select is((select jsonb_array_length(x->'facts'->'deposits') || ' ' || (x->'unknown' ? 'finance')::text
+  from (select pg_temp.f('client', pg_temp.id(5)) x) q), '0 true', 'S3 finance unknown without the capability');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.artist_memberships set can_view_finance = true where profile_id = (select member from s2);
+select pg_temp.member();
+select is((select jsonb_array_length(x->'facts'->'deposits') || ' ' || (x->'facts'->'deposits'->0->>'amount' is null)::text
+  || ' ' || (x->'unknown' ? 'finance')::text from (select pg_temp.f('client', pg_temp.id(5)) x) q),
+  '1 true false', 'S3 finance capability returns state without a figure');
+
+select set_config('request.jwt.claims', '{}', true);
+select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 no session');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 service_role is not a caller');
+select set_config('request.jwt.claims', jsonb_build_object('sub', member, 'role', 'anon')::text, true) from s2;
+select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 anon');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.artist_memberships set is_active = false
+  where profile_id = (select member from s2) and artist_id = (select a from s2);
+select pg_temp.member();
+select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 an inactive membership');
+
 select * from finish(true);
 rollback;
