@@ -1617,13 +1617,29 @@ select is((select string_agg(distinct d->>'status', ',') || ' ' || bool_and(d->>
 -- Contract: specs/next-action-authority/s3-interface.md
 -- ---------------------------------------------------------------------------
 -- BEGIN proposed migration: next_action_facts
-create function crm_private.next_action_facts(p_artist_id uuid, p_unit_kind text, p_unit_id uuid)
-returns jsonb language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $fn$
-declare
-  v_finance boolean; v_facts jsonb; v_unresolved jsonb;
-  v_client uuid; v_conversation uuid;
+-- Every unit of an artist. Enumeration and facts share it, so nothing listed is
+-- refused and nothing readable is left out.
+create function crm_private.next_action_unit_set(p_artist_id uuid)
+returns table (kind text, id uuid) language sql stable set search_path = pg_catalog, pg_temp as $fn$
+  select 'client'::text, x.client_id from (
+    select client_id from public.enquiries where artist_id = p_artist_id
+    union select client_id from public.projects where artist_id = p_artist_id
+    union select client_id from public.sessions where artist_id = p_artist_id
+    union select client_id from public.communication_conversations where artist_id = p_artist_id
+    union select client_id from public.follow_ups where artist_id = p_artist_id
+    union select client_id from public.email_messages where artist_id = p_artist_id
+    union select client_id from crm_private.gmail_client_email_activity where artist_id = p_artist_id
+    union select client_id from crm_private.communication_message_accounts where artist_id = p_artist_id) x
+  where x.client_id is not null
+  union all
+  select 'conversation', c.id from public.communication_conversations c
+  where c.artist_id = p_artist_id and c.client_id is null
+$fn$;
+
+-- The caller, before any CRM record is read. service_role is not a caller.
+create function crm_private.next_action_caller(p_artist_id uuid)
+returns void language plpgsql stable set search_path = pg_catalog, pg_temp as $fn$
 begin
-  -- 1. The caller, before any CRM record is read. service_role is not a caller.
   if auth.uid() is null or auth.role() is distinct from 'authenticated' or not exists (
       select 1 from public.artist_memberships am
       join public.profiles pr on pr.id = am.profile_id and pr.is_active
@@ -1633,24 +1649,47 @@ begin
   then
     raise exception 'next-action facts are not available' using errcode = '42501';
   end if;
+end
+$fn$;
 
-  -- 2. Exactly one unit of that artist: a client it has records for, or one
-  -- conversation that has no client. Unknown and foreign ids answer alike. Links
-  -- are kept inside the artist's workspace by guard_client_workspace_link.
-  if p_unit_kind = 'client' and (
-       exists (select 1 from public.enquiries where artist_id = p_artist_id and client_id = p_unit_id)
-    or exists (select 1 from public.projects where artist_id = p_artist_id and client_id = p_unit_id)
-    or exists (select 1 from public.sessions where artist_id = p_artist_id and client_id = p_unit_id)
-    or exists (select 1 from public.communication_conversations where artist_id = p_artist_id and client_id = p_unit_id)
-    or exists (select 1 from public.follow_ups where artist_id = p_artist_id and client_id = p_unit_id)
-    or exists (select 1 from public.email_messages where artist_id = p_artist_id and client_id = p_unit_id))
-  then v_client := p_unit_id;
-  elsif p_unit_kind = 'conversation' and exists (select 1 from public.communication_conversations
-      where artist_id = p_artist_id and id = p_unit_id and client_id is null)
-  then v_conversation := p_unit_id;
-  else
+create function crm_private.next_action_units(p_artist_id uuid, p_after_kind text default null,
+  p_after_id uuid default null, p_limit integer default 100)
+returns jsonb language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $fn$
+declare v_units jsonb; v_more boolean;
+begin
+  perform crm_private.next_action_caller(p_artist_id);
+  if p_limit is null or p_limit not between 1 and 200 then
+    raise exception 'page size must be 1 to 200' using errcode = '22023';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('kind', kind, 'id', id) order by n) filter (where n <= p_limit), '[]'),
+    count(*) > p_limit
+    into v_units, v_more
+    from (select u.kind, u.id, row_number() over (order by u.kind collate "C", u.id) n
+          from crm_private.next_action_unit_set(p_artist_id) u
+          where p_after_kind is null or (u.kind collate "C", u.id) > (p_after_kind collate "C", p_after_id)
+          order by n limit p_limit + 1) q;
+  return jsonb_build_object('artist_id', p_artist_id, 'units', v_units, 'complete', not v_more,
+    'next_after', case when v_more then v_units->-1 end);
+end
+$fn$;
+
+create function crm_private.next_action_facts(p_artist_id uuid, p_unit_kind text, p_unit_id uuid)
+returns jsonb language plpgsql stable security definer set search_path = pg_catalog, pg_temp as $fn$
+declare
+  v_finance boolean; v_facts jsonb; v_unresolved jsonb;
+  v_client uuid; v_conversation uuid;
+begin
+  perform crm_private.next_action_caller(p_artist_id);
+
+  -- One unit of that artist from the shared set. Unknown, foreign and wrong-kind
+  -- ids answer alike. Links are kept inside the artist's workspace by
+  -- guard_client_workspace_link.
+  if not exists (select 1 from crm_private.next_action_unit_set(p_artist_id) u
+      where u.kind = p_unit_kind and u.id = p_unit_id)
+  then
     raise exception 'next-action facts are not available' using errcode = '42501';
   end if;
+  if p_unit_kind = 'client' then v_client := p_unit_id; else v_conversation := p_unit_id; end if;
   v_finance := coalesce(public.can_view_artist_finance(p_artist_id), false);
 
   -- 3. A bounded answer or none: a truncated history could close what is open.
@@ -1672,14 +1711,18 @@ begin
       where p.artist_id = p_artist_id and (p.client_id = v_client or p.enquiry_id in (select id from e))),
   p as (select * from ap where client_id = v_client),
   rec as (select x.* from (
-        select 'session' kind, id, project_id, enquiry_id, client_id from public.sessions
-          where artist_id = p_artist_id
-        union all select 'follow_up', id, project_id, enquiry_id, client_id from public.follow_ups
+        select 'session' kind, id, project_id, enquiry_id, client_id,
+            -- a confirmed visit needs no action: urgent is a move request or an unconfirmed near date
+            status in ('draft','proposed','confirmed') and coalesce(client_response = 'reschedule_requested'
+                and client_response_calendar_version = calendar_version, false)
+              or status in ('draft','proposed') and start_at between now() and now() + interval '7 days' urgent
+          from public.sessions where artist_id = p_artist_id
+        union all select 'follow_up', id, project_id, enquiry_id, client_id, due_at <= now() from public.follow_ups
           where artist_id = p_artist_id and status = 'open'
-        union all select 'email', id, project_id, enquiry_id, client_id from public.email_messages
+        union all select 'email', id, project_id, enquiry_id, client_id, status = 'failed' from public.email_messages
           where artist_id = p_artist_id and status in ('failed','draft')) x
       where x.client_id = v_client or x.enquiry_id in (select id from e) or x.project_id in (select id from p)),
-  ref as (select x.kind, x.id, case
+  ref as (select x.kind, x.id, x.urgent, case
         when x.client_id <> v_client then 'target_mismatch'
         when x.project_id is null and x.enquiry_id is null then
           case when x.kind = 'session' then 'no_unit'
@@ -1816,13 +1859,13 @@ begin
         join public.communication_messages t on t.conversation_id = r.conversation_id
           and t.artist_id = p_artist_id and t.provider_message_id = rt.target_provider_message_id), '[]')),
   -- unplaced records may be another client's: report kind, reason and count, never an id
-  coalesce((select jsonb_agg(jsonb_build_object('kind', kind, 'reason', problem, 'count', n)
+  coalesce((select jsonb_agg(jsonb_build_object('kind', kind, 'reason', problem, 'count', n, 'urgent', hot)
       order by kind, problem) from (
-      select kind, problem, count(*) n from (
-        select 'project' kind, problem from ap where problem is not null
-        union all select 'acknowledgement', 'target_unproven' from k
-        union all select 'message', 'relinked' from moved
-        union all select kind, problem from ref where problem is not null) x
+      select kind, problem, count(*) n, count(*) filter (where urgent) hot from (
+        select 'project' kind, problem, false urgent from ap where problem is not null
+        union all select 'acknowledgement', 'target_unproven', false from k
+        union all select 'message', 'relinked', false from moved
+        union all select kind, problem, urgent from ref where problem is not null) x
       group by kind, problem) q), '[]')
   into v_facts, v_unresolved;
 
@@ -1833,8 +1876,9 @@ begin
       'bare_agreement'] || case when v_finance then '{}'::text[] else array['finance'] end));
 end
 $fn$;
-revoke all on function crm_private.next_action_facts(uuid, text, uuid)
-  from public, anon, authenticated, service_role;
+revoke all on function crm_private.next_action_facts(uuid, text, uuid),
+  crm_private.next_action_units(uuid, text, uuid, integer), crm_private.next_action_unit_set(uuid),
+  crm_private.next_action_caller(uuid) from public, anon, authenticated, service_role;
 -- END proposed migration: next_action_facts
 
 select is((select prosecdef::text || ' ' || provolatile::text || ' ' || array_to_string(proconfig, ';')
@@ -1950,7 +1994,7 @@ select ok(not pg_temp.leaks(3, pg_temp.id(103), pg_temp.id(104), pg_temp.id(13),
   and pg_temp.unplaced(3) = 'message:relinked:2', 'S3 moved messages are counted, not named');
 select is((select count(*)::int from generate_series(1, 6) n,
     jsonb_array_elements(pg_temp.f('client', pg_temp.id(n))->'unresolved') x
-  where (select count(*) from jsonb_object_keys(x)) <> 3), 0, 'S3 unresolved entries carry no id');
+  where (select count(*) from jsonb_object_keys(x)) <> 4), 0, 'S3 unresolved entries carry no id');
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 update public.artist_memberships set can_view_finance = false where profile_id = (select member from s2);
 select pg_temp.member();
@@ -1969,6 +2013,144 @@ update public.artist_memberships set is_active = false
   where profile_id = (select member from s2) and artist_id = (select a from s2);
 select pg_temp.member();
 select is(pg_temp.denied('client', pg_temp.id(1)), 'denied', 'S3 an inactive membership');
+
+-- ---------------------------------------------------------------------------
+-- S3 queue candidate: enumerate every unit of an artist, read each one through
+-- the facts interface and resolve it. A unit is never dropped: what cannot be
+-- read or placed is a review row.
+-- ---------------------------------------------------------------------------
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.artist_memberships set is_active = true, can_view_finance = true
+  where profile_id = (select member from s2) and artist_id = (select a from s2);
+insert into public.clients (id, full_name, email)
+  select pg_temp.id(n), 'Synthetic ' || n, 'na-' || n || '@example.test' from generate_series(7, 9) n;
+-- 7 is known only from Gmail; 8 only from a conversation that then moves away
+insert into crm_private.gmail_client_email_activity (artist_id, client_id, last_message_at, last_direction,
+    history_checked_at, last_inbound_at)
+  select a, pg_temp.id(7), now() - interval '1 day', 'inbound', now(), now() - interval '1 day' from s2;
+insert into public.communication_conversations (id, artist_id, channel, integration_key, external_contact_id, client_id, link_state)
+  select pg_temp.id(case n when 8 then 18 else 91 end), a, 'whatsapp', 'na-key-1', '4477009005' || n, pg_temp.id(n), 'linked'
+  from s2, unnest(array[8, 9]) n;
+select pg_temp.say(108, 8, 'Are you free in May?', 1);
+update public.communication_conversations set client_id = pg_temp.id(2) where id = pg_temp.id(18);
+-- 9 has more history than one answer may carry
+insert into public.communication_messages (conversation_id, artist_id, channel, direction, origin, status,
+    message_type, body, provider_message_id, provider_timestamp, created_at)
+  select c.id, c.artist_id, 'whatsapp', 'inbound', 'contact', 'received', 'text', 'x', 'wamid.bulk' || n, t0, t0
+  from s2, public.communication_conversations c, generate_series(1, 2001) n
+  where c.client_id = pg_temp.id(9);
+
+create function pg_temp.sweep(page int) returns table (kind text, id uuid, rule text, rank int, review boolean)
+language plpgsql as $$
+declare
+  v_artist uuid := (select a from s2);
+  v_page jsonb; v_unit jsonb; v_ans jsonb; v_doc jsonb; v_kind text; v_id uuid;
+  v_rule text; v_rank int; v_review boolean; v_urgent int; v_open int;
+begin
+  loop
+    v_page := crm_private.next_action_units(v_artist, v_kind, v_id, page);
+    for v_unit in select * from jsonb_array_elements(v_page->'units') loop
+      begin
+        v_ans := crm_private.next_action_facts(v_artist, v_unit->>'kind', (v_unit->>'id')::uuid);
+        v_doc := pg_temp.na_resolve(v_ans->'facts', now());
+        select r.rule_code, r.rank into v_rule, v_rank from pg_temp.na_rules r
+          where r.rule_code = v_doc->'rows'->0->>'primary_rule';
+        v_review := coalesce((select r.state = 'needs_review' from pg_temp.na_rules r where r.rule_code = v_rule), false);
+        select coalesce(sum((x->>'count')::int), 0),
+            coalesce(min(case when (x->>'urgent')::int > 0 then case x->>'kind' when 'session' then 10 when 'email' then 30 else 70 end end), 99)
+          into v_open, v_urgent
+          from jsonb_array_elements(v_ans->'unresolved') x where x->>'kind' <> 'acknowledgement';
+        if v_urgent < coalesce(v_rank, 99) then v_rule := 'unplaced_urgent'; v_rank := v_urgent; v_review := true;
+        elsif v_rule is null and v_open > 0 then v_rule := 'record_unplaced'; v_rank := 65; v_review := true;
+        elsif v_rule is null then v_rule := 'nothing_open'; v_rank := 98;
+        end if;
+        v_review := v_review or v_open > 0;
+      exception when program_limit_exceeded then
+        v_rule := 'fact_bound'; v_rank := 22; v_review := true;
+      end;
+      kind := v_unit->>'kind'; id := (v_unit->>'id')::uuid; rule := v_rule; rank := v_rank; review := v_review;
+      return next;
+    end loop;
+    exit when (v_page->>'complete')::boolean;
+    v_kind := v_page->'next_after'->>'kind'; v_id := (v_page->'next_after'->>'id')::uuid;
+  end loop;
+end $$;
+
+select is((select count(*)::int from unnest(array['next_action_unit_set(uuid)','next_action_caller(uuid)',
+    'next_action_units(uuid,text,uuid,integer)','next_action_facts(uuid,text,uuid)']) f,
+    unnest(array['anon','authenticated','service_role']) r
+  where has_function_privilege(r, 'crm_private.' || f, 'execute')), 0, 'Q no API role may execute any of them');
+select pg_temp.member();
+create temp table swept on commit drop as select * from pg_temp.sweep(2);
+create function pg_temp.row_of(client int) returns text language sql as $$
+  select rule || ' ' || rank || ' ' || review::text from swept where id = pg_temp.id(client) $$;
+
+select is((select string_agg(kind || ':' || right(split_part(id::text, '-', 1), 4), ' ' order by kind, id) from swept),
+  'client:0001 client:0002 client:0003 client:0004 client:0005 client:0006 client:0007 client:0008 client:0009 '
+  || 'conversation:0019', 'Q every unit of this artist once, including Gmail-only and moved-away clients');
+select results_eq('select kind, id, rule from pg_temp.sweep(200) order by 1, 2',
+  'select kind, id, rule from swept order by 1, 2', 'Q page size changes nothing');
+select is(pg_temp.row_of(8), 'record_unplaced 65 true', 'Q a moved-away client is a review row');
+select is(pg_temp.row_of(9), 'fact_bound 22 true', 'Q an oversized unit is a review row, not a truncated answer');
+select is(split_part(pg_temp.row_of(1), ' ', 1), 'reply_required', 'Q a client question leads');
+-- client 6 also has a project with no agreement, which the S1 table ranks higher
+select ok(split_part(pg_temp.row_of(6), ' ', 1) = 'agreement_unproven' and pg_temp.codes3('client', pg_temp.id(6))
+  like '%follow_up_due%', 'Q unplaced records keep the S1 order and the due follow-up listed');
+select throws_ok(format('select crm_private.next_action_units(%L, null, null, 201)', (select a from s2)),
+  '22023', 'page size must be 1 to 200', 'Q bounded page');
+select throws_ok(format('select crm_private.next_action_units(%L)', pg_temp.id(70)),
+  '42501', 'next-action facts are not available', 'Q no enumeration of an artist without membership');
+
+-- a client reaction is not a new message
+create temp table before_reaction on commit drop as select pg_temp.codes3('client', pg_temp.id(4)) codes;
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.communication_messages (id, conversation_id, artist_id, channel, direction, origin, status,
+    message_type, provider_message_id, provider_timestamp)
+  select pg_temp.id(109), pg_temp.id(14), a, 'whatsapp', 'inbound', 'contact', 'received', 'reaction',
+    'wamid.synthetic109', now() from s2;
+-- urgent booking records: one that cannot be placed, one on the paused project
+update public.sessions set client_response = 'reschedule_requested', client_response_at = now(),
+  client_response_calendar_version = calendar_version where id = pg_temp.id(30);
+insert into public.sessions (id, artist_id, client_id, project_id, appointment_type, status, start_at, end_at)
+  select pg_temp.id(31), a, pg_temp.id(5), pg_temp.id(25), 'tattoo_session', 'confirmed',
+    date_trunc('day', now()) + interval '20 days 11 hours', date_trunc('day', now()) + interval '20 days 15 hours' from s2;
+update public.sessions set client_response = 'reschedule_requested', client_response_at = now(),
+  client_response_calendar_version = calendar_version where id = pg_temp.id(31);
+-- a deposit receipt on client 5's own project
+insert into public.payment_requests (id, idempotency_key, artist_id, client_id, project_id, purpose, amount,
+    currency, created_by)
+  select pg_temp.id(80), gen_random_uuid(), a, pg_temp.id(5), pg_temp.id(25), 'deposit', 100, 'GBP', member from s2;
+insert into public.payment_transactions (id, idempotency_key, payment_request_id, artist_id, transaction_type,
+    direction, amount, currency, status, occurred_at, recorded_by, recorded_by_kind)
+  select pg_temp.id(81), gen_random_uuid(), pg_temp.id(80), a, 'manual_payment', 'credit', 100, 'GBP', 'succeeded',
+    now(), member, 'human' from s2;
+select pg_temp.member();
+create function pg_temp.receipts(client int) returns text language sql as $$
+  select coalesce(string_agg((x->>'project_id' = pg_temp.id(25)::text)::text || ':' || (x->>'status')
+    || ':' || (x ?| array['amount','currency'])::text, ' '), '')
+  from jsonb_array_elements(pg_temp.f('client', pg_temp.id(client))->'facts'->'receipts') x $$;
+select is(pg_temp.codes3('client', pg_temp.id(4)), (select codes from before_reaction), 'Q a reaction adds nothing to answer');
+select is(pg_temp.receipts(5), 'true:succeeded:false', 'Q an own deposit receipt, without figures');
+select is(pg_temp.receipts(6), '', 'Q the receipt appears in no other scope');
+select is((select rule || ' ' || rank from pg_temp.sweep(200) where id = pg_temp.id(6)), 'unplaced_urgent 10',
+  'Q an unplaced reschedule request is not buried');
+select is((select rule from pg_temp.sweep(200) where id = pg_temp.id(5)), 'reschedule_requested',
+  'Q an urgent booking leads over the pause');
+select ok(pg_temp.codes3('client', pg_temp.id(5)) like '%on_hold%', 'Q and the pause stays listed');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+select throws_ok(format($q$insert into public.payment_transactions (idempotency_key, payment_request_id, artist_id,
+    transaction_type, direction, amount, currency, status, occurred_at, recorded_by_kind)
+  values (gen_random_uuid(), %L, %L, 'refund', 'debit', 100, 'GBP', 'succeeded', now(), 'system')$q$,
+  pg_temp.id(80), pg_temp.id(70)), null, null, 'Q another artist cannot attach a refund to this request');
+insert into public.payment_transactions (idempotency_key, payment_request_id, artist_id, transaction_type,
+    direction, amount, currency, status, occurred_at, recorded_by, recorded_by_kind)
+  select gen_random_uuid(), pg_temp.id(80), a, 'refund', 'debit', 100, 'GBP', 'succeeded', now(), member, 'human' from s2;
+select pg_temp.member();
+select is(pg_temp.receipts(5), 'true:refunded:false', 'Q a refund voids the receipt');
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+update public.artist_memberships set can_view_finance = false where profile_id = (select member from s2);
+select pg_temp.member();
+select is(pg_temp.receipts(5), '', 'Q no receipt or refund without the finance capability');
 
 select * from finish(true);
 rollback;
