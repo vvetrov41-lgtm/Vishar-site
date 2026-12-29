@@ -28,8 +28,10 @@ verifyTransposed('+    const receipt = await f(x);\n', '+      : await f(x);\n')
 assert.throws(() => verifyTransposed('+  await f(x);\n+  extra();\n', '+  await f(x);\n'), /does not/);
 assert.deepEqual(TARGETS.map((t) => [t.name, t.shadow]).filter(([, shadow]) => shadow), [['tattooai', 'pilot']]);
 
-// The database pin ships null and nothing proceeds without it.
-assert.throws(() => verifyDbPin(JSON.parse(readFileSync(DB_PIN, 'utf8'))), /database_evidence_not_pinned/);
+// Pinned to the one successful protected apply; an empty pin still stops.
+assert.deepEqual(JSON.parse(readFileSync(DB_PIN, 'utf8')),
+  { run: '52549951202', source: '6d93353a45c7d5a06def5f6fba400b120459023a' });
+assert.throws(() => verifyDbPin({ run: null, source: null }), /database_evidence_not_pinned/);
 const db = { run: '12', source: 'b'.repeat(40) };
 const run = { id: 12, head_sha: db.source, head_branch: 'release/private-crm-rc1787-backend-auth-clef-context-apply',
   path: '.github/workflows/deploy-private-production-database.yml', event: 'workflow_dispatch', status: 'completed',
@@ -96,7 +98,7 @@ function world({ hook = () => {} } = {}) {
     workers.set(name, { t, settings, bindings, secrets: { [t.prior.version]: 'value-' + name },
       versions: [{ id: t.prior.version, main_module: t.file, compatibility_date: '2026-01-01', modules: module(prior),
         bindings: structuredClone(bindings) }],
-      deployments: [{ id: t.prior.deployment, versions: [{ version_id: t.prior.version, percentage: 100 }] }] });
+      deployments: [{ id: t.prior.deployment, versions: [{ version_id: t.prior.version, percentage: 100 }], strategy: 'percentage' }] });
     return { target: t, bytes: next };
   });
   const api = { targets, workers, calls };
@@ -120,9 +122,11 @@ function world({ hook = () => {} } = {}) {
       return rest.length === 1 ? w.versions : w.versions.find((v) => v.id === rest[1]);
     }
     if (rest[0] === 'deployments') {
+      if (rest[1]) return w.deployments.find((d) => d.id === rest[1]);
       if (method === 'POST') {
+        assert.equal(search, 'force=false');
         const up = body.versions[0].version_id !== w.t.prior.version;
-        w.deployments.unshift({ id: UUIDS(serial++), versions: body.versions });
+        w.deployments.unshift({ id: UUIDS(serial++), ...body });
         const reply = w.deployments[0];
         if (up) hook('promoted', w.t.name, api);
         return reply;
@@ -132,7 +136,7 @@ function world({ hook = () => {} } = {}) {
     return { settings: { ...w.settings, bindings: w.bindings }, schedules: { schedules: [] }, subdomain: { enabled: false } }[rest[0]];
   };
   api.live = (name) => workers.get(name).deployments[0].versions[0].version_id;
-  api.posts = (suffix) => calls.filter((c) => c.method === 'POST' && c.path.includes(suffix));
+  api.posts = (suffix) => calls.filter((c) => c.method === 'POST' && c.path.split('?')[0].endsWith(suffix));
   return api;
 }
 const gates = { verifyCurrent: async () => {}, verifyDatabase: async () => 'controls', log: () => {} };
@@ -147,7 +151,7 @@ for (const { target } of ok.targets) {
 }
 assert.deepEqual(ok.calls.filter((c) => c.method !== 'GET').map((c) => c.method + ' ' + c.path), [
   'POST /workers/w0/versions?deploy=false', 'POST /workers/w1/versions?deploy=false',
-  'POST /scripts/one/deployments', 'POST /scripts/two/deployments']);
+  'POST /scripts/one/deployments?force=false', 'POST /scripts/two/deployments?force=false']);
 
 // Any drift stops before the first upload.
 for (const drift of [(w) => { w.bindings.push({ name: 'CLEF_REPLY_SHADOW', type: 'plain_text', text: 'pilot' }); },
@@ -185,7 +189,7 @@ assert.equal(lost.posts('/scripts/two/deployments').length, 1);
 // Someone else's deployment over a promoted Worker is never overwritten.
 const external = world({ hook: (event, name, api) => {
   if (event === 'promoted' && name === 'two') {
-    api.workers.get('one').deployments.unshift({ id: UUIDS(998), versions: [{ version_id: UUIDS(997), percentage: 100 }] });
+    api.workers.get('one').deployments.unshift({ id: UUIDS(998), strategy: 'percentage', versions: [{ version_id: UUIDS(997), percentage: 100 }] });
   }
 } });
 await assert.rejects(run2(external), /UNKNOWN state for one,/);
@@ -216,7 +220,7 @@ assert.equal(slow.posts('/deployments').length, 0);
 // Someone else puts the prior version back: reported, not counted as our rollback,
 // and not written to.
 const prior = (api, id) => api.workers.get('one').deployments.unshift(
-  { id: UUIDS(id), versions: [{ version_id: api.targets[0].target.prior.version, percentage: 100 }] });
+  { id: UUIDS(id), strategy: 'percentage', versions: [{ version_id: api.targets[0].target.prior.version, percentage: 100 }] });
 const samePrior = world({ hook: (event, name, api) => { if (event === 'promoted' && name === 'two') prior(api, 996); } });
 await assert.rejects(run2(samePrior), /FOREIGN deployment of the prior version on one, not changed/);
 assert.equal(samePrior.posts('/scripts/one/deployments').length, 1);
@@ -229,7 +233,7 @@ for (const damage of [(api) => prior(api, 995), (api, reply) => { delete reply.i
   const x = world({ hook: (event, name, api) => { if (event === 'promoted' && name === 'two') api.workers.get('two').settings.logpush = true; } });
   const cf = async (path, method, body) => {
     const reply = await x.cf(path, method, body);
-    if (method === 'POST' && path === '/scripts/one/deployments' && body.versions[0].version_id === x.targets[0].target.prior.version) {
+    if (method === 'POST' && path === '/scripts/one/deployments?force=false' && body.versions[0].version_id === x.targets[0].target.prior.version) {
       const copy = { ...reply };
       damage(x, copy);
       return copy;
@@ -239,5 +243,42 @@ for (const damage of [(api) => prior(api, 995), (api, reply) => { delete reply.i
   await assert.rejects(release(cf, x.targets, C, gates), /UNKNOWN state for two one, not overwritten/);
   assert.equal(x.posts('/scripts/one/deployments').length, 2);
 }
+
+// A live deployment without real ids or the percentage strategy is not a baseline.
+for (const damage of [(d) => { d.id = 'x'; }, (d) => { d.versions[0].version_id = 'x'; }, (d) => { d.strategy = 'other'; }]) {
+  const x = world();
+  damage(x.workers.get('one').deployments[0]);
+  await assert.rejects(run2(x), /traffic_shape/);
+  assert.equal(x.calls.filter((c) => c.method !== 'GET').length, 0);
+}
+// The candidate must carry our message, not only our source tag.
+const relabelled = world({ hook: (event, name, api) => {
+  if (event === 'uploaded') api.workers.get(name).versions[0].annotations = { 'workers/tag': C, 'workers/message': 'other' };
+} });
+await assert.rejects(run2(relabelled), /candidate_tag/);
+assert.equal(relabelled.posts('/deployments').length, 0);
+
+// A promotion reply that does not prove our own write is never owned: no
+// rollback is sent for that Worker, even though it now serves the candidate.
+for (const forge of [(reply) => ({ ...reply, id: 'not-a-uuid' }), () => ({}),
+  (reply, x) => ({ id: x.targets[0].target.prior.deployment }), () => ({ id: UUIDS(994) }),
+  (reply) => ({ ...reply, strategy: 'other' })]) {
+  const x = world();
+  const cf = async (path, method, body) => {
+    const reply = await x.cf(path, method, body);
+    return method === 'POST' && path.startsWith('/scripts/one/') ? forge(reply, x) : reply;
+  };
+  await assert.rejects(release(cf, x.targets, C, gates), /UNKNOWN state for one, not overwritten/);
+  assert.equal(x.posts('/scripts/one/deployments').length, 1);
+  assert.equal(x.posts('/scripts/two/deployments').length, 0);
+}
+// The same when the record read back by that id names another version.
+const falseRecord = world();
+await assert.rejects(release(async (path, method, body) => {
+  const reply = await falseRecord.cf(path, method, body);
+  return /^\/scripts\/one\/deployments\/[0-9]/.test(path)
+    ? { ...reply, versions: [{ version_id: UUIDS(993), percentage: 100 }] } : reply;
+}, falseRecord.targets, C, gates), /UNKNOWN state for one, not overwritten/);
+assert.equal(falseRecord.posts('/scripts/one/deployments').length, 1);
 
 console.log('Clef Worker operator: overlay projection, inherited bindings, pre-promotion drift and unknown-state rollback verified');

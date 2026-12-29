@@ -145,10 +145,10 @@ A transposed hunk may add only lines the approved diff adds. TattooAI keeps `CLE
 
 Release, `.github/workflows/private-clef-workers-off.yml`:
 
-1. After the apply, pin its run id and SHA in `scripts/private-clef-workers-off-db.json` by a reviewed change and merge. CI on the canonical head must be green.
+1. The apply is pinned in `scripts/private-clef-workers-off-db.json`: run `52549951202`, source `6d93353a`. Merge this by a reviewed change; CI on the canonical head must be green.
 2. The owner creates `release/private-crm-rc1787-backend-auth-clef-workers-off` at that head. This runs no release.
 3. The owner pushes one commit with the same tree whose whole message is the line `marker()` builds: canonical SHA, approved `46589f03`, database SHA and run, overlay manifest digest.
 4. The operator checks the DB run, the live 489 state and the prior versions, uploads all four with `deploy=false` and every binding inherited, and verifies them without traffic. Before each promotion it first rechecks the promoted Workers and both versions, then re-reads source, CI, database, deployment and settings, and sends nothing if those last reads are older than 30 seconds.
-5. On failure it restores only promotions it confirmed and still finds as it left them, and counts a rollback only when the live deployment id is the one its own request returned. `FOREIGN deployment` means someone else already put the prior version back. `UNKNOWN state` means a lost reply or another change. Neither is overwritten: check traffic by hand.
+5. On failure it restores only promotions it confirmed and still finds as it left them, and sends every deployment with `force=false`, and owns one only when the returned id, read back by that id, is exactly the requested version at 100%. A rollback counts only when the live deployment id is that owned one. `FOREIGN deployment` means someone else already put the prior version back. `UNKNOWN state` means a lost reply or another change. Neither is overwritten: check traffic by hand.
 
 Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. After an API promotion the TattooAI release workflow sees a non-Wrangler last deploy and needs that transition audited before its next release. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.

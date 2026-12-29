@@ -18,6 +18,7 @@ export const APPROVED = '46589f036f9aaf0272ba81e923d79c9522fa3dc2';
 export const DB_PIN = 'scripts/private-clef-workers-off-db.json';
 export const SOURCE_CI = Object.freeze(['Static Validation', 'CRM and booking validation', 'Vishar skills integrity']);
 const SHADOW = 'CLEF_REPLY_SHADOW';
+export const MESSAGE = 'Clef context overlay, pilot admission OFF';
 
 // The live versions read on 2026-12-29: worker, version, deployment, the shadow
 // variable it carries, and SHA-256 of the non-secret metadata. Source commits and
@@ -94,7 +95,7 @@ export function uploadBody(target, prior, bytes, source) {
     main_module: target.file,
     modules: [{ name: target.file, content_type: 'application/javascript+module', content_base64: bytes.toString('base64') }],
     bindings: bindingSet(prior.bindings).map((b) => ({ type: 'inherit', name: b.name, version_id: target.prior.version })),
-    annotations: { 'workers/tag': source, 'workers/message': 'Clef context overlay, pilot admission OFF' },
+    annotations: { 'workers/tag': source, 'workers/message': MESSAGE },
   };
   for (const key of ['compatibility_date', 'compatibility_flags', 'usage_model', 'limits', 'placement']) {
     if (prior[key] !== undefined) body[key] = prior[key];
@@ -105,6 +106,7 @@ export function uploadBody(target, prior, bytes, source) {
 export function liveVersion(result) {
   const list = Array.isArray(result) ? result : result?.deployments;
   need(list?.[0]?.versions?.length === 1 && list[0].versions[0].percentage === 100, 'traffic_not_single');
+  need(uuid(list[0].id) && uuid(list[0].versions[0].version_id) && list[0].strategy === 'percentage', 'traffic_shape');
   return { deployment: list[0].id, version: list[0].versions[0].version_id };
 }
 
@@ -123,7 +125,8 @@ export function verifyCandidate(target, version, prior, id, source) {
   verifyModule(version, id, target.file, target.candidate);
   need(equals(bindingSet(version.bindings), bindingSet(prior.bindings)), 'candidate_binding_drift');
   need(equals(versionMeta(version), versionMeta(prior)), 'candidate_meta_drift');
-  need(version.annotations?.['workers/tag'] === source, 'candidate_tag');
+  need(version.annotations?.['workers/tag'] === source && version.annotations?.['workers/message'] === MESSAGE,
+    'candidate_tag');
 }
 
 export const marker = (canonical, db) =>
@@ -182,8 +185,20 @@ async function snapshot(cf, target) {
   };
 }
 const version = (cf, target, id) => cf(`/workers/${target.workerId}/versions/${id}?include=modules`);
-const deploy = (cf, target, id) => cf(`/scripts/${target.name}/deployments`, 'POST',
-  { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
+const only = (versions, id) => versions?.length === 1 && versions[0].version_id === id && versions[0].percentage === 100;
+// force=false keeps the API's own safety checks. Only the id our POST returned,
+// read back by that id as exactly this version at 100%, names our own write; an
+// id seen in current traffic never does.
+async function deploy(cf, target, id) {
+  const path = `/scripts/${target.name}/deployments`;
+  const reply = await cf(path + '?force=false', 'POST', { strategy: 'percentage', versions: [{ version_id: id, percentage: 100 }] });
+  need(uuid(reply?.id) && reply.id !== target.prior.deployment, 'deployment_receipt_missing');
+  need((reply.strategy === undefined || reply.strategy === 'percentage')
+    && (reply.versions === undefined || only(reply.versions, id)), 'deployment_receipt_conflict');
+  const record = await cf(path + '/' + reply.id);
+  need(record?.id === reply.id && record.strategy === 'percentage' && only(record.versions, id), 'deployment_readback_conflict');
+  return reply.id;
+}
 
 async function priorVersion(cf, target) {
   const prior = await version(cf, target, target.prior.version);
@@ -240,9 +255,8 @@ async function restore(cf, plan, source) {
     // Read again right before the write: the checks above take a while.
     const last = await live();
     need(last.deployment === plan.deployment && last.version === plan.candidate, 'promoted_traffic_drift');
-    const reply = await deploy(cf, target, target.prior.version);
-    need(uuid(reply?.id), 'rollback_reply_unknown');
-    own = reply.id;
+    own = await deploy(cf, target, target.prior.version);
+    need(own !== plan.deployment, 'rollback_receipt_unknown');
   }
   await priorVersion(cf, target);
   const now = await snapshot(cf, target);
@@ -282,9 +296,7 @@ export async function release(cf, plans, source, { verifyCurrent, verifyDatabase
       await untouched(cf, plan.target, [plan.candidate, plan.target.prior.version]);
       need(now() - started <= GUARD_MS, 'guard_stale');
       attempted.push(plan);
-      const reply = await deploy(cf, plan.target, plan.candidate);
-      need(uuid(reply?.id), 'promotion_reply_invalid');
-      plan.deployment = reply.id;
+      plan.deployment = await deploy(cf, plan.target, plan.candidate);
       await verifyPromoted(cf, plan, source);
       log(plan.target.name + ' promoted');
     }
