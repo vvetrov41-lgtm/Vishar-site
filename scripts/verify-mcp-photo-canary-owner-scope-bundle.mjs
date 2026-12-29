@@ -18,16 +18,44 @@ const DELTA = DELTAS.get('photo-canary-owner-scope-dormant');
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const PACKAGE_BEFORE='1cb21b4277e7028124b2a6cb167de46379cbcab7';
 const PACKAGE_AFTER='2f3d6def43cdcaa7b3df4d5547ea3a1c0cb53b29';
+// #1791 reconciled the public site into canonical and changed only these seven
+// public build/test scripts after the reviewed candidate. That canonical file is
+// pinned whole, and undoing exactly these has to give back PACKAGE_AFTER.
+const PACKAGE_CANONICAL='4d8a761a1a201ed457a6c2c43dc330d8bc6e77d2';
+// The next-action source candidate adds one check to test:crm-agent and nothing
+// else. Its whole file is pinned; dropping that suffix has to give back canonical.
+const PACKAGE_CURRENT='d97c5535c98d4dd477336356a27c45497dbb9e05';
+const APPENDED_CRM_AGENT_CHECK=' && node scripts/check-next-action-draft.mjs';
+export function canonicalPackageText(current){
+  const pkg=JSON.parse(current);
+  assert.ok(pkg.scripts['test:crm-agent'].endsWith(APPENDED_CRM_AGENT_CHECK));
+  pkg.scripts['test:crm-agent']=pkg.scripts['test:crm-agent'].slice(0,-APPENDED_CRM_AGENT_CHECK.length);
+  return `${JSON.stringify(pkg,null,2)}\n`;
+}
+const ADDED_PUBLIC_SCRIPTS=['build:html','build:html:check','build:public','build:public:check','build:public:self-test','verify:deploy'];
+const APPENDED_BOOKING_TESTS=' && node scripts/test-booking-ga4-lead.mjs && node scripts/test-booking-touch-attribution-browser.mjs';
+export function reviewedPackageText(current){
+  const pkg=JSON.parse(current);
+  for(const name of ADDED_PUBLIC_SCRIPTS){assert.equal(typeof pkg.scripts[name],'string',name);delete pkg.scripts[name];}
+  assert.ok(pkg.scripts['test:booking'].endsWith(APPENDED_BOOKING_TESTS));
+  pkg.scripts['test:booking']=pkg.scripts['test:booking'].slice(0,-APPENDED_BOOKING_TESTS.length);
+  return `${JSON.stringify(pkg,null,2)}\n`;
+}
+const blobOfText=(text)=>createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0`).update(text).digest('hex');
 const LOCK='a01ee58e4fa1e998786938988dccff78d8db3fc7';
 const git=(root,args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'}).trim();
 const blob=(root,file)=>git(root,['hash-object','--no-filters',file]);
 export function assertExactScriptOnlyPackage(prev,candidate){
   assert.equal(blob(prev,'package.json'),PACKAGE_BEFORE);
-  assert.equal(blob(candidate,'package.json'),PACKAGE_AFTER);
+  assert.equal(blob(candidate,'package.json'),PACKAGE_CURRENT);
+  const canonical=canonicalPackageText(readFileSync(join(candidate,'package.json'),'utf8'));
+  assert.equal(blobOfText(canonical),PACKAGE_CANONICAL);
+  const reviewed=reviewedPackageText(canonical);
+  assert.equal(blobOfText(reviewed),PACKAGE_AFTER);
   assert.equal(blob(prev,'package-lock.json'),LOCK);
   assert.equal(blob(candidate,'package-lock.json'),LOCK);
   const before=JSON.parse(readFileSync(join(prev,'package.json'),'utf8'));
-  const after=JSON.parse(readFileSync(join(candidate,'package.json'),'utf8'));
+  const after=JSON.parse(reviewed);
   assert.notEqual(before.scripts['test:worker'],after.scripts['test:worker']);
   delete before.scripts['test:worker'];delete after.scripts['test:worker'];
   assert.deepEqual(after,before,'only exact reviewed test:worker change is permitted');
