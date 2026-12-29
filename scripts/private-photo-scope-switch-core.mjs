@@ -120,7 +120,7 @@ function body(v,sourceBindings,desired,sourceVersion,tag,message){
 }
 function checkApproval(approval,op,pins,tokenHash){
  req(keys(approval,['source','marker','ref','operation','baselineVersion','baselineDeployment','payloadSha','message','firstAttempt','ownerVerified']),'approval_fields');
- req(GIT.test(approval.source)&&GIT.test(approval.marker)&&approval.source!==approval.marker&&approval.operation===op&&approval.firstAttempt===true&&approval.ownerVerified===true&&approval.payloadSha===tokenHash&&approval.ref==='release/private-crm-photo-owner-scope-'+op&&approval.message===`MCP photo owner scope ${op} ${approval.source} marker ${approval.marker}`,'approval_mismatch');
+ req(GIT.test(approval.source)&&GIT.test(approval.marker)&&approval.source!==approval.marker&&approval.operation===op&&approval.firstAttempt===true&&approval.ownerVerified===true&&approval.payloadSha===tokenHash&&approval.ref==='release/private-crm-rc1800-backend-auth-photo-owner-scope-'+op&&approval.message===`MCP photo owner scope ${op} ${approval.source} marker ${approval.marker}`,'approval_mismatch');
  req(pinUUID(approval.baselineVersion)&&pinUUID(approval.baselineDeployment),'approval_baseline_missing');
  if(op==='on')req(approval.baselineVersion===pins.dormantVersion&&approval.baselineDeployment===pins.dormantDeployment,'approval_baseline_drift');
 }
@@ -191,28 +191,15 @@ export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port
   // operator can verify DB STOP and use exact separately authorized OFF gate.
   fail('POST_PROMOTION_UNKNOWN_NO_RETRY_NO_ROLLBACK');
  }
- // The public catalogue and global-off proof is read-only; it must make no
- // actual photo tool call or provider spend. An explicit negative, not an
- // unknown read, permits one exact owned rollback only for ON.
+ // The public catalogue proof is read-only. A known negative after a
+ // durable ON receipt must not perform an automatic rollback that leaves
+ // the retained binding metadata impossible to clean up. The existing
+ // protected DB STOP and exact fresh OFF gate are the only cleanup path.
  let publicOk;
  try{publicOk=await port.verifyPublicCatalogue(candidate,own)}catch{fail('PUBLIC_PROOF_UNKNOWN_NO_RETRY_NO_ROLLBACK')}
  if(publicOk!==true){
-  if(publicOk!==false||operation!=='on')fail('PUBLIC_PROOF_FAILED_STOPPED_NO_RETRY');
-  try{
-   await authority();
-   const current=await port.snapshot();readTraffic(current,candidate,own,candidate);verifySettings(current,pins,desired,targetAnnotation);
-   verifyVersion(await port.version(candidate),candidate,pins,desired,targetAnnotation);
-   verifyVersion(await port.version(pins.dormantVersion),pins.dormantVersion,pins,off,pins.dormantAnnotations);
-   const final=await port.snapshot();readTraffic(final,candidate,own,candidate);verifySettings(final,pins,desired,targetAnnotation);
-   const rollback=await ownReceipt(port,await port.promote(pins.dormantVersion),pins.dormantVersion);
-   await preserveReceipt(port,'rollback',{version:pins.dormantVersion,deployment:rollback,annotations:pins.dormantAnnotations,approvalSource:approval.source,approvalMarker:approval.marker,payloadSha:approval.payloadSha,token,tuple,rolledBackOwnReceipt:ownMetadata,retainedScriptAnnotations:targetAnnotation});
-   const restored=await port.snapshot();readTraffic(restored,pins.dormantVersion,rollback,candidate);
-   // Script upload metadata/bindings can retain the uploaded ON version even
-   // though immutable active dormant version is OFF. Do not claim cleanup.
-   verifySettings(restored,pins,desired,targetAnnotation);
-   verifyVersion(await port.version(pins.dormantVersion),pins.dormantVersion,pins,off,pins.dormantAnnotations);
-  }catch{fail('ROLLBACK_UNKNOWN_NO_RETRY')}
-  fail('OWN_ROLLBACK_ACTIVE_OFF_RETAINED_METADATA_CLEANUP_HOLD');
+  if(publicOk===false&&operation==='on')fail('PUBLIC_PROOF_FAILED_OWN_ON_STOP_OFF_REQUIRED');
+  fail('PUBLIC_PROOF_FAILED_STOPPED_NO_RETRY');
  }
  // Catalogue observation is followed by exact control-plane readback.
  // Any concurrent same-version foreign deployment or scope expiry is HOLD.

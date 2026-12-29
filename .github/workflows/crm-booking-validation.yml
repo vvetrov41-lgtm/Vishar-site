@@ -347,10 +347,11 @@ jobs:
           node scripts/test-private-arrival-release.mjs
           node scripts/test-private-photo-canary-release.mjs
           node scripts/test-private-clef-context-release.mjs
+          node scripts/test-private-photo-scope-custody-release.mjs
           node scripts/test-private-telegram-today-on.mjs
           node scripts/test-private-clef-workers-off.mjs
           node scripts/test-private-photo-canary-operator.mjs
-          node --test scripts/test-private-photo-scope-switch-core.mjs scripts/test-photo-scope-selected-target.mjs
+          node --test scripts/test-private-photo-scope-switch-core.mjs scripts/test-photo-scope-selected-target.mjs scripts/test-private-photo-scope-switch-operator.mjs
           node scripts/test-private-clef-goals-paid-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs

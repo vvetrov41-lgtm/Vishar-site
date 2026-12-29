@@ -94,15 +94,20 @@ async function main(){
   const metadata=p.expected_metadata;
   const q=`select exists(select 1 from public.profiles p join auth.users u on u.id=p.id
    join crm_private.artist_access a on a.profile_id=p.id and a.is_active
-   join public.enquiries en on en.artist_id=a.artist_id and en.id=${parent}::uuid
+   join public.artists ar on ar.id=a.artist_id and ar.is_active
+   join crm_private.artist_state ast on ast.artist_id=ar.id and ast.is_active
+   join public.enquiries en on en.artist_id=ar.id and en.id=${parent}::uuid and en.archived_at is null
    join public.enquiry_files f on f.enquiry_id=en.id and f.id=${image}::uuid and f.upload_state='ready'
    join storage.objects o on o.bucket_id='crm-files' and o.name=f.storage_path
    join storage.buckets b on b.id=o.bucket_id and not b.public
-   join crm_private.gpt_action_clients gc on gc.oauth_client_id=${c} and gc.is_active
+   join crm_private.gpt_action_clients gc on gc.oauth_client_id=${c} and gc.is_active and gc.can_manage_crm and gc.binding_mode='profile'
+   join crm_private.gpt_profile_artist_contexts ctx on ctx.gpt_client_id=gc.id and ctx.profile_id=p.id and ctx.artist_id=ar.id
    join auth.oauth_clients oc on oc.id::text=gc.oauth_client_id and oc.deleted_at is null and oc.client_type::text='public' and oc.token_endpoint_auth_method='none'
    join auth.oauth_consents co on co.client_id=oc.id and co.user_id=p.id and co.revoked_at is null
    join auth.sessions s on s.oauth_client_id=oc.id and s.user_id=p.id and (s.not_after is null or s.not_after>now())
    where p.id=${u}::uuid and p.role='owner' and p.is_active
+   and (select count(*) from public.profiles p2 where p2.role='owner' and p2.is_active)=1
+   and crm_private.capability_from_grant(p.role,a.access_level,a.can_view_finance,a.can_manage_finance,a.can_manage_sessions,a.can_manage_integrations,'manage')
    and exists(select 1 from auth.refresh_tokens rt where rt.session_id=s.id and rt.revoked=false)
    and o.id=${sqlQuote(metadata.object_id)}::uuid and to_jsonb(o)->>'version'=${sqlQuote(metadata.object_version)}
    and o.updated_at=${sqlQuote(metadata.object_updated_at)}::timestamptz and o.metadata->>'size'=${sqlQuote(metadata.byte_size)}
@@ -113,7 +118,7 @@ async function main(){
   need(sha(e.CLOUDFLARE_ACCOUNT_ID||'')==='1d4cd1b25f7f387e085b8be8e9b2ae951e072c02f03dfcfad28c14eb61c4721c'&&e.CLOUDFLARE_API_TOKEN,'Exact runtime account refused');
   async function cf(path){const r=await fetch(API+e.CLOUDFLARE_ACCOUNT_ID+'/workers/scripts/vishar-mcp-production'+path,{headers:{Authorization:'Bearer '+e.CLOUDFLARE_API_TOKEN},redirect:'error',signal:AbortSignal.timeout(15000)});need(r.ok,'Runtime readback refused');const j=await r.json();need(j.success===true,'Runtime readback rejected');return j.result}
   const ds=await cf('/deployments'),active=(ds.deployments?.[0]||ds[0]),vs=active?.versions;
-  need(vs?.length===1&&vs[0].percentage===100&&vs[0].version_id===version&&active.id===receipt.deployment,'Live canary version differs');
+  need(active?.strategy==='percentage'&&vs?.length===1&&vs[0].percentage===100&&vs[0].version_id===version&&active.id===receipt.deployment,'Live canary version differs');
   const v=await cf('/versions/'+version),b=v.resources?.bindings;
   need(v.id===version&&Array.isArray(b)&&digest(v.annotations)===digest(receipt.annotations),'Runtime bindings unavailable');
   need(b.filter(x=>x.name==='MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE').length===1&&b.find(x=>x.name==='MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE')?.text===receipt.token,'Live canary scope mismatch');

@@ -15,7 +15,7 @@ const has=(o,k)=>Object.hasOwn(o,k);
 const ghPath='repos/'+repo+'/';
 export async function verifyProtectedMarker({env,gh,rawPayload,operation,expectedPinSha,pins,expectedApproval,headCommit,localTreeSha}){
  need(env.GITHUB_REPOSITORY===repo&&env.GITHUB_EVENT_NAME==='push'&&env.GITHUB_ACTOR===env.GITHUB_REPOSITORY_OWNER&&env.GITHUB_TRIGGERING_ACTOR===env.GITHUB_REPOSITORY_OWNER&&env.GITHUB_RUN_ATTEMPT==='1'&&env.EVENT_CREATED==='false'&&env.EVENT_FORCED==='false','owner_ref_guard');
- const ref='release/private-crm-photo-owner-scope-'+operation;
+ const ref='release/private-crm-rc1800-backend-auth-photo-owner-scope-'+operation;
  need(['on','off'].includes(operation)&&env.GITHUB_REF_NAME===ref&&GIT.test(env.APPROVED_SHA??'')&&GIT.test(env.GITHUB_SHA??'')&&env.GITHUB_SHA!==env.APPROVED_SHA&&headCommit===env.APPROVED_SHA,'marker_ref');
  need(SHA.test(expectedPinSha??'')&&digest(pins)===expectedPinSha,'immutable_pins_missing');
  need(env.DEPLOY_ENABLED==='true','deploy_disabled');
@@ -56,7 +56,7 @@ function readModuleConfig(v){
  need(Object.keys(v).every(k=>metadataKeys.has(k)),'unreviewed_version_metadata');
  return {id:v.id,main_module:v.main_module,modules:v.modules,bindings:v.bindings,annotations:v.annotations,config};
 }
-const traffic=x=>{const d=(x.deployments??x)[0];need(d?.versions?.length===1&&d.versions[0].percentage===100&&UUID.test(d.id??''),'traffic_not_exact');return {version:d.versions[0].version_id,deployment:d.id}};
+const traffic=x=>{const d=(x.deployments??x)[0];need(d?.strategy==='percentage'&&d.versions?.length===1&&d.versions[0].percentage===100&&UUID.test(d.id??'')&&UUID.test(d.versions[0].version_id??''),'traffic_not_exact');return {version:d.versions[0].version_id,deployment:d.id}};
 export function createCloudflareAdapter({env,pins,fetchImpl,readActionProof}){
  need(typeof fetchImpl==='function'&&typeof readActionProof==='function'&&sha(env.CLOUDFLARE_ACCOUNT_ID||'')===accountHash&&typeof env.CLOUDFLARE_API_TOKEN==='string'&&env.CLOUDFLARE_API_TOKEN.length>0,'cloudflare_authority_missing');
  need(/^[a-f0-9]{32}$/.test(pins.workerId??''),'worker_pin');

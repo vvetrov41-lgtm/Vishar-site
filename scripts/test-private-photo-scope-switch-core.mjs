@@ -16,7 +16,7 @@ const inventory=modules.map(m=>({name:m.name,type:m.content_type,bytes:Buffer.fr
 const prior={id:priorId,main_module:'vishar-mcp.js',modules,config,bindings:bare,annotations};
 const snapBase={settingsWithoutBindingsAndAnnotations:{x:false},route:['synthetic'],subdomain:{enabled:false},cron:[],actionProof:{catalogue:224}};
 const pins={workerId:'a'.repeat(32),dormantVersion:priorId,dormantDeployment:priorDeploy,dormantAnnotations:annotations,initialScriptAnnotations:annotations,modulesSha:digest(inventory),configSha:digest(config),settingsSha:digest(snapBase.settingsWithoutBindingsAndAnnotations),bindingsSha:digest(bare),routeSha:digest(snapBase.route),subdomainSha:digest(snapBase.subdomain),cronSha:digest(snapBase.cron),actionProofSha:digest(snapBase.actionProof)};
-const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
+const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-rc1800-backend-auth-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
 function fixture({unknown=false}={}){
  let active=priorId,deployment=priorDeploy,latest=priorId,uploads=0,promotes=0,closed=true,stopped=false;
  const custody=[];
@@ -55,6 +55,13 @@ assert.ok(!f.versions.get(offId).bindings.some(b=>[ENABLE,SCOPE].includes(b.name
 const unknown=fixture({unknown:true});
 await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:unknown.port,clock:()=>now}),/PROMOTION_UNKNOWN_NO_RETRY_NO_ROLLBACK/);
 assert.equal(unknown.stats().promotes,1);
+const negative=fixture();negative.port.verifyPublicCatalogue=async()=>false;
+await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:negative.port,clock:()=>now}),/PUBLIC_PROOF_FAILED_OWN_ON_STOP_OFF_REQUIRED/);
+assert.equal(negative.stats().promotes,1);assert.equal(negative.custody.length,1);
+negative.stop();negative.port.verifyPublicCatalogue=async()=>true;
+const durable=Object.fromEntries(Object.entries(negative.custody[0].record).filter(([k])=>["version","deployment","token","annotations","approvalSource","approvalMarker","payloadSha"].includes(k)));
+await runScopeSwitch({operation:'off',pins,approval:approval('off',durable,onId,onDeploy),receipt:durable,port:negative.port,clock:()=>now});
+assert.equal(negative.stats().promotes,2);assert.equal(negative.custody.length,2);
 const alias=fixture();
 const originalVersion=alias.port.version;
 alias.port.version=async id=>{const v=await originalVersion(id);v.modules[1].name='mozjpeg_dec.wasm';return v};

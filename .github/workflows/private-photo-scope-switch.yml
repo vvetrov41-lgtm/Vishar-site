@@ -1,0 +1,55 @@
+name: Private photo owner scope switch
+
+on:
+  push:
+    branches:
+      - 'release/private-crm-rc1800-backend-auth-photo-owner-scope-on'
+      - 'release/private-crm-rc1800-backend-auth-photo-owner-scope-off'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vishar-crm-production-schema-worker-write
+  cancel-in-progress: false
+
+jobs:
+  switch:
+    if: github.actor == github.repository_owner && github.run_attempt == 1 && github.event.created == false && github.event.forced == false && github.event.before != '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: crm-production
+    env:
+      APPROVED_SHA: ${{ github.event.before }}
+      EVENT_CREATED: ${{ github.event.created }}
+      EVENT_FORCED: ${{ github.event.forced }}
+    steps:
+      - name: Checkout exact approved source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare immutable dormant catalogue source
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PHOTO_CATALOGUE_ROOT="$RUNNER_TEMP/photo-dormant-catalogue"
+          echo "PHOTO_CATALOGUE_ROOT=$PHOTO_CATALOGUE_ROOT" >> "$GITHUB_ENV"
+          test "$(git rev-parse HEAD)" = "$APPROVED_SHA"
+          git worktree add --detach "$PHOTO_CATALOGUE_ROOT" 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a >/dev/null
+          test "$(git -C "$PHOTO_CATALOGUE_ROOT" rev-parse HEAD)" = 7408c9c01a64cd23b7b6c8675f9ff853dd093e8a
+      - name: Verify owner marker, exact gates and execute bounded scope switch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}
+          PHOTO_SCOPE_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_SCOPE_APPROVAL }}
+          PHOTO_SCOPE_PAYLOAD: ${{ secrets.CRM_PRODUCTION_PHOTO_SCOPE_PAYLOAD }}
+          PHOTO_SCOPE_ON_DIGEST: ${{ secrets.CRM_PRODUCTION_PHOTO_SCOPE_ON_DIGEST }}
+          SUPABASE_URL: ${{ vars.CRM_PRODUCTION_SUPABASE_URL }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_SECRET_KEY: ${{ secrets.CRM_PRODUCTION_SUPABASE_SECRET_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+        run: node scripts/private-photo-scope-switch-operator.mjs

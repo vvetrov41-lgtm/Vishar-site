@@ -82,6 +82,7 @@ VPS_PROOF_KEYS = ("transfer_nonce","backup_workflow_run_id","receiver_receipt_sh
 # by the signed receipt; both must agree, so no earlier proof is reused.
 STAGES = {
     "clef_context": (488, "20261228230000", "b9bca673d032781670f7a0e6685d6c12a46b7eb5e1c92dbb170bdaeedd83bcfa"),
+    "photo_scope_custody": (489, "20261228240000", "a1530ce4da6a91320d71290583ad819d1cec9fc0f32d248c2c4436e4bc85b0ec"),
 }
 HISTORIC = (487, "20261228220000", "73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b")
 CLEF_CONTEXT_SQL = "5e4ed6fafdb5ace3744e0fdc5a7a6340f02752c6a8c809cda22cf5094e53266d"
@@ -113,6 +114,34 @@ def rehearse_clef_context(migration, query, apply_as_owner, state_sql, manifest_
          "New private objects, ACL or OFF state differ")
     need(all(after[k] == before[k] for k in ("reservations", "controls_sha256")), "An admission or switch changed")
     need(sha(query(manifest_sql)) == CLEF_CONTEXT_MANIFEST, "Post-migration function manifest differs")
+
+PHOTO_SCOPE_CUSTODY_SQL = "05fc42710f8c281f2cc6029c473d7bb8efaea6c43119546b86c433ab7740db9b"
+PHOTO_SCOPE_CUSTODY_PRIOR_MANIFEST = "dffe25968f07206b78fbbca08b9dc0c924a55d96db0e281784ba237dc36d1ece"
+PHOTO_SCOPE_CUSTODY_MANIFEST = "74f3032393da9f317dd2b56d16055f6aef092feb124f195b48b89fbc567d9efc"
+PHOTO_SCOPE_CUSTODY_NEW_TABLES = {r"crm_private.mcp_image_preview_switch_receipt\t0"}
+
+def rehearse_photo_scope_custody(migration, query, apply_as_owner, state_sql, manifest_sql, integrity_sql):
+    """Apply exact custody-only migration to disposable copy; no active photo gate or client mutation."""
+    need(sha(migration) == PHOTO_SCOPE_CUSTODY_SQL, "Unexpected photo scope custody migration bytes")
+    need(sha(query(manifest_sql)) == PHOTO_SCOPE_CUSTODY_PRIOR_MANIFEST, "Unexpected prior function manifest")
+    before_rows = query(integrity_sql).decode().splitlines()
+    before = json.loads(query(state_sql))
+    old = {"tables": 0, "rls": 0, "table_owners": 0, "table_grants": 0, "table_policies": 0,
+           "private_functions": 0, "private_grants": 0, "wrappers": 0, "service_only_wrappers": 0,
+           "triggers": 0, "all_triggers": 0, "owner_members": 0, "pilot_off": True,
+           "reservations": 6, "photo_closed": True, "photo_permits": 0, "photo_events": 0}
+    need(all(before[k] == v for k,v in old.items()), "Photo scope custody prior schema or CLOSED state differs")
+    apply_as_owner(migration)
+    after = json.loads(query(state_sql)); after_rows = query(integrity_sql).decode().splitlines()
+    need(set(after_rows) - set(before_rows) == PHOTO_SCOPE_CUSTODY_NEW_TABLES and set(before_rows) <= set(after_rows),
+         "Prior data counts changed or unexpected receipt table")
+    expected = {**old, "tables": 1, "rls": 1, "table_owners": 1, "private_functions": 5,
+                "wrappers": 4, "service_only_wrappers": 4, "triggers": 2, "all_triggers": 2}
+    need(all(after[k] == v for k,v in expected.items()), "Private receipt schema, ACL or CLOSED state differs")
+    need(after["controls_sha256"] == before["controls_sha256"], "An admission or switch changed")
+    need(query(b"select count(*) from crm_private.mcp_image_preview_switch_receipt").strip() == b"0",
+         "Receipt table is not empty")
+    need(sha(query(manifest_sql)) == PHOTO_SCOPE_CUSTODY_MANIFEST, "Post-migration function manifest differs")
 
 def read_canonical(path):
     need(path.is_file() and not path.is_symlink() and path.stat().st_uid==os.getuid()
@@ -470,6 +499,16 @@ def main():
             rehearse_clef_context(source_bytes("supabase/migrations/20261228240000_clef_reply_context.sql"), query,
                 apply_as_owner, source_bytes("scripts/private-clef-context-state.sql"),
                 source_bytes("scripts/function-manifest.sql"), source_bytes("scripts/private-crm-backup-integrity.sql"))
+        elif args.stage == "photo_scope_custody":
+            RESTORE_PHASE = "photo_scope_custody_rehearsal"
+            verify_memory_runtime(tag)
+            def source_bytes(path):
+                return run(["git","-C",str(ROOT),"show",args.source_sha + ":" + path],stdout=subprocess.PIPE).stdout
+            def apply_as_owner(sql):
+                run(psql + ["--single-transaction"],input=b"SET ROLE postgres;\n" + sql,stdout=subprocess.DEVNULL)
+            rehearse_photo_scope_custody(source_bytes("supabase/migrations/20261229090000_mcp_image_preview_switch_receipt.sql"), query,
+                apply_as_owner, source_bytes("scripts/private-photo-scope-custody-state.sql"),
+                source_bytes("scripts/function-manifest.sql"), source_bytes("scripts/private-crm-backup-integrity.sql"))
         else:
             RESTORE_PHASE = "photo_canary_rehearsal"
             verify_memory_runtime(tag)
@@ -543,7 +582,7 @@ def main():
     proof_file.write_bytes(canonical(proof))
     run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
         stdout=subprocess.DEVNULL)
-    rehearsal = "Clef context migration" if args.stage == "clef_context" else "photo canary STOP"
+    rehearsal = "Photo scope custody migration" if args.stage == "photo_scope_custody" else "Clef context migration" if args.stage == "clef_context" else "photo canary STOP"
     print("Encrypted local restore verified and signed; isolated " + rehearsal + " rehearsal passed. Run: " + receipt["local_run_id"])
 
 if __name__ == "__main__":
