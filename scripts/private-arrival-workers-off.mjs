@@ -76,6 +76,11 @@ export function verifyLatestSettings(plan,actual,rollback=false){
  const got=bindingSet(actual);
  need(equals(plan.expected,got)||(rollback&&equals(plan.prior,got)),'latest_settings_drift');
 }
+export function verifySettingsStage(plan,actual,stage){
+ need(stage==='pre-upload'||stage==='post-upload','settings_stage');
+ if(stage==='pre-upload')verifyResolved(plan.prior,actual);
+ else verifyLatestSettings(plan,actual);
+}
 export function verifyDBEvidence(run,jobs,e){
  need(String(run?.id)===e.ARRIVAL_DB_APPLY_RUN_ID&&run.head_sha===e.ARRIVAL_DB_APPLY_SOURCE_SHA
   &&run.head_branch==='release/private-crm-rc1769-backend-auth-arrival-apply'&&run.path===DB_WORKFLOW
@@ -144,13 +149,12 @@ function stableSettings(p,s){
  need(digest(scalarSettings(s.settings))===p.settings&&digest(s.cron)===p.cron
   &&digest(s.domain)===p.domain&&digest(s.subdomain)===SUBDOMAIN,'script_settings_drift');
 }
-function baseline(p,s,priorBindings=s.settings.bindings){
+function baseline(p,s,priorBindings=s.settings.bindings,stage='pre-upload'){
  stableSettings(p,s);need(s.traffic.deployment===p.deployment&&s.traffic.version===p.previous&&s.version.id===p.previous
   &&(s.version.annotations?.['workers/tag']??null)===p.tag,'prior_deployment_drift');
  need(digest(bindingSet(priorBindings))===p.bindings&&digest(bindingSet(s.version.resources.bindings))===p.versionBindings,'prior_binding_digest');
  const plan=planBindings(p,priorBindings,s.version.resources.bindings);
- if(p.resume)verifyLatestSettings(plan,s.settings.bindings);
- else verifyResolved(plan.prior,s.settings.bindings);
+ verifySettingsStage(plan,s.settings.bindings,stage);
  return plan;
 }
 function verifyVersion(p,s,version,expected,oldRuntime){
@@ -223,7 +227,7 @@ async function unavailable(p){
   &&/noindex/.test(r.headers.get('x-robots-tag')??'')&&((await r.text()).includes('This link is unavailable')),'off_boundary_drift');
 }
 async function deploy(cf,p,version,rollbackVersion,plan,old){
- const baselineNow=await snapshot(cf,p,p.previous);baseline(p,baselineNow,plan.prior);
+ const baselineNow=await snapshot(cf,p,p.previous);baseline(p,baselineNow,plan.prior,'post-upload');
  const root='/scripts/'+p.name;
  const started=await cf(root+'/deployments','POST',{strategy:'percentage',versions:[{version_id:version,percentage:100}]});
  need(uuid(started?.id),'deployment_reply_invalid');
@@ -254,10 +258,10 @@ async function main(){
  // pinned rollback version; its digest is the original pre-attempt pin.
  for(const p of P){const old=await snapshot(cf,p,p.previous);prior.push(old);
   const priorBindings=p.resume?(await cf('/workers/'+p.workerId+'/versions/'+p.resume.rollback)).bindings:old.settings.bindings;
-  plans.push(baseline(p,old,priorBindings));}
+  plans.push(baseline(p,old,priorBindings,p.resume?'post-upload':'pre-upload'));}
  for(let i=0;i<P.length;i++)rollbacks.push(await prepareRollback(cf,P[i],plans[i],prior[i]));
  for(let i=0;i<P.length;i++)versions.push(await upload(cf,P[i],plans[i],prior[i],e));
- for(let i=0;i<P.length;i++){baseline(P[i],await snapshot(cf,P[i],P[i].previous),plans[i].prior);}
+ for(let i=0;i<P.length;i++){baseline(P[i],await snapshot(cf,P[i],P[i].previous),plans[i].prior,'post-upload');}
  // Telegram unavailable route first, then the fixed-origin Booking proxy.
  for(let i=0;i<P.length;i++)await deploy(cf,P[i],versions[i],rollbacks[i],plans[i],prior[i]);
  console.log('Both exact predecessor-only arrival Workers OFF; no activation');

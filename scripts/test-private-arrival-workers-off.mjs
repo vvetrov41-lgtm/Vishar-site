@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {planBindings,verifyResolved,verifyLatestSettings,verifyPriorAttempt,verifyOwner,verifyDBEvidence,verifySourceCI} from './private-arrival-workers-off.mjs';
+import {planBindings,verifyResolved,verifyLatestSettings,verifySettingsStage,verifyPriorAttempt,verifyOwner,verifyDBEvidence,verifySourceCI} from './private-arrival-workers-off.mjs';
 const p={count:3,inherit:2,extra:'pilot',previous:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'};
 const version=[{name:'opaque',type:'secret_text'},{name:'service',type:'service',service:'fixture',environment:'production'}];
 const settings=[...version,{name:'pilot',type:'plain_text',text:'synthetic'}];
@@ -13,6 +13,10 @@ verifyResolved(plan.prior,settings);
 // script settings, while an independently observed deployment still points
 // at the old version. Any unrelated metadata/flag change remains denied.
 verifyLatestSettings(plan,plan.expected);
+verifySettingsStage(plan,plan.prior,'pre-upload');
+assert.throws(()=>verifySettingsStage(plan,plan.expected,'pre-upload'));
+verifySettingsStage(plan,plan.expected,'post-upload');
+assert.throws(()=>verifySettingsStage(plan,plan.prior,'post-upload'));
 assert.throws(()=>verifyLatestSettings(plan,plan.prior));
 verifyLatestSettings(plan,plan.prior,true);
 verifyLatestSettings(plan,plan.expected,true);
@@ -26,6 +30,9 @@ assert.throws(()=>planBindings(p,settings.map(x=>x.name==='pilot'?{name:'pilot',
 assert.throws(()=>planBindings(p,settings,version.map(x=>x.name==='service'?{...x,service:'wrong'}:x)));
 const booking=planBindings({count:1,inherit:1,extra:null,previous:p.previous},[{name:'limit',type:'ratelimit'}],[{name:'limit',type:'ratelimit'}]);
 assert.deepEqual(booking.upload,[{name:'limit',type:'inherit',version_id:p.previous}]);
+verifySettingsStage(booking,booking.prior,'pre-upload');
+verifySettingsStage(booking,booking.expected,'post-upload');
+assert.throws(()=>verifySettingsStage(booking,[...booking.expected,{name:'PRIVATE_ARRIVAL_GUIDE_ENABLED',type:'plain_text',text:'false'}],'post-upload'));
 const e={GITHUB_REPOSITORY:'vvetrov41-lgtm/Vishar-site',GITHUB_REF_NAME:'release/private-crm-rc1769-arrival-workers-off',
  GITHUB_EVENT_NAME:'push',GITHUB_RUN_ATTEMPT:'1',GITHUB_ACTOR:'owner',GITHUB_TRIGGERING_ACTOR:'owner',GITHUB_REPOSITORY_OWNER:'owner',
  PROJECT_REF:'vfjexhfdbrjmuxfdvbdx',GITHUB_SHA:'a'.repeat(40),ARRIVAL_DB_APPLY_SOURCE_SHA:'b'.repeat(40),ARRIVAL_DB_APPLY_RUN_ID:'12'};
