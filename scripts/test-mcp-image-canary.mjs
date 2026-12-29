@@ -59,7 +59,7 @@ test('only an explicit true reaches the download', async () => {
   lease.release();
 });
 
-test('false refuses; an unclear answer refuses and is never retried', async () => {
+test('false is today\'s refusal; an unclear answer is its own error and is never retried', async () => {
   const state = createCanaryState();
   const refused = supabase(() => Response.json(false));
   const lease = createImageLease();
@@ -74,7 +74,7 @@ test('false refuses; an unclear answer refuses and is never retried', async () =
     const fake = supabase(answer);
     for (let call = 0; call < 2; call++) {
       const held = createImageLease();
-      await assert.rejects(read(fake, local, { lease: held }), { code: 'image_too_large' });
+      await assert.rejects(read(fake, local, { lease: held }), { code: 'canary_unknown' });
       held.release();
     }
     assert.equal(local.unknown, true);
@@ -124,4 +124,18 @@ test('the switch changes no discovery answer and is off unless exactly "true"', 
   assert.equal(JSON.parse(out.content[0].text).representation, 'preview');
   assert.equal(out.content[1].type, 'image');
   assert.deepEqual(fake.seen, { consume: 1, download: 1 });
+});
+
+// Last on purpose: it fences the module-wide canary state for this process.
+test('the operator sees UNKNOWN and unconfirmed STOP, with nothing about the object', async () => {
+  const args = { name: PRIVATE_IMAGE_TOOL.name, arguments: { source: 'message', parent_id: PARENT, image_id: IMAGE } };
+  const fake = supabase(() => { throw new Error('upstream secret detail'); });
+  for (let call = 0; call < 2; call++) {
+    const out = await ask(ON, 'tools/call', args, fake, TOKEN);
+    assert.equal(out.isError, true);
+    const body = JSON.parse(out.content[0].text);
+    assert.deepEqual([body.error, body.stop], ['canary_unknown', 'unconfirmed']);
+    for (const hidden of [OBJECT, ARTIST, IMAGE, PARENT, 'secret']) assert.ok(!out.content[0].text.includes(hidden));
+  }
+  assert.deepEqual(fake.seen, { consume: 1, download: 0 });
 });

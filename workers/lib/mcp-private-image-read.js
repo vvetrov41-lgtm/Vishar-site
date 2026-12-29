@@ -112,9 +112,11 @@ export async function readPrivateMcpImage({
     const oversized = locator.byte_size > maxBytes;
     // The canary only ever applies where today's answer is a refusal, and only
     // under the caller's lease and with a complete object identity.
-    const permitted = oversized && !previewer && canary && lease && !canary.state.unknown &&
+    const permitted = oversized && !previewer && canary && lease &&
       locator.byte_size <= LIMIT / 2 && CANARY_MIME.has(locator.mime_type) && Boolean(locator.version);
     if (oversized && !previewer && !permitted) throw new McpImageContentError('image_too_large');
+    // A fenced isolate keeps saying so: an ordinary size refusal would hide it.
+    if (permitted && canary.state.unknown) throw new McpImageContentError('canary_unknown');
     // Taken after authorization, before any large buffer exists. The caller
     // releases it once the result has been serialized.
     if (lease && (oversized || locator.byte_size > SMALL_ORIGINAL)) lease.acquire();
@@ -130,9 +132,10 @@ export async function readPrivateMcpImage({
           redirect:'manual',cache:'no-store',...bounded()
         }));
       } catch { answer = null; }
+      if (answer === false) throw new McpImageContentError('image_too_large');
       if (answer !== true) {
-        if (answer !== false) canary.state.unknown = true;
-        throw new McpImageContentError('image_too_large');
+        canary.state.unknown = true;
+        throw new McpImageContentError('canary_unknown');
       }
     }
     const path = locator.path.split('/').map(encodeURIComponent).join('/');
@@ -174,7 +177,7 @@ export async function readPrivateMcpImage({
     return previewer || permitted ? {image,representation} : image;
   } catch (error) {
     if (error instanceof McpPreviewError) throw error;
-    if (error instanceof McpImageContentError && ['image_too_large','image_busy'].includes(error.code)) throw error;
+    if (error instanceof McpImageContentError && ['image_too_large','image_busy','canary_unknown'].includes(error.code)) throw error;
     throw unavailable();
   }
 }

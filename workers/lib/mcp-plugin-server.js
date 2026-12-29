@@ -580,6 +580,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
         if (error?.code === 'preview_unavailable') {
           return rpcResult(body.id, toolResult({ error: 'preview_unavailable', reason: error.reason, message: 'The original exceeds the transport limit and no safe preview could be made. It was not viewed.' }, true));
         }
+        if (error?.code === 'canary_unknown') {
+          return rpcResult(body.id, toolResult({ error: 'canary_unknown', stop: 'unconfirmed', message: 'The preview canary could not tell whether its permit was spent. The image was not viewed. Do not retry. The operator must run STOP and read back the gate; until then STOP is unconfirmed.' }, true));
+        }
         if (error?.code === 'image_too_large') {
           return rpcResult(body.id, toolResult({ error: 'image_too_large', message: 'The original exceeds the configured image transport limit. It was not viewed.' }, true));
         }

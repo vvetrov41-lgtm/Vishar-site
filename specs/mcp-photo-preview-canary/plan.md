@@ -82,7 +82,7 @@ Only for `crm_view_original_image`, only when the switch is exactly `"true"` and
 1. Verify the JWT (existing `validateActorToken`).
 2. Resolve with the actor's JWT (existing RPC and RLS).
 3. Take the single-flight lease. Busy: `image_busy`, permit untouched.
-4. Call the consume RPC once. An explicit `true` continues. An explicit `false` is today's `image_too_large`. Anything else (timeout, lost connection, error, unexpected body) is `UNKNOWN`, see below.
+4. Call the consume RPC once. An explicit `true` continues. An explicit `false` is today's `image_too_large`. Anything else (timeout, lost connection, error, non-boolean body) is `UNKNOWN`, its own error `canary_unknown` with `stop: unconfirmed`; see below.
 5. Download, check the header dimensions, make the preview, re-resolve, then release the lease after serialising.
 
 A permitted call returns a text item saying it is a reduced preview, then the JPEG. The original Storage object is never written. Nothing logs bytes, IDs or tokens.
@@ -93,7 +93,7 @@ The lease limits one large decode per isolate. The database cannot see it, and i
 
 An unclear answer proves nothing. The transaction may have committed (the gate is `CLAIMED` and already closed, only the reply was lost) or may not have (the gate may still be `READY` and the permit unspent).
 
-Worker: no download, no decode, no retry, the fixed refusal. It then refuses further canary consume calls in that isolate until the isolate is gone. That is local only and protects nothing elsewhere.
+Worker: no download, no decode, no retry. It answers `canary_unknown`, never the ordinary size refusal, and every later canary-eligible call in that isolate gets the same answer without a consume call, until the isolate is gone. That is local only and protects nothing elsewhere.
 
 Operator:
 
@@ -116,6 +116,15 @@ Where it differs from the design above:
 - slot 2 needs `service_verify_image_preview_canary(1, ref)` first. It records the operator's statement that the call finished inside its budget; the database cannot check the Worker;
 - `service_read_image_preview_canary()` returns state and history without actor or object IDs.
 
+## Candidate identity
+
+`.release/mcp-photo-canary-candidate.json` pins the live predecessor (`8a3dfde7`, source `8f579c2f`), the compile inputs by blob, the module inventory, 224 tools and preview `"false"`. `scripts/verify-mcp-photo-canary-bundle.mjs` checks them with Wrangler dry runs in its own workflow. No rollout workflow selects this identity, so it cannot be released from here.
+
+Two older gates stay as they are and block this draft:
+
+- `private-arrival-release` accepts only the Arrival migration on top of 486 until its dry run is pinned. Merging `20261228230000` before the Arrival apply would also break that apply's evidence check;
+- the `photo-preview-dormant` catalogue proof rejects the changed Worker files while it is the selected rollout.
+
 ## Operator calls
 
 Run only from a protected private route, which does not exist yet. The IDs below are placeholders; `decision_ref` is a public review reference and must differ each time.
@@ -134,7 +143,7 @@ select public.service_stop_image_preview_canary();
 
 1. Review this source: migration, ACL, Worker path and tests.
 2. Approve the private admission and stop route, and try stop before any admission.
-3. Add a new reviewed rollout delta: `photo-preview-dormant` pins the previous Worker files. The migration goes out through its own private release.
+3. After the Arrival release is settled, turn the candidate identity into the selected rollout delta; that moves the current selection off `photo-preview-dormant`. The migration goes out through its own private release.
 4. Release with the switch off. Then a separate delta turns on the canary switch only.
 5. Owner creates a synthetic record with two synthetic images over 1 MiB (one JPEG, one PNG, at most 1600x1200) through the normal CRM screens. This is a production write and needs its own approval.
 6. Admit slot 1. In ordinary ChatGPT view its image once, then repeat once. Read back: the answer to both calls, one `claimed` event, gate `CLAIMED`, and the Workers invocation record with CPU time.
