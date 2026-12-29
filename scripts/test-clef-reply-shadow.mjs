@@ -234,4 +234,15 @@ for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'o
   assert.equal(h.calls[0].name, 'service_reserve_clef_reply_shadow_residual');
   assert.equal(calls, reservation === claim ? 1 : 0);
 }
+// The separate trial asks and records only through its own RPCs, and a refusal
+// never falls back to another admission.
+for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'no_account_evidence' }, claim]) {
+  h = harness(reservation);
+  let calls = 0;
+  await runClefReplyShadow({ ...env(async () => { calls += 1; return answer; }), CLEF_REPLY_SHADOW: 'trial' }, JOB, h.supabase);
+  assert.deepEqual(h.calls.map((c) => c.name), reservation === claim
+    ? ['service_reserve_clef_reply_shadow_trial', 'service_record_clef_reply_shadow_trial']
+    : ['service_reserve_clef_reply_shadow_trial']);
+  assert.equal(calls, reservation === claim ? 1 : 0);
+}
 console.log('Clef reply shadow tests passed.');

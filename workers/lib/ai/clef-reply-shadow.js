@@ -1,11 +1,12 @@
 // Shadow-only Clef 2 observation beside the current client-state writer.
 //
-// Off unless CLEF_REPLY_SHADOW is exactly 'shadow' or 'pilot'. 'shadow' also
+// Off unless CLEF_REPLY_SHADOW is exactly 'shadow', 'pilot' or 'trial'. 'shadow' also
 // needs a proven reading of the shared account's Neuron usage, which does not
 // exist yet (clef-account-usage.js), so it makes no call. 'pilot' needs no
 // reading: the owner's separate, finite database admission caps it instead.
-// Either way the database reserves the event first. One call, no retry, no
-// fallback.
+// 'trial' is the separate 3-attempt, 48-hour admission with its own ledger and
+// RPCs. Every mode reserves the event in the database first. One call, no retry,
+// no fallback from one mode to another.
 // It returns nothing to the caller and never throws: the job's own result cannot
 // depend on it.
 
@@ -43,17 +44,18 @@ const validReservation = (claim) => claim?.status === 'reserved'
 
 export async function runClefReplyShadow(env, job, supabase, facts,
   { readNeuronHeadroom = accountNeuronReader(env), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
-  const pilot = env?.CLEF_REPLY_SHADOW === 'pilot';
-  if ((!pilot && env?.CLEF_REPLY_SHADOW !== 'shadow') || typeof env?.AI?.run !== 'function') return;
+  const mode = env?.CLEF_REPLY_SHADOW;
+  if (!['shadow', 'pilot', 'trial'].includes(mode) || typeof env?.AI?.run !== 'function') return;
   try {
     // Before the reservation, so a refusal spends neither the event nor the cap.
-    if (!pilot) {
+    if (mode === 'shadow') {
       if (typeof readNeuronHeadroom !== 'function') return;
       if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
     }
     // Measured from before the request, so it cannot outlast the database's own.
     const asked = now();
-    const reserve = pilot ? 'service_reserve_clef_reply_shadow_residual' : 'service_reserve_clef_reply_shadow';
+    const reserve = { shadow: 'service_reserve_clef_reply_shadow', pilot: 'service_reserve_clef_reply_shadow_residual',
+      trial: 'service_reserve_clef_reply_shadow_trial' }[mode];
     const claim = await supabase.rpc(reserve, {
       p_job_id: job.job_id, p_lease_token: job.lease_token,
     });
@@ -106,7 +108,7 @@ export async function runClefReplyShadow(env, job, supabase, facts,
       openObligation: claim.has_upcoming_booking || claim.has_confirmed_booking || claim.has_pending_booking
         || claim.deposit_outstanding || claim.has_open_follow_up,
     });
-    await supabase.rpc('service_record_clef_reply_shadow', {
+    await supabase.rpc(mode === 'trial' ? 'service_record_clef_reply_shadow_trial' : 'service_record_clef_reply_shadow', {
       p_job_id: job.job_id,
       p_lease_token: job.lease_token,
       p_message_id: claim.message_id,
