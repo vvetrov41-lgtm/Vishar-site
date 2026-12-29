@@ -350,6 +350,7 @@ jobs:
           node scripts/test-private-telegram-today-on.mjs
           node scripts/test-private-clef-workers-off.mjs
           node scripts/test-private-photo-canary-operator.mjs
+          node --test scripts/test-private-photo-scope-switch-core.mjs scripts/test-photo-scope-selected-target.mjs
           node scripts/test-private-clef-goals-paid-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test
           node scripts/check-release-ref-routing.mjs
