@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {FLAG,transition,verifyVersion,deploymentReceipt,requireOwnedDeployment} from './private-telegram-today-on.mjs';
+import {FLAG,transition,verifyVersion,deploymentReceipt,requireOwnedDeployment,authenticateDeploymentReceipt,observeUnknownPromotion} from './private-telegram-today-on.mjs';
 import {todayPulseReleaseValue,readTelegramTodayActiveValue} from './marketing-spend-release-mode.mjs';
 const flag=(name,text)=>({name,type:'plain_text',text});
 const bindings=[flag(FLAG,'false'),flag('TELEGRAM_LINKING_ENABLED','true'),flag('CRM_AGENT_TELEGRAM_DIGEST_ENABLED','true'),flag('PRIVATE_ARRIVAL_GUIDE_ENABLED','false'),...Array.from({length:27},(_,i)=>({name:'SYNTHETIC_'+i,type:'secret_text'}))];
@@ -16,6 +16,20 @@ await assert.rejects(readTelegramTodayActiveValue('synthetic',aid,async()=>Respo
 const candidate='22222222-2222-4222-8222-222222222222',own='33333333-3333-4333-8333-333333333333',foreign='44444444-4444-4444-8444-444444444444';
 assert.equal(deploymentReceipt({id:own,versions:[{version_id:candidate,percentage:100}]},candidate),own);
 for(const response of [undefined,{versions:[{version_id:candidate,percentage:100}]},{id:own,versions:[{version_id:candidate,percentage:50}]},{id:own,versions:[{version_id:foreign,percentage:100}]}])assert.throws(()=>deploymentReceipt(response,candidate));
+const verifiedReads=[];
+const validGet=async(path,method='GET')=>{assert.equal(method,'GET');verifiedReads.push(path);return {id:own,strategy:'percentage',versions:[{version_id:candidate,percentage:100}]};};
+assert.equal(await authenticateDeploymentReceipt(validGet,{id:own},candidate),own,'positive ID-only response uses exact authenticated GET');
+assert.equal(verifiedReads.length,1);
+assert.ok(verifiedReads[0].endsWith('/deployments/'+own));
+await assert.rejects(authenticateDeploymentReceipt(validGet,undefined,candidate));
+assert.equal(verifiedReads.length,1,'missing write ID never guesses an own deployment');
+await assert.rejects(authenticateDeploymentReceipt(validGet,{id:own,versions:[{version_id:foreign,percentage:100}]},candidate));
+assert.equal(verifiedReads.length,1,'contradictory response never falls back');
+await assert.rejects(authenticateDeploymentReceipt(async()=>({id:foreign,strategy:'percentage',versions:[{version_id:candidate,percentage:100}]}),{id:own},candidate));
+await assert.rejects(authenticateDeploymentReceipt(async()=>{throw Error('transport');},{id:own},candidate));
+let writes=0;
+const unknown=await observeUnknownPromotion(async(_path,method='GET')=>{if(method!=='GET')writes++;throw Error('readback unavailable');},candidate,'a'.repeat(40));
+assert.equal(writes,0);assert.equal(unknown,'current desired deployment not proved');
 assert.doesNotThrow(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:own}},candidate,own));
 assert.throws(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:foreign}},candidate,own));
 assert.throws(()=>requireOwnedDeployment({traffic:{version:candidate,deployment:foreign}},candidate,null));
