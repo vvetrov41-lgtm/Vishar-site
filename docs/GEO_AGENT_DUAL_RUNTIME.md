@@ -6,7 +6,7 @@ This repository uses one canonical GEO Topic Agent package at `.geo-topic-agent-
 
 The shared project source of truth stays under `geo_agent/` and includes the approved project profile, config, business facts, service taxonomy, location hierarchy, evidence boundaries, approval ledgers, completed milestones, reports, and durable data that are intentionally part of the project history.
 
-The confirmed Vishar facts remain shared: Vladimir Vishar / Vishar Tattoo, Manchester and Salford positioning, service taxonomy, approved semantic query cluster, XMLRiver settings and budgets, safety restrictions, and the distinction from No Regrets Studios.
+The confirmed Vishar facts remain shared: Vladimir Vishar / Vishar Tattoo, London positioning, service taxonomy, approved semantic query cluster, XMLRiver settings and budgets, safety restrictions, and the distinction from No Regrets Studios.
 
 ## Runtime-local operational state
 

@@ -50,9 +50,11 @@ function fixture({ fail, foreignDuring = false, staleTag = false } = {}) {
 test('manifest predecessor is the live MCP v42 source, not a first-reply pin', () => {
   assert.equal(manifest.worker, WORKER);
   assert.notEqual(previous, FIRST_REPLY_VERSION);
-  assert.equal(manifest.delta, 'photo-canary-dormant');
-  assert.equal(manifest.previous_version, '8a3dfde7-7157-4762-a9e2-10b981197775');
-  assert.equal(manifest.previous_source, '8f579c2f86fdaf38025d110c0c132d0759e601eb');
+  assert.equal(manifest.delta, 'photo-canary-owner-scope-dormant');
+  assert.equal(manifest.previous_version, '54fd6efb-03bd-44ff-8966-d8f9b937e44a');
+  assert.equal(manifest.previous_source, 'afa7e7b1466ccd47fc58b17834932939bae68045');
+  assert.equal(DELTAS.get('photo-canary-dormant').previousMcpVersion, '8a3dfde7-7157-4762-a9e2-10b981197775');
+  assert.equal(DELTAS.get('photo-canary-dormant').previousRuntime, '8f579c2f86fdaf38025d110c0c132d0759e601eb');
   // The released dormant predecessor pins stay as they were.
   assert.equal(DELTAS.get('photo-preview-dormant').previousMcpVersion, '4a8698e7-b691-426c-9ee4-48046823da19');
   assert.equal(DELTAS.get('photo-preview-dormant').previousRuntime, 'f2f12b328dd4c13f2b9c464d9302c103ceb86fbd');
@@ -121,6 +123,8 @@ test('legacy identity checker remains byte-identical, with exact image-only and 
   const old = current.replace(/          \/\/ The image delta alone adds these two bindings;[\s\S]*?          \}\n/, '')
     // The canary delta's binding block is its own, exact addition.
     .replace(/          \/\/ photo-canary-dormant:[\s\S]*?          \}\n/, '')
+    .replace(/          \/\/ photo-canary-owner-scope-dormant:[\s\S]*?          \}\n/, '')
+    .replace(/          \/\/ Owner-scope dormant:[\s\S]*?(?=          console.log\('Verified)/, '')
     .replace(/          if \(process.env.CATALOGUE_DELTA==='private-image-read'\) \{[\s\S]*?          \} else \{\n            (assert.equal\(actionVersion.annotations[^\n]+\);)\n          \}/, '          $1');
   assert.equal(old, extractChecker('mcp-production-first-reply.yml'));
 });
@@ -137,7 +141,7 @@ test('readiness query requires every delta migration (review F1)', () => {
   for (const [id, delta] of DELTAS) {
     const sql = readinessSql(id);
     const versions = [...new Set(delta.requiredMigrations)];
-    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + (id === 'private-image-read' || id === 'photo-canary-dormant' ? ' and ' : ' as available ')));
+    assert.match(sql, new RegExp('^select count\\(distinct version\\) = ' + versions.length + (id === 'private-image-read' || id === 'photo-canary-dormant' || id === 'photo-canary-owner-scope-dormant' ? ' and ' : ' as available ')));
     if (id === 'private-image-read') {
       assert.match(sql,/p.proacl::text =/);
       assert.match(sql,/not has_function_privilege\('service_role'/);
@@ -260,6 +264,11 @@ test('photo-canary-dormant keeps the switch off and refuses admission without th
   assert.ok(!workflow.includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED'));
   assert.ok(!readFileSync(new URL('../wrangler.mcp.production.toml', import.meta.url), 'utf8').includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED'));
   const sql = readinessSql('photo-canary-dormant');
+  assert.equal(readinessSql('photo-canary-owner-scope-dormant'),sql);
+  assert.ok(!readFileSync(new URL('../wrangler.mcp.production.toml', import.meta.url), 'utf8').includes('MCP_PRIVATE_IMAGE_PREVIEW_CANARY_SCOPE'));
+  const validation = readFileSync(new URL('../.github/workflows/mcp-catalogue-rollout-validation.yml', import.meta.url), 'utf8');
+  assert.ok(validation.includes('verify-mcp-photo-canary-bundle.mjs "$RUNNER_TEMP/mcp-canary-previous" "$RUNNER_TEMP/mcp-previous"'));
+  assert.ok(validation.includes('verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-canary-previous"'));
   for (const needle of ["'20261228230000'", "state = 'CLOSED' and active_slot is null",
     'not exists (select 1 from crm_private.mcp_image_preview_canary_permit)',
     'not exists (select 1 from crm_private.mcp_image_preview_canary_event)', 'has_table_privilege']) {

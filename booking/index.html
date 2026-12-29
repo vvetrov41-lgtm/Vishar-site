@@ -25,20 +25,73 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="London Tattoo Booking | Vladimir Vishar">
   <meta property="og:description" content="London enquiries are now open. Send your idea, placement, size and references directly to Vladimir.">
-  <meta property="og:image" content="https://vishartattoo.com/assets/og/og-2.jpg">
+  <meta property="og:image" content="https://vishartattoo.com/assets/og/og-london-2026-nov.jpg">
+    <meta property="og:image:alt" content="Vladimir Vishar, London tattoo artist specialising in colour and black-and-grey realism">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
   <meta property="og:url" content="https://vishartattoo.com/booking/">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="London Tattoo Booking | Vladimir Vishar">
   <meta name="twitter:description" content="London enquiries are now open. Send your tattoo idea directly to Vladimir.">
-  <meta name="twitter:image" content="https://vishartattoo.com/assets/og/og-2.jpg">
+  <meta name="twitter:image" content="https://vishartattoo.com/assets/og/og-london-2026-nov.jpg">
+  <script>
+  (function (w, d, s, u) {
+    if (w.oaiq) return;
+    var q = function () { q.q.push(arguments); };
+    q.q = [];
+    w.oaiq = q;
+
+    // OpenAI advertising measurement has its own consent state. This prevents
+    // an older analytics-only choice from silently enabling a new purpose.
+    w.oaiq('consent', false);
+    w.oaiq('init', { pixelId: 'XkQY5Xq3FbxJvAx2qDD9my' });
+
+    // The SDK itself is only fetched after OpenAI Ads measurement consent.
+    // Loaded without consent it still contacts OpenAI and sets cookies, which
+    // the privacy notice rules out. Until then calls wait in the queue above.
+    var loaded = false;
+    w.visharLoadOpenAiAdsPixel = function () {
+      if (loaded) return;
+      loaded = true;
+      var js = d.createElement(s);
+      js.async = true;
+      js.src = u;
+      var first = d.getElementsByTagName(s)[0];
+      first.parentNode.insertBefore(js, first);
+    };
+
+    var consent = null;
+    try { consent = localStorage.getItem('vishar-openai-ads-consent'); } catch (error) { consent = null; }
+    if (consent === 'granted') {
+      w.oaiq('consent', true);
+      w.visharLoadOpenAiAdsPixel();
+    }
+  })(window, document, 'script', 'https://bzrcdn.openai.com/sdk/oaiq.min.js');
+  </script>
   <!-- Staging must set its own preview Worker URL. Empty means production
        hosts use the production Worker and every other host fails closed. -->
   <meta name="vishar-booking-endpoint" content="">
   <!-- Intake semantic preflight. Empty means off; "on" enables the optional
        clarity check before submit. It never blocks an enquiry. -->
-  <meta name="vishar-intake-preflight" content="">
+  <meta name="vishar-intake-preflight" content="on">
+  <!-- Enquiry form selector: "v2" shows the multi-step form, anything else the
+       legacy single-page form. ?enquiry_form=v2|legacy overrides it for one
+       visit so production can be checked before the default changes. The
+       legacy form stays in the page and is the instant rollback. -->
+  <meta name="vishar-enquiry-form" content="v2">
+  <script>
+  (function () {
+    var configured = (document.querySelector('meta[name="vishar-enquiry-form"]') || {}).content || '';
+    var override = '';
+    try { override = new URLSearchParams(window.location.search).get('enquiry_form') || ''; } catch (e) { override = ''; }
+    var mode = override === 'v2' || override === 'legacy' ? override : configured;
+    if (mode === 'v2') document.documentElement.setAttribute('data-enquiry-form', 'v2');
+  })();
+  </script>
   <link rel="stylesheet" href="/assets/css/fonts.css">
   <link rel="stylesheet" href="/assets/css/tailwind.css">
+  <link rel="stylesheet" href="/assets/css/enquiry-form-v2.css?v=20261121">
+  <link rel="stylesheet" href="/assets/css/tattoo-calculator.css?v=26">
   <style>
     body{background:#000;color:#f5f5f7;-webkit-font-smoothing:antialiased}
     ::selection{background:rgba(0,113,227,.35);color:#fff}
@@ -61,85 +114,288 @@
     @media(prefers-reduced-motion:reduce){*,::before,::after{animation-duration:.01ms!important;transition-duration:.01ms!important}}
   </style>
   <script>window.PAGE_ID = 'booking';</script>
+<link rel="stylesheet" href="/assets/css/studio.css?v=20261224logo"><link rel="stylesheet" href="/assets/css/studio-forms.css?v=20261223">
 </head>
 <body class="antialiased">
   <a class="skip-link" href="#main-content">Skip to main content</a>
-  <div id="site-nav"></div>
+  <div id="site-nav">
+    <!-- build:nav -->
+    <nav class="site-bar fixed top-0 w-full z-[100]" role="navigation" aria-label="Main">
+        <div class="site-bar-row h-14 flex items-center">
+          <a href="/" class="site-name" aria-label="Vladimir Vishar — Home"><img src="/assets/brand/vishar-wordmark.webp" width="282" height="200" alt="Vladimir Vishar"></a>
+          <div class="site-links hidden lg:flex items-center">
+            <details id="desktop-portfolio-menu" class="portfolio-desktop-wrap">
+              <summary class="portfolio-desktop-trigger">Portfolio <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <div class="portfolio-desktop-menu">
+                <a href="/colour-realism-tattoo-london/">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/">Large Scale</a>
+                <a href="/healed-tattoos/">Fresh vs Healed</a>
+              </div>
+            </details>
+            <a href="/about/" class="hover:text-white transition-colors">About</a>
+            <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
+            <details id="desktop-guides-menu" class="portfolio-desktop-wrap">
+              <summary class="portfolio-desktop-trigger">Guides <svg class="portfolio-nav-chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+              <div class="portfolio-desktop-menu">
+                <a href="/aftercare/">Aftercare</a>
+                <a href="/cover-up-guide/">Cover-up Guide</a>
+                <a href="/faq/">FAQ</a>
+                <a href="/book/">The Book</a>
+                <a href="/ai-tools/">Studio Tools</a>
+              </div>
+            </details>
+          </div>
+          <button class="site-menu-toggle lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
+                  aria-label="Toggle menu" aria-controls="mobile-overlay"
+                  aria-expanded="false" id="mobile-menu-toggle">
+            <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
+                 viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-16 6h16" />
+            </svg>
+            <svg id="menu-icon-close" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 hidden" fill="none"
+                 viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+        <div id="mobile-overlay"
+             class="hidden fixed inset-0 left-0 right-0 top-14 max-w-full box-border overflow-x-hidden overflow-y-auto bg-black/95 backdrop-blur-md z-[90] flex flex-col px-6 pt-10 pb-8 space-y-5 text-xl font-medium"
+             aria-hidden="true">
+          <a href="/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Home</a>
+          <details id="mobile-portfolio-menu" class="mobile-portfolio">
+            <summary class="mobile-portfolio-toggle">Portfolio <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <div class="mobile-portfolio-links">
+              <a href="/colour-realism-tattoo-london/" onclick="toggleMenu()">Colour Realism</a>
+              <a href="/black-and-grey-realism-london/" onclick="toggleMenu()">Black &amp; Grey</a>
+              <a href="/cover-up-tattoo-london/" onclick="toggleMenu()">Cover-ups</a>
+              <a href="/portrait-tattoo-artist-london/" onclick="toggleMenu()">Portraits</a>
+              <a href="/large-scale-realism-tattoo-london/" onclick="toggleMenu()">Large Scale</a>
+              <a href="/healed-tattoos/" onclick="toggleMenu()">Fresh vs Healed</a>
+            </div>
+          </details>
+          <a href="/about/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">About</a>
+          <a href="/tattoo-price-calculator/" onclick="toggleMenu()" class="transition-colors hover:text-white/80">Price Calculator</a>
+          <details id="mobile-guides-menu" class="mobile-portfolio">
+            <summary class="mobile-portfolio-toggle">Guides <svg class="mobile-portfolio-chevron" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+            <div class="mobile-portfolio-links">
+              <a href="/aftercare/" onclick="toggleMenu()">Aftercare</a>
+              <a href="/cover-up-guide/" onclick="toggleMenu()">Cover-up Guide</a>
+              <a href="/faq/" onclick="toggleMenu()">FAQ</a>
+              <a href="/book/" onclick="toggleMenu()">The Book</a>
+              <a href="/ai-tools/" onclick="toggleMenu()">Studio Tools</a>
+            </div>
+          </details>
+          <div class="mobile-menu-footer pt-4 mt-auto border-t border-white/10">
+            <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
+            <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="Instagram" title="Instagram">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.25"/><circle cx="17.4" cy="6.6" r="1" fill="currentColor" stroke="none"/></svg>
+            </a>
+            <a href="https://www.tiktok.com/@vladimir.vishar" target="_blank" rel="noopener noreferrer"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="TikTok" title="TikTok">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4v10.2a4.2 4.2 0 1 1-3.6-4.16v2.82a1.6 1.6 0 1 0 1 1.48V4h2.6Zm0 0c.35 2.05 1.55 3.25 3.5 3.6v2.65A6.45 6.45 0 0 1 14.5 8.9"/></svg>
+            </a>
+            <a href="https://www.facebook.com/profile.php?id=100088974927193" target="_blank" rel="noopener noreferrer"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="Facebook" title="Facebook">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.2 8.2h3V4.4c-.52-.07-2.3-.2-4.4-.2-4.1 0-6.9 2.5-6.9 7.1v4H2v4.3h3.9V24h4.8v-4.4h4l.64-4.3h-4.64v-3.58c0-1.25.34-2.1 2.12-2.1h2.38V8.2Z" transform="translate(3 -2) scale(.82)" fill="currentColor" stroke="none"/></svg>
+            </a>
+            <a href="https://uk.pinterest.com/VladimirVisharTatt/" target="_blank" rel="noopener noreferrer"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="Pinterest" title="Pinterest">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.2a8.8 8.8 0 0 0-3.2 17c-.08-1.45-.02-3.2.36-4.83l1.13-4.78s-.28-.58-.28-1.43c0-1.34.77-2.34 1.74-2.34.82 0 1.22.62 1.22 1.36 0 .83-.53 2.06-.8 3.2-.23.96.48 1.75 1.43 1.75 1.72 0 3.04-1.81 3.04-4.43 0-2.32-1.67-3.94-4.05-3.94-2.76 0-4.38 2.07-4.38 4.21 0 .84.32 1.73.72 2.22.08.1.09.18.07.28l-.27 1.1c-.04.18-.14.22-.33.13-1.23-.57-2-2.37-2-3.82 0-3.1 2.25-5.95 6.5-5.95 3.41 0 6.06 2.43 6.06 5.68 0 3.39-2.14 6.12-5.1 6.12-1 0-1.93-.52-2.25-1.13l-.61 2.33c-.22.85-.82 1.92-1.22 2.57.92.28 1.89.43 2.9.43a8.8 8.8 0 1 0 0-17.6Z" fill="currentColor" stroke="none"/></svg>
+            </a>
+            <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="YouTube" title="YouTube">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.6 7.2a2.5 2.5 0 0 0-1.76-1.77C18.3 5 12 5 12 5s-6.3 0-7.84.43A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.76 1.77C5.7 19 12 19 12 19s6.3 0 7.84-.43a2.5 2.5 0 0 0 1.76-1.77A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8Z" fill="currentColor" stroke="none"/><path d="m10 15 5.2-3L10 9v6Z" fill="#000" stroke="none"/></svg>
+            </a>
+            <a href="mailto:info@vishartattoo.com"
+              class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
+              aria-label="Email" title="Email">
+              <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/></svg>
+            </a>
+            </div>
+            <a href="/booking/"
+               class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
+               onclick="toggleMenu()">Send a tattoo enquiry</a>
+          </div>
+        </div>
+      </nav>
+    <!-- /build:nav -->
+  </div>
   <main id="main-content" tabindex="-1">
-    <div class="pt-20 px-6 max-w-[1100px] mx-auto">
-      <nav aria-label="Breadcrumb" class="text-xs text-white/50"><a href="/" class="text-white/60 hover:text-white">Home</a><span class="mx-2">/</span><span class="text-white/70">Tattoo enquiry</span></nav>
-    </div>
+    <div class="crumbs wrap"><nav aria-label="Breadcrumb"><a href="/">Home</a><span aria-hidden="true">/</span><span aria-current="page">Tattoo enquiry</span></nav></div>
 
-    <header class="py-20 md:py-28 px-6">
-      <div class="max-w-[900px] mx-auto text-center">
-        <p class="text-xs uppercase tracking-[0.3em] text-apple-blue mb-5">London bookings now open</p>
-        <h1 class="hero-title text-4xl md:text-7xl font-semibold mb-6">Tell me about your tattoo.</h1>
-        <p class="text-lg md:text-xl text-white/50 font-light leading-relaxed max-w-2xl mx-auto">I am accepting enquiries for future London appointments. Send the practical details below and I’ll review the project personally before any appointment is offered.</p>
+    <div class="enquiry wrap">
+      <header>
+        <h1 class="display hero-title">Tell me about your tattoo.</h1>
+        <p class="enquiry-rate"><span>Private studio in West Kensington, London</span> <span aria-hidden="true">·</span> <span>£140/hour · £980 for 7 hours</span></p>
+      </header>
+
+      <div class="enquiry-main">
+          <div id="booking-calculator-option" class="calculator-option">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <div><p class="text-sm font-medium">Want to check the price first?</p><p class="text-xs text-white/50 mt-1">Optional · Estimate your total project budget before sending an enquiry. Large projects are planned in stages and paid for one session at a time. You do not need to book the whole project upfront.</p></div>
+              <a id="booking-calculator-open" class="inline-flex items-center justify-center rounded-full border border-white/20 px-4 py-3 text-sm font-medium hover:bg-white/10" href="/tattoo-price-calculator/">Open calculator</a>
+            </div>
+          </div>
+          <div id="enquiry-v2" aria-live="off"></div>
+          <form id="tattoo-enquiry-form" class="legacy-form" novalidate>
+            <div class="grid md:grid-cols-2 gap-5">
+              <label><span class="field-label">Full name <span class="required">*</span></span><input class="form-field" type="text" name="name" autocomplete="name" maxlength="120" required></label>
+              <label><span class="field-label">Email <span class="required">*</span></span><input class="form-field" type="email" name="email" autocomplete="email" maxlength="320" required></label>
+              <label><span class="field-label">Phone / WhatsApp <span id="phone-required-mark" class="required hidden">*</span></span><input id="phone-input" class="form-field" type="tel" name="phone" autocomplete="tel" maxlength="80" placeholder="UK mobile or number with country code"><span id="phone-required-note" class="mt-2 hidden text-xs leading-relaxed text-white/35">Required when WhatsApp is selected.</span></label>
+              <label><span class="field-label">Instagram <span class="text-white/35">(optional)</span></span><input id="instagram-input" class="form-field" type="text" name="instagram" maxlength="80" placeholder="@username"></label>
+              <label><span class="field-label">Preferred reply <span class="required">*</span></span><select id="preferred-reply" class="form-field" name="preferredReply" required><option value="">Choose one</option><option>Email</option><option>WhatsApp</option></select></label>
+              <label><span class="field-label">Where are you travelling from?</span><input class="form-field" type="text" name="travellingFrom" maxlength="120" placeholder="City or country"></label>
+              <label><span class="field-label">Project type <span class="required">*</span></span><select class="form-field" name="projectType" required><option value="">Choose one</option><option>Colour realism</option><option>Black and grey realism</option><option>Portrait</option><option>Cover-up</option><option>Large-scale project / sleeve</option><option>Not sure yet</option></select></label>
+              <label><span class="field-label">Placement <span class="required">*</span></span><input class="form-field" type="text" name="placement" maxlength="160" placeholder="For example: outer forearm" required></label>
+              <label><span class="field-label">Approximate size <span class="required">*</span></span><input class="form-field" type="text" name="size" maxlength="120" placeholder="Centimetres or body area" required></label>
+              <label><span class="field-label">Existing tattoo / cover-up? <span class="required">*</span></span><select class="form-field" name="coverUp" required><option value="">Choose one</option><option>No</option><option>Yes</option><option>Not sure</option></select></label>
+              <label class="form-span"><span class="field-label">When would you like to start?</span><input class="form-field" type="text" name="timing" maxlength="160" placeholder="Preferred month, flexible dates, or as soon as available"></label>
+              <label class="form-span"><span class="field-label">How did you hear about Vladimir? <span class="required">*</span></span><select id="discovery-source" class="form-field" name="discoverySource" required><option value="">Choose one</option><option value="instagram" data-detail-mode="none" data-detail-label="">Instagram</option><option value="google" data-detail-mode="none" data-detail-label="">Google</option><option value="ai" data-detail-mode="optional" data-detail-label="Which AI service? (optional)">ChatGPT / AI</option><option value="referral" data-detail-mode="optional" data-detail-label="Who recommended Vladimir? (optional)">Recommendation / Friend</option><option value="convention" data-detail-mode="none" data-detail-label="">Tattoo convention</option><option value="returning_client" data-detail-mode="none" data-detail-label="">Returning client</option><option value="other" data-detail-mode="required" data-detail-label="Please tell us where you found Vladimir">Other</option></select></label>
+              <label id="discovery-detail-field" class="form-span hidden"><span id="discovery-detail-label" class="field-label">More details</span><input id="discovery-source-detail" class="form-field" type="text" name="discoverySourceDetail" maxlength="240"></label>
+              <label class="form-span"><span class="field-label">Your idea <span class="required">*</span></span><textarea class="form-field idea-field" name="idea" maxlength="3500" placeholder="Describe the subject, mood, composition and any important personal details." required></textarea></label>
+              <label class="form-span"><span class="field-label">Reference images <span class="required">*</span></span><input id="reference-files" class="form-field" type="file" name="references" accept="image/jpeg,image/png,image/webp" multiple required><span class="mt-2 block text-xs leading-relaxed text-white/35">Attach 1–3 JPG, PNG or WebP images, 4 MB each. For a cover-up, include one close-up and one wider placement photo.</span></label>
+            </div>
+
+            <div class="mt-6 hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
+            <label class="mt-6 flex items-start gap-3 text-sm leading-relaxed text-white/50"><input class="consent-box mt-1 h-4 w-4" type="checkbox" name="privacyAcknowledged" required><span>I have read the <a href="/privacy/" class="text-white underline underline-offset-4 decoration-white/20">privacy notice</a> and understand how my details and images will be used to review and reply to this enquiry. <span class="required">*</span></span></label>
+
+            <button id="enquiry-submit" type="submit" class="mt-7 w-full rounded-full bg-white px-6 py-4 font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Send enquiry to Vladimir</button>
+            <p id="enquiry-status" class="status-box mt-4 text-sm text-white/50" role="status" aria-live="polite"></p>
+          </form>
+          <div id="enquiry-success" class="hidden enquiry-success" role="status" aria-live="polite" tabindex="-1">
+            <p class="kicker">Enquiry sent</p>
+            <h2 class="section-title">Thank you. Your enquiry has been sent.</h2>
+            <p id="enquiry-success-message" class="text-sm md:text-base leading-relaxed text-white/60"></p>
+          </div>
       </div>
-    </header>
 
-    <section class="px-6 py-24">
-      <div class="max-w-[1200px] mx-auto grid md:grid-cols-2 gap-8 lg:gap-12 items-start">
-        <aside class="space-y-5">
-          <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-            <p class="text-xs uppercase tracking-[0.25em] text-white/35 mb-4">Before you send</p>
-            <ul class="space-y-3 text-sm leading-relaxed text-white/50">
-              <li>My rate is £140 per hour. A standard full-day session is up to 7 hours.</li>
+      <aside>
+          <div id="booking-consent"></div>
+          <div class="enquiry-notes">
+            <h2>What happens next?</h2>
+            <p>I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
+            <h2>Before you send</h2>
+            <ul>
               <li>I focus on medium and large colour or black-and-grey realism projects.</li>
-              <li>Cover-ups need clear close-up and wider placement photos.</li>
-              <li>The London studio address will be confirmed with your appointment.</li>
+              <li>For cover-ups, please attach at least one clear photo of the existing tattoo. A close-up and a wider placement photo are recommended.</li>
+              <li>I’ll confirm the exact studio address with your appointment.</li>
             </ul>
           </div>
-          <div class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-            <p class="text-sm font-medium mb-2">What happens next?</p>
-            <p class="text-sm leading-relaxed text-white/50">I’ll review the idea, placement, size and references. If it fits my work, I’ll reply with an initial estimate and arrange a free consultation if needed. Sending this form does not reserve a date.</p>
+      </aside>
+    </div>
+</main>
+<dialog id="booking-calculator-dialog" aria-labelledby="booking-calculator-title">
+  <div class="booking-calculator-header"><h2 id="booking-calculator-title" class="text-lg font-semibold">Tattoo price calculator</h2><button id="booking-calculator-close" type="button" aria-label="Close calculator">×</button></div>
+  <div class="calc calc-dialog-inner">
+    <section class="planner" aria-label="Tattoo price calculator" hidden>
+      <div class="calc-output"><div id="calc-estimate" role="status" aria-live="polite" aria-atomic="true"></div></div>
+<div id="calc-result-details" class="calc-result-details"></div>
+<div id="calc-body"></div>
+<div class="calc-actions"><button type="button" id="calc-reset" class="calc-reset">Reset calculator</button><button type="button" id="calc-next" class="calc-optional" hidden disabled>Apply selection to enquiry (optional)</button></div>
+</section>
+  </div>
+</dialog>
+  <div id="site-footer">
+    <!-- build:footer -->
+    <footer class="site-foot">
+        <div class="wrap">
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-12 mb-12">
+            <div>
+              <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
+              <p class="text-sm text-white/60 leading-relaxed">Colour &amp; Black-Grey Realism<br>London enquiries now open</p>
+              <p class="text-sm text-white/60 leading-relaxed mt-3">Private studio details are confirmed with each appointment.<br>By appointment only · No walk-ins</p>
+              <a href="mailto:info@vishartattoo.com" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">info@vishartattoo.com</a>
+            </div>
+            <div>
+              <p class="site-foot-label">Pages</p>
+              <div class="flex flex-col space-y-2 text-sm text-white/60">
+                <a href="/" class="hover:text-white transition-colors">Home</a>
+                <a href="/booking/" class="hover:text-white transition-colors">Book a Tattoo</a>
+                <a href="/tattoo-price-calculator/" class="hover:text-white transition-colors">Price Calculator</a>
+                <a href="/about/" class="hover:text-white transition-colors">About</a>
+                <a href="/book/" class="hover:text-white transition-colors">The Book</a>
+                <a href="/aftercare/" class="hover:text-white transition-colors">Aftercare</a>
+                <a href="/cover-up-guide/" class="hover:text-white transition-colors">Cover-up Guide</a>
+                <a href="/faq/" class="hover:text-white transition-colors">FAQ</a>
+                <a href="/ai-tools/" class="hover:text-white transition-colors">Studio Tools</a>
+              </div>
+            </div>
+            <div>
+              <p class="site-foot-label">Collections</p>
+              <div class="flex flex-col space-y-2 text-sm text-white/60">
+                <a href="/colour-realism-tattoo-london/" class="hover:text-white transition-colors">Colour Realism</a>
+                <a href="/black-and-grey-realism-london/" class="hover:text-white transition-colors">Black &amp; Grey</a>
+                <a href="/cover-up-tattoo-london/" class="hover:text-white transition-colors">Cover-ups</a>
+                <a href="/portrait-tattoo-artist-london/" class="hover:text-white transition-colors">Portraits</a>
+                <a href="/large-scale-realism-tattoo-london/" class="hover:text-white transition-colors">Large Scale</a>
+                <a href="/healed-tattoos/" class="hover:text-white transition-colors">Fresh vs Healed</a>
+              </div>
+            </div>
+            <div>
+              <p class="site-foot-label">Social</p>
+              <div class="flex flex-col space-y-2 text-sm text-white/60">
+                <a href="https://www.instagram.com/vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Instagram</a>
+                <a href="https://youtube.com/@vladimir_vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">YouTube</a>
+                <a href="https://www.tiktok.com/@vladimir.vishar" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">TikTok</a>
+                <a href="https://www.facebook.com/profile.php?id=100088974927193" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Facebook</a>
+              </div>
+            </div>
           </div>
-        </aside>
-
-        <form id="tattoo-enquiry-form" class="rounded-3xl border border-white/10 bg-white/[0.03] p-6 md:p-10" novalidate>
-          <div class="grid md:grid-cols-2 gap-5">
-            <label><span class="field-label">Full name <span class="required">*</span></span><input class="form-field" type="text" name="name" autocomplete="name" maxlength="120" required></label>
-            <label><span class="field-label">Email <span class="required">*</span></span><input class="form-field" type="email" name="email" autocomplete="email" maxlength="320" required></label>
-            <label><span class="field-label">Phone / WhatsApp <span id="phone-required-mark" class="required hidden">*</span></span><input id="phone-input" class="form-field" type="tel" name="phone" autocomplete="tel" maxlength="80" placeholder="UK mobile or number with country code"><span id="phone-required-note" class="mt-2 hidden text-xs leading-relaxed text-white/35">Required when WhatsApp is selected.</span></label>
-            <label><span class="field-label">Instagram <span class="text-white/35">(optional)</span></span><input id="instagram-input" class="form-field" type="text" name="instagram" maxlength="80" placeholder="@username"></label>
-            <label><span class="field-label">Preferred reply <span class="required">*</span></span><select id="preferred-reply" class="form-field" name="preferredReply" required><option value="">Choose one</option><option>Email</option><option>WhatsApp</option></select></label>
-            <label><span class="field-label">Where are you travelling from?</span><input class="form-field" type="text" name="travellingFrom" maxlength="120" placeholder="City or country"></label>
-            <label><span class="field-label">Project type <span class="required">*</span></span><select class="form-field" name="projectType" required><option value="">Choose one</option><option>Colour realism</option><option>Black and grey realism</option><option>Portrait</option><option>Cover-up</option><option>Large-scale project / sleeve</option><option>Not sure yet</option></select></label>
-            <label><span class="field-label">Placement <span class="required">*</span></span><input class="form-field" type="text" name="placement" maxlength="160" placeholder="For example: outer forearm" required></label>
-            <label><span class="field-label">Approximate size <span class="required">*</span></span><input class="form-field" type="text" name="size" maxlength="120" placeholder="Centimetres or body area" required></label>
-            <label><span class="field-label">Existing tattoo / cover-up? <span class="required">*</span></span><select class="form-field" name="coverUp" required><option value="">Choose one</option><option>No</option><option>Yes</option><option>Not sure</option></select></label>
-            <label class="form-span"><span class="field-label">When would you like to start?</span><input class="form-field" type="text" name="timing" maxlength="160" placeholder="Preferred month, flexible dates, or as soon as available"></label>
-            <label class="form-span"><span class="field-label">How did you hear about Vladimir? <span class="required">*</span></span><select id="discovery-source" class="form-field" name="discoverySource" required><option value="">Choose one</option><option value="instagram" data-detail-mode="none" data-detail-label="">Instagram</option><option value="google" data-detail-mode="none" data-detail-label="">Google</option><option value="ai" data-detail-mode="optional" data-detail-label="Which AI service? (optional)">ChatGPT / AI</option><option value="referral" data-detail-mode="optional" data-detail-label="Who recommended Vladimir? (optional)">Recommendation / Friend</option><option value="convention" data-detail-mode="none" data-detail-label="">Tattoo convention</option><option value="returning_client" data-detail-mode="none" data-detail-label="">Returning client</option><option value="other" data-detail-mode="required" data-detail-label="Please tell us where you found Vladimir">Other</option></select></label>
-            <label id="discovery-detail-field" class="form-span hidden"><span id="discovery-detail-label" class="field-label">More details</span><input id="discovery-source-detail" class="form-field" type="text" name="discoverySourceDetail" maxlength="240"></label>
-            <label class="form-span"><span class="field-label">Your idea <span class="required">*</span></span><textarea class="form-field idea-field" name="idea" maxlength="3500" placeholder="Describe the subject, mood, composition and any important personal details." required></textarea></label>
-            <label class="form-span"><span class="field-label">Reference images <span class="required">*</span></span><input id="reference-files" class="form-field" type="file" name="references" accept="image/jpeg,image/png,image/webp" multiple required><span class="mt-2 block text-xs leading-relaxed text-white/35">Attach 1–3 JPG, PNG or WebP images, 4 MB each. For a cover-up, include one close-up and one wider placement photo.</span></label>
+          <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
+            <div class="text-xs text-white/60">
+              &copy; <span data-current-year>2026</span> Vladimir Vishar. All rights reserved.
+            </div>
+            <div class="flex items-center gap-6">
+              <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
+              <a href="/booking/"
+                 class="text-xs text-white/60 hover:text-white transition-colors">
+                Send a tattoo enquiry →
+              </a>
+            </div>
           </div>
-
-          <div class="mt-6 hidden" aria-hidden="true"><label>Leave this empty<input type="text" name="website" tabindex="-1" autocomplete="off"></label></div>
-          <label class="mt-6 flex items-start gap-3 text-sm leading-relaxed text-white/50"><input class="consent-box mt-1 h-4 w-4" type="checkbox" name="privacyAcknowledged" required><span>I have read the <a href="/privacy/" class="text-white underline underline-offset-4 decoration-white/20">privacy notice</a> and understand how my details and images will be used to review and reply to this enquiry. <span class="required">*</span></span></label>
-
-          <button id="enquiry-submit" type="submit" class="mt-7 w-full rounded-full bg-white px-6 py-4 font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Send enquiry to Vladimir</button>
-          <p id="enquiry-status" class="status-box mt-4 text-sm text-white/50" role="status" aria-live="polite"></p>
-        </form>
-        <div id="enquiry-success" class="hidden rounded-3xl border border-green-400/30 bg-green-400/10 p-6 md:p-10" role="status" aria-live="polite" tabindex="-1">
-          <p class="text-xs uppercase tracking-[0.25em] text-green-400 mb-4">Enquiry sent</p>
-          <h2 class="text-2xl md:text-3xl font-semibold mb-4">Thank you. Your enquiry has been sent.</h2>
-          <p id="enquiry-success-message" class="text-sm md:text-base leading-relaxed text-white/60"></p>
+          <p class="mt-3 text-xs text-white/60 leading-relaxed">Tattoo appointments are available to clients aged 18 and over. Proof of age may be required.</p>
         </div>
-      </div>
-    </section>
-  </main>
-  <div id="site-footer"></div>
+      </footer>
+    <!-- /build:footer -->
+  </div>
   <script src="/components.js" defer></script>
+  <script src="/assets/js/tattoo-pricing.js?v=17"></script>
   <script src="/assets/js/intake-preflight.js"></script>
+  <script src="/assets/js/enquiry-form-v2.js?v=19" defer></script>
+  <script src="/assets/js/tattoo-body-map.js" defer></script>
+  <script src="/assets/js/tattoo-calculator.js?v=36" defer></script>
+  <script src="/assets/js/booking-calculator-dialog.js?v=3" defer></script>
   <script>
   (function () {
-    const productionEndpoint = 'https://tattooai.vvetrov41.workers.dev/';
+    const canonicalBookingHost = 'vishartattoo.com';
+    if (window.location.hostname === 'www.vishartattoo.com') {
+      const canonicalUrl = new URL(window.location.href);
+      canonicalUrl.hostname = canonicalBookingHost;
+      window.location.replace(canonicalUrl.toString());
+      return;
+    }
+
+    const productionEndpoint = 'https://api.vishartattoo.com/';
     const configuredEndpoint = (document.querySelector('meta[name="vishar-booking-endpoint"]') || {}).content || '';
-    const productionHost = window.location.hostname === 'vishartattoo.com'
-      || window.location.hostname === 'www.vishartattoo.com';
+    const productionHost = window.location.hostname === canonicalBookingHost;
     const endpoint = configuredEndpoint.trim() || (productionHost ? productionEndpoint : '');
     const form = document.getElementById('tattoo-enquiry-form');
+    const estimate = window.TattooPricing && window.TattooPricing.fromHash(location.hash);
+    if (estimate && document.documentElement.getAttribute('data-enquiry-form') !== 'v2') {
+      const projectTypes = {black_grey: 'Black and grey realism', colour: 'Colour realism', not_sure: 'Not sure yet'};
+      const values = {placement: estimate.label, size: estimate.notes.slice(0,120), projectType: estimate.styles.length === 1 ? projectTypes[estimate.styles[0]] : 'Not sure yet',
+        coverUp: estimate.areas.some(a=>a.work.some(w=>w!=='new')) ? 'Yes' : 'No'};
+      Object.entries(values).forEach(([key,value]) => { if (!form.elements[key].value) form.elements[key].value = value; });
+    }
     const filesInput = document.getElementById('reference-files');
     const button = document.getElementById('enquiry-submit');
     const status = document.getElementById('enquiry-status');
@@ -156,7 +412,259 @@
     const discoverySourceDetail = document.getElementById('discovery-source-detail');
     const startedAt = Date.now();
     const IDEMPOTENCY_STORAGE_KEY = 'vishar.enquiry.idempotencyKey';
-    const PRIVACY_NOTICE_VERSION = '2026-07-29';
+    const OPENAI_ADS_CONSENT_KEY = 'vishar-openai-ads-consent';
+    const META_ADS_CONSENT_KEY = 'vishar-meta-ads-consent';
+    // Meta CAPI adds hashed contact matching and downstream CRM events.
+    // An older Pixel-only grant must not silently authorize that expanded purpose.
+    const META_ADS_CONSENT_VERSION_KEY = 'vishar-meta-ads-consent-version';
+    const META_ADS_CONSENT_VERSION = '2026-10-08-capi';
+    const GENERIC_CONSENT_KEY = 'vishar-cookie-consent';
+    // Keep the original campaign Pixel collecting events during the parallel validation phase.
+    // The new company Dataset receives the same consented browser event for CAPI deduplication.
+    const META_PIXEL_IDS = ['1729215778134902', '2163876287819749'];
+    const PRIVACY_NOTICE_VERSION = '2026-09-09';
+    let metaPixelInitialised = false;
+    let metaPageViewQueued = false;
+
+    function storedConsent(key) {
+      try {
+        const value = localStorage.getItem(key);
+        if (key === META_ADS_CONSENT_KEY && value === 'granted'
+            && localStorage.getItem(META_ADS_CONSENT_VERSION_KEY) !== META_ADS_CONSENT_VERSION) {
+          return null; // Require fresh agreement to the expanded Meta CAPI disclosure.
+        }
+        return value;
+      } catch (error) { return null; }
+    }
+
+    function setOpenAiAdsConsent(value) {
+      try { localStorage.setItem(OPENAI_ADS_CONSENT_KEY, value); } catch (error) { /* private browsing */ }
+      try {
+        if (typeof window.oaiq === 'function') window.oaiq('consent', value === 'granted');
+        if (value === 'granted' && typeof window.visharLoadOpenAiAdsPixel === 'function') {
+          window.visharLoadOpenAiAdsPixel();
+        }
+      } catch (error) {
+        console.warn('OpenAI Ads consent update failed', error);
+      }
+    }
+
+    function ensureMetaPixel() {
+      if (storedConsent(META_ADS_CONSENT_KEY) !== 'granted') return false;
+
+      if (!window.fbq) {
+        var n = window.fbq = function () {
+          n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments);
+        };
+        if (!window._fbq) window._fbq = n;
+        n.push = n;
+        n.loaded = true;
+        n.version = '2.0';
+        n.queue = [];
+      }
+
+      if (!metaPixelInitialised) {
+        META_PIXEL_IDS.forEach(function (pixelId) { window.fbq('init', pixelId); });
+        metaPixelInitialised = true;
+      }
+
+      if (!document.getElementById('meta-pixel-script')) {
+        var script = document.createElement('script');
+        script.id = 'meta-pixel-script';
+        script.async = true;
+        script.src = 'https://connect.facebook.net/en_US/fbevents.js';
+        var first = document.getElementsByTagName('script')[0];
+        first.parentNode.insertBefore(script, first);
+      }
+
+      if (!metaPageViewQueued) {
+        META_PIXEL_IDS.forEach(function (pixelId) {
+          window.fbq('trackSingle', pixelId, 'PageView');
+        });
+        metaPageViewQueued = true;
+      }
+      return true;
+    }
+
+    function setMetaAdsConsent(value) {
+      try {
+        localStorage.setItem(META_ADS_CONSENT_KEY, value);
+        localStorage.setItem(META_ADS_CONSENT_VERSION_KEY, META_ADS_CONSENT_VERSION);
+      } catch (error) { /* private browsing */ }
+      if (value === 'granted') {
+        ensureMetaPixel();
+      } else if (typeof window.fbq === 'function') {
+        try { window.fbq('consent', 'revoke'); } catch (error) { /* best effort */ }
+      }
+    }
+
+    function applyKnownAdvertisingChoices() {
+      const openAiChoice = storedConsent(OPENAI_ADS_CONSENT_KEY);
+      const metaChoice = storedConsent(META_ADS_CONSENT_KEY);
+      if (openAiChoice === 'granted' || openAiChoice === 'denied') setOpenAiAdsConsent(openAiChoice);
+      if (metaChoice === 'granted' || metaChoice === 'denied') setMetaAdsConsent(metaChoice);
+      return {
+        openAiKnown: openAiChoice === 'granted' || openAiChoice === 'denied',
+        metaKnown: metaChoice === 'granted' || metaChoice === 'denied'
+      };
+    }
+
+    function setMissingAdvertisingConsent(value) {
+      if (storedConsent(OPENAI_ADS_CONSENT_KEY) === null) setOpenAiAdsConsent(value);
+      if (storedConsent(META_ADS_CONSENT_KEY) === null) setMetaAdsConsent(value);
+    }
+
+    function customiseSharedConsentBanner() {
+      const banner = document.getElementById('cookie-consent');
+      if (!banner) return false;
+      const copy = banner.querySelector('p');
+      if (copy) {
+        copy.innerHTML = 'This site uses optional analytics and advertising measurement on this enquiry page. Nothing is measured unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a>';
+      }
+      return true;
+    }
+
+    function buildAdvertisingMeasurementConsentBanner() {
+      if (document.getElementById('advertising-measurement-consent')) return;
+      const banner = document.createElement('div');
+      banner.id = 'advertising-measurement-consent';
+      banner.setAttribute('role', 'region');
+      banner.setAttribute('aria-label', 'Advertising measurement consent');
+      banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
+      banner.innerHTML = '<p class="text-sm leading-relaxed text-white/60 mb-4">Optional advertising measurement can show whether a Meta or ChatGPT ad resulted in an enquiry. With your consent, Meta can also receive securely hashed email/phone matching data and later booking-status events. It stays off unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a></p><div class="flex gap-3"><button type="button" id="advertising-measurement-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Accept</button><button type="button" id="advertising-measurement-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-white/70 transition-colors hover:text-white hover:border-white/30">Decline</button></div>';
+      document.getElementById('booking-consent').appendChild(banner);
+
+      banner.querySelector('#advertising-measurement-accept').addEventListener('click', function () {
+        setMissingAdvertisingConsent('granted');
+        banner.remove();
+      });
+      banner.querySelector('#advertising-measurement-decline').addEventListener('click', function () {
+        setMissingAdvertisingConsent('denied');
+        banner.remove();
+      });
+    }
+
+    function syncAdvertisingMeasurementConsentUi() {
+      const known = applyKnownAdvertisingChoices();
+      if (known.openAiKnown && known.metaKnown) return;
+
+      // A fresh visitor can make one combined choice in the site's existing
+      // banner. Someone who already made an older measurement choice gets a
+      // separate one-time prompt only for the newly introduced purpose/vendor.
+      if (storedConsent(GENERIC_CONSENT_KEY) === null && customiseSharedConsentBanner()) return;
+      buildAdvertisingMeasurementConsentBanner();
+    }
+
+    document.addEventListener('click', function (event) {
+      var target = event.target && event.target.closest
+        ? event.target.closest('#cookie-accept, #cookie-decline')
+        : null;
+      if (!target) return;
+      setMissingAdvertisingConsent(target.id === 'cookie-accept' ? 'granted' : 'denied');
+    });
+
+    function scheduleAdvertisingMeasurementConsentUi() {
+      // components.js also initializes on DOMContentLoaded. Run one task later
+      // so its shared cookie banner exists before deciding whether a separate
+      // advertising-measurement prompt is needed.
+      window.setTimeout(syncAdvertisingMeasurementConsentUi, 0);
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', scheduleAdvertisingMeasurementConsentUi, { once: true });
+    } else {
+      scheduleAdvertisingMeasurementConsentUi();
+    }
+
+    function trackOpenAiLead(eventId) {
+      try {
+        if (typeof window.oaiq !== 'function') return;
+        window.oaiq(
+          'measure',
+          'lead_created',
+          { type: 'customer_action' },
+          { event_id: eventId, opt_out: true }
+        );
+      } catch (error) {
+        console.warn('OpenAI Ads conversion tracking failed', error);
+      }
+    }
+
+    // GA4 uses the site's existing analytics consent. Count only saved leads.
+    // No contact details or photo metadata are sent to Google Analytics.
+    function trackGa4Lead() {
+      try {
+        if (storedConsent(GENERIC_CONSENT_KEY) !== 'granted') return;
+        if (typeof window.gtag !== 'function' || !document.getElementById('ga4-script')) return;
+        window.gtag('event', 'generate_lead', {
+          method: 'booking_form',
+          form_version: document.documentElement.getAttribute('data-enquiry-form') === 'v2' ? 'v2' : 'legacy'
+        });
+      } catch (error) {
+        console.warn('GA4 lead conversion tracking failed', error);
+      }
+    }
+
+    function trackMetaLead(eventId) {
+      try {
+        if (storedConsent(META_ADS_CONSENT_KEY) !== 'granted') return;
+        if (!ensureMetaPixel()) return;
+        META_PIXEL_IDS.forEach(function (pixelId) {
+          window.fbq('trackSingle', pixelId, 'Lead', {}, { eventID: eventId });
+        });
+      } catch (error) {
+        console.warn('Meta Pixel conversion tracking failed', error);
+      }
+    }
+
+    function cookieValue(name) {
+      const prefix = name + '=';
+      const cookies = String(document.cookie || '').split(';');
+      for (let index = 0; index < cookies.length; index += 1) {
+        const cookie = cookies[index].trim();
+        if (cookie.indexOf(prefix) === 0) return cookie.slice(prefix.length);
+      }
+      return '';
+    }
+
+    function openAiAdsServerContext() {
+      if (storedConsent(OPENAI_ADS_CONSENT_KEY) !== 'granted') return null;
+      let sourceUrl = '';
+      let params;
+      try {
+        sourceUrl = window.location.origin + window.location.pathname;
+        params = new URLSearchParams(window.location.search);
+      } catch (error) {
+        sourceUrl = '';
+        params = new URLSearchParams('');
+      }
+      if (!sourceUrl) return null;
+
+      // OpenAI appends oppref to eligible ad landing URLs. Prefer the original
+      // query value and fall back to the SDK cookie so server-side CAPI keeps
+      // the click identifier even when cookie capture is delayed.
+      const queryOppref = (params.get('oppref') || '').slice(0, 1000);
+      return {
+        sourceUrl,
+        oppref: queryOppref || cookieValue('__oppref')
+      };
+    }
+
+    // This handoff is separate from OpenAI Ads and is only emitted after the
+    // refreshed, explicit Meta measurement consent. Never pass raw contact
+    // details or the tattoo idea through these Meta-specific fields.
+    function metaAdsServerContext() {
+      if (storedConsent(META_ADS_CONSENT_KEY) !== 'granted') return null;
+      let sourceUrl = '';
+      try { sourceUrl = window.location.origin + window.location.pathname; }
+      catch (error) { return null; }
+      if (!sourceUrl || !sourceUrl.startsWith('https://')) return null;
+      return {
+        sourceUrl,
+        fbp: cookieValue('_fbp'),
+        fbc: cookieValue('_fbc')
+      };
+    }
 
     // One key per attempt, kept in sessionStorage until the enquiry is
     // confirmed saved. A retry after a dropped connection therefore reuses the
@@ -200,7 +708,8 @@
         utmMedium: (params.get('utm_medium') || '').slice(0, 120),
         utmCampaign: (params.get('utm_campaign') || '').slice(0, 160),
         utmContent: (params.get('utm_content') || '').slice(0, 160),
-        utmTerm: (params.get('utm_term') || '').slice(0, 160)
+        utmTerm: (params.get('utm_term') || '').slice(0, 160),
+        touches: window.VisharAttribution ? window.VisharAttribution.read() : null
       };
     }
 
@@ -278,7 +787,8 @@
         if (!endpoint) {
           throw new Error('Booking is not configured on this preview. Please use the live booking page.');
         }
-        payload.append('idempotencyKey', idempotencyKey());
+        const enquiryKey = idempotencyKey();
+        payload.append('idempotencyKey', enquiryKey);
         payload.append('privacyAcknowledged', data.get('privacyAcknowledged') ? 'true' : 'false');
         payload.append('privacyNoticeVersion', PRIVACY_NOTICE_VERSION);
         payload.append('source', '/booking/');
@@ -289,7 +799,28 @@
         payload.append('utmCampaign', context.utmCampaign);
         payload.append('utmContent', context.utmContent);
         payload.append('utmTerm', context.utmTerm);
+        if (context.touches) {
+          payload.append('attributionConsent', 'granted');
+          payload.append('firstTouch', JSON.stringify(context.touches.first));
+          payload.append('lastTouch', JSON.stringify(context.touches.last));
+        }
         payload.append('elapsedMs', String(Date.now() - startedAt));
+
+        const adsContext = openAiAdsServerContext();
+        if (adsContext) {
+          payload.append('openaiAdsMeasurementConsent', 'granted');
+          payload.append('openaiAdsSourceUrl', adsContext.sourceUrl);
+          if (adsContext.oppref) payload.append('openaiAdsOppref', adsContext.oppref);
+        }
+
+        const metaContext = metaAdsServerContext();
+        if (metaContext) {
+          payload.append('metaAdsMeasurementConsent', 'granted');
+          payload.append('metaAdsSourceUrl', metaContext.sourceUrl);
+          if (metaContext.fbp) payload.append('metaAdsFbp', metaContext.fbp);
+          if (metaContext.fbc) payload.append('metaAdsFbc', metaContext.fbc);
+        }
+
         files.forEach(function (file) { payload.append('references', file, file.name); });
 
         // Optional clarity check; never blocks. When it shows hints, the next
@@ -313,12 +844,8 @@
         }
 
         // Only now is the enquiry known to be saved with its images, so only
-        // now is it safe to forget the key and replace the form with a clear
-        // terminal success state.
-        clearIdempotencyKey();
-        const successText = result.emailFallback
-          ? 'The CRM could not save your enquiry, but your details were sent to Vladimir by email for manual review. He will contact you. Reference photos may need to be resent.'
-          : result.reference
+        // now is it safe to count a lead conversion and forget the retry key.
+        const successText = result.reference
           ? 'Your enquiry is saved as ' + result.reference + '. Vladimir will review it personally.'
           : 'Your enquiry has been sent directly to Vladimir.';
         form.reset();
@@ -328,6 +855,10 @@
         form.classList.add('hidden');
         successPanel.classList.remove('hidden');
         successPanel.focus();
+        trackOpenAiLead(enquiryKey);
+        trackMetaLead(enquiryKey);
+        trackGa4Lead();
+        clearIdempotencyKey();
       } catch (error) {
         console.error('Tattoo enquiry failed', error);
         // Ambiguous failures deliberately keep the key, so pressing Try again
@@ -342,6 +873,38 @@
         button.textContent = 'Try again';
       }
     });
+
+    // Shared with assets/js/enquiry-form-v2.js?v=19 so both forms use the same
+    // endpoint, consent-gated advertising handoff, attribution, idempotency
+    // and conversion-after-save rules.
+    window.VisharBooking = {
+      useV2: document.documentElement.getAttribute('data-enquiry-form') === 'v2',
+      endpoint: endpoint,
+      preflightEnabled: preflightEnabled,
+      privacyNoticeVersion: PRIVACY_NOTICE_VERSION,
+      startedAt: startedAt,
+      attribution: attribution,
+      idempotencyKey: idempotencyKey,
+      clearIdempotencyKey: clearIdempotencyKey,
+      openAiAdsServerContext: openAiAdsServerContext,
+      metaAdsServerContext: metaAdsServerContext,
+      onSuccess: function (enquiryKey, result) {
+        // Only called after the server confirmed the enquiry and its images
+        // are saved, so only now is a lead conversion counted.
+        successMessage.textContent = result && result.reference
+          ? 'Your enquiry is saved as ' + result.reference + '. Vladimir will review it personally.'
+          : 'Your enquiry has been sent directly to Vladimir.';
+        var v2Root = document.getElementById('enquiry-v2');
+        if (v2Root) v2Root.classList.add('hidden');
+        form.classList.add('hidden');
+        successPanel.classList.remove('hidden');
+        successPanel.focus();
+        trackOpenAiLead(enquiryKey);
+        trackMetaLead(enquiryKey);
+        trackGa4Lead();
+        clearIdempotencyKey();
+      }
+    };
   })();
   </script>
 </body>

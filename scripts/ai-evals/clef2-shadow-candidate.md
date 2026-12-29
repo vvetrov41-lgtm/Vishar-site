@@ -128,16 +128,27 @@ Prerequisites, in order: the reviewed source is canonical with exact-head CI gre
 
 ### Workers
 
-Only after the 489 readback. `scripts/clef-context-worker-closure.mjs <base> <head> <wrangler>` (Wrangler 4.153.0 dry runs, base `afa7e7b1`) finds seven production configs with different bytes and no configuration change.
+Only after the 489 readback. `scripts/clef-context-worker-closure.mjs <base> <head> <wrangler>` (Wrangler 4.153.0 dry runs, base `afa7e7b1`) finds seven production configs with different bytes and no configuration change. Calendar, Gmail and Telegram drain gain only `PGRST202` and three RPC names in shared sets (the script checks that); they are not released.
 
-| Worker | Why | Existing route | Check before using it |
-| --- | --- | --- | --- |
-| `vishar-whatsapp-webhook-production` | records the inbound and echo account | `release/private-crm-rc*-whatsapp-webhook-only` | deploy only; no secret write |
-| `vishar-whatsapp-drain-production` | records the send account | `release/private-crm-rc*-backend-auth-whatsapp-drain-*` | writes `SUPABASE_SECRET_KEY` again and sets the `*/5` cron and drain flag |
-| `vishar-instagram-production` | webhook and drain record the account | `release/private-crm-rc*-instagram-code-only-*` | a push sets OAuth, drain and enrichment to `true` and writes secrets again |
-| `tattooai` | new context contract, shadow unset | `release/private-crm-rc*-tattooai-worker` | strict deploy of the tracked `wrangler.toml` |
-| `vishar-telegram-drain-production` | imports `constantTimeEqual` from the webhook module | none needed | bytes only |
-| `vishar-calendar-production` | shared client allow-list and error codes | none needed | bytes only |
-| `vishar-gmail-production` | shared error codes | none needed | bytes only |
+Do not use the tracked deploy routes: the WhatsApp drain and Instagram routes rewrite secrets, cron or flags, and a TattooAI deploy overwrites live settings. A build from canonical is not used either: WhatsApp and TattooAI live sources are behind or beside it.
 
-For each of the four: before the push, save the active version id, bindings, variables, cron and routes, and compare them with what the route will write. Stop on any difference. After it, read the same items back and require one new version at 100%, the same names and values, and `CLEF_REPLY_SHADOW` absent. Roll back with `wrangler versions deploy <saved-id>@100%`, an owner action that no workflow does. The additive schema stays. No test message, model call or pilot.
+`scripts/clef-worker-overlays.mjs` first reproduces each live module byte for byte from its source commit, then applies only what `scripts/clef-overlays/manifest.json` lists, with a SHA-256 before and after each file:
+
+| Worker | Live source | Overlay |
+| --- | --- | --- |
+| `vishar-whatsapp-webhook-production` | `284ea5f3` | account helper and `whatsapp.js` as approved; transposed hunks for the webhook and RPC allow-list; `PGRST202` |
+| `vishar-whatsapp-drain-production` | `f5ec5b36` | account helper, `whatsapp.js`, drain as approved; allow-list and `PGRST202` |
+| `vishar-instagram-production` | `afa7e7b1` | the approved files; equals the reviewed build |
+| `tattooai` | `3150ea3c` | the two Clef modules and diagnostics as approved; allow-list |
+
+A transposed hunk may add only lines the approved diff adds. TattooAI keeps `CLEF_REPLY_SHADOW=pilot` as live. No model call follows from it: the reservation it uses stays disabled, which the database gate and this operator check before every upload and promotion.
+
+Release, `.github/workflows/private-clef-workers-off.yml`:
+
+1. The apply is pinned in `scripts/private-clef-workers-off-db.json`: run `52549951202`, source `6d93353a`. Merge this by a reviewed change; CI on the canonical head must be green.
+2. The owner creates `release/private-crm-rc1787-backend-auth-clef-workers-off` at that head. This runs no release.
+3. The owner pushes one commit with the same tree whose whole message is the line `marker()` builds: canonical SHA, approved `46589f03`, database SHA and run, overlay manifest digest.
+4. The operator checks the DB run, the live 489 state and the prior versions, uploads all four with `deploy=false` and every binding inherited, and verifies them without traffic. Before each promotion it first rechecks the promoted Workers and both versions, then re-reads source, CI, database, deployment and settings, and sends nothing if those last reads are older than 30 seconds.
+5. On failure it restores only promotions it confirmed and still finds as it left them, and sends every deployment with `force=false`, and owns one only when the returned id, read back by that id, is exactly the requested version at 100%. A rollback counts only when the live deployment id is that owned one. `FOREIGN deployment` means someone else already put the prior version back. `UNKNOWN state` means a lost reply or another change. Neither is overwritten: check traffic by hand.
+
+Limits. The API never returns secret values, so their identity rests on inheritance from the exact prior version. A stopped run can leave an unpromoted version as the latest one; the operator then refuses to run again until the pins are reviewed. After an API promotion the TattooAI release workflow sees a non-Wrangler last deploy and needs that transition audited before its next release. No request is sent to a Worker, so behaviour is not exercised. The database is never rolled back.

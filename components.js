@@ -1,6 +1,12 @@
 /* ─────────────────────────────────────────────────────────
 VISHAR TATTOO — Shared Components
-Single source of truth for nav, footer, mobile CTA
+
+Progressive enhancement only. Nav, footer, portfolio grids and portfolio
+cross-links are rendered into the static HTML at build time from
+scripts/lib/site-content.mjs (see scripts/build-static-html.mjs), so they are
+present in the raw response before any JavaScript runs. This file attaches
+behaviour to that markup, and owns the sticky CTA, analytics/consent, and the
+shared accessibility wiring.
 ───────────────────────────────────────────────────────── */
 
 (function () {
@@ -10,68 +16,10 @@ Single source of truth for nav, footer, mobile CTA
 const BOOKING_URL = '/booking/';
 // Single source of truth for availability. Change only this line; HTML uses a neutral fallback.
 const BOOKING_WINDOW = 'London bookings now open';
-const EMAIL = 'info@vishartattoo.com';
-const INSTAGRAM = 'https://www.instagram.com/vladimir_vishar';
-const AI_WORKER_URL = 'https://tattooai.vvetrov41.workers.dev/';
+const AI_WORKER_URL = 'https://api.vishartattoo.com/';
 
-// Replace with the real GA4 measurement ID when analytics goes live — until then this is a harmless placeholder.
-const GA_MEASUREMENT_ID = 'G-XXXXXXXXXX';
-// Versioned so any choice collected while analytics was only a placeholder is
-// never treated as consent for a later, materially configured integration.
-const CONSENT_KEY = 'vishar-cookie-consent-v2';
-
-const NAV_LINKS = [
-{ id: 'home',           label: 'Home',           href: '/' },
-{ id: 'colour-realism', label: 'Colour Realism', href: '/colour-realism-tattoo-london/' },
-{ id: 'black-grey',     label: 'Black & Grey',   href: '/black-and-grey-realism-london/' },
-{ id: 'cover-up',       label: 'Cover-ups',      href: '/cover-up-tattoo-london/' },
-{ id: 'booking',        label: 'Book a Tattoo',  href: '/booking/' },
-{ id: 'about',          label: 'About',           href: '/about/' },
-{ id: 'book',           label: 'The Book',        href: '/book/' },
-{ id: 'aftercare',      label: 'Aftercare',       href: '/aftercare/' },
-{ id: 'faq',            label: 'FAQ',              href: '/faq/' },
-{ id: 'ai-tools',       label: 'Studio Tools',    href: '/ai-tools/' }
-];
-
-const SOCIALS = [
-{ label: 'Instagram', href: INSTAGRAM },
-{ label: 'YouTube',   href: 'https://youtube.com/@vladimir_vishar' },
-{ label: 'TikTok',    href: 'https://www.tiktok.com/@vladimir.vishar' },
-{ label: 'Facebook',  href: 'https://www.facebook.com/profile.php?id=100088974927193' }
-];
-
-const MOBILE_SOCIALS = [
-  {
-    label: 'Instagram',
-    href: INSTAGRAM,
-    icon: '<rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4.25"/><circle cx="17.4" cy="6.6" r="1" fill="currentColor" stroke="none"/>'
-  },
-  {
-    label: 'TikTok',
-    href: 'https://www.tiktok.com/@vladimir.vishar',
-    icon: '<path d="M14.5 4v10.2a4.2 4.2 0 1 1-3.6-4.16v2.82a1.6 1.6 0 1 0 1 1.48V4h2.6Zm0 0c.35 2.05 1.55 3.25 3.5 3.6v2.65A6.45 6.45 0 0 1 14.5 8.9"/>'
-  },
-  {
-    label: 'Facebook',
-    href: 'https://www.facebook.com/profile.php?id=100088974927193',
-    icon: '<path d="M14.2 8.2h3V4.4c-.52-.07-2.3-.2-4.4-.2-4.1 0-6.9 2.5-6.9 7.1v4H2v4.3h3.9V24h4.8v-4.4h4l.64-4.3h-4.64v-3.58c0-1.25.34-2.1 2.12-2.1h2.38V8.2Z" transform="translate(3 -2) scale(.82)" fill="currentColor" stroke="none"/>'
-  },
-  {
-    label: 'Pinterest',
-    href: 'https://uk.pinterest.com/VladimirVisharTatt/',
-    icon: '<path d="M12 3.2a8.8 8.8 0 0 0-3.2 17c-.08-1.45-.02-3.2.36-4.83l1.13-4.78s-.28-.58-.28-1.43c0-1.34.77-2.34 1.74-2.34.82 0 1.22.62 1.22 1.36 0 .83-.53 2.06-.8 3.2-.23.96.48 1.75 1.43 1.75 1.72 0 3.04-1.81 3.04-4.43 0-2.32-1.67-3.94-4.05-3.94-2.76 0-4.38 2.07-4.38 4.21 0 .84.32 1.73.72 2.22.08.1.09.18.07.28l-.27 1.1c-.04.18-.14.22-.33.13-1.23-.57-2-2.37-2-3.82 0-3.1 2.25-5.95 6.5-5.95 3.41 0 6.06 2.43 6.06 5.68 0 3.39-2.14 6.12-5.1 6.12-1 0-1.93-.52-2.25-1.13l-.61 2.33c-.22.85-.82 1.92-1.22 2.57.92.28 1.89.43 2.9.43a8.8 8.8 0 1 0 0-17.6Z" fill="currentColor" stroke="none"/>'
-  },
-  {
-    label: 'YouTube',
-    href: 'https://youtube.com/@vladimir_vishar',
-    icon: '<path d="M21.6 7.2a2.5 2.5 0 0 0-1.76-1.77C18.3 5 12 5 12 5s-6.3 0-7.84.43A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.76 1.77C5.7 19 12 19 12 19s6.3 0 7.84-.43a2.5 2.5 0 0 0 1.76-1.77A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8Z" fill="currentColor" stroke="none"/><path d="m10 15 5.2-3L10 9v6Z" fill="#000" stroke="none"/>'
-  },
-  {
-    label: 'Email',
-    href: 'mailto:' + EMAIL,
-    icon: '<rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="m4 7 8 6 8-6"/>'
-  }
-];
+const GA_MEASUREMENT_ID = 'G-2LLK879TRG';
+const CONSENT_KEY = 'vishar-cookie-consent';
 
 const pageId = window.PAGE_ID || '';
 
@@ -99,139 +47,53 @@ function populateBookingWindow() {
   });
 }
 
-/* ── Navigation ── */
-function buildNav() {
+/* ── Navigation ──
+   The nav markup itself is rendered into the HTML at build time by
+   scripts/build-static-html.mjs, so the links exist without JavaScript.
+   The only thing left to do here is lift the mobile overlay out of the nav
+   and onto <body>, which the fixed-position overlay and the inert handling
+   in setMobileMenuBackgroundInert() both rely on. */
+function enhanceNav() {
 const el = document.getElementById('site-nav');
 if (!el) return;
-
-const desktopLinks = NAV_LINKS.map(l => {
-  const active = l.id === pageId;
-  return `<a href="${l.href}" class="hover:text-white transition-colors ${active ? 'text-white' : ''}">${esc(l.label)}</a>`;
-}).join('\n');
-
-const mobileLinks = NAV_LINKS.map(l => {
-  const active = l.id === pageId;
-  return `<a href="${l.href}" onclick="toggleMenu()" class="transition-colors ${active ? 'text-apple-blue' : 'hover:text-white/80'}">${esc(l.label)}</a>`;
-}).join('\n');
-
-const mobileSocialLinks = MOBILE_SOCIALS.map(s => {
-  const isEmail = s.href.indexOf('mailto:') === 0;
-  return `<a href="${s.href}"${isEmail ? '' : ' target="_blank" rel="noopener noreferrer"'}
-    class="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 text-white/65 transition-colors hover:border-white/40 hover:text-white focus-visible:border-white focus-visible:text-white"
-    aria-label="${esc(s.label)}" title="${esc(s.label)}">
-    <svg xmlns="http://www.w3.org/2000/svg" class="h-[18px] w-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${s.icon}</svg>
-  </a>`;
-}).join('\n');
-
-el.innerHTML = `
-  <nav class="fixed top-0 w-full z-[100] glass border-b border-white/10" role="navigation" aria-label="Main">
-    <div class="max-w-[1200px] mx-auto px-6 h-14 flex justify-between items-center">
-      <a href="/" class="text-lg font-medium tracking-tight hover:opacity-70 transition-opacity">Vladimir Vishar</a>
-      <div class="hidden lg:flex space-x-6 text-[12px] font-normal text-white/60">
-        ${desktopLinks}
-      </div>
-      <button class="lg:hidden text-white p-2 -mr-2" onclick="toggleMenu()"
-              aria-label="Toggle menu" aria-controls="mobile-overlay"
-              aria-expanded="false" id="mobile-menu-toggle">
-        <svg id="menu-icon-open" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none"
-             viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-16 6h16" />
-        </svg>
-        <svg id="menu-icon-close" xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 hidden" fill="none"
-             viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
-          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
-        </svg>
-      </button>
-    </div>
-    <div id="mobile-overlay"
-         class="hidden fixed inset-0 left-0 right-0 top-14 max-w-full box-border overflow-x-hidden overflow-y-auto bg-black/95 backdrop-blur-md z-[90] flex flex-col px-6 pt-10 pb-8 space-y-5 text-xl font-medium"
-         aria-hidden="true">
-      ${mobileLinks}
-      <div class="pt-4 mt-auto border-t border-white/10">
-        <div class="mb-5 flex items-center justify-center gap-1" role="group" aria-label="Social media and email">
-          ${mobileSocialLinks}
-        </div>
-        <a href="${BOOKING_URL}"
-           class="block w-full text-center py-3 bg-white text-black rounded-full font-semibold text-base"
-           onclick="toggleMenu()">Start an inquiry</a>
-      </div>
-    </div>
-  </nav>`;
 
 const overlay = el.querySelector('#mobile-overlay');
 if (overlay && overlay.parentElement !== document.body) {
   document.body.appendChild(overlay);
 }
-
 }
 
-/* ── Footer ── */
-function buildFooter() {
-const el = document.getElementById('site-footer');
-if (!el) return;
+function initPortfolioNavigation() {
+  for (const desktopPortfolio of document.querySelectorAll('#desktop-portfolio-menu, #desktop-guides-menu')) {
+    document.addEventListener('click', function (event) {
+      if (desktopPortfolio.open && !desktopPortfolio.contains(event.target)) {
+        desktopPortfolio.removeAttribute('open');
+      }
+    });
+    document.addEventListener('keydown', function (event) {
+      if (event.key !== 'Escape' || !desktopPortfolio.open) return;
+      desktopPortfolio.removeAttribute('open');
+      const summary = desktopPortfolio.querySelector('summary');
+      if (summary) summary.focus();
+    });
+  }
+}
 
-const pageLinks = NAV_LINKS.map(l =>
-  `<a href="${l.href}" class="hover:text-white transition-colors">${esc(l.label)}</a>`
-).join('\n');
-
-const socialLinks = SOCIALS.map(s =>
-  `<a href="${s.href}" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">${esc(s.label)}</a>`
-).join('\n');
-
-el.innerHTML = `
-  <footer class="py-20 border-t border-white/5 px-6">
-    <div class="max-w-[1200px] mx-auto">
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-12 mb-12">
-        <div>
-          <p class="text-xl font-semibold mb-4">Vladimir Vishar</p>
-          <p class="text-sm text-white/60 leading-relaxed">Colour &amp; Black-Grey Realism<br>London enquiries now open</p>
-          <p class="text-sm text-white/60 leading-relaxed mt-3">Private studio details are confirmed with each appointment.<br>By appointment only · No walk-ins</p>
-          <a href="mailto:${EMAIL}" class="text-sm text-white/60 hover:text-white mt-3 inline-block transition-colors">${EMAIL}</a>
-        </div>
-        <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Pages</p>
-          <div class="flex flex-col space-y-2 text-sm text-white/60">
-            ${pageLinks}
-          </div>
-        </div>
-        <div>
-          <p class="text-xs uppercase tracking-[0.3em] text-white/50 mb-4">Social</p>
-          <div class="flex flex-col space-y-2 text-sm text-white/60">
-            ${socialLinks}
-          </div>
-        </div>
-      </div>
-      <div class="pt-8 border-t border-white/5 flex flex-col md:flex-row justify-between items-center gap-4">
-        <div class="text-xs text-white/40 uppercase tracking-[0.4em]">
-          &copy; ${new Date().getFullYear()} Vladimir Vishar. All rights reserved.
-        </div>
-        <div class="flex items-center gap-6">
-          <a href="/privacy/" class="text-xs text-white/60 hover:text-white transition-colors">Privacy &amp; Cookies</a>
-          <a href="${BOOKING_URL}"
-             class="text-xs text-white/60 hover:text-white transition-colors">
-            Start an inquiry →
-          </a>
-        </div>
-      </div>
-    </div>
-  </footer>`;
-
+/* ── Footer ──
+   The footer is rendered into the HTML at build time. Its copyright year is
+   emitted as a fixed value so the build stays deterministic, so refresh it
+   here to the year the visitor is actually in. */
+function refreshFooterYear() {
+const year = String(new Date().getFullYear());
+document.querySelectorAll('[data-current-year]').forEach(function (el) {
+  if (el.textContent !== year) el.textContent = year;
+});
 }
 
 /* ── Booking video orbs ── */
 function setupBookingCircleVideo() {
-  const buttons = Array.from(document.querySelectorAll('main a[href="' + BOOKING_URL + '"]')).filter(function (button) {
-    if (button.querySelector('.booking-orb-media')) return false;
-    if (button.closest('#sticky-cta, #site-footer, #site-nav, nav')) return false;
-
-    const className = button.className || '';
-    const isEndPageCircle = !!button.closest('#contact, #book') &&
-      className.indexOf('rounded-full') !== -1 &&
-      className.indexOf('w-64') !== -1 &&
-      className.indexOf('h-64') !== -1;
-
-    return isEndPageCircle;
-  });
+  // The round logo-video button that closes the home and gallery pages.
+  const buttons = Array.from(document.querySelectorAll('main a.booking-orb'));
 
   if (!buttons.length) return;
 
@@ -448,25 +310,45 @@ window.addEventListener('scroll', function () {
 
 }
 
-/* ── Analytics (GA4, consent-gated) ── */
-function analyticsConfigured() {
-return GA_MEASUREMENT_ID.indexOf('G-XXXX') !== 0;
-}
-
-function loadAnalytics() {
-if (!analyticsConfigured()) return; // placeholder — no-op until a real ID is set
-if (document.getElementById('ga4-script')) return; // already loaded
-
+/* ── Analytics (GA4, Google Consent Mode v2) ──
+   The dataLayer/gtag stub and the consent default must exist before anything
+   else runs, so the "denied" signal is in place before the GA4 tag itself
+   is ever requested. This is an analytics-only setup: ad_storage,
+   ad_user_data and ad_personalization stay permanently denied and are never
+   updated anywhere in this file. */
 window.dataLayer = window.dataLayer || [];
 window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+window.gtag('consent', 'default', {
+  ad_storage: 'denied',
+  ad_user_data: 'denied',
+  ad_personalization: 'denied',
+  analytics_storage: 'denied',
+  wait_for_update: 500
+});
+
+function loadAnalytics() {
+if (document.getElementById('ga4-script')) return; // already loaded — never queue a second config
+
 window.gtag('js', new Date());
-window.gtag('config', GA_MEASUREMENT_ID);
+window.gtag('config', GA_MEASUREMENT_ID, {
+  allow_google_signals: false,
+  allow_ad_personalization_signals: false
+});
 
 const s = document.createElement('script');
 s.id = 'ga4-script';
 s.async = true;
 s.src = 'https://www.googletagmanager.com/gtag/js?id=' + GA_MEASUREMENT_ID;
 document.head.appendChild(s);
+}
+
+function grantAnalyticsConsent() {
+window.gtag('consent', 'update', { analytics_storage: 'granted' });
+loadAnalytics();
+}
+
+function denyAnalyticsConsent() {
+window.gtag('consent', 'update', { analytics_storage: 'denied' });
 }
 
 function getConsent() {
@@ -477,14 +359,111 @@ function setConsent(value) {
 try { localStorage.setItem(CONSENT_KEY, value); } catch (e) { /* private browsing: banner will just reappear */ }
 }
 
+
+/* ── First/last known consented referral touch ──
+   Store bounded campaign fields, a relative path and referring hostname only.
+   No click IDs, full referring URLs, contact information or pre-consent visits. */
+const TOUCH_KEY = 'vishar.analytics.touches.v1';
+const TOUCH_VISIT_KEY = 'vishar.analytics.visit.v1';
+const TOUCH_CONSENT_KEY = 'vishar-booking-attribution-consent';
+function touchConsent() {
+  try { return localStorage.getItem(TOUCH_CONSENT_KEY); } catch (error) { return null; }
+}
+function setTouchConsent(value) {
+  try { localStorage.setItem(TOUCH_CONSENT_KEY, value); } catch (error) { /* private mode */ }
+}
+const TOUCH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function clearTouchAttribution() {
+  try { localStorage.removeItem(TOUCH_KEY); } catch (error) { /* storage blocked */ }
+  try { sessionStorage.removeItem(TOUCH_VISIT_KEY); } catch (error) { /* storage blocked */ }
+}
+function touchText(value, max) {
+  return String(value || '').replace(/[^a-zA-Z0-9 _.-]/g, '').slice(0, max);
+}
+function touchSnapshot() {
+  const params = new URLSearchParams(window.location.search);
+  let referrerHost = '';
+  let external = false;
+  try {
+    const ref = new URL(document.referrer);
+    external = ref.origin !== window.location.origin && (ref.protocol === 'https:' || ref.protocol === 'http:');
+    if (external) referrerHost = touchText(ref.hostname, 120);
+  } catch (error) { /* direct visit or invalid referrer */ }
+  const utm = {
+    utmSource: touchText(params.get('utm_source'), 120),
+    utmMedium: touchText(params.get('utm_medium'), 120),
+    utmCampaign: touchText(params.get('utm_campaign'), 160),
+    utmContent: touchText(params.get('utm_content'), 160),
+    utmTerm: touchText(params.get('utm_term'), 160)
+  };
+  const campaign = Object.values(utm).some(Boolean);
+  return {
+    touch: {
+      kind: campaign ? 'utm' : external ? 'referral' : 'direct',
+      path: String(window.location.pathname || '/').slice(0, 200),
+      referrerHost,
+      ...utm,
+      observedAt: new Date().toISOString()
+    },
+    meaningful: campaign || external
+  };
+}
+function captureTouchAttribution() {
+  if (getConsent() !== 'granted' || touchConsent() !== 'granted') return null;
+  const now = Date.now();
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(TOUCH_KEY) || 'null'); } catch (error) { /* blocked/corrupt */ }
+  if (!saved || !saved.first || !saved.last || !Number.isFinite(saved.savedAt)
+      || now - saved.savedAt < 0 || now - saved.savedAt >= TOUCH_TTL_MS) {
+    saved = null;
+  }
+  let visited = false;
+  try { visited = sessionStorage.getItem(TOUCH_VISIT_KEY) === '1'; } catch (error) { /* private mode */ }
+  const current = touchSnapshot();
+  if (!saved) saved = { savedAt: now, first: current.touch, last: current.touch };
+  else if (current.meaningful || !visited) saved.last = current.touch;
+  try { localStorage.setItem(TOUCH_KEY, JSON.stringify(saved)); } catch (error) { /* private mode */ }
+  try { sessionStorage.setItem(TOUCH_VISIT_KEY, '1'); } catch (error) { /* private mode */ }
+  return { first: saved.first, last: saved.last };
+}
+window.VisharAttribution = {
+  read: function () { return getConsent() === 'granted' && touchConsent() === 'granted' ? captureTouchAttribution() : null; },
+  clear: clearTouchAttribution
+};
+
+/* Existing analytics-only grants cannot authorise new enquiry-linked history.
+   Ask once for the expanded purpose rather than silently upgrading consent. */
+function offerAttributionConsentUpgrade() {
+  if (touchConsent() !== null || document.getElementById('booking-attribution-consent')) return;
+  const banner = document.createElement('div');
+  banner.id = 'booking-attribution-consent';
+  banner.setAttribute('role', 'region');
+  banner.setAttribute('aria-label', 'Booking source analytics consent');
+  banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
+  banner.innerHTML = '<p class="text-sm leading-relaxed text-white/60 mb-4">Optional booking source history: with your permission, this site can remember the first and latest known visit sources for 30 days, and link them to an enquiry if you send one. No previous visits are recovered. <a href="/privacy/" class="text-white/80 underline">Privacy &amp; cookies</a></p><div class="flex gap-3"><button type="button" id="touch-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black">Allow</button><button type="button" id="touch-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm text-white/70">No thanks</button></div>';
+  (document.getElementById('booking-consent') || document.body).appendChild(banner);
+  banner.querySelector('#touch-accept').addEventListener('click', function () {
+    setTouchConsent('granted');
+    captureTouchAttribution();
+    banner.remove();
+  });
+  banner.querySelector('#touch-decline').addEventListener('click', function () {
+    setTouchConsent('denied');
+    clearTouchAttribution();
+    banner.remove();
+  });
+}
+
 /* ── Cookie consent banner ── */
 function buildConsentBanner() {
-// Do not ask for a choice when there is no analytics processing to consent to.
-// Enabling a real measurement ID requires updating the privacy notice first.
-if (!analyticsConfigured()) return;
 const stored = getConsent();
-if (stored === 'granted') { loadAnalytics(); return; }
-if (stored === 'denied') return;
+if (stored === 'granted') {
+  if (touchConsent() === 'granted') captureTouchAttribution();
+  else if (touchConsent() === null) offerAttributionConsentUpgrade();
+  grantAnalyticsConsent(); return;
+}
+if (stored === 'denied') { clearTouchAttribution(); denyAnalyticsConsent(); return; }
 if (document.getElementById('cookie-consent')) return;
 
 const banner = document.createElement('div');
@@ -493,28 +472,36 @@ banner.setAttribute('role', 'region');
 banner.setAttribute('aria-label', 'Cookie consent');
 banner.className = 'fixed bottom-4 left-4 right-4 md:left-auto md:right-6 md:bottom-6 md:max-w-sm z-[200] rounded-2xl border border-white/10 bg-black/90 backdrop-blur-md p-5 shadow-2xl';
 banner.innerHTML = `
-  <p class="text-sm leading-relaxed text-white/60 mb-4">This site uses optional analytics cookies to see which pages are useful. Nothing is set unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a></p>
+  <p class="text-sm leading-relaxed text-white/60 mb-4">Optional analytics can measure site usage and remember the first and latest known visit sources for 30 days. If you send an enquiry, the sources can be linked to it. Nothing is stored for this purpose unless you accept. <a href="/privacy/" class="text-white/80 underline underline-offset-4 decoration-white/30 hover:text-white transition-colors">Privacy &amp; cookies</a></p>
   <div class="flex gap-3">
     <button type="button" id="cookie-accept" class="flex-1 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-black transition-all hover:bg-white/90 active:scale-95">Accept</button>
     <button type="button" id="cookie-decline" class="flex-1 rounded-full border border-white/15 px-4 py-2.5 text-sm font-medium text-white/70 transition-colors hover:text-white hover:border-white/30">Decline</button>
   </div>`;
-document.body.appendChild(banner);
+(document.getElementById('booking-consent') || document.body).appendChild(banner);
 
 banner.querySelector('#cookie-accept').addEventListener('click', function () {
   setConsent('granted');
+  setTouchConsent('granted');
+  captureTouchAttribution();
   banner.remove();
-  loadAnalytics();
+  grantAnalyticsConsent();
 });
 banner.querySelector('#cookie-decline').addEventListener('click', function () {
   setConsent('denied');
+  setTouchConsent('denied');
+  clearTouchAttribution();
   banner.remove();
+  denyAnalyticsConsent();
 });
 }
 
 /* Re-open the banner from the privacy page ("Manage cookie preferences"). */
 window.visharManageCookies = function () {
-if (!analyticsConfigured()) return;
 try { localStorage.removeItem(CONSENT_KEY); } catch (e) {}
+try { localStorage.removeItem(TOUCH_CONSENT_KEY); } catch (e) {}
+clearTouchAttribution();
+const extra = document.getElementById('booking-attribution-consent');
+if (extra) extra.remove();
 const existing = document.getElementById('cookie-consent');
 if (existing) existing.remove();
 buildConsentBanner();
@@ -571,51 +558,6 @@ document.head.appendChild(style);
 
 }
 
-/* ── Shared Specialities Cards ── */
-function refineHomepageSpecialitiesCards() {
-if (pageId !== 'home') return;
-
-const cards = [
-  { title: 'Colour Realism', marker: '01', snippet: 'Colour Realism', emoji: '🎨' },
-  { title: 'Black & Grey', marker: '02', snippet: 'Black & Grey', emoji: '🖤' },
-  { title: 'Cover-ups', marker: '03', snippet: 'Cover-ups', emoji: '🔄' }
-];
-
-cards.forEach(function (item) {
-  const heading = Array.from(document.querySelectorAll('main h2, main h3, main h4')).find(function (el) {
-    return el.textContent.trim() === item.title;
-  });
-  if (!heading) return;
-
-  let card = heading.closest('a, article, div');
-  while (card && card !== document.body) {
-    const text = card.textContent || '';
-    if (text.indexOf(item.snippet) !== -1) break;
-    card = card.parentElement;
-  }
-  if (!card || card === document.body) card = heading.parentElement;
-
-  card.classList.remove('text-center');
-  card.classList.add('text-left');
-
-  card.querySelectorAll('.text-center').forEach(function (el) {
-    el.classList.remove('text-center');
-    el.classList.add('text-left');
-  });
-
-  const previous = heading.previousElementSibling;
-  if (previous && previous.textContent.trim() === item.emoji) previous.remove();
-
-  if (heading.previousElementSibling && heading.previousElementSibling.classList.contains('speciality-marker')) return;
-
-  const marker = document.createElement('p');
-  marker.className = 'speciality-marker mb-4 text-[10px] font-medium uppercase tracking-[0.35em] text-white/35';
-  marker.textContent = item.marker;
-  heading.parentNode.insertBefore(marker, heading);
-});
-
-}
-
 /* ── Service Feature Cards ── */
 function refineServiceFeatureCards() {
 const serviceCards = {
@@ -659,74 +601,7 @@ titles.forEach(function (title) {
 
 }
 
-/* ── Other Specialities Cross-links ── */
-function removeOtherSpecialitiesMarkers() {
-Array.from(document.querySelectorAll('main section')).forEach(function (section) {
-  const hasOtherSpecialitiesLabel = Array.from(section.querySelectorAll('p')).some(function (el) {
-    return el.textContent.trim().toLowerCase() === 'other specialities';
-  });
-  if (!hasOtherSpecialitiesLabel) return;
-
-  section.querySelectorAll('.speciality-marker, .service-feature-marker').forEach(function (marker) {
-    marker.remove();
-  });
-});
-}
-
-/* ── Homepage Approach Block ── */
-function addHomepageApproachBlock() {
-if (pageId !== 'home' || document.getElementById('homepage-approach')) return;
-
-const aboutHeading = Array.from(document.querySelectorAll('main h2, main h3')).find(function (el) {
-  return el.textContent.trim() === 'Precision in Every Needle.';
-});
-if (!aboutHeading) return;
-
-const aboutSection = aboutHeading.closest('section, article, div');
-if (!aboutSection || !aboutSection.parentNode) return;
-
-const section = document.createElement('section');
-section.id = 'homepage-approach';
-section.className = 'px-6 pb-20';
-section.innerHTML = `
-  <div class="max-w-[1200px] mx-auto grid grid-cols-1 lg:grid-cols-[0.9fr_1.4fr] gap-8 lg:gap-12 items-start">
-    <div>
-      <p class="text-[10px] uppercase tracking-[0.35em] text-white/30 mb-4">Approach</p>
-      <h2 class="text-3xl md:text-5xl font-semibold tracking-tight mb-5">How I approach a project</h2>
-      <p class="text-base md:text-lg leading-relaxed text-white/50 max-w-xl">Every piece starts with placement, skin, references, and what the tattoo needs to do on the body. The goal is a custom design that reads clearly now and still holds up over time.</p>
-    </div>
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-      <article class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-        <p class="mb-4 text-[10px] font-medium uppercase tracking-[0.35em] text-white/35">01</p>
-        <h3 class="text-lg font-semibold mb-3">Fit first</h3>
-        <p class="text-sm leading-relaxed text-white/60">The design is built around placement, flow, scale, and how the image will sit on the body.</p>
-      </article>
-      <article class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-        <p class="mb-4 text-[10px] font-medium uppercase tracking-[0.35em] text-white/35">02</p>
-        <h3 class="text-lg font-semibold mb-3">Reference-led</h3>
-        <p class="text-sm leading-relaxed text-white/60">Your references set the direction. The final image is adjusted into a custom tattoo design.</p>
-      </article>
-      <article class="rounded-3xl border border-white/10 bg-white/[0.03] p-6">
-        <p class="mb-4 text-[10px] font-medium uppercase tracking-[0.35em] text-white/35">03</p>
-        <h3 class="text-lg font-semibold mb-3">Realistic scope</h3>
-        <p class="text-sm leading-relaxed text-white/60">Cover-ups, detail level, time estimate, and limitations are assessed before you decide to book.</p>
-      </article>
-    </div>
-  </div>`;
-
-aboutSection.parentNode.insertBefore(section, aboutSection.nextSibling);
-
-}
-
 /* ── Mobile Menu Toggle ── */
-// Every other body-level element (skip link, footer, sticky CTA, lightbox,
-// cookie consent banner, ...) is made inert while the overlay is open, so
-// Tab/Shift+Tab and screen-reader browse-mode can never land outside it —
-// mirrors the lightbox's own background-inert helper instead of hand-
-// maintaining a partial list. #site-nav is deliberately excluded: it holds
-// the menu toggle button itself, which must stay mouse-clickable so the
-// existing "click the X icon to close" behaviour keeps working; keyboard
-// Tab is still kept out of it by the explicit trap in initMobileMenuA11y().
 function setMobileMenuBackgroundInert(overlay, makeInert) {
   const siteNav = document.getElementById('site-nav');
   Array.from(document.body.children).forEach(function (el) {
@@ -755,28 +630,22 @@ const isOpen = !overlay.classList.contains('hidden');
 overlay.setAttribute('aria-hidden', String(!isOpen));
 if (toggle) toggle.setAttribute('aria-expanded', String(isOpen));
 
-// Swap hamburger ↔ X icon
 if (iconOpen) iconOpen.classList.toggle('hidden', isOpen);
 if (iconClose) iconClose.classList.toggle('hidden', !isOpen);
 
 document.body.classList.toggle('lightbox-active', isOpen);
-
-// Keep keyboard focus inside the menu: the rest of the page is made inert
-// while it's open, and focus moves into the menu / back to the toggle.
 setMobileMenuBackgroundInert(overlay, isOpen);
 
 if (isOpen) {
   const firstLink = overlay.querySelector('a');
   if (firstLink) firstLink.focus();
-} else if (toggle) {
-  toggle.focus();
+} else {
+  document.querySelectorAll('#mobile-portfolio-menu, #mobile-guides-menu').forEach(menu => menu.removeAttribute('open'));
+  if (toggle) toggle.focus();
 }
 
 };
 
-/* ── Mobile menu: explicit Tab/Shift+Tab trap ──
- * Belt-and-suspenders alongside `inert`: keeps the same guarantee on engines
- * where `inert` support is incomplete, and mirrors the lightbox's own trap. */
 function initMobileMenuA11y() {
   document.addEventListener('keydown', function (e) {
     if (e.key !== 'Tab') return;
@@ -784,7 +653,7 @@ function initMobileMenuA11y() {
     const overlay = document.getElementById('mobile-overlay');
     if (!overlay || overlay.classList.contains('hidden')) return;
 
-    const focusables = Array.from(overlay.querySelectorAll('a[href]')).filter(function (el) {
+    const focusables = Array.from(overlay.querySelectorAll('a[href], summary, button:not([disabled])')).filter(function (el) {
       return el.offsetParent !== null;
     });
     if (!focusables.length) return;
@@ -805,28 +674,171 @@ function initMobileMenuA11y() {
   });
 }
 
+/* ── Shared photo viewer gestures: tap to zoom, drag, pinch, swipe ── */
+window.VisharViewer = {
+attach: function (surface, img, options) {
+  const MAX = 3, TAP = 2, SLOP = 10, SWIPE = 50;
+  const enabled = options.enabled || function () { return true; };
+  const reduced = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  const pointers = new Map();
+  let scale = 1, x = 0, y = 0;
+  let gesture = null, pinch = null, moved = false, multi = false;
+  // Comparisons keep their own mouse click; for them the gestures are touch and pen only.
+  const touchOnly = options.touchOnly || function () { return false; };
+  let skipped = false;
 
-/* ── Shared Lightbox Zoom ── */
+  const clamp = function (value, low, high) { return Math.min(high, Math.max(low, value)); };
+  function centre() {
+    const r = surface.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, width: r.width, height: r.height };
+  }
+  function apply(animate) {
+    const view = centre();
+    const maxX = Math.max(0, (img.offsetWidth * scale - view.width) / 2);
+    const maxY = Math.max(0, (img.offsetHeight * scale - view.height) / 2);
+    x = scale > 1 ? clamp(x, -maxX, maxX) : 0;
+    y = scale > 1 ? clamp(y, -maxY, maxY) : 0;
+    img.style.transition = animate && !(reduced && reduced.matches) ? 'transform .2s ease' : 'none';
+    img.style.transform = scale > 1 ? 'translate(' + x + 'px,' + y + 'px) scale(' + scale + ')' : '';
+    if (enabled() && !touchOnly()) img.style.cursor = scale > 1 ? 'grab' : 'zoom-in';
+    img.dataset.zoomed = scale > 1 ? 'true' : 'false';
+  }
+  function reset() {
+    scale = 1; x = 0; y = 0;
+    pointers.clear(); gesture = null; pinch = null;
+    // Without the custom gestures, leave the browser's own pinch zoom alone.
+    surface.style.touchAction = enabled() ? 'none' : '';
+    apply(false);
+  }
+  const onButton = function (target) { return Boolean(target && target.closest('button')); };
+  function startDrag(point) { gesture = { sx: point.x, sy: point.y, x: x, y: y, target: point.target }; }
+  function toggle(event) {
+    if (scale > 1) { scale = 1; }
+    else {
+      const view = centre();
+      scale = TAP;
+      x = (event.clientX - view.x) * (1 - TAP);
+      y = (event.clientY - view.y) * (1 - TAP);
+    }
+    moved = true; // swallow the click that follows, even if the photo shrank away from it
+    apply(true);
+  }
+  function startPinch() {
+    const p = Array.from(pointers.values());
+    pinch = {
+      distance: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) || 1,
+      mx: (p[0].x + p[1].x) / 2, my: (p[0].y + p[1].y) / 2,
+      scale: scale, x: x, y: y
+    };
+  }
+
+  img.draggable = false;
+
+  surface.addEventListener('pointerdown', function (event) {
+    // A finger on an arrow still counts: it may be one half of a pinch.
+    skipped = event.pointerType === 'mouse' && touchOnly();
+    if (!enabled() || skipped || event.button > 0) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY, target: event.target });
+    if (pointers.size === 1) { moved = false; multi = false; startDrag(pointers.get(event.pointerId)); }
+    else if (pointers.size === 2) { multi = true; moved = true; startPinch(); }
+  });
+  window.addEventListener('pointermove', function (event) {
+    const point = pointers.get(event.pointerId);
+    if (!point) return;
+    point.x = event.clientX; point.y = event.clientY;
+    if (pointers.size > 1) {
+      const p = Array.from(pointers.values());
+      const view = centre();
+      const next = clamp(pinch.scale * Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) / pinch.distance, 1, MAX);
+      // Keep the spot between the two fingers under the fingers.
+      x = (p[0].x + p[1].x) / 2 - view.x - next * (pinch.mx - view.x - pinch.x) / pinch.scale;
+      y = (p[0].y + p[1].y) / 2 - view.y - next * (pinch.my - view.y - pinch.y) / pinch.scale;
+      scale = next;
+      apply(false);
+      return;
+    }
+    if (onButton(gesture.target)) return; // a single finger on a button stays a button press
+    const dx = point.x - gesture.sx, dy = point.y - gesture.sy;
+    if (Math.hypot(dx, dy) > SLOP) moved = true;
+    if (scale > 1 && moved) { x = gesture.x + dx; y = gesture.y + dy; apply(false); }
+  });
+  function release(event) {
+    const point = pointers.get(event.pointerId);
+    if (!point) return;
+    pointers.delete(event.pointerId);
+    // The finger left after a pinch pans the photo, even if it started on a button.
+    if (pointers.size === 1) { startDrag(pointers.values().next().value); gesture.target = img; return; }
+    if (pointers.size > 1) { startPinch(); return; }
+    if (multi && scale < 1.05) reset();
+    if (event.type !== 'pointerup' || multi || onButton(gesture.target)) return;
+    // Toggle here rather than on click: browsers may drop the click that follows a quick swipe.
+    if (!moved) { if (gesture.target === img && img.complete) toggle(event); return; }
+    if (scale > 1 || event.pointerType === 'mouse') return;
+    const dx = event.clientX - gesture.sx, dy = event.clientY - gesture.sy;
+    if (Math.abs(dx) > SWIPE && Math.abs(dx) > Math.abs(dy)) options.swipe(dx < 0 ? 1 : -1);
+  }
+  window.addEventListener('pointerup', release);
+  window.addEventListener('pointercancel', release);
+  window.addEventListener('resize', reset);
+
+  // A tap, drag or pinch must not also reach the backdrop and close the viewer.
+  surface.addEventListener('click', function (event) {
+    if (!enabled() || skipped) return;
+    // Buttons keep their click, except one produced by lifting a pinch finger (keyboard clicks have detail 0).
+    if (onButton(event.target)) { if (!multi || event.detail === 0) return; }
+    else if (!moved && event.target !== img) return;
+    moved = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+
+  return { reset: reset };
+}
+};
+
+/* ── Single-image lightbox used by the homepage, colour and black & grey ── */
 window.initLightboxZoom = function () {
 const lb = document.getElementById('lightbox');
 const img = document.getElementById('lightbox-img');
 if (!lb || !img || img.dataset.zoomBound === 'true') return;
 
-function setZoom(isZoomed) {
-  img.style.transform = isZoomed ? 'scale(2)' : 'scale(1)';
-  img.style.cursor = isZoomed ? 'zoom-out' : 'zoom-in';
-  img.dataset.zoomed = isZoomed ? 'true' : 'false';
-}
-
-window.resetLightboxZoom = function () { setZoom(false); };
-window.toggleLightboxZoom = function () { setZoom(img.dataset.zoomed !== 'true'); };
-
-setZoom(false);
-img.addEventListener('click', function (e) {
-  e.stopPropagation();
-  window.toggleLightboxZoom();
+const viewer = window.VisharViewer.attach(lb, img, {
+  swipe: function (step) {
+    const button = lb.querySelector(step > 0 ? '.lb-nav--next' : '.lb-nav--prev');
+    if (button) button.click();
+  }
 });
+window.resetLightboxZoom = viewer.reset;
+viewer.reset();
 img.dataset.zoomBound = 'true';
+};
+
+window.showLightboxImage = function (source, alt, fallback) {
+const lb = document.getElementById('lightbox');
+const img = document.getElementById('lightbox-img');
+if (!lb || !img) return;
+let status = lb.querySelector('[data-lightbox-status]');
+if (!status) {
+  status = document.createElement('p');
+  status.setAttribute('data-lightbox-status', '');
+  status.setAttribute('role', 'status');
+  status.style.cssText = 'position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);margin:0;text-align:center;color:rgba(255,255,255,.7);font:14px/1.4 system-ui,-apple-system,sans-serif;pointer-events:none;';
+  lb.appendChild(status);
+}
+status.textContent = 'Loading…';
+// Transparent rather than hidden, so a tap on the loading photo does not fall through and close the viewer.
+img.style.opacity = '0';
+let retry = fallback;
+img.onload = function () {
+  status.textContent = '';
+  img.style.opacity = '';
+};
+img.onerror = function () {
+  if (retry) { const next = retry; retry = null; img.src = next; return; }
+  status.textContent = 'Image could not be loaded.';
+};
+img.alt = alt || 'Tattoo image preview';
+img.src = source;
 };
 
 /* ── Shared FAQ accordion accessibility wiring ── */
@@ -900,8 +912,6 @@ function onClose() {
   lastFocused = null;
 }
 
-// The page gallery scripts toggle aria-hidden when opening/closing; observing it
-// keeps focus management in one place without touching any gallery logic.
 let wasOpen = lb.getAttribute('aria-hidden') === 'false';
 const observer = new MutationObserver(function () {
   const isOpen = lb.getAttribute('aria-hidden') === 'false';
@@ -940,14 +950,12 @@ document.addEventListener('keydown', function (e) {
 document.addEventListener('keydown', function (e) {
 if (e.key !== 'Escape') return;
 
-// Lightbox first
 const lb = document.getElementById('lightbox');
 if (lb && !lb.classList.contains('hidden')) {
   if (typeof window.closeLightbox === 'function') window.closeLightbox();
   return;
 }
 
-// Mobile menu
 const overlay = document.getElementById('mobile-overlay');
 if (overlay && !overlay.classList.contains('hidden')) {
   window.toggleMenu();
@@ -966,13 +974,29 @@ function injectMotionStyles() {
     '.motion-ready .reveal{opacity:0;transform:translate3d(0,28px,0) scale(.985);filter:blur(6px) brightness(.72)}',
     '.motion-ready .reveal.visible{opacity:1;transform:translate3d(0,0,0) scale(1);filter:blur(0) brightness(1)}',
     '.hero-parallax{will-change:transform,opacity;transform-origin:center top}',
+    '.portfolio-desktop-wrap{position:relative}',
+    '.portfolio-desktop-trigger{display:flex;align-items:center;gap:4px;list-style:none;cursor:pointer;transition:color .2s ease}',
+    '.portfolio-desktop-trigger::-webkit-details-marker{display:none}',
+    '.portfolio-nav-chevron{transition:transform .2s ease}',
+    '.portfolio-desktop-wrap[open] .portfolio-nav-chevron{transform:rotate(180deg)}',
+    '.portfolio-desktop-menu{position:absolute;top:calc(100% + 14px);left:50%;transform:translateX(-50%);min-width:230px;padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:16px;background:rgba(18,18,20,.96);box-shadow:0 18px 50px rgba(0,0,0,.45);backdrop-filter:blur(20px);z-index:130}',
+    '.portfolio-desktop-menu a{display:block;padding:10px 12px;border-radius:10px;color:rgba(255,255,255,.68);white-space:nowrap;transition:background .2s ease,color .2s ease}',
+    '.portfolio-desktop-menu a:hover,.portfolio-desktop-menu a:focus-visible,.portfolio-desktop-menu a.is-active{background:rgba(255,255,255,.08);color:#fff}',
     '#mobile-overlay.hidden{display:none!important}',
     '#mobile-overlay{position:fixed!important;left:0!important;right:0!important;top:3.5rem!important;bottom:0!important;z-index:999!important;display:flex!important;flex-direction:column!important;padding:1.75rem!important;padding-top:2rem!important;gap:.95rem!important;overflow-y:auto!important;background:linear-gradient(180deg,rgba(10,10,12,.48),rgba(0,0,0,.30))!important;-webkit-backdrop-filter:blur(8px) saturate(110%)!important;backdrop-filter:blur(8px) saturate(110%)!important}',
     '#mobile-overlay a{position:relative!important;z-index:1!important;text-shadow:0 2px 12px rgba(0,0,0,.45)!important}',
-    '#mobile-overlay>a{font-size:clamp(1.55rem,7vw,2.25rem)!important;line-height:1.12!important;font-weight:560!important;color:rgba(255,255,255,.94)!important;text-decoration:none!important}',
-    '#mobile-overlay>a.text-apple-blue{color:#0a84ff!important}',
-    '#mobile-overlay>div{margin-top:auto!important;padding-top:1.25rem!important;border-top:1px solid rgba(255,255,255,.14)!important}',
-    '#mobile-overlay>div>a{display:block!important;width:100%!important;border-radius:9999px!important;background:rgba(255,255,255,.92)!important;color:#000!important;text-align:center!important;padding:.9rem 1.15rem!important;font-size:1rem!important;font-weight:650!important;text-shadow:none!important}',
+    '#mobile-overlay>a,#mobile-overlay>.mobile-portfolio>.mobile-portfolio-toggle{font-size:clamp(1.55rem,7vw,2.25rem)!important;line-height:1.12!important;font-weight:560!important;color:rgba(255,255,255,.94)!important;text-decoration:none!important}',
+    '#mobile-overlay>a.text-apple-blue,#mobile-overlay>.mobile-portfolio.is-active>.mobile-portfolio-toggle{color:#88a8bb!important}',
+    '#mobile-overlay>.mobile-portfolio{margin:0!important;margin-top:1.25rem!important;padding:0!important;border:0!important}',
+    '.mobile-portfolio-toggle{display:flex!important;align-items:center!important;justify-content:space-between!important;list-style:none!important;cursor:pointer!important}',
+    '.mobile-portfolio-toggle::-webkit-details-marker{display:none}',
+    '.mobile-portfolio-chevron{transition:transform .2s ease}',
+    '.mobile-portfolio[open] .mobile-portfolio-chevron{transform:rotate(180deg)}',
+    '.mobile-portfolio-links{display:grid!important;gap:.55rem!important;padding:.8rem 0 .25rem 1rem!important}',
+    '.mobile-portfolio-links a{font-size:1rem!important;line-height:1.3!important;font-weight:500!important;color:rgba(255,255,255,.62)!important;text-decoration:none!important}',
+    '.mobile-portfolio-links a.text-apple-blue{color:#88a8bb!important}',
+    '#mobile-overlay>.mobile-menu-footer{margin-top:auto!important;padding-top:1.25rem!important;border-top:1px solid rgba(255,255,255,.14)!important}',
+    '#mobile-overlay>.mobile-menu-footer>a{display:block!important;width:100%!important;border-radius:9999px!important;background:rgba(255,255,255,.92)!important;color:#000!important;text-align:center!important;padding:.9rem 1.15rem!important;font-size:1rem!important;font-weight:650!important;text-shadow:none!important}',
     'body.lightbox-active{overflow:hidden!important;touch-action:none!important}',
     '.booking-video-orb{position:relative!important;overflow:hidden!important;background:#050505!important;color:#fff!important}',
     '.booking-video-orb:hover,.booking-video-orb:focus-visible{background:#050505!important;color:#fff!important}',
@@ -1031,7 +1055,6 @@ const els = document.querySelectorAll('.reveal');
 if (!els.length) return;
 
 if (!('IntersectionObserver' in window)) {
-  // Fallback: show everything
   els.forEach(function (el) { el.classList.add('visible'); });
   return;
 }
@@ -1043,11 +1066,10 @@ const observer = new IntersectionObserver(function (entries) {
       observer.unobserve(entry.target);
     }
   });
-}, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+}, { threshold: 0, rootMargin: '0px 0px -40px 0px' });
 
 els.forEach(function (el) { observer.observe(el); });
 
-  // Failsafe for mobile/older browsers where observer callbacks can be delayed.
   window.setTimeout(function () {
     document.querySelectorAll('.reveal:not(.visible)').forEach(function (el) {
       const rect = el.getBoundingClientRect();
@@ -1061,18 +1083,23 @@ els.forEach(function (el) { observer.observe(el); });
 
 /* ── Init ── */
 document.addEventListener('DOMContentLoaded', function () {
-buildNav();
-buildFooter();
+enhanceNav();
+initPortfolioNavigation();
+if (document.body.dataset.guideNavOnly === 'true') {
+  // Guide requests keep their separate, explicit consent and measurement flow.
+  // Reuse menu behaviour only: no cookie banner, analytics load, sticky CTA or reveal effects.
+  injectMotionStyles();
+  initMobileMenuA11y();
+  return;
+}
+refreshFooterYear();
 setupBookingCircleVideo();
 setupAiIdeaLeadCapture();
 buildStickyCta();
 buildConsentBanner();
 populateBookingWindow();
 refineHomepageTabletLayout();
-refineHomepageSpecialitiesCards();
 refineServiceFeatureCards();
-removeOtherSpecialitiesMarkers();
-addHomepageApproachBlock();
 injectMotionStyles();
 applyRevealToSections();
 initHeroParallax();

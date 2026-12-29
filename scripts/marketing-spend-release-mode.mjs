@@ -49,6 +49,17 @@ export function creativeObservationReleaseValue(bindings) {
   return flag?.text??'false';
 }
 
+// /today on-demand read-only state. Missing defaults false only before first activation.
+export function todayPulseReleaseValue(bindings,{historicalMissing=false}={}) {
+  if (!Array.isArray(bindings)) throw new Error('Telegram Today bindings unavailable');
+  const flags=bindings.filter(b=>b.name==='CRM_TODAY_PULSE_ENABLED');
+  if(flags.length>1)throw new Error('Duplicate Telegram Today flag');
+  const flag=flags[0];
+  if(flag&&(flag.type!=='plain_text'||!['true','false'].includes(flag.text)))throw new Error('Invalid Telegram Today flag');
+  if(!flag&&!historicalMissing)throw new Error('Missing explicit Telegram Today flag');
+  return flag?.text??'false';
+}
+
 export async function readMarketingSpendReleaseState(token, accountId, fetchImpl=fetch) {
   if (!token || accountId !== '787a19ac4890ba7a114d44cabf085588') throw new Error('Production marketing release credentials unavailable');
   const response = await fetchImpl('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers/scripts/vishar-telegram-drain-production/settings', {
@@ -58,9 +69,20 @@ export async function readMarketingSpendReleaseState(token, accountId, fetchImpl
   const data = await response.json();
   if (data?.success !== true) throw new Error('Marketing spend live state unavailable');
   const bindings=data.result?.bindings;
-  return {mode:marketingSpendReleaseMode(bindings),outage:marketingSpendOutageReleaseValue(bindings),history:creativeObservationReleaseValue(bindings)};
+  return {mode:marketingSpendReleaseMode(bindings),outage:marketingSpendOutageReleaseValue(bindings),history:creativeObservationReleaseValue(bindings),todayPulse:todayPulseReleaseValue(bindings)};
 }
 
 export async function readMarketingSpendReleaseMode(token,accountId,fetchImpl=fetch){
   return (await readMarketingSpendReleaseState(token,accountId,fetchImpl)).mode;
+}
+
+export async function readTelegramTodayActiveValue(token, accountId, fetchImpl=fetch) {
+  if(!token||accountId!=='787a19ac4890ba7a114d44cabf085588')throw new Error('Telegram Today active state credentials unavailable');
+  const get=async p=>{const r=await fetchImpl('https://api.cloudflare.com/client/v4/accounts/'+accountId+'/workers'+p,{headers:{authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)});if(!r.ok)throw new Error('Telegram Today active read failed');const x=await r.json();if(x?.success!==true)throw new Error('Telegram Today active state unavailable');return x.result;};
+  const d=await get('/scripts/vishar-telegram-drain-production/deployments');
+  const v=(d?.deployments??d)?.[0]?.versions;
+  if(v?.length!==1||v[0].percentage!==100||!(/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v[0].version_id??'')))throw new Error('Telegram Today active version ambiguous');
+  const active=await get('/workers/8198ec221f264331aea7585577a534d4/versions/'+v[0].version_id);
+  if(active?.id!==v[0].version_id)throw new Error('Telegram Today active version drift');
+  return todayPulseReleaseValue(active.bindings);
 }

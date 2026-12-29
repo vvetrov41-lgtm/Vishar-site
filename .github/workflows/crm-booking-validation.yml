@@ -34,6 +34,9 @@ jobs:
       - name: Install locked dependencies
         run: npm ci
 
+      - name: Rebuild the Clef Worker overlays from their live source commits
+        run: node scripts/clef-worker-overlays.mjs "$(mktemp -d)"
+
       - name: Audit dependencies
         run: |
           node scripts/audit-root-dependencies.mjs --self-test
@@ -344,6 +347,8 @@ jobs:
           node scripts/test-private-arrival-release.mjs
           node scripts/test-private-photo-canary-release.mjs
           node scripts/test-private-clef-context-release.mjs
+          node scripts/test-private-telegram-today-on.mjs
+          node scripts/test-private-clef-workers-off.mjs
           node scripts/test-private-photo-canary-operator.mjs
           node scripts/test-private-clef-goals-paid-release.mjs
           node scripts/check-release-ref-routing.mjs --self-test

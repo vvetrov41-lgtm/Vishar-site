@@ -337,9 +337,13 @@ await test('the browser mints a v4 correlation id even without crypto.randomUUID
   assert.equal(payload.get('preflightId'), id, 'the final submit carries the same id after a timeout');
 });
 
-await test('the Vladimir booking page ships with the preflight switched off', () => {
+// The already-published public main uses the enabled client marker. Preserve
+// that exact public behavior; the separate server gate and fail-open client
+// behavior remain covered above, without enabling a provider in this test.
+await test('the Vladimir booking page preserves the published preflight opt-in marker', () => {
   const html = readFileSync(new URL('../booking/index.html', import.meta.url), 'utf8');
-  assert.match(html, /<meta name="vishar-intake-preflight" content="">/);
+  assert.deepEqual(html.match(/<meta name="vishar-intake-preflight"[^>]*>/g),
+    ['<meta name="vishar-intake-preflight" content="on">']);
   assert.match(html, /<script src="\/assets\/js\/intake-preflight\.js"><\/script>/);
   assert.match(html, /preflight\.gate\(payload\)/);
 });

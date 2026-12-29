@@ -1,0 +1,199 @@
+/* Production homepage machine and cinematic transitions. */
+/* The global .reveal effect applies transform AND filter, including
+ * filter: blur(0px) brightness(1). A non-none filter establishes a fixed-
+ * positioning containing block even when its visible effect is neutral.
+ * Without this override, the machine's fixed background scrolls offscreen
+ * with #machine-seq instead of staying behind the portfolio grid. */
+#machine-seq.reveal {
+  opacity: 1;
+  transform: none;
+  filter: none !important;
+  -webkit-filter: none !important;
+  transition: none;
+}
+
+:root { --seq-overlap: 22vh; --seq-distance: 110vh; }
+@media (max-width: 767px) { :root { --seq-overlap: 14vh; --seq-distance: 80vh; } }
+
+.machine-seq {
+  position: relative;
+  z-index: 1; /* above the hero background (z-0), below hero content (z-10) */
+  margin-top: calc(-1 * var(--seq-overlap));
+  height: calc(100vh + var(--seq-distance));
+  pointer-events: none;
+}
+.machine-stage {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  overflow: hidden;
+}
+/* Black-out used when a fast fling leaves the end of the stage before the
+   damped 3D reaches its black close-up (see machine-assembly.js). */
+.machine-stage::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  background: #000;
+  opacity: var(--stage-blackout, 0);
+  pointer-events: none;
+}
+.machine-seq.is-background .machine-stage::after { opacity: 0; }
+
+/* Soft studio glow behind the machine so dark parts separate from the black
+   page. Fades out before the upright wipe so the stage ends on pure black. */
+.machine-glow {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 55% 50% at 50% 48%, rgba(58, 56, 54, .55) 0%, rgba(20, 20, 20, .35) 45%, rgba(0, 0, 0, 0) 75%);
+  opacity: var(--glow, 1);
+}
+.machine-canvas, .machine-poster {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.machine-canvas canvas { display: block; width: 100%; height: 100%; }
+.machine-canvas { opacity: 0; transition: opacity .5s ease; }
+.machine-seq.is-live .machine-canvas { opacity: 1; }
+.machine-poster { object-fit: cover; opacity: 0; transition: opacity .5s ease; }
+.machine-poster.is-shown { opacity: 1; }
+.machine-seq.is-live .machine-poster { opacity: 0; }
+
+/* Background machine behind the Portfolio grid (old homepage behaviour). It
+   is enabled only while the grid is on screen and fades in with the grid
+   (--bg-reveal), after the final camera push. */
+.machine-seq.is-background {
+  z-index: 0;
+  --glow: .48 !important;
+  --entry-shade: 0 !important;
+}
+.machine-seq.is-background .machine-stage {
+  position: fixed;
+  inset: 0;
+  top: 0;
+  height: 100vh;
+  opacity: calc(.44 * var(--bg-reveal, 0));
+}
+.machine-seq.is-background .machine-entry-shade,
+.machine-seq.is-background .machine-skip {
+  display: none;
+}
+
+/* The gallery meets the final pose in the same viewport. Leave 18vh of
+   natural scrolling for the prints to open, ending at the #portfolio anchor. */
+#portfolio {
+  position: relative;
+  z-index: 2;
+  margin-top: calc(80px - 82vh);
+}
+:root.machine-static #portfolio { margin-top: 0; }
+
+/* The existing grid is the animation. Avoid a second set of images or
+   invisible controls above the machine while it's still assembling. */
+@media (prefers-reduced-motion: no-preference) {
+  #portfolio.waiting-for-machine { visibility: hidden; }
+  #portfolio.opening .portfolio-heading {
+    opacity: var(--title-in);
+    transform: translateY(calc((1 - var(--title-in)) * 28px));
+  }
+  #portfolio.opening .portfolio-heading::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -14px;
+    height: 1px;
+    background: var(--accent);
+    transform: scaleX(var(--title-in));
+    transform-origin: left;
+    opacity: calc(1 - var(--prints-in));
+  }
+  /* One moving edge per column. Keep the joins inside the column gaps
+     so the second row only appears after the first has opened. */
+  #portfolio.opening #portfolio-grid {
+    --lead: calc(var(--prints-in) * 100vh);
+    --trail: calc(var(--edges-in) * 100vh);
+    clip-path: polygon(0 0, 100% 0, 100% var(--trail),
+      75% var(--trail), 75% var(--lead), 25% var(--lead), 25% var(--trail), 0 var(--trail));
+    transform: translateY(calc((1 - var(--prints-in)) * 28px));
+  }
+  #portfolio.opening #portfolio-grid img {
+    transform: scale(calc(1.06 - var(--prints-in) * .06));
+    transition: none;
+  }
+  @media (max-width: 767px) {
+    #portfolio.opening #portfolio-grid {
+      clip-path: polygon(0 0, 100% 0, 100% var(--trail),
+        50% var(--trail), 50% var(--lead), 0 var(--lead));
+    }
+  }
+}
+
+/* Black shade over the top of the stage while it is still inside the hero, so
+   the parts rise out of the gradient instead of appearing with a hard edge. */
+.machine-entry-shade {
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 45vh;
+  background: linear-gradient(to bottom, #000 0%, #000 30%, rgba(0, 0, 0, 0) 100%);
+  opacity: var(--entry-shade, 1);
+}
+
+/* Subtle original text-only skip link, restored at the bottom of the
+   cinematic stage. The control still clears the cookie-consent banner. */
+.machine-skip {
+  position: absolute;
+  z-index: 5;
+  top: auto;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(20px, calc(12px + env(safe-area-inset-bottom, 0px)));
+  pointer-events: none;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.25;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, .45);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 10px 12px;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  opacity: var(--skip-opacity, 0);
+  transition: opacity .2s ease, color .2s ease;
+}
+.machine-skip:hover, .machine-skip:focus-visible {
+  color: #fff;
+  opacity: 1 !important;
+}
+.machine-skip:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, .86);
+  outline-offset: 3px;
+}
+@media (max-width: 767px) {
+  /* Keep the link above cookie preferences until a choice is made. */
+  body:has(#cookie-consent) .machine-skip {
+    bottom: clamp(216px, 33svh, 310px);
+  }
+}
+
+/* Static mode: reduced motion, no WebGL, weak device, load failure.
+   The section keeps one screen, without the extra scroll distance or overlap. */
+:root.machine-static { --seq-overlap: 0px; }
+.machine-seq.is-static { height: 100vh; }
+.machine-seq.is-static .machine-stage { position: relative; }
+.machine-seq.is-static .machine-entry-shade,
+.machine-seq.is-static .machine-skip { display: none; }
+
+/* Debug panel (?debug=1). */
+#machine-debug {
+  position: fixed; left: 12px; bottom: 12px; z-index: 200;
+  width: min(360px, calc(100vw - 24px));
+  padding: 10px 12px; border-radius: 10px;
+  background: rgba(20, 20, 22, .88); border: 1px solid rgba(255, 255, 255, .12);
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: #ddd;
+}
+#machine-debug input[type=range] { width: 100%; }
+#machine-debug label { display: flex; gap: 6px; align-items: center; }
