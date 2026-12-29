@@ -265,6 +265,8 @@ test('photo-canary-dormant keeps the switch off and refuses admission without th
     'not exists (select 1 from crm_private.mcp_image_preview_canary_event)', 'has_table_privilege']) {
     assert.ok(sql.includes(needle), needle);
   }
+  const fixture = readFileSync(new URL('../supabase/tests/426_mcp_image_preview_canary_readiness.sql', import.meta.url), 'utf8');
+  assert.equal(fixture.split('$predicate$')[1], '\n' + sql + '\n', 'the SQL fixture must run the actual admission query');
   const committed = readFileSync(new URL('../supabase/function-manifest.tsv', import.meta.url), 'utf8')
     .split('\n').filter((line) => line.includes('image_preview_canary') || line.includes('image_preview_permit'))
     .map((line) => [line.slice(0, line.indexOf('(')), line.split('\t')[1]]);

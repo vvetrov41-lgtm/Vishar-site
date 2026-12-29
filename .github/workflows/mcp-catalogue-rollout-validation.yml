@@ -15,6 +15,7 @@ on:
       - 'scripts/verify-mcp-photo-dormant-bundle.mjs'
       - 'scripts/verify-mcp-photo-canary-bundle.mjs'
       - 'scripts/test-mcp-image-canary.mjs'
+      - 'supabase/tests/426_mcp_image_preview_canary_readiness.sql'
       - 'wrangler.mcp.production.toml'
       - 'package-lock.json'
       - 'workers/vishar-mcp.js'

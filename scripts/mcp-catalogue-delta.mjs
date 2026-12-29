@@ -150,10 +150,17 @@ function canaryReadiness() {
       join pg_proc p on p.pronamespace::regnamespace::text || '.' || p.proname = x.name)
     and (select count(*) = 3 and bool_and(c.relrowsecurity and pg_get_userbyid(c.relowner) = 'postgres'
         and not exists (select 1 from unnest(array['anon','authenticated','service_role','authenticator']) r
-          where has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate,references,trigger')))
+          where has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate,references,trigger')
+            or has_any_column_privilege(r, c.oid, 'select,insert,update,references')))
       from pg_class c where c.relnamespace = 'crm_private'::regnamespace and c.relname in ${tables})
-    and (select count(*) = 6 and bool_and(t.tgenabled = 'O' and t.tgfoid = 'crm_private.guard_image_preview_canary()'::regprocedure)
-      from pg_trigger t join pg_class c on c.oid = t.tgrelid
+    and (select count(*) = 6 and count(t.oid) = 6
+      from unnest(array${tables.replace('(', '[').replace(')', ']')}) as x(tbl)
+      cross join (values ('guard_row', 27), ('guard_truncate', 34)) as y(name, type)
+      left join pg_trigger t on t.tgrelid = to_regclass('crm_private.' || x.tbl) and t.tgname = y.name
+        and t.tgtype = y.type and t.tgenabled = 'O' and not t.tgisinternal
+        and t.tgfoid = to_regprocedure('crm_private.guard_image_preview_canary()')
+        and t.tgqual is null and t.tgattr::text = '' and t.tgnargs = 0)
+    and (select count(*) = 6 from pg_trigger t join pg_class c on c.oid = t.tgrelid
       where not t.tgisinternal and c.relnamespace = 'crm_private'::regnamespace and c.relname in ${tables})
     and (select count(*) = 1 and bool_and(state = 'CLOSED' and active_slot is null) from crm_private.mcp_image_preview_canary_gate)
     and not exists (select 1 from crm_private.mcp_image_preview_canary_permit)
