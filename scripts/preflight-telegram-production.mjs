@@ -1,4 +1,4 @@
-import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue, creativeObservationReleaseValue } from './marketing-spend-release-mode.mjs';
+import { marketingSpendReleaseMode, marketingSpendOutageReleaseValue, creativeObservationReleaseValue, todayPulseReleaseValue, readTelegramTodayActiveValue } from './marketing-spend-release-mode.mjs';
 // Validation-only preflight for the production Telegram Worker.
 //
 // This exists because live Cloudflare state and the tracked configuration had
@@ -252,6 +252,16 @@ export function evaluatePreflight({
        (historyFlag==='true'&&(!preserveMarketingSpend||desired.services.META_ANALYTICS_SERVICE!=='vishar-meta-analytics')))
       failures.push('creative observation live state changed; refusing ordinary release');
   } catch { failures.push('creative observation live state invalid'); }
+  // /today is an independent binding-only activation. Ordinary releases may
+  // preserve its exact existing literal but may not toggle it.
+  try {
+    const liveToday=todayPulseReleaseValue(live.bindings||[],{historicalMissing:live.todayActiveValue===undefined});
+    if(live.todayActiveValue!==undefined&&live.todayActiveValue!==liveToday)throw new Error('active/settings drift');
+    const desiredToday=desired.vars.CRM_TODAY_PULSE_ENABLED??'false';
+    if(!['true','false'].includes(desiredToday)||desiredToday!==liveToday||
+       (desiredToday==='true'&&(!preserveMarketingSpend||desired.vars.TELEGRAM_LINKING_ENABLED!=='true')))
+      failures.push('Telegram Today live state changed; refusing ordinary release');
+  } catch { failures.push('Telegram Today live state invalid'); }
   const spendFlag = desired.vars.MARKETING_SPEND_SHARED_REFRESH_ENABLED;
   const spendTarget = desired.services.META_ANALYTICS_SERVICE;
   const liveSpend = (live.bindings || []).find(b => b.name === 'MARKETING_SPEND_SHARED_REFRESH_ENABLED');
@@ -346,6 +356,7 @@ async function cf(path, query, token) {
 
 export async function collectLiveState(token, accountId) {
   const settings = await cf(`/accounts/${accountId}/workers/scripts/${WORKER}/settings`, {}, token);
+  const todayActiveValue=await readTelegramTodayActiveValue(token, accountId);
   const secrets = await cf(`/accounts/${accountId}/workers/scripts/${WORKER}/secrets`, {}, token);
   const subdomain = await cf(`/accounts/${accountId}/workers/scripts/${WORKER}/subdomain`, {}, token);
   const schedules = await cf(`/accounts/${accountId}/workers/scripts/${WORKER}/schedules`, {}, token);
@@ -366,6 +377,7 @@ export async function collectLiveState(token, accountId) {
 
   return {
     workerExists: true,
+    todayActiveValue,
     bindings: settings?.bindings || [],
     compatibilityDate: settings?.compatibility_date || null,
     secretNames: (secrets || []).map((s) => s.name),
