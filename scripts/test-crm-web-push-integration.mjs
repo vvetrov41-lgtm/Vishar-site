@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import {createPushAuthority,drainPersonalWebPushOnce} from '../workers/lib/crm-web-push-authority.mjs';
+import {b64url} from '../workers/lib/crm-web-push-transport.mjs';
+const ids=Array.from({length:7},(_,i)=>'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
+const [actorProfileId,artistId,sessionId,keyVersion,deviceId,deviceVersion,leaseId]=ids;
+const owner={verified:true,actorProfileId,artistId,sessionId,aal:'aal1'};
+const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},false,['encrypt','decrypt']);
+const ua=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},true,['deriveBits']);
+const subscription={endpoint:'https://web.push.apple.com/synthetic-endpoint-123456',keys:{p256dh:b64url(new Uint8Array(await crypto.subtle.exportKey('raw',ua.publicKey))),auth:b64url(new Uint8Array(16))}};
+let stored, calls=[];
+const rpc=async(name,p)=>{
+ calls.push(name);
+ if(name==='service_web_push_register'){stored=p;return {accepted:true};}
+ if(name==='service_web_push_reserve')return {actorProfileId,recipientProfileId:actorProfileId,artistId,deviceId,deviceVersion,leaseId,notificationId:leaseId,keyVersion,cipher:stored.p_cipher,endpointSha256:stored.p_endpoint_sha};
+ return null;
+};
+const port=createPushAuthority({enabled:true,resolveActor:async()=>owner,rpc,storageKey:key,keyVersion});
+await port.register({}, {...subscription,actorProfileId:'untrusted'});
+assert.equal(stored.p_profile,actorProfileId);
+assert.equal(stored.p_artist,artistId);
+assert.equal(stored.p_session,sessionId);
+assert.equal(JSON.stringify(stored).includes(subscription.endpoint),false);
+assert.equal(JSON.stringify(stored).includes(subscription.keys.auth),false);
+assert.deepEqual((await port.reserveOne()).subscription,subscription);
+await assert.rejects(()=>port.revoke({}, {actorProfileId:'foreign',artistId,deviceId,deviceVersion,endpointSha256:stored.p_endpoint_sha}));
+const prior=calls.length;
+const wrong=createPushAuthority({enabled:true,resolveActor:async()=>({...owner,verified:false}),rpc,storageKey:key,keyVersion});
+await assert.rejects(()=>wrong.register({},subscription));
+assert.equal(calls.length,prior);
+const corrupt=createPushAuthority({enabled:true,resolveActor:async()=>owner,rpc:async()=>({...await rpc('service_web_push_reserve',{}),artistId:ids[4]}),storageKey:key,keyVersion});
+await assert.rejects(()=>corrupt.reserveOne());
+assert.deepEqual(await drainPersonalWebPushOnce({enabled:false}),{state:'off'});
+console.log('PASS verified actor-derived RPC, encrypted authenticated subscription, cross-owner AAD/refusal and dormant no-op; no provider or DB');

@@ -1,6 +1,7 @@
 // Data access for the CRM.
 import { captureEvent } from './product-analytics';
 import { createMetaDiagnosticApi } from './meta-diagnostic-api';
+import {requestWebPush,webPushSessionId,type PushIntent} from './web-push/request.mjs';
 //
 // Every function here is a narrow read or a named RPC. There is no query
 // builder exposed to pages and no way to ask for an arbitrary table, so a page
@@ -194,7 +195,16 @@ export function createApi(client: CrmClient, options: ApiOptions = {}) {
     );
   }
 
+  const webPushRequest=(method:'GET'|'POST',body?:unknown,expected?:PushIntent,isCurrent?:()=>boolean)=>
+    requestWebPush({getSession:()=>client.auth.getSession(),fetcher,method,body,expected,isCurrent});
   return {
+    getWebPushStatus: () => webPushRequest('GET'),
+    registerWebPush: (subscription: unknown, expected: PushIntent, isCurrent:()=>boolean) => webPushRequest('POST',{action:'register',subscription,expected},expected,isCurrent),
+    revokeWebPush: (device: unknown, expected: PushIntent, isCurrent:()=>boolean) => webPushRequest('POST',{action:'revoke',device,expected},expected,isCurrent),
+    watchWebPushSession: (onChange: (sessionId: string | null) => void) => {
+      const {data}=client.auth.onAuthStateChange((_event,session)=>onChange(webPushSessionId(session?.access_token)));
+      return ()=>data.subscription.unsubscribe();
+    },
     ...createMetaDiagnosticApi(client),
     teamInviteConfigured: Boolean(teamInviteUrl),
 
