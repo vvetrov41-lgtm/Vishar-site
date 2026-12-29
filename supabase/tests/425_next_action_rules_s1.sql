@@ -2047,37 +2047,67 @@ insert into public.communication_messages (conversation_id, artist_id, channel, 
   from s2, public.communication_conversations c, generate_series(1, 2001) n
   where c.client_id = pg_temp.id(9);
 
+-- One page of the S4 queue shape (next-action-queue.v1) that the dormant client
+-- adapter reads. Test SQL: the resolver is not installable yet.
+create function pg_temp.queue_page(p_artist uuid, p_after_kind text default null, p_after_id uuid default null,
+  p_limit int default 100) returns jsonb language plpgsql as $$
+declare
+  v_page jsonb; v_unit jsonb; v_ans jsonb; v_doc jsonb; v_first jsonb; v_rows jsonb := '[]';
+  v_rule text; v_rank int; v_review boolean; v_block text; v_urgent int; v_open int;
+  v_also jsonb; v_target text; v_conversation text;
+begin
+  v_page := crm_private.next_action_units(p_artist, p_after_kind, p_after_id, p_limit);
+  for v_unit in select * from jsonb_array_elements(v_page->'units') loop
+    v_rule := null; v_rank := null; v_first := null; v_also := '[]'; v_target := null; v_conversation := null;
+    v_open := 0;
+    begin
+      v_ans := crm_private.next_action_facts(p_artist, v_unit->>'kind', (v_unit->>'id')::uuid);
+      v_doc := pg_temp.na_resolve(v_ans->'facts', now());
+      v_target := v_doc->'rows'->0->>'primary_unit';
+      select r.rule_code, r.rank into v_rule, v_rank from pg_temp.na_rules r
+        where r.rule_code = v_doc->'rows'->0->>'primary_rule';
+      select u->'primary' into v_first from jsonb_array_elements(v_doc->'units') u where u->>'unit_key' = v_target;
+      -- every other open duty stays listed: a pause or a stale source never hides it
+      select coalesce(jsonb_agg(distinct o->>'rule_code'), '[]') into v_also
+        from jsonb_array_elements(v_doc->'units') u, jsonb_array_elements(u->'obligations') o
+        where o->>'rule_code' not in ('closed', coalesce(v_rule, ''));
+      v_review := coalesce((select r.state = 'needs_review' from pg_temp.na_rules r where r.rule_code = v_rule), false);
+      v_block := case when v_review and v_doc->'rows'->0->>'block' <> 'to_confirm' then 'review'
+        else v_doc->'rows'->0->>'block' end;
+      select coalesce(sum((x->>'count')::int), 0),
+          coalesce(min(case when (x->>'urgent')::int > 0 then case x->>'kind' when 'session' then 10 when 'email' then 30 else 70 end end), 99)
+        into v_open, v_urgent
+        from jsonb_array_elements(v_ans->'unresolved') x where x->>'kind' <> 'acknowledgement';
+      if v_urgent < coalesce(v_rank, 99) then v_rule := 'unplaced_urgent'; v_rank := v_urgent; v_review := true;
+        v_block := 'review'; v_first := null; v_target := null;
+      elsif v_rule is null and v_open > 0 then v_rule := 'record_unplaced'; v_rank := 65; v_review := true;
+        v_block := 'review';
+      elsif v_rule is null then v_rule := 'nothing_open'; v_rank := 98; v_block := 'clear';
+      end if;
+      v_review := v_review or v_open > 0;
+      if v_first->>'basis_kind' = 'message' then
+        select m->>'conversation_id' into v_conversation
+          from jsonb_array_elements(v_ans->'facts'->'messages') m where m->>'id' = v_first->>'basis_id';
+      end if;
+    exception when program_limit_exceeded then
+      v_rule := 'fact_bound'; v_rank := 22; v_review := true; v_block := 'review';
+    end;
+    v_rows := v_rows || jsonb_build_object('unit', v_unit, 'rule', v_rule, 'rank', v_rank, 'block', v_block,
+      'review', v_review, 'also', v_also, 'unplaced', v_open, 'target', v_target,
+      'conversation_id', v_conversation, 'evidence', v_first->'evidence', 'missing', v_first->'missing');
+  end loop;
+  return jsonb_build_object('version', 'next-action-queue.v1', 'artist_id', p_artist, 'rows', v_rows,
+    'complete', v_page->'complete', 'next_after', v_page->'next_after');
+end $$;
+
 create function pg_temp.sweep(page int) returns table (kind text, id uuid, rule text, rank int, review boolean)
 language plpgsql as $$
-declare
-  v_artist uuid := (select a from s2);
-  v_page jsonb; v_unit jsonb; v_ans jsonb; v_doc jsonb; v_kind text; v_id uuid;
-  v_rule text; v_rank int; v_review boolean; v_urgent int; v_open int;
+declare v_page jsonb; v_kind text; v_id uuid;
 begin
   loop
-    v_page := crm_private.next_action_units(v_artist, v_kind, v_id, page);
-    for v_unit in select * from jsonb_array_elements(v_page->'units') loop
-      begin
-        v_ans := crm_private.next_action_facts(v_artist, v_unit->>'kind', (v_unit->>'id')::uuid);
-        v_doc := pg_temp.na_resolve(v_ans->'facts', now());
-        select r.rule_code, r.rank into v_rule, v_rank from pg_temp.na_rules r
-          where r.rule_code = v_doc->'rows'->0->>'primary_rule';
-        v_review := coalesce((select r.state = 'needs_review' from pg_temp.na_rules r where r.rule_code = v_rule), false);
-        select coalesce(sum((x->>'count')::int), 0),
-            coalesce(min(case when (x->>'urgent')::int > 0 then case x->>'kind' when 'session' then 10 when 'email' then 30 else 70 end end), 99)
-          into v_open, v_urgent
-          from jsonb_array_elements(v_ans->'unresolved') x where x->>'kind' <> 'acknowledgement';
-        if v_urgent < coalesce(v_rank, 99) then v_rule := 'unplaced_urgent'; v_rank := v_urgent; v_review := true;
-        elsif v_rule is null and v_open > 0 then v_rule := 'record_unplaced'; v_rank := 65; v_review := true;
-        elsif v_rule is null then v_rule := 'nothing_open'; v_rank := 98;
-        end if;
-        v_review := v_review or v_open > 0;
-      exception when program_limit_exceeded then
-        v_rule := 'fact_bound'; v_rank := 22; v_review := true;
-      end;
-      kind := v_unit->>'kind'; id := (v_unit->>'id')::uuid; rule := v_rule; rank := v_rank; review := v_review;
-      return next;
-    end loop;
+    v_page := pg_temp.queue_page((select a from s2), v_kind, v_id, page);
+    return query select r->'unit'->>'kind', (r->'unit'->>'id')::uuid, r->>'rule', (r->>'rank')::int,
+      (r->>'review')::boolean from jsonb_array_elements(v_page->'rows') r;
     exit when (v_page->>'complete')::boolean;
     v_kind := v_page->'next_after'->>'kind'; v_id := (v_page->'next_after'->>'id')::uuid;
   end loop;
@@ -2128,6 +2158,22 @@ select ok(pg_temp.hot(6) like '%follow_up:1:1%', 'Q the same client''s own unpla
 
 select throws_ok(format('select crm_private.next_action_units(%L)', pg_temp.id(70)),
   '42501', 'next-action facts are not available', 'Q no enumeration of an artist without membership');
+
+-- the S4 row shape, on the same synthetic data
+create temp table paged on commit drop as
+  select r from jsonb_array_elements(pg_temp.queue_page((select a from s2), null, null, 200)->'rows') r;
+select is((select string_agg(distinct k, ',' order by k) from paged, jsonb_object_keys(r) k),
+  'also,block,conversation_id,evidence,missing,rank,review,rule,target,unit,unplaced', 'S4 exact row keys');
+select is((select count(*)::int from paged where r->>'block' not in ('act','to_confirm','waiting','review','clear')
+    or r->>'block' is null or (r->>'block' = 'clear' and (r->>'review')::boolean)), 0,
+  'S4 every row has a block and a review row is never clear');
+select ok((select r->>'block' = 'act' and r->>'conversation_id' is not null and r->>'target' is not null
+    from paged where r->'unit'->>'id' = pg_temp.id(1)::text), 'S4 a question carries its own conversation');
+select is((select count(*)::int from paged p where p.r->>'conversation_id' is not null and not exists (
+    select 1 from jsonb_array_elements(pg_temp.f(p.r->'unit'->>'kind', (p.r->'unit'->>'id')::uuid)->'facts'->'conversations') c
+    where c->>'id' = p.r->>'conversation_id')), 0, 'S4 a conversation is only ever the unit''s own');
+select ok((select (r->>'block') = 'review' and r->>'target' is null
+    from paged where r->'unit'->>'id' = pg_temp.id(9)::text), 'S4 an oversized unit claims no target');
 
 -- a client reaction is not a new message
 create temp table before_reaction on commit drop as select pg_temp.codes3('client', pg_temp.id(4)) codes;
