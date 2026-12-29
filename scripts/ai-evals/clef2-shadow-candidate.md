@@ -104,3 +104,13 @@ Acceptance before any replacement is proposed, measured on recorded shadow rows 
 A replacement is a separate reviewed change: only `recorded` + `classified` rows with a matching identity may count; invalid, abstained, stale, missing or timed out never suppresses. Today, reminder and attention switches stay off.
 
 Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new reservations, and a lowered limit makes an in-flight answer stale. Leave the tables. Never delete or edit ledger rows. No data the CRM shows depends on them.
+
+## Context after the bounded pilot (`20261228240000`)
+
+The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete.
+
+- A CRM send records its account at lease and send intent; the acknowledgement writes it as provenance. A disagreeing echo or a rebinding leaves the message unproven. Old rows stay unproven.
+- The account identity is `integration_key`, the one ingestion records from the signed webhook route. Nothing records a phone-number or provider-account fingerprint, so a credential swapped under the same key is not detected.
+- `existing_enquiry` is a relationship of its own. Context is the current message plus up to four earlier proven turns; an unproven or cut turn, or media between them, keeps it incomplete.
+- The model also gets open booking, deposit and follow-up booleans. "I will get back to you when I'm ready" closes a reply only with complete context and nothing open; a question never closes.
+- Order: apply the migration, then release the Worker. The new Worker refuses a claim without the new facts, after the reservation is spent. The pilot's six calls are used up; another run needs its own admission.

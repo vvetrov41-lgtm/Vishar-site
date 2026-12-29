@@ -24,7 +24,9 @@ const JOB = {
 };
 const MESSAGE = '55555555-5555-4555-8555-555555555555';
 const claim = { status: 'reserved', message_id: MESSAGE, relationship: 'new_contact',
-  context_complete: true, dispatch_within_ms: 2000, has_upcoming_booking: false, has_confirmed_booking: false, turns: [{ speaker: 'client', text: 'Hi' }] };
+  context_complete: true, dispatch_within_ms: 2000, has_upcoming_booking: false, has_confirmed_booking: false,
+  deposit_outstanding: false, has_pending_booking: false, has_open_follow_up: false,
+  turns: [{ speaker: 'client', text: 'Hi' }] };
 const noul = (n) => ({ type: 'noul', noul: n });
 const answer = { model: '@cf/cloudflare/clef-2', answers: {
   reply_needed: noul(0.95), closure: noul(0.05), new_enquiry: noul(0.05), existing_request: noul(0.05),
@@ -102,7 +104,8 @@ assert.equal(requests.length, 1);
 assert.equal(requests[0].model, '@cf/cloudflare/clef-2');
 assert.equal(Object.keys(requests[0].request.questions).length, 6);
 assert.deepEqual(Object.keys(requests[0].request.state).sort(),
-  ['has_upcoming_booking', 'relationship', 'turns', 'waiting_on_candidate', 'workflow_stage']);
+  ['deposit_outstanding', 'has_confirmed_booking', 'has_open_follow_up', 'has_pending_booking', 'has_upcoming_booking',
+    'relationship', 'turns', 'waiting_on_candidate', 'workflow_stage']);
 assert.ok(!JSON.stringify(requests[0].request).includes('must-not-leak'));
 assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['reply_required', 'potential_enquiry']);
 
@@ -112,6 +115,25 @@ const closing = { ...answer, answers: { ...answer.answers, reply_needed: noul(0.
 h = harness({ ...claim, context_complete: false, relationship: 'known_client', turns: [{ speaker: 'client', text: 'Thanks' }] });
 await runClefReplyShadow(env(async () => closing), JOB, h.supabase, {}, deps);
 assert.deepEqual([h.calls[1].args.p_reply_state, h.calls[1].args.p_enquiry_state], ['unclear', 'review']);
+
+// An explicit "I will contact you when ready" closes the reply only with complete
+// context and nothing open; a question is never closed.
+for (const [text, over, expected] of [
+  ["I'll get back to you when I'm ready.", {}, 'no_reply_needed'],
+  ["I'll get back to you when I'm ready.", { context_complete: false }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { has_open_follow_up: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { deposit_outstanding: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { has_pending_booking: true }, 'unclear'],
+  ["I'll get back to you when I'm ready, but what date is free?", {}, 'unclear'],
+]) {
+  h = harness({ ...claim, relationship: 'existing_enquiry', turns: [{ speaker: 'client', text }], ...over });
+  const unsure = { ...answer, answers: { ...answer.answers, reply_needed: noul(0.5), closure: noul(0.5) } };
+  await runClefReplyShadow(env(async () => unsure), JOB, h.supabase, {}, deps);
+  assert.equal(h.calls[1].args.p_reply_state, expected, text);
+}
+h = harness({ ...claim, relationship: 'known_client', turns: [{ speaker: 'client', text: 'Did the payment arrive?' }] });
+await runClefReplyShadow(env(async () => closing), JOB, h.supabase, {}, deps);
+assert.equal(h.calls[1].args.p_reply_state, 'unclear');
 
 // Over the size limit the oldest turns are dropped and the same hold applies.
 const long = (speaker) => ({ speaker, text: 'я'.repeat(600) });
