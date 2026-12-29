@@ -5,6 +5,7 @@
 // any URL the drain was not supposed to touch. No network request is made and
 // no credential exists — the fixtures are obviously-synthetic strings.
 
+import { accountHash, legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import { sendWhatsappTemplate, sendWhatsappUtilityTemplate } from '../workers/lib/whatsapp.js';
 import { bindingNameFor } from '../workers/lib/provider-routing.js';
@@ -120,8 +121,9 @@ function makeFetch({
   const fetchImpl = async (url, init = {}) => {
     const value = String(url);
     if (value.includes('/rest/v1/rpc/')) {
-      const name = value.split('/').pop();
+      let name = value.split('/').pop();
       const args = JSON.parse(init.body || '{}');
+      name = legacyRpcName(name, args, 'whatsapp');
       rpcCalls.push({ name, args });
       sequence.push(name);
       if (name === 'service_begin_communication_send') return Response.json(sendIntent);
@@ -194,6 +196,8 @@ await test('a successful send acknowledges with the provider message id', async 
   const ack = rpcCalls.find((call) => call.name === 'record_whatsapp_outbox_result');
   assert.equal(ack.args.p_succeeded, true);
   assert.equal(ack.args.p_provider_message_id, 'wamid.SYNTHETICSEND0001');
+  // Of the very id in the endpoint Meta received.
+  assert.equal(ack.args.accountFingerprint, accountHash('whatsapp', graphCalls[0].url.split('/').at(-2)));
   assert.equal(ack.args.p_error_code, null);
 });
 
@@ -705,7 +709,7 @@ await test('body-only lifecycle Utility template is sent without booking-card co
     bodyParameters: ['Alex', 'https://vishartattoo.com/aftercare/'],
   }, fetchImpl);
   assert.deepEqual(result, {
-    delivered: true, providerMessageId: 'wamid.SYNTHETICSEND0001',
+    delivered: true, providerMessageId: 'wamid.SYNTHETICSEND0001', accountFingerprint: accountHash('whatsapp', vladimirPhoneNumberId),
   });
   assert.equal(graphCalls.length, 1);
   assert.equal(graphCalls[0].body.type, 'template');

@@ -37,6 +37,7 @@ def main():
     host=fixed_env('BACKUP_SSH_HOST',r'[0-9.]{7,15}'); need(str(ipaddress.IPv4Address(host))==host)
     ssh_user=fixed_env('BACKUP_SSH_USER',r'crmback[0-9a-f]{12}'); need(ssh_user=='crmback'+nonce[:12])
     db_host=fixed_env('BACKUP_DB_HOST',r'[a-z0-9][a-z0-9-]{1,100}\.pooler\.supabase\.com')
+    stage=os.environ.get('BACKUP_STAGE') or None; need(stage in common.STAGES); pin=common.STAGES[stage]
     need(os.environ.get('PROJECT_REF')==PROJECT and bool(os.environ.get('SUPABASE_DB_PASSWORD')))
     tools=pathlib.Path(os.environ['RUNNER_TEMP'])/'crm-backup-tools'; age=tools/'age'; ca=tools/'prod-ca-2021.crt'
     need(sha(ca.read_bytes())==common.CA_HASH and sha(age.read_bytes())==AGE_LINUX_HASH and not ca.is_symlink() and not age.is_symlink())
@@ -71,11 +72,11 @@ def main():
             need(re.fullmatch(r'postgres\|postgres\|17[0-9]{4}',ask("SELECT current_user || '|' || current_database() || '|' || current_setting('server_version_num');").decode().strip()))
             need(ask('SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid();').strip()==b't')
             PHASE='ledger'; ledger=ask("SELECT count(*) || '|' || max(version) || '|' || encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex') FROM supabase_migrations.schema_migrations;").decode().strip()
-            need(ledger==f'{common.LEDGER_COUNT}|{common.LEDGER_HEAD}|{common.LEDGER_SHA}')
+            need(ledger=='|'.join(map(str,pin)))
             PHASE='metadata'; manifest=ask((ROOT/'scripts/function-manifest.sql').read_text()); aggregate=ask((ROOT/'scripts/private-crm-backup-integrity.sql').read_text()); platform=ask((ROOT/'scripts/private-crm-backup-platform.sql').read_text())
             need(manifest.count(b'\n')>100 and aggregate.count(b'\n')>10 and platform.count(b'\n')>5)
             receipt={'version':1,'project_ref':PROJECT,'source_sha':source,'local_run_id':nonce,'transfer_nonce':nonce,
-              'ledger_count':common.LEDGER_COUNT,'ledger_head':common.LEDGER_HEAD,'ledger_sha256':common.LEDGER_SHA,
+              'ledger_count':pin[0],'ledger_head':pin[1],'ledger_sha256':pin[2],
               'created_at':datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z'),
               'recipient_sha256':sha(recipient.encode()),'backup_kind':'supabase-postgresql-logical-vps-v1',
               'schema_manifest_sha256':sha(manifest),'aggregate_sha256':sha(aggregate),'platform_sha256':sha(platform),
@@ -87,6 +88,7 @@ def main():
               'runner_script_sha256':sha(pathlib.Path(__file__).read_bytes()),'receiver_script_sha256':sha(RECEIVER.read_bytes()),
               'backup_workflow_run_id':run_id,'backup_workflow_run_attempt':1,'backup_workflow_ref':REF,
               'backup_workflow_path':WORKFLOW,'backup_workflow_head_sha':source,'upload_key_fingerprint_sha256':upload_hash,'vps_host_key_sha256':host_hash}
+            if stage: receipt['stage']=stage
             PHASE='transfer'; ssh=subprocess.Popen(['/usr/bin/ssh','-F','/dev/null','-T','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes','-o',f'UserKnownHostsFile={known}','-o','GlobalKnownHostsFile=/dev/null','-o','HostKeyAlgorithms=ssh-ed25519','-o','IdentitiesOnly=yes','-o','PasswordAuthentication=no','-o','KbdInteractiveAuthentication=no','-o','ClearAllForwardings=yes','-o','ConnectTimeout=10','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-i',str(key),f'{ssh_user}@{host}'],env=minimal,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
             enc=subprocess.Popen([str(age),'-r',recipient],env=minimal,stdin=subprocess.PIPE,stdout=ssh.stdin,stderr=subprocess.DEVNULL); ssh.stdin.close()
             with zipfile.ZipFile(enc.stdin,mode='w',compression=zipfile.ZIP_STORED,allowZip64=True) as archive:

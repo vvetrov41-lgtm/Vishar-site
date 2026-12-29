@@ -10,6 +10,7 @@
 // resolution, idempotent ingestion, and safe handling of every event type this
 // release does not interpret.
 
+import { accountHash, legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
@@ -70,7 +71,7 @@ function supabaseDouble({ routes = null, failOn = null } = {}) {
   const calls = [];
   return {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'instagram');
       calls.push({ name, args });
       if (failOn === name) throw new Error('synthetic_rpc_failure');
       if (name === 'service_resolve_instagram_route') {
@@ -312,6 +313,7 @@ await test('an inbound message is ingested against the artist that owns the acco
   assert.equal(ingest.args.p_integration_key, 'vladimir-instagram');
   assert.equal(ingest.args.p_external_contact_id, SENDER);
   assert.equal(ingest.args.p_channel, 'instagram');
+  assert.equal(ingest.args.accountFingerprint, accountHash('instagram', V_ACCOUNT));
 });
 
 await test('the second artist account routes to the second artist only', async () => {
@@ -383,6 +385,7 @@ await test('an echo is recorded as a provider-app send, keyed on the participant
   const echo = supabase.calls.find((call) => call.name === 'record_communication_outbound_echo');
   assert.equal(echo.args.p_external_contact_id, SENDER);
   assert.equal(echo.args.p_artist_id, V_ARTIST);
+  assert.equal(echo.args.accountFingerprint, accountHash('instagram', V_ACCOUNT));
 });
 
 await test('a read watermark is applied for the participant', async () => {
