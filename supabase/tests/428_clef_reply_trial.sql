@@ -10,12 +10,14 @@ select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 insert into public.clients (id, full_name, email) values
   ('f4281111-1111-4111-8111-111111111111', 'Trial Client', 'trial-428@example.test');
 insert into public.artist_integrations (artist_id, integration_type, provider, integration_key, configuration, is_enabled)
-values ('a1111111-1111-4111-8111-111111111111', 'whatsapp', 'meta_cloud_api', 'vladimir-production', '{}'::jsonb, true)
+values ('a1111111-1111-4111-8111-111111111111', 'whatsapp', 'meta_cloud_api', 'vladimir-production', '{}'::jsonb, true),
+  ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login', 'vladimir-instagram',
+    '{"instagram_user_id":"17841400000000428"}'::jsonb, true)
 on conflict do nothing;
 insert into public.communication_conversations (
   id, artist_id, channel, client_id, link_state, integration_key, external_contact_id
 ) values ('f4286111-1111-4111-8111-111111111111', 'a1111111-1111-4111-8111-111111111111',
-  'whatsapp', 'f4281111-1111-4111-8111-111111111111', 'linked', 'vladimir-production', '447700900428');
+  'instagram', 'f4281111-1111-4111-8111-111111111111', 'linked', 'vladimir-instagram', '900000000000428');
 insert into public.crm_agent_jobs (
   id, artist_id, workspace_id, client_id, job_type, source_event_id, snapshot_hash, status, attempts
 )
@@ -26,11 +28,15 @@ from public.artists a where a.id = 'a1111111-1111-4111-8111-111111111111';
 update crm_private.conversation_reply_evidence_admission set writer_since = now() - interval '1 day';
 
 -- A new inbound, stored as the Worker stores it, with or without its account.
-create function pg_temp.inbound(n int, p_account boolean default true, p_fp text default repeat('a', 64)) returns void language sql as $$
+create function pg_temp.fp() returns text language sql as $$
+  select encode(sha256(convert_to('vishar-provider-account:v1:instagram:' || (configuration ->> 'instagram_user_id'),
+    'UTF8')), 'hex') from public.artist_integrations where integration_key = 'vladimir-instagram';
+$$;
+create function pg_temp.inbound(n int, p_account boolean default true, p_fp text default pg_temp.fp()) returns void language sql as $$
   select public.service_record_communication_inbound_with_account(
-    p_artist_id := 'a1111111-1111-4111-8111-111111111111', p_channel := 'whatsapp',
-    p_integration_key := 'vladimir-production', p_external_contact_id := '447700900428',
-    p_provider_message_id := 'wamid.TRIAL428-' || n, p_provider_timestamp := now() - (40 - n) * interval '1 minute',
+    p_artist_id := 'a1111111-1111-4111-8111-111111111111', p_channel := 'instagram',
+    p_integration_key := 'vladimir-instagram', p_external_contact_id := '900000000000428',
+    p_provider_message_id := 'ig_mid_TRIAL428-' || n, p_provider_timestamp := now() - (40 - n) * interval '1 minute',
     p_message_type := 'text', p_body := 'Turn ' || n,
     p_account_fingerprint := case when p_account then p_fp end);
 $$;
@@ -53,22 +59,31 @@ $$;
 create function pg_temp.record(n int) returns text language sql as $$
   select public.service_record_clef_reply_shadow_trial(
     'f4288111-1111-4111-8111-111111111111', 'f428a111-1111-4111-8111-111111111111',
-    (select id from public.communication_messages where provider_message_id = 'wamid.TRIAL428-' || n),
+    (select id from public.communication_messages where provider_message_id = 'ig_mid_TRIAL428-' || n),
     '@cf/cloudflare/clef-2', 'clef-reply-enquiry.2026-12-28-v3',
     'no_reply_needed', 'classified', 'no_new_enquiry', 'classified') ->> 'status';
 $$;
 
 select is(pg_temp.next(1), 'off', 'disabled as installed');
+-- WhatsApp stays refused even with its account recorded: nothing names the current one.
+select public.service_record_communication_inbound_with_account(
+  p_artist_id := 'a1111111-1111-4111-8111-111111111111', p_channel := 'whatsapp',
+  p_integration_key := 'vladimir-production', p_external_contact_id := '447700900429',
+  p_provider_message_id := 'wamid.TRIAL428-WA', p_provider_timestamp := now(),
+  p_message_type := 'text', p_body := 'Turn', p_account_fingerprint := repeat('c', 64));
 select throws_ok($$ update crm_private.clef_reply_trial_admission set enabled = true,
   artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-production', channel = 'whatsapp',
+  account_fingerprint = repeat('c', 64) $$, '23514', null, 'WhatsApp is not admitted');
+select throws_ok($$ update crm_private.clef_reply_trial_admission set enabled = true,
+  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-instagram', channel = 'instagram',
   account_fingerprint = repeat('b', 64) $$, '23514', null, 'an account nothing was recorded for is not pinned');
 select throws_ok($$ update crm_private.clef_reply_trial_admission set enabled = true,
-  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-staging', channel = 'whatsapp',
-  account_fingerprint = repeat('a', 64) $$,
+  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-staging', channel = 'instagram',
+  account_fingerprint = pg_temp.fp() $$,
   '23514', null, 'only an enabled integration of that artist and channel');
 update crm_private.clef_reply_trial_admission set enabled = true, expires_at = now() + interval '30 days',
-  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-production', channel = 'whatsapp',
-  account_fingerprint = repeat('a', 64);
+  artist_id = 'a1111111-1111-4111-8111-111111111111', integration_key = 'vladimir-instagram', channel = 'instagram',
+  account_fingerprint = pg_temp.fp();
 select is((select expires_at - first_enabled_at from crm_private.clef_reply_trial_admission), interval '48 hours',
   'the database sets the window');
 select throws_ok($$ update crm_private.clef_reply_trial_admission set expires_at = expires_at + interval '1 hour' $$,
@@ -124,13 +139,17 @@ rollback to savepoint rebound;
 savepoint rebound_in_flight;
 insert into crm_private.communication_account_evidence
   (message_id, artist_id, client_id, conversation_id, channel, integration_key, provider_message_id, account_fingerprint)
-select id, artist_id, 'f4281111-1111-4111-8111-111111111111', conversation_id, 'whatsapp', 'vladimir-production',
+select id, artist_id, 'f4281111-1111-4111-8111-111111111111', conversation_id, 'instagram', 'vladimir-instagram',
   provider_message_id, repeat('b', 64)
-from public.communication_messages where provider_message_id = 'wamid.TRIAL428-3';
+from public.communication_messages where provider_message_id = 'ig_mid_TRIAL428-3';
 select is(pg_temp.record(5), 'stale', 'another account appearing loses the answer in flight');
-rollback to savepoint rebound_in_flight;
+rollback to savepoint rebound_in_flight;savepoint reconfigured;
+update public.artist_integrations set configuration = '{"instagram_user_id":"17841400000009999"}'::jsonb
+  where integration_key = 'vladimir-instagram';
+select is(pg_temp.reserve(), 'account_changed', 'another account configured, before any message of it');
+rollback to savepoint reconfigured;
 savepoint disabled;
-update public.artist_integrations set is_enabled = false where integration_key = 'vladimir-production';
+update public.artist_integrations set is_enabled = false where integration_key = 'vladimir-instagram';
 select is(pg_temp.reserve(), 'account_changed', 'a disabled integration');
 rollback to savepoint disabled;
 savepoint stopped;
@@ -181,16 +200,6 @@ set local role authenticated;
 select throws_ok($$ select public.service_reserve_clef_reply_shadow_trial(gen_random_uuid(), gen_random_uuid()) $$,
   '42501', null, 'not callable by a signed-in user');
 reset role;
-
--- Instagram names its account in the integration, so evidence alone is not enough.
-insert into public.artist_integrations (artist_id, integration_type, provider, integration_key, configuration, is_enabled)
-values ('a1111111-1111-4111-8111-111111111111', 'instagram', 'instagram_login', 'vladimir-instagram',
-  '{"instagram_user_id":"17841400000000428"}'::jsonb, true)
-on conflict do nothing;
-select ok(not crm_private.clef_reply_trial_account_holds(
-  (select id from public.artist_integrations where integration_key = 'vladimir-instagram'),
-  'a1111111-1111-4111-8111-111111111111', 'vladimir-instagram', 'instagram', repeat('a', 64), now()),
-  'a fingerprint that is not the configured Instagram account');
 
 select * from finish();
 rollback;

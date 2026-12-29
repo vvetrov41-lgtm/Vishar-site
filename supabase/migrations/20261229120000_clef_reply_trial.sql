@@ -7,6 +7,9 @@
 -- pilot, its admissions, ledger and evidence are not read for budget, changed or
 -- reset; its ledger is read only so that no message is ever asked about twice.
 --
+-- Instagram only: the database names no current account for a WhatsApp
+-- integration, so a late message of a previous account could not be told apart.
+--
 -- The enable pins one provider account by the fingerprint the Worker recorded for
 -- it. A message qualifies only if it arrived after the enable, the current writer
 -- job holds its live claim, and it is a readable turn proven to be on that account.
@@ -19,7 +22,7 @@ create table crm_private.clef_reply_trial_admission (
   enabled boolean not null default false,
   artist_id uuid,
   integration_key text,
-  channel text check (channel in ('whatsapp', 'instagram')),
+  channel text check (channel = 'instagram'),
   -- Copied by the operator from recorded account evidence, never typed from an id.
   account_fingerprint text check (account_fingerprint ~ '^[0-9a-f]{64}$'),
   -- The integration row as it was at the enable.
@@ -37,9 +40,10 @@ alter table crm_private.clef_reply_trial_admission enable row level security;
 revoke all on crm_private.clef_reply_trial_admission from public, anon, authenticated, service_role;
 insert into crm_private.clef_reply_trial_admission default values;
 
--- Whether the pinned account still is the one behind that enabled integration.
--- Instagram names its account in the integration. WhatsApp does not, so there the
--- proof is the recorded evidence alone: nothing newer or later may name another.
+-- Whether the pinned account still is the one behind that enabled integration:
+-- the account the integration is configured with now, with nothing newer or
+-- later recorded for another. WhatsApp has no configured account id, so it
+-- never holds.
 create function crm_private.clef_reply_trial_account_holds(
   p_integration_id uuid, p_artist_id uuid, p_integration_key text, p_channel text,
   p_fingerprint text, p_since timestamptz
@@ -52,8 +56,8 @@ as $$
   select exists (select 1 from public.artist_integrations i
       where i.id = p_integration_id and i.artist_id = p_artist_id and i.integration_key = p_integration_key
         and i.integration_type::text = p_channel and i.is_enabled
-        and (p_channel <> 'instagram' or coalesce(p_fingerprint = encode(sha256(convert_to(
-          'vishar-provider-account:v1:instagram:' || (i.configuration ->> 'instagram_user_id'), 'UTF8')), 'hex'), false)))
+        and p_channel = 'instagram' and coalesce(p_fingerprint = encode(sha256(convert_to(
+          'vishar-provider-account:v1:instagram:' || (i.configuration ->> 'instagram_user_id'), 'UTF8')), 'hex'), false))
     and coalesce((select e.account_fingerprint = p_fingerprint from crm_private.communication_account_evidence e
       where e.artist_id = p_artist_id and e.integration_key = p_integration_key and e.channel = p_channel
       order by e.recorded_at desc limit 1), false)

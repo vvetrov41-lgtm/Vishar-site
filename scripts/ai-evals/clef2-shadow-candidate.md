@@ -162,9 +162,9 @@ attempt table and RPCs, and is disabled as installed.
 | --- | --- |
 | Attempts | 3 in the trial's whole life, one per message; a message of the old pilot never counts again |
 | Window | 48 hours from the one enable, stamped by the database; STOP is final |
-| Scope | one artist, one enabled integration, one channel |
+| Scope | one artist, one enabled Instagram integration. WhatsApp is refused |
 | Neurons | 1,430 reserved per attempt, 4,290 at most (about US$0.047 at US$0.011 per 1,000, 2026-12-28) |
-| Account | pinned by the fingerprint recorded for it; a disabled integration or another account refuses before spend. Instagram is also checked against the configured account id; WhatsApp has no id in the database, so its proof is the recorded evidence |
+| Account | pinned by the recorded fingerprint and checked against the account id the integration is configured with, on every spend and record; a disabled integration or another account refuses before spend |
 | Eligibility | received after the enable, exact live job and claim, and the newest turn sent is that message, readable and proven on the pinned account |
 | Result | observation only; an unknown relationship or incomplete context never closes. An answer after STOP, expiry, rebind, lease or context change is `stale`, with no decision |
 
@@ -182,8 +182,8 @@ Next gates, each separate and none granted by merging this:
 3. Owner approval of a new budget: 3 attempts, 4,290 Neurons, the artist, integration and channel. At least one
    message with recorded account evidence must exist for that integration first.
 4. Enable, one update, by the protected operator:
-   `update crm_private.clef_reply_trial_admission set enabled = true, artist_id = …, integration_key = …, channel = …,
-   account_fingerprint = …;` The fingerprint is copied from that evidence inside the statement, never typed from an
+   `update crm_private.clef_reply_trial_admission set enabled = true, artist_id = …, integration_key = …,
+   channel = 'instagram', account_fingerprint = …;` The fingerprint is copied from that evidence inside the statement, never typed from an
    account id or shown in a log.
 5. STOP at any time: `update crm_private.clef_reply_trial_admission set enabled = false;`
 
@@ -198,3 +198,13 @@ Decision rules (`clef-reply-enquiry.2026-12-29-v4`, deterministic, towards atten
 One historical run of 10 anonymised Clef 2 v3 calls (not repeated): raw reply 9/10, raw enquiry 4/10 with six
 reviews and no false routine; after the guards 8/10 and 1/10, because provenance was missing and context incomplete.
 26,411 input tokens, estimated US$0.00634. The v4 rules have synthetic fixtures only; no model was called for them.
+
+Open gaps, none closed by this source:
+
+- WhatsApp: needs an authoritative current account id per integration (nothing in the database names one; the
+  Worker that runs the trial does not hold the WhatsApp route). Instagram first is temporary.
+- First contact with an unknown relationship: the database has no separate positive first-contact signal. The only
+  one is `new_contact` (proven current message and no prior records); anything else stays unknown and visible.
+- Reactions need no change here: a WhatsApp reaction without an exact target writes nothing
+  (`reaction_unbound`), Instagram reaction events are not stored, and no stored reaction is AI context. Closure
+  stays with the existing exact-own-target rule.
