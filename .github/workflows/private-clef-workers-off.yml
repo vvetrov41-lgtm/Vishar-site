@@ -1,0 +1,61 @@
+name: Protected Clef context Workers OFF
+on:
+  push:
+    branches:
+      - 'release/private-crm-rc1787-backend-auth-clef-workers-off'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vishar-crm-production-schema-worker-write
+  cancel-in-progress: false
+jobs:
+  release:
+    name: Exact code-only Clef Workers OFF
+    # Creating the ref runs nothing; only the owner's later approval commit does.
+    if: github.event.created == false && github.event.forced == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: crm-production
+    steps:
+      - name: Verify exact owner first attempt
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = vvetrov41-lgtm/Vishar-site
+          test "$GITHUB_REF_NAME" = release/private-crm-rc1787-backend-auth-clef-workers-off
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+          test "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER"
+      - name: Checkout exact marker
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build the three exact bundles without credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          for target in whatsapp-webhook whatsapp-drain instagram; do
+            WRANGLER_SEND_METRICS=false npx wrangler deploy --config "wrangler.$target.production.toml" \
+              --dry-run --outdir "$RUNNER_TEMP/clef-bundles/vishar-$target-production"
+          done
+      - name: Upload, verify and promote the exact versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+          PROJECT_REF: ${{ vars.CRM_PRODUCTION_SUPABASE_PROJECT_REF }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+          EVENT_CREATED: ${{ github.event.created }}
+          EVENT_FORCED: ${{ github.event.forced }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          CLEF_BUNDLES: ${{ runner.temp }}/clef-bundles
+        run: node scripts/private-clef-workers-off.mjs
