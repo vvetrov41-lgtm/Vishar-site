@@ -108,7 +108,64 @@ export const DELTAS = new Map([
       ['wrangler.mcp.production.toml', '100644', '74e9747f3d0f7054f58bb3f72fe58f37b2b4c479'],
     ],
   }],
+  // #1779: the two-image preview canary, deployed switched off. The global
+  // preview stays "false" and the canary switch is absent.
+  ['photo-canary-dormant', {
+    requiredMigrations: ['20261223084100', '20261225120000', '20261227100500', '20261228230000'],
+    preserveCatalogue: true,
+    toolCount: 224,
+    imageMaxBytes: 1048576,
+    previousActionVersion: '9707d1c8-6b4f-4d3c-a679-a9f74308c8b8',
+    previousActionSource: 'ef59770019c97de83f341c3885ba3d1e61cd7c5e',
+    previousMcpVersion: '8a3dfde7-7157-4762-a9e2-10b981197775',
+    previousRuntime: '8f579c2f86fdaf38025d110c0c132d0759e601eb',
+    // Compiled module names (content hash prefixes removed).
+    modules: ['mozjpeg_dec.wasm', 'mozjpeg_enc.wasm', 'vishar-mcp.js', 'webp_dec.wasm'],
+    // Every compile input that differs from the predecessor: path, mode, blob.
+    overlay: [
+      ['package.json', '100644', '1cb21b4277e7028124b2a6cb167de46379cbcab7'],
+      ['workers/lib/mcp-plugin-server.js', '100644', '2cef6f41b4bb03598f2f30fc8bcd0658ca6f4bda'],
+      ['workers/lib/mcp-private-image-read.js', '100644', '543ba76e0524b8b389493e95500dc527cb6ffa7b'],
+      ['workers/lib/supabase.js', '100644', 'a0814be4f017bcd48b8790dbcbab194204ac61c7'],
+    ],
+  }],
 ]);
+
+// Admission of photo-canary-dormant: the six canary functions exactly as
+// committed in supabase/function-manifest.tsv (body, owner and ACL), private
+// tables closed to every API role, guards on, and nothing ever admitted.
+export const CANARY_FUNCTION_PINS = Object.freeze([
+  ['crm_private.guard_image_preview_canary', '209859d96cf644c903c7d6c8b5f50a7cdf0d70f4f9e8665da4874f1c33dfbbd2'],
+  ['public.gpt_consume_image_preview_permit', '4fc36ace3a3f9e3c0897590c9ef2fe4d0c7a1b84ca94cef5a3cc401e8256bcf1'],
+  ['public.service_admit_image_preview_canary', 'b7e56ee52e3c37f9b30818daf865ec3e0c2662ace267a40d2195525c3302a1c9'],
+  ['public.service_read_image_preview_canary', 'e766f78ddfbbce3291460f3c8ef803c3c7af493cf66f391b9c779ac7a95dab73'],
+  ['public.service_stop_image_preview_canary', '26f677c24d6dc860e609da4e895263cbb021726fe29705dedc7385094d32fea0'],
+  ['public.service_verify_image_preview_canary', 'b0f419b1b9588d8ae698e46d662ec9399a42cd40bc7c4bcdb17af53ef64a6a0a'],
+]);
+function canaryReadiness() {
+  const pins = CANARY_FUNCTION_PINS.map(([name, hash]) => `('${name}', '${hash}')`).join(', ');
+  const tables = "('mcp_image_preview_canary_gate','mcp_image_preview_canary_permit','mcp_image_preview_canary_event')";
+  return ` and (select count(*) = ${CANARY_FUNCTION_PINS.length} and bool_and(encode(sha256(convert_to(pg_get_functiondef(p.oid)||E'\\n-- owner: '||pg_get_userbyid(p.proowner)||E'\\n-- acl: '||coalesce(p.proacl::text,''),'UTF8')),'hex') = x.hash)
+      from (values ${pins}) x(name, hash)
+      join pg_proc p on p.pronamespace::regnamespace::text || '.' || p.proname = x.name)
+    and (select count(*) = 3 and bool_and(c.relrowsecurity and pg_get_userbyid(c.relowner) = 'postgres'
+        and not exists (select 1 from unnest(array['anon','authenticated','service_role','authenticator']) r
+          where has_table_privilege(r, c.oid, 'select,insert,update,delete,truncate,references,trigger')
+            or has_any_column_privilege(r, c.oid, 'select,insert,update,references')))
+      from pg_class c where c.relnamespace = 'crm_private'::regnamespace and c.relname in ${tables})
+    and (select count(*) = 6 and count(t.oid) = 6
+      from unnest(array${tables.replace('(', '[').replace(')', ']')}) as x(tbl)
+      cross join (values ('guard_row', 27), ('guard_truncate', 34)) as y(name, type)
+      left join pg_trigger t on t.tgrelid = to_regclass('crm_private.' || x.tbl) and t.tgname = y.name
+        and t.tgtype = y.type and t.tgenabled = 'O' and not t.tgisinternal
+        and t.tgfoid = to_regprocedure('crm_private.guard_image_preview_canary()')
+        and t.tgqual is null and t.tgattr::text = '' and t.tgnargs = 0)
+    and (select count(*) = 6 from pg_trigger t join pg_class c on c.oid = t.tgrelid
+      where not t.tgisinternal and c.relnamespace = 'crm_private'::regnamespace and c.relname in ${tables})
+    and (select count(*) = 1 and bool_and(state = 'CLOSED' and active_slot is null) from crm_private.mcp_image_preview_canary_gate)
+    and not exists (select 1 from crm_private.mcp_image_preview_canary_permit)
+    and not exists (select 1 from crm_private.mcp_image_preview_canary_event)`;
+}
 
 // Same names in the same order; only the delta's named tools may differ, each
 // change must satisfy the delta, and every named tool must actually change so
@@ -231,7 +288,7 @@ export function readinessSql(id) {
       case p.oid when to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)') then 'be95a859e921586456d77e92db5465d1df2db776fe977b8ca15898e87c26fdf0'
       else 'd5fd98a95f023b7292f7b88201bc98c405dee1cf053db079ad706b486b1df5c3' end)
     from pg_proc p where p.oid in (to_regprocedure('public.gpt_resolve_private_image(text,uuid,uuid)'),to_regprocedure('public.gpt_list_conversation_images(uuid,integer)')))` : '';
-  return 'select ' + ledger + acl + ' as available from supabase_migrations.schema_migrations where version in ('
+  return 'select ' + ledger + acl + (id === 'photo-canary-dormant' ? canaryReadiness() : '') + ' as available from supabase_migrations.schema_migrations where version in ('
     + versions.map(v => "'" + v + "'").join(', ') + ')';
 }
 

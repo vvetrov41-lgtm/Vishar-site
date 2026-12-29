@@ -37,6 +37,10 @@ export const ALLOWED_RPCS = new Set([
   'claim_whatsapp_outbox',
   'claim_whatsapp_outbox_by_id',
   'record_whatsapp_inbound_message',
+  // The same ingestion and acknowledgement with the observed provider account.
+  'service_record_communication_inbound_with_account',
+  'service_record_communication_echo_with_account',
+  'service_record_outbox_result_with_account',
   // A reaction with the message it was put on; same backend-only ingestion.
   'service_record_whatsapp_reaction',
   // Only the signed WhatsApp webhook may request bounded video/document caption

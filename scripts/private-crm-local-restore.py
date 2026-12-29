@@ -78,6 +78,42 @@ VPS_SIDE_KEYS = {"version","transfer_nonce","encrypted_sha256","encrypted_bytes"
 VPS_PROOF_KEYS = ("transfer_nonce","backup_workflow_run_id","receiver_receipt_sha256","runner_receipt_sha256",
                   "receiver_script_sha256","runner_script_sha256")
 
+# The prior ledger each stage may restore. A stage is named by the operator and
+# by the signed receipt; both must agree, so no earlier proof is reused.
+STAGES = {
+    "clef_context": (488, "20261228230000", "b9bca673d032781670f7a0e6685d6c12a46b7eb5e1c92dbb170bdaeedd83bcfa"),
+}
+HISTORIC = (487, "20261228220000", "73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b")
+CLEF_CONTEXT_SQL = "5e4ed6fafdb5ace3744e0fdc5a7a6340f02752c6a8c809cda22cf5094e53266d"
+CLEF_CONTEXT_PRIOR_MANIFEST = "b35c7e69a1f13cfe6e4ddf0b3ece45d83cbbd9fff692fa46a3039e7ce3a443f2"
+CLEF_CONTEXT_MANIFEST = "dffe25968f07206b78fbbca08b9dc0c924a55d96db0e281784ba237dc36d1ece"
+# The integrity query writes a literal backslash-t between table and count.
+CLEF_CONTEXT_NEW_TABLES = {r"crm_private.communication_account_evidence\t0", r"crm_private.communication_send_accounts\t0"}
+
+def receipt_matches_stage(receipt, stage):
+    if receipt.get("stage") != stage or (stage is None and "stage" in receipt):
+        return False
+    return (receipt["ledger_count"], receipt["ledger_head"], receipt["ledger_sha256"]) == (STAGES[stage] if stage else HISTORIC)
+
+def rehearse_clef_context(migration, query, apply_as_owner, state_sql, manifest_sql, integrity_sql):
+    """Apply the one migration to the disposable copy: additive, OFF, no data change."""
+    need(sha(migration) == CLEF_CONTEXT_SQL, "Unexpected Clef context migration bytes")
+    need(sha(query(manifest_sql)) == CLEF_CONTEXT_PRIOR_MANIFEST, "Unexpected prior function manifest")
+    before_rows = query(integrity_sql).decode().splitlines()
+    before = json.loads(query(state_sql))
+    apply_as_owner(migration)
+    after = json.loads(query(state_sql))
+    after_rows = query(integrity_sql).decode().splitlines()
+    need(set(after_rows) - set(before_rows) == CLEF_CONTEXT_NEW_TABLES and set(before_rows) <= set(after_rows),
+         "Prior data counts changed or unexpected new table")
+    expected = {"tables": 2, "rls": 2, "table_owners": 2, "table_grants": 0, "table_policies": 0,
+                "private_functions": 5, "private_grants": 0, "wrappers": 3, "service_only_wrappers": 3,
+                "triggers": 2, "owner_members": 0, "pilot_off": True}
+    need(all(after[k] == v for k, v in expected.items()) and before["tables"] == before["wrappers"] == 0,
+         "New private objects, ACL or OFF state differ")
+    need(all(after[k] == before[k] for k in ("reservations", "controls_sha256")), "An admission or switch changed")
+    need(sha(query(manifest_sql)) == CLEF_CONTEXT_MANIFEST, "Post-migration function manifest differs")
+
 def read_canonical(path):
     need(path.is_file() and not path.is_symlink() and path.stat().st_uid==os.getuid()
          and stat.S_IMODE(path.stat().st_mode)==0o600 and path.stat().st_size<=65536,"Unsafe receipt metadata")
@@ -187,10 +223,48 @@ def verify_memory_runtime(tag):
     need(actual == ["0"] + ["tmpfs"] * len(RESTORE_TMPFS), "Memory-only restore runtime not confirmed")
 
 
+
+def restore_database_owner(tag, platform, query):
+    # The signed encrypted platform metadata proves production DB ownership,
+    # which is not part of a normal pg_restore into an existing DB. Do not
+    # compensate by granting postgres CREATE or altering any public schema ACL.
+    def exact_row(name):
+        prefix = name + "\t"
+        rows = [line[len(prefix):] for line in platform.splitlines() if line.startswith(prefix)]
+        need(len(rows) == 1, "Missing or duplicated owner metadata")
+        try:
+            return json.loads(rows[0])
+        except (ValueError, TypeError):
+            raise RuntimeError("Invalid owner metadata")
+    need(exact_row("database_owner") == ["postgres", "postgres"], "Unexpected production database owner")
+    public = exact_row("public_schema_owner_acl")
+    need(isinstance(public,list) and len(public)==4 and public[:2]==["public","pg_database_owner"]
+         and type(public[2]) is bool and isinstance(public[3],list) and len(public[3])>0
+         and all(isinstance(entry,list) and len(entry)==4 and all(isinstance(x,str) for x in entry[:3])
+                 and type(entry[3]) is bool for entry in public[3]), "Unexpected production public schema owner or ACL metadata")
+    # This function is called only on the checked network-none disposable
+    # restore. Recheck actual RAM-only isolation before the local owner repair.
+    verify_memory_runtime(tag)
+    owner_sql = b"""SELECT current_database() || '|' || pg_get_userbyid(d.datdba) || '|' ||
+      pg_get_userbyid(n.nspowner) FROM pg_database d CROSS JOIN pg_namespace n
+      WHERE d.datname=current_database() AND n.nspname='public';"""
+    need(query(owner_sql).strip() == b"postgres|supabase_admin|pg_database_owner",
+         "Unexpected isolated bootstrap database or public schema owner")
+    query(b"ALTER DATABASE postgres OWNER TO postgres;")
+    verification = b"""SELECT current_database() || '|' || pg_get_userbyid(d.datdba) || '|' ||
+      pg_get_userbyid(n.nspowner) || '|' || has_schema_privilege('postgres','public','CREATE')::text
+      FROM pg_database d CROSS JOIN pg_namespace n
+      WHERE d.datname=current_database() AND n.nspname='public';"""
+    need(query(verification).strip() == b"postgres|postgres|pg_database_owner|true",
+         "Isolated database owner or inherited public CREATE not restored")
+    # Exact full platform metadata (including owner and ACL) is subsequently
+    # hashed against the encrypted production snapshot before any rehearsal.
+
 def main():
     global RESTORE_PHASE
     parser = argparse.ArgumentParser()
     parser.add_argument("--vps-transfer", action="store_true")
+    parser.add_argument("--stage", choices=sorted(STAGES))
     parser.add_argument("--source-sha", required=True)
     parser.add_argument("--run-directory", required=True, type=pathlib.Path)
     parser.add_argument("--age-binary", required=True, type=pathlib.Path)
@@ -198,6 +272,7 @@ def main():
     parser.add_argument("--signing-key", required=True, type=pathlib.Path)
     args = parser.parse_args()
     need(sys.platform == "darwin" and re.fullmatch(r"[a-f0-9]{40}", args.source_sha), "Owner Mac and exact SHA required")
+    need(args.stage is None or args.vps_transfer, "A named stage needs the protected VPS backup")
     need(subprocess.check_output(["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip() == args.source_sha, "Source mismatch")
     need(not subprocess.check_output(["git", "-C", str(ROOT), "status", "--porcelain"], text=True).strip(), "Dirty source")
     need(OWNER_DIR.is_dir() and OWNER_DIR.resolve() == OWNER_DIR and stat.S_IMODE(OWNER_DIR.stat().st_mode) == 0o700
@@ -227,8 +302,7 @@ def main():
     recipient = subprocess.check_output([str(args.age_binary.with_name("age-keygen")), "-y", str(args.age_identity)], text=True).strip()
     def verify_receipt(receipt):
         need(receipt["version"]==1 and receipt["project_ref"]==PROJECT and receipt["source_sha"]==args.source_sha
-             and receipt["local_run_id"]==directory.name and receipt["ledger_count"]==486
-             and receipt["ledger_head"]=="20261228210000" and receipt["ledger_sha256"]=="5b8b7b167cfcb853a2db7dfe09d0a0b63e1eb14a9dd3fd545055310845d3d120","Unexpected backup identity")
+             and receipt["local_run_id"]==directory.name and receipt_matches_stage(receipt,args.stage),"Unexpected backup identity")
         created=datetime.datetime.fromisoformat(receipt["created_at"].replace("Z","+00:00")); now=datetime.datetime.now(datetime.timezone.utc)
         need(datetime.timedelta(0)<=now-created<=datetime.timedelta(hours=36),"Expired backup")
         paths={**SCRIPTS,**VPS_SCRIPTS} if args.vps_transfer else SCRIPTS
@@ -368,6 +442,8 @@ def main():
                 stdin=original, stdout=subprocess.DEVNULL)
         def query(sql):
             return run(psql, input=sql, stdout=subprocess.PIPE).stdout
+        RESTORE_PHASE = "database_owner_readback"
+        restore_database_owner(tag, platform, query)
         RESTORE_PHASE = "ledger_readback"
         ledger = query(b"""SELECT count(*) || '|' || max(version) || '|' ||
           encode(sha256(convert_to(string_agg(version, ',' ORDER BY version),'UTF8')),'hex')
@@ -379,6 +455,58 @@ def main():
                          ("scripts/private-crm-backup-platform.sql","platform_sha256")):
             need(sha(query((ROOT / path).read_bytes())) == receipt[key], "Restored metadata mismatch")
 
+        # Only this disposable restored DB, already checked for network=none,
+        # no ports, RAM-only PGDATA and exact pre-migration metadata, may ever
+        # rehearse STOP. The normal signed restore proof is emitted only if
+        # this unconditional rehearsal passes and cleanup is confirmed; its
+        # signed source/script hashes bind this step. Production stays CLOSED.
+        if args.stage == "clef_context":
+            RESTORE_PHASE = "clef_context_rehearsal"
+            verify_memory_runtime(tag)
+            def source_bytes(path):
+                return run(["git", "-C", str(ROOT), "show", args.source_sha + ":" + path], stdout=subprocess.PIPE).stdout
+            def apply_as_owner(sql):
+                run(psql + ["--single-transaction"], input=b"SET ROLE postgres;\n" + sql, stdout=subprocess.DEVNULL)
+            rehearse_clef_context(source_bytes("supabase/migrations/20261228240000_clef_reply_context.sql"), query,
+                apply_as_owner, source_bytes("scripts/private-clef-context-state.sql"),
+                source_bytes("scripts/function-manifest.sql"), source_bytes("scripts/private-crm-backup-integrity.sql"))
+        else:
+            RESTORE_PHASE = "photo_canary_rehearsal"
+            verify_memory_runtime(tag)
+            migration = run(["git", "-C", str(ROOT), "show",
+                args.source_sha + ":supabase/migrations/20261228230000_mcp_image_preview_canary.sql"],
+                stdout=subprocess.PIPE).stdout
+            need(sha(migration) == "3fb2239f91221d205948f8795d972b83543bc8f9d6192b55b08a95c5170619d5",
+                 "Unexpected photo canary migration bytes")
+            run(psql + ["--single-transaction"], input=b"SET ROLE postgres;\n" + migration,
+                stdout=subprocess.DEVNULL)
+            state_query = b"""SET ROLE service_role;
+            SELECT (s->>'state') || '|' || coalesce(s->>'active_slot','none') || '|' ||
+              jsonb_array_length(s->'events') || '|' ||
+              (SELECT count(*) FROM jsonb_array_elements(s->'events') e WHERE e->>'kind'='stopped')
+              FROM (SELECT public.service_read_image_preview_canary() s) q;"""
+            need(query(state_query).strip() == b"CLOSED|none|0|0", "Isolated photo gate not CLOSED")
+            stop_query = b"SET ROLE service_role; SELECT public.service_stop_image_preview_canary();"
+            need(query(stop_query).strip() == b"STOPPED", "Isolated photo STOP refused")
+            need(query(stop_query).strip() == b"STOPPED", "Isolated photo STOP not idempotent")
+            need(query(state_query).strip() == b"STOPPED|none|1|1", "Isolated photo STOP readback drift")
+            # A committed STOPPED gate refuses a new admission before testing the
+            # actor or object; all IDs here are synthetic invalid placeholders.
+            probe = b"""SET ROLE service_role;
+            DO $probe$ BEGIN
+              BEGIN
+                PERFORM public.service_admit_image_preview_canary(1,
+                  '00000000-0000-4000-8000-000000000001','synthetic-client','enquiry',
+                  '00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000003',
+                  now()+interval '1 minute','isolated-stop-proof');
+                RAISE EXCEPTION 'Unexpected admission after STOPPED';
+              EXCEPTION WHEN SQLSTATE '55000' THEN NULL;
+              END;
+            END $probe$;
+            """
+            run(psql, input=probe, stdout=subprocess.DEVNULL)
+            need(query(state_query).strip() == b"STOPPED|none|1|1", "Isolated post-STOP state changed")
+
         # Recheck actual complete artifact bytes after restore.
         need(hash_file(ciphertext) == receipt["encrypted_sha256"], "Ciphertext changed")
         proof = {"version":1,"backup_receipt_sha256":sha(receipt_bytes),
@@ -388,6 +516,7 @@ def main():
                  "completed_at":datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds").replace("+00:00","Z"),
                  "restore_exit_code":0,"isolated":True,"pg_restore_version":version,"restore_image":IMAGE}
         if args.vps_transfer: proof.update({k:receipt[k] for k in VPS_PROOF_KEYS})
+        if args.stage: proof["stage"]=args.stage
         # Proof is not emitted until isolated DB and encrypted image cleanup.
     finally:
         # A failed container may already have been auto-removed. Confirm the
@@ -414,7 +543,8 @@ def main():
     proof_file.write_bytes(canonical(proof))
     run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
         stdout=subprocess.DEVNULL)
-    print("Encrypted local restore verified and signed. Run: " + receipt["local_run_id"])
+    rehearsal = "Clef context migration" if args.stage == "clef_context" else "photo canary STOP"
+    print("Encrypted local restore verified and signed; isolated " + rehearsal + " rehearsal passed. Run: " + receipt["local_run_id"])
 
 if __name__ == "__main__":
     try:

@@ -49,6 +49,27 @@ class TransportTest(unittest.TestCase):
             self.assertIn('memory.swap.max',command.call_args.args[0][-1])
         with patch.object(restore,'run',return_value=type('Result',(),{'stdout':b'max\ntmpfs\ntmpfs\ntmpfs\ntmpfs\n'})()):
             with self.assertRaises(RuntimeError): restore.verify_memory_runtime('synthetic')
+    def test_restore_database_ownership_exact(self):
+        platform = 'database_owner\t["postgres", "postgres"]\npublic_schema_owner_acl\t["public", "pg_database_owner", false, [["pg_database_owner", "pg_database_owner", "CREATE", false]]]\n'
+        before=b"postgres|supabase_admin|pg_database_owner"
+        after=b"postgres|postgres|pg_database_owner|true"
+        from unittest.mock import Mock
+        query=Mock(side_effect=[before,b"",after])
+        with patch.object(restore,'verify_memory_runtime') as isolated:
+            restore.restore_database_owner('synthetic',platform,query)
+            isolated.assert_called_once_with('synthetic')
+        self.assertEqual(query.call_args_list[1].args[0],b"ALTER DATABASE postgres OWNER TO postgres;")
+        self.assertEqual(query.call_count,3)
+        wrong=Mock(return_value=b"postgres|other|pg_database_owner")
+        with patch.object(restore,'verify_memory_runtime'):
+            with self.assertRaises(RuntimeError): restore.restore_database_owner('synthetic',platform,wrong)
+        self.assertEqual(wrong.call_count,1)
+        bad=Mock()
+        for drift in (platform.replace('["postgres", "postgres"]','["postgres", "other"]'),
+                      platform.replace('pg_database_owner','supabase_admin'),
+                      platform.splitlines()[0], platform+platform):
+            with self.assertRaises(RuntimeError): restore.restore_database_owner('synthetic',drift,bad)
+        bad.assert_not_called()
     def test_receiver_one_use_cap_and_hash(self):
         with tempfile.TemporaryDirectory() as d:
             p=pathlib.Path(d); data=b'age-encryption.org/v1\n'+b'x'*2048
@@ -83,4 +104,17 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(out['runner_receipt_sha256'],restore.sha(restore.canonical(inside)))
         self.assertEqual(out['encrypted_sha256'],'e'*64)
         with self.assertRaises(Exception): restore.combine_vps_receipts({**inside,'transfer_nonce':'f'*32},side)
+    def test_backup_stage_is_not_interchangeable(self):
+        def receipt(pin, **extra):
+            return {"ledger_count":pin[0],"ledger_head":pin[1],"ledger_sha256":pin[2],**extra}
+        stage=restore.STAGES["clef_context"]
+        self.assertTrue(restore.receipt_matches_stage(receipt(stage,stage="clef_context"),"clef_context"))
+        self.assertTrue(restore.receipt_matches_stage(receipt(restore.HISTORIC),None))
+        for value,name in ((receipt(stage),"clef_context"),(receipt(stage,stage="clef_context"),None),
+                           (receipt(restore.HISTORIC,stage="clef_context"),"clef_context"),
+                           (receipt(restore.HISTORIC),"clef_context"),(receipt(restore.HISTORIC,stage=None),None)):
+            self.assertFalse(restore.receipt_matches_stage(value,name))
+        capture=load('private-crm-encrypted-backup.py')
+        self.assertEqual(capture.STAGES["clef_context"],stage)
+        self.assertEqual(capture.STAGES[None],restore.HISTORIC)
 if __name__=='__main__': unittest.main()

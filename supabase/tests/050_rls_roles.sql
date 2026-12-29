@@ -545,6 +545,12 @@ insert into expected_function_acl values
   ('public.service_resolve_appointment_client_action(text)', false, false, true),
   ('public.service_apply_appointment_client_action(text)', false, false, true),
   ('public.service_resolve_private_arrival_guide(text,integer)', false, false, true),
+  -- 045 removes every gpt_* authenticated grant here; 425 proves the actor grant.
+  ('public.gpt_consume_image_preview_permit(text,uuid,uuid,uuid,timestamptz,text,bigint,text)', false, false, false),
+  ('public.service_admit_image_preview_canary(integer,uuid,text,text,uuid,uuid,timestamptz,text)', false, false, true),
+  ('public.service_verify_image_preview_canary(integer,text)', false, false, true),
+  ('public.service_stop_image_preview_canary()', false, false, true),
+  ('public.service_read_image_preview_canary()', false, false, true),
   ('public.resolve_outbox_route(uuid)', false, false, true),
   ('public.list_incomplete_intakes(integer,integer)', false, false, true),
   ('public.resolve_booking_source(text,text,text)', false, false, true),
@@ -726,6 +732,10 @@ insert into expected_function_acl values
   ('public.service_resolve_instagram_lifecycle_payload(uuid,text)', false, false, true),
   ('public.service_apply_instagram_booking_card_action(uuid,text,text,text,timestamptz,text,text)', false, false, true),
   ('public.service_record_instagram_webhook_delivery(jsonb)', false, false, true),
+  -- #1639: ingestion and acknowledgement with the observed provider account.
+  ('public.service_record_communication_inbound_with_account(uuid,text,text,text,text,timestamp with time zone,text,text,jsonb,jsonb,text)', false, false, true),
+  ('public.service_record_communication_echo_with_account(uuid,text,text,text,text,timestamp with time zone,text,text,jsonb,text)', false, false, true),
+  ('public.service_record_outbox_result_with_account(uuid,text,boolean,text,text,text)', false, false, true),
   ('public.service_list_instagram_maintenance_targets()', false, false, true),
   ('public.service_record_instagram_webhook_subscription(uuid,text,text[],text)', false, false, true),
   ('public.get_instagram_webhook_health(integer)', false, true, false),

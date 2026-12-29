@@ -1,5 +1,5 @@
 import { MCP_PROTOCOL_VERSION } from './mcp-server.js';
-import { readPrivateMcpImage, listPrivateConversationImages, createImageLease } from './mcp-private-image-read.js';
+import { readPrivateMcpImage, listPrivateConversationImages, createImageLease, createCanaryState } from './mcp-private-image-read.js';
 import { callMarketingMcpTool, marketingMcpTools } from './mcp-marketing.js';
 import { metaBookingDiagnosticTools, metaBookingDiagnosticTool, callMetaBookingDiagnosticTool } from './mcp-booking-diagnostics.js';
 import {
@@ -378,6 +378,15 @@ function privateImagePreviewer(env, imagePreviewer) {
     ? imagePreviewer ?? null : null;
 }
 
+// Canary for two admitted images while the global preview switch is off. It adds
+// nothing to tools/list, server/discover or the input schema.
+const CANARY_STATE = createCanaryState();
+function privateImageCanary(env, imagePreviewer) {
+  return env?.MCP_PRIVATE_IMAGE_PREVIEW_CANARY_ENABLED === 'true' && imagePreviewer &&
+    !privateImagePreviewer(env, imagePreviewer) && privateImageByteCap(env) !== null
+    ? { previewer: imagePreviewer, state: CANARY_STATE } : null;
+}
+
 function privateImageTool(env, imagePreviewer) {
   return privateImagePreviewer(env, imagePreviewer) ? PRIVATE_IMAGE_PREVIEW_TOOL : PRIVATE_IMAGE_TOOL;
 }
@@ -530,7 +539,8 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
     if (body.params.name === PRIVATE_IMAGE_TOOL.name) {
       const maxBytes = privateImageByteCap(env);
       if (maxBytes === null) return rpcError(body.id, -32602, 'Unknown tool.', undefined, 400);
-      const lease = privateImagePreviewer(env, imagePreviewer) ? createImageLease() : null;
+      const canary = privateImageCanary(env, imagePreviewer);
+      const lease = privateImagePreviewer(env, imagePreviewer) || canary ? createImageLease() : null;
       try {
         const args = body.params.arguments ?? {};
         validateSchema(privateImageTool(env, imagePreviewer).inputSchema, args);
@@ -545,9 +555,11 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           maxBytes,
           previewer: args.representation === 'original' ? null : previewer,
           lease,
+          canary,
         }, fetchImpl);
         // With previews on, every success says which representation it carries.
-        const content = !previewer ? [result]
+        const content = !previewer
+          ? (result.representation ? [{ type: 'text', text: JSON.stringify(result.representation) }, result.image] : [result])
           : args.representation === 'original'
             ? [{ type: 'text', text: JSON.stringify({ representation: 'original' }) }, result]
             : [{ type: 'text', text: JSON.stringify(result.representation) }, result.image];
@@ -567,6 +579,9 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
         }
         if (error?.code === 'preview_unavailable') {
           return rpcResult(body.id, toolResult({ error: 'preview_unavailable', reason: error.reason, message: 'The original exceeds the transport limit and no safe preview could be made. It was not viewed.' }, true));
+        }
+        if (error?.code === 'canary_unknown') {
+          return rpcResult(body.id, toolResult({ error: 'canary_unknown', stop: 'unconfirmed', message: 'The preview canary could not tell whether its permit was spent. The image was not viewed. Do not retry. The operator must run STOP and read back the gate; until then STOP is unconfirmed.' }, true));
         }
         if (error?.code === 'image_too_large') {
           return rpcResult(body.id, toolResult({ error: 'image_too_large', message: 'The original exceeds the configured image transport limit. It was not viewed.' }, true));

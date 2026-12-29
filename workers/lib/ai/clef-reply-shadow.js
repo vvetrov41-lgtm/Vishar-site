@@ -12,6 +12,7 @@
 import {
   CLEF_ENQUIRY_CONTRACT, CLEF_REPLY_MODEL, clefReplyEnquiryPlan, selectClefReplyEnquiryShadow,
 } from './clef-reply-state-candidate.js';
+import { explicitClientContactBoundary } from '../crm-agent.js';
 import { accountNeuronReader, hasNeuronHeadroom } from './clef-account-usage.js';
 
 // Well inside the job lease; a slow answer is recorded as invalid.
@@ -25,7 +26,7 @@ export const MAX_REQUEST_BYTES = 16_384;
 const CONTEXT_TOKENS = 65_536;
 export const MAX_CALL_NEURONS = Math.ceil(CONTEXT_TOKENS * NEURONS_PER_M_INPUT / 1e6);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const RELATIONSHIPS = new Set(['new_contact', 'known_client', 'unknown']);
+const RELATIONSHIPS = new Set(['new_contact', 'known_client', 'existing_enquiry', 'unknown']);
 
 const validReservation = (claim) => claim?.status === 'reserved'
   && typeof claim.message_id === 'string' && UUID.test(claim.message_id)
@@ -33,6 +34,8 @@ const validReservation = (claim) => claim?.status === 'reserved'
   && typeof claim.context_complete === 'boolean'
   && Number.isInteger(claim.dispatch_within_ms) && claim.dispatch_within_ms > 0 && claim.dispatch_within_ms <= 2000
   && typeof claim.has_upcoming_booking === 'boolean' && typeof claim.has_confirmed_booking === 'boolean'
+  && typeof claim.deposit_outstanding === 'boolean' && typeof claim.has_pending_booking === 'boolean'
+  && typeof claim.has_open_follow_up === 'boolean'
   && Array.isArray(claim.turns) && claim.turns.length >= 1 && claim.turns.length <= 5
   && claim.turns.every((turn) => ['client', 'studio'].includes(turn?.speaker)
     && typeof turn.text === 'string' && turn.text.trim() && turn.text.length <= 2000)
@@ -65,6 +68,10 @@ export async function runClefReplyShadow(env, job, supabase, facts,
       state: {
         relationship: plan.relationship,
         has_upcoming_booking: claim.has_upcoming_booking,
+        has_confirmed_booking: claim.has_confirmed_booking,
+        has_pending_booking: claim.has_pending_booking,
+        deposit_outstanding: claim.deposit_outstanding,
+        has_open_follow_up: claim.has_open_follow_up,
         workflow_stage: facts?.workflow_stage ?? 'unknown',
         waiting_on_candidate: facts?.waiting_on_candidate ?? 'unknown',
         turns: claim.turns.map(({ speaker, text }) => ({ speaker, text })),
@@ -94,6 +101,10 @@ export async function runClefReplyShadow(env, job, supabase, facts,
     const { shadow } = selectClefReplyEnquiryShadow({
       ...admitted, text: claim.turns.at(-1).text, confirmedBooking: claim.has_confirmed_booking,
       contextComplete, candidateResult,
+      clientInitiates: explicitClientContactBoundary(
+        [{ source: 'communication', direction: 'inbound', text: claim.turns.at(-1).text }]) === 'client_initiates',
+      openObligation: claim.has_upcoming_booking || claim.has_confirmed_booking || claim.has_pending_booking
+        || claim.deposit_outstanding || claim.has_open_follow_up,
     });
     await supabase.rpc('service_record_clef_reply_shadow', {
       p_job_id: job.job_id,

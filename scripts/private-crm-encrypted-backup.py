@@ -18,10 +18,17 @@ import zipfile
 import warnings
 
 PROJECT = "vfjexhfdbrjmuxfdvbdx"
-# Production after Day21; backup before exact dormant Clef/goals/paid correction batch.
-LEDGER_COUNT = 486
-LEDGER_HEAD = "20261228210000"
-LEDGER_SHA = "5b8b7b167cfcb853a2db7dfe09d0a0b63e1eb14a9dd3fd545055310845d3d120"
+# Production after the exact Arrival migration; backup before CLOSED photo canary.
+LEDGER_COUNT = 487
+LEDGER_HEAD = "20261228220000"
+LEDGER_SHA = "73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b"
+# A named stage pins its own prior ledger and is written into the signed receipt,
+# so its backup and restore proof cannot stand in for any other release.
+STAGES = {
+    None: (LEDGER_COUNT, LEDGER_HEAD, LEDGER_SHA),
+    # Production after the CLOSED photo canary schema; before Clef reply context.
+    "clef_context": (488, "20261228230000", "b9bca673d032781670f7a0e6685d6c12a46b7eb5e1c92dbb170bdaeedd83bcfa"),
+}
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"
 BIN = pathlib.Path("/opt/homebrew/opt/libpq@17/bin")
