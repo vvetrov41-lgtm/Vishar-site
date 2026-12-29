@@ -1,0 +1,180 @@
+{
+ "approved": "46589f036f9aaf0272ba81e923d79c9522fa3dc2",
+ "approvedBase": "afa7e7b1466ccd47fc58b17834932939bae68045",
+ "targets": {
+  "vishar-whatsapp-webhook-production": {
+   "source": "284ea5f34616459c9db4da15552ef37f54299778",
+   "config": "wrangler.whatsapp-webhook.production.toml",
+   "file": "whatsapp-webhook-worker.js",
+   "prior": {
+    "bytes": 44817,
+    "sha256": "84ab54e753b4fc51784cdb48efa4f4f8f9605c9ee11eb145a6f6aab43cce7048"
+   },
+   "files": {
+    "workers/lib/provider-account.js": {
+     "take": "approved",
+     "before": null,
+     "after": "0a2e730b68074cf0ebaecc25c6257c1506f4d0f549e583a1110ab4af9cab2443"
+    },
+    "workers/lib/supabase.js": {
+     "take": "supabase-allow-list.patch",
+     "before": "df2f860fb9731a6896c81b328d90f875c0347d54c8aa08eac207e2a23e569040",
+     "after": "056a9b6e609cb655eaccfc4521e1406d044e57a12bd1b8670ef3fdbe199ef54e"
+    },
+    "workers/lib/supabase-diagnostics.js": {
+     "take": "approved-diff",
+     "before": "55397ddf806215a989ea4d41cf959a3930b6a0b6864685b11ff6b745c19312c2",
+     "after": "9f2f7fd15c4387f8ebf2d5a98abdf401b051afd0acfc4dd4e7e317775df067cd"
+    },
+    "workers/lib/whatsapp.js": {
+     "take": "approved",
+     "before": "47bebd5cbc682d8b9add75caac5c370a5bda516365f5783efabd9a7ee2b07cde",
+     "after": "12e6f30af22a614bd66aa4ecbc6edfd050df2c4bb547f37581d66471fd2e7602"
+    },
+    "workers/lib/whatsapp-webhook.js": {
+     "take": "whatsapp-webhook-284ea5f3.patch",
+     "before": "e9f749af621133553abdac45c7011db43974a9704481f65aedcdebadc57a7c05",
+     "after": "aed28866eabff1fb09118b8011683f09d045673fdd0235378e63d944d05687bd"
+    }
+   },
+   "candidate": {
+    "bytes": 46625,
+    "sha256": "4a840db6860a8956e261398738e33cf42bf6b6de2a53ad1633912f515dadf08e"
+   }
+  },
+  "vishar-whatsapp-drain-production": {
+   "source": "f5ec5b364c4be53abb7d825b578ec68c0b147ae4",
+   "config": "wrangler.whatsapp-drain.production.toml",
+   "file": "whatsapp-drain-worker.js",
+   "prior": {
+    "bytes": 133359,
+    "sha256": "a919adfee0d295979a4702552a508320662f1a446f96684a142ccc15dbfd5c46"
+   },
+   "files": {
+    "workers/lib/provider-account.js": {
+     "take": "approved",
+     "before": null,
+     "after": "0a2e730b68074cf0ebaecc25c6257c1506f4d0f549e583a1110ab4af9cab2443"
+    },
+    "workers/lib/supabase.js": {
+     "take": "supabase-allow-list.patch",
+     "before": "9400033f1c8444b38ff251832682dcdc25c6f094c686d2f35d4557f8b053e36a",
+     "after": "e5fd75d3bc138779ba2459eb479fb07e861f56f8a2a209ba73364f9bf911653a"
+    },
+    "workers/lib/supabase-diagnostics.js": {
+     "take": "approved-diff",
+     "before": "55397ddf806215a989ea4d41cf959a3930b6a0b6864685b11ff6b745c19312c2",
+     "after": "9f2f7fd15c4387f8ebf2d5a98abdf401b051afd0acfc4dd4e7e317775df067cd"
+    },
+    "workers/lib/whatsapp.js": {
+     "take": "approved",
+     "before": "47bebd5cbc682d8b9add75caac5c370a5bda516365f5783efabd9a7ee2b07cde",
+     "after": "12e6f30af22a614bd66aa4ecbc6edfd050df2c4bb547f37581d66471fd2e7602"
+    },
+    "workers/lib/whatsapp-drain.js": {
+     "take": "approved",
+     "before": "25edd5ec0bea9b3f5f508cfa2e1b87dd97b782b2816c0ed04f0a8f73a8cd13ca",
+     "after": "532e39e9739c052e0f02771458d14b6e5e06c82c55058108d45b3134386a4e15"
+    }
+   },
+   "candidate": {
+    "bytes": 135238,
+    "sha256": "203c8620e22bd23a801773b9f360d0744493d2622cada0b67dfdc72a74796748"
+   }
+  },
+  "vishar-instagram-production": {
+   "source": "afa7e7b1466ccd47fc58b17834932939bae68045",
+   "config": "wrangler.instagram.production.toml",
+   "file": "instagram-production-entry.js",
+   "prior": {
+    "bytes": 90103,
+    "sha256": "c0576c1da1b6806b70fb9411af0693e8228191d0a999cc66bbf48f46f98a0fe9"
+   },
+   "files": {
+    "workers/lib/provider-account.js": {
+     "take": "approved",
+     "before": null,
+     "after": "0a2e730b68074cf0ebaecc25c6257c1506f4d0f549e583a1110ab4af9cab2443"
+    },
+    "workers/lib/instagram.js": {
+     "take": "approved",
+     "before": "39b549dbb01211f0b02f74a721fab68e29658131908da40c08c3d2ec50229ef6",
+     "after": "04303fc8c8a38ab2a606c9beba7e2a116f1aeef2fb3bad78a70125dbcfba57fb"
+    },
+    "workers/lib/instagram-supabase.js": {
+     "take": "approved",
+     "before": "c84f554fa01c47cae7b06f34b252a0b28d0b9a2e3340290cd4acece6464385a3",
+     "after": "195d852bb339c29a0a3d550df4463d2706e020a353ae316a3e9151c2e47c34e2"
+    },
+    "workers/lib/instagram-webhook.js": {
+     "take": "approved",
+     "before": "c9d19c6a4d24510ef0c6991ebd09c9068e42aed6d132e69c7095a156f579f6b9",
+     "after": "f5745902723ab892decf4aee790455053d29f9a5fc5a775f3e9ce95ad001ce11"
+    },
+    "workers/lib/communications-drain.js": {
+     "take": "approved",
+     "before": "f08eaf93e0b0438a801a5bc792f9759ded9589dbf306d3cd8f85256d9c8f0137",
+     "after": "b5a5ba0ee1ed8efacf13de3265f3c7bffd99f11daf7a4680a24a51fc1794b91e"
+    },
+    "workers/lib/supabase.js": {
+     "take": "approved",
+     "before": "d2e84013d5226a7b24c43e7fb35d090813cb34fcf919bf924bacc3869413aed9",
+     "after": "b2be1b12b64f630319939c2b7af885a54e850d2694817c749f85300683f9960f"
+    },
+    "workers/lib/supabase-diagnostics.js": {
+     "take": "approved",
+     "before": "285fa94dafdde0e8461c476b07900f1c3f799965725b0f4ef0fc8885be6c87aa",
+     "after": "e324d73656fea0a68bb168a16e25dd5df2c7a94e2c7348309a272e41555dbbf0"
+    },
+    "workers/lib/whatsapp.js": {
+     "take": "approved",
+     "before": "47bebd5cbc682d8b9add75caac5c370a5bda516365f5783efabd9a7ee2b07cde",
+     "after": "12e6f30af22a614bd66aa4ecbc6edfd050df2c4bb547f37581d66471fd2e7602"
+    }
+   },
+   "candidate": {
+    "bytes": 92002,
+    "sha256": "5e51aa960510fce06bea06de8b1a32512766164f9682171a19535d8d348e9269"
+   }
+  },
+  "tattooai": {
+   "data": [
+    "assets/js",
+    "config"
+   ],
+   "source": "3150ea3c897e89ef98170a3bff7ebd7fde174f9e",
+   "config": "wrangler.toml",
+   "file": "tattooai-entry.js",
+   "prior": {
+    "bytes": 538842,
+    "sha256": "d5a955c6177c586474f8a3a96e3ec289c80acf702e11d714483a4ad8c355af77"
+   },
+   "files": {
+    "workers/lib/supabase.js": {
+     "take": "supabase-allow-list.patch",
+     "before": "a526bc5cec8a746d3c5d0d333f8daf5caae60572c836cdc7482f058382b47703",
+     "after": "d9788b6efc4f59ca5bf20182cb448d13d3de5eb94308afd91e6e7f9c134efa4e"
+    },
+    "workers/lib/supabase-diagnostics.js": {
+     "take": "approved",
+     "before": "285fa94dafdde0e8461c476b07900f1c3f799965725b0f4ef0fc8885be6c87aa",
+     "after": "e324d73656fea0a68bb168a16e25dd5df2c7a94e2c7348309a272e41555dbbf0"
+    },
+    "workers/lib/ai/clef-reply-shadow.js": {
+     "take": "approved",
+     "before": "98adbd75ef8a07a52f1d7ef8c0758294fe19c0ab03a934c4a0aa7d45df01a5ef",
+     "after": "dce2a25d863f8fadf06dedda1927fb04f4fec07f50f84b93580de297ebdc29d9"
+    },
+    "workers/lib/ai/clef-reply-state-candidate.js": {
+     "take": "approved",
+     "before": "851bc835e28d3f886d42bd580b791f3ed695abb2535228064972d81a400597d5",
+     "after": "a59ec92bce46dccacf0af2b9759e0686672dad4e1cf6e3ddfa1874ae531ee1ea"
+    }
+   },
+   "candidate": {
+    "bytes": 542257,
+    "sha256": "cd0438690e5e206117189152233efa8f051f19a60d383261d2e9393ab34b23ef"
+   }
+  }
+ }
+}
