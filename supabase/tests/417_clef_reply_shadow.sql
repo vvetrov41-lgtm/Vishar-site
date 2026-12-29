@@ -64,6 +64,13 @@ $$;
 -- Lets reset() clear the ledger between cases; re-enabled before it is tested.
 alter table crm_private.clef_reply_shadow_budget_ledger disable trigger keep_clef_reply_shadow_budget;
 
+-- The provider account a proven message was seen on.
+create function pg_temp.seen(p_message uuid) returns void language sql as $$
+  update public.communication_messages set provider_message_id = 'wamid.417-' || p_message
+    where id = p_message and provider_message_id is null;
+  select crm_private.record_account_evidence(p_message, repeat('a', 64));
+$$;
+
 update crm_private.conversation_reply_evidence_admission set writer_since = now() - interval '1 day';
 select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'off', 'off as installed');
@@ -79,6 +86,7 @@ select pg_temp.claim();
 select is(pg_temp.reserve() ->> 'status', 'ineligible', 'no recorded account for the message, no call');
 insert into crm_private.communication_message_accounts (message_id, integration_key)
 values ('f4071111-1111-4111-8111-111111111111', 'vladimir-production');
+select pg_temp.seen('f4071111-1111-4111-8111-111111111111');
 
 create temp table r as select pg_temp.reserve() as v;
 select is((select v ->> 'status' from r), 'reserved', 'an exact proven inbound text is reserved');
@@ -152,6 +160,7 @@ update public.communication_conversations set client_id = 'f4011111-1111-4111-81
   where id = 'f4061111-1111-4111-8111-111111111111';
 insert into crm_private.communication_message_accounts (message_id, integration_key)
 values ('f4072222-1111-4111-8111-111111111111', 'vladimir-production');
+select pg_temp.seen('f4072222-1111-4111-8111-111111111111');
 select pg_temp.claim();
 create temp table h as select pg_temp.reserve() as v;
 select is((select v -> 'turns' from h), '[{"speaker":"client","text":"Thanks, see you then!"},

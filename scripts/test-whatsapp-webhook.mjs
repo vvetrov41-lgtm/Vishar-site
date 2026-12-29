@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { accountHash, legacyRpcName } from './legacy-rpc-name.mjs';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import {
@@ -133,7 +134,7 @@ function fakeSupabase() {
   const calls = [];
   return {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
       calls.push({ name, args });
       if (name === 'service_apply_whatsapp_booking_card_action') return { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' };
       if (['service_queue_communication_media','service_queue_whatsapp_audio_transcription'].includes(name)) return { queued: true };
@@ -275,6 +276,7 @@ await test('a signed Vladimir inbound message is routed only to Vladimir', async
   assert.equal(db.calls[0].args.p_contact_wa_id, '447700900001');
   assert.equal(db.calls[0].args.p_body, 'Hello');
   assert.equal(db.calls[0].args.p_message_type, 'text');
+  assert.equal(db.calls[0].args.accountFingerprint, accountHash('whatsapp', V_PHONE));
 });
 
 await test('a signed booking-card quick reply is applied through the atomic action RPC', async () => {
@@ -303,7 +305,7 @@ await test('a tap on a no-longer-actionable booking card is still recorded as th
   const calls = [];
   const db = {
     calls,
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
       calls.push({ name, args });
       if (name === 'service_apply_whatsapp_booking_card_action') {
         return { applied: false, reason: 'action_unavailable' };
@@ -342,7 +344,7 @@ await test('an applied or replayed booking tap is not recorded a second time', a
     { applied: false, replayed: true, reason: 'provider_event_replayed' },
   ]) {
     const calls = [];
-    const db = { async rpc(name, args) { calls.push({ name, args }); return result; } };
+    const db = { async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp'); calls.push({ name, args }); return result; } };
     const response = await handleWhatsappWebhook(
       postRequest(payloadFor({ messages: [inboundBookingButton()] }), V_SECRET),
       env(),
@@ -356,7 +358,7 @@ await test('an applied or replayed booking tap is not recorded a second time', a
 await test('a stale tap whose fallback record fails is retried by Meta, and the failure is logged by code only', async () => {
   const calls = [];
   const db = {
-    async rpc(name, args) {
+    async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
       calls.push({ name, args });
       if (name === 'service_apply_whatsapp_booking_card_action') {
         return { applied: false, reason: 'action_unavailable' };
@@ -579,7 +581,7 @@ await test('ambiguous caption receipt rejects Meta acknowledgement', async () =>
     timestamp: TS, type: 'video', video: { caption: 'Reference description' } };
   for (const result of [null, {}, { recorded: false }, { recorded: 'true' }]) {
     const db = fakeSupabase();
-    db.rpc = async (name, args) => {
+    db.rpc = async (name, args) => { name = legacyRpcName(name, args, 'whatsapp');
       db.calls.push({ name, args });
       return name === 'service_record_whatsapp_media_caption' ? result : inboundReceipt();
     };
@@ -594,7 +596,7 @@ await test('caption retry reuses the same WhatsApp provider message', async () =
     timestamp: TS, type: 'video', video: { caption: 'Keep on retry' } };
   const stored = new Set();
   let loseAck = true, caption = null;
-  const db = { async rpc(name, args) {
+  const db = { async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
     if (name === 'record_whatsapp_inbound_message') {
       const changed = !stored.has(args.p_provider_message_id);
       stored.add(args.p_provider_message_id);
@@ -669,7 +671,7 @@ await test('a reaction keeps its target and removal, and is never recorded unbou
   ]);
 
   const names = [];
-  const older = { async rpc(name) {
+  const older = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp');
     names.push(name);
     throw Object.assign(new Error('missing'), { status: 404 });
   } };
@@ -683,7 +685,7 @@ await test('a reaction keeps its target and removal, and is never recorded unbou
     for (const body of [{ messages: [reaction('wamid.SYNTHETICREACTION04', {})] },
       { field: 'smb_message_echoes', messageEchoes: [echo] }]) {
       names.length = 0;
-      const broken = { async rpc(name) { names.push(name); return receipt; } };
+      const broken = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp'); names.push(name); return receipt; } };
       const refused = await handleWhatsappWebhook(postRequest(payloadFor(body), V_SECRET), env(), broken);
       assert.ok(refused.status >= 500);
       assert.deepEqual(names, ['service_record_whatsapp_reaction']);
@@ -734,7 +736,7 @@ await test('ignored unknown-contact Business-app echoes stay ignored', async () 
   const echo = { ...appEcho(), type: 'video', video: { caption: 'Personal message' } };
   delete echo.text;
   const calls = [];
-  const db = { async rpc(name) {
+  const db = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp');
     calls.push(name);
     return name === 'record_communication_outbound_echo'
       ? { changed: false, message_id: null } : { recorded: false, changed: false, reason: 'unknown_contact' };
@@ -750,7 +752,7 @@ await test('duplicate stored Business-app echo with missing caption must keep re
     video: { caption: 'Persist this caption' } };
   delete echo.text;
   let attempts = 0;
-  const db = { async rpc(name) {
+  const db = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp');
     if (name === 'record_communication_outbound_echo') {
       attempts++;
       return { changed: false, message_id: null };
@@ -774,7 +776,7 @@ await test('duplicate stored Business-app echo with missing caption must keep re
 await test('newly recorded Business-app echo must receive caption acknowledgement', async () => {
   const echo = { ...appEcho(), type: 'video', video: { caption: 'Needs receipt' } };
   delete echo.text;
-  const db = { async rpc(name) {
+  const db = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp');
     return name === 'record_communication_outbound_echo'
       ? { changed: true, message_id: 'a4444444-4444-4444-8444-444444444444' }
       : { recorded: false, changed: false };
@@ -1004,7 +1006,7 @@ await test('failed media queue persistence makes the webhook retryable', async (
     type: 'audio', audio: { id: '123456789012' },
   };
   const db = fakeSupabase();
-  db.rpc = async (name,args) => {
+  db.rpc = async (name,args) => { name = legacyRpcName(name, args, 'whatsapp');
     db.calls.push({name,args});
     if (name === 'service_queue_whatsapp_audio_transcription') throw new Error('queue down');
     return inboundReceipt();
@@ -1051,7 +1053,7 @@ await test('an idempotent duplicate receipt is a successful inbound acknowledgem
 await test('ambiguous booking action results cannot acknowledge a missing button event', async () => {
   for (const result of [null, undefined, {}, { applied: true }, { applied: false, reason: 'unexpected' }, { applied: false, replayed: false, reason: 'provider_event_replayed' }]) {
     const calls = [];
-    const db = { async rpc(name) { calls.push(name); return result; } };
+    const db = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp'); calls.push(name); return result; } };
     const response = await handleWhatsappWebhook(postRequest(payloadFor({ messages: [inboundBookingButton()] })), env(), db);
     assert.equal(response.status, 503);
     assert.deepEqual(calls, ['service_apply_whatsapp_booking_card_action']);
@@ -1063,7 +1065,7 @@ await test('mixed batch retry recovers audio queue after ambiguous second receip
   const text = inboundText({ id: 'wamid.SYNTHETICBATCHTEXT' });
   const records = new Map(), jobs = new Set(), calls = [];
   let first = true;
-  const db = { async rpc(name, args) {
+  const db = { async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
     calls.push(name);
     const id = args.p_provider_message_id;
     if (name === 'record_whatsapp_inbound_message') {
@@ -1088,7 +1090,7 @@ await test('mixed batch retry recovers audio queue after ambiguous second receip
 await test('invalid ordinary audio receipt stops before queueing the media', async () => {
   const calls = [];
   const audio = { from: '447700900001', id: 'wamid.SYNTHETICUNACKAUDIO', timestamp: TS, type: 'audio', audio: { id: '123456789012' } };
-  const db = { async rpc(name) { calls.push(name); return null; } };
+  const db = { async rpc(name) { name = legacyRpcName(name, undefined, 'whatsapp'); calls.push(name); return null; } };
   assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({ messages: [audio] })), env(), db)).status, 503);
   assert.deepEqual(calls, ['record_whatsapp_inbound_message']);
 });
@@ -1111,7 +1113,7 @@ await test('long text rejected by the existing database remains unacknowledged w
   const long=inboundText({id:'wamid.SYNTHETICLONGREJECT1',body:'x'.repeat(8192)});
   const next=inboundText({id:'wamid.SYNTHETICLONGSIBLING1'});
   const calls=[];
-  const db={async rpc(name,args){
+  const db={async rpc(name,args){ name = legacyRpcName(name, args, 'whatsapp');
     calls.push(args);
     if(args.p_provider_message_id===long.id)throw new Error('synthetic database limit');
     return inboundReceipt();
@@ -1217,7 +1219,7 @@ await test('valid inbound image and voice queue acknowledgements must explicitly
       type: kind, [kind]: { id: '123456789012' } };
     for (const result of [null, undefined, {}, { queued: false }, { queued: 'true' }]) {
       const db = fakeSupabase();
-      db.rpc = async (name,args) => {
+      db.rpc = async (name,args) => { name = legacyRpcName(name, args, 'whatsapp');
         db.calls.push({name,args});
         return name === 'record_whatsapp_inbound_message' ? inboundReceipt() : result;
       };
@@ -1234,7 +1236,7 @@ await test('transient inbound image queue failure does not acknowledge delivery'
   const message = { from: '447700900001', id: 'wamid.SYNTHETICPHOTOACK001', timestamp: TS,
     type: 'image', image: { id: '123456789012', caption: 'synthetic caption' } };
   const db = fakeSupabase();
-  db.rpc = async (name,args) => {
+  db.rpc = async (name,args) => { name = legacyRpcName(name, args, 'whatsapp');
     db.calls.push({name,args});
     if (name === 'service_queue_communication_media') throw new Error('synthetic queue unavailable');
     return inboundReceipt();
@@ -1248,7 +1250,7 @@ await test('image delivery retries after ambiguous queue acknowledgement without
   const next=inboundText({id:'wamid.SYNTHETICAFTERPHOTO01'});
   const records=new Set(),jobs=new Set();
   let loseAck=true;
-  const db={async rpc(name,args){
+  const db={async rpc(name,args){ name = legacyRpcName(name, args, 'whatsapp');
     if(name==='record_whatsapp_inbound_message'){
       const id=args.p_provider_message_id,changed=!records.has(id);
       records.add(id);
@@ -1289,7 +1291,7 @@ await test('one rejected media item does not hide subsequent messages or status 
 
 await test('unavailable database stops after a bounded number of independent failures', async () => {
   const calls=[];
-  const db={async rpc(name,args){calls.push(args.p_provider_message_id);throw new Error('synthetic database outage');}};
+  const db={async rpc(name,args){ name = legacyRpcName(name, args, 'whatsapp');calls.push(args.p_provider_message_id);throw new Error('synthetic database outage');}};
   const messages=Array.from({length:12},(_,i)=>inboundText({id:'wamid.SYNTHETICOUTAGE'+i}));
   assert.equal((await handleWhatsappWebhook(postRequest(payloadFor({messages})),env(),db)).status,503);
   assert.equal(calls.length,5);
@@ -1378,7 +1380,7 @@ await test('an unreadable echo is counted by reason', async () => {
 
 await test('a failed caption step keeps the message stored and says the follow-up failed', async () => {
   const video = { from: '447700900001', id: 'wamid.SYNTHETICFOLLOWUP01', timestamp: TS, type: 'video', video: { id: '300000000001', caption: 'x' } };
-  const result = await deliver(payloadFor({ messages: [video] }), { rpc: async (name) => {
+  const result = await deliver(payloadFor({ messages: [video] }), { rpc: async (name) => { name = legacyRpcName(name, undefined, 'whatsapp');
     if (name === 'record_whatsapp_inbound_message') return inboundReceipt(true);
     throw new Error('down');
   } });

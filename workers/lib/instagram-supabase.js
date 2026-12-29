@@ -22,6 +22,9 @@ const BACKEND_RPCS = new Set([
   'service_list_unenriched_participants',
   'record_communication_inbound_message',
   'record_communication_outbound_echo',
+  'service_record_communication_inbound_with_account',
+  'service_record_communication_echo_with_account',
+  'service_record_outbox_result_with_account',
   // Private media queue: a photo or voice-note CDN URL, never stored on the message.
   'service_queue_communication_media',
   'record_communication_read_receipt',

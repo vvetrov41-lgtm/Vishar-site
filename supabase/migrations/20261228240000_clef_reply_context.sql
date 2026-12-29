@@ -1,19 +1,19 @@
 -- #1639: the context the Clef shadow needs, found blocking by the bounded pilot
 -- (6 of 6 relationships unknown, 4 of 6 contexts incomplete).
 --
--- 1. A CRM send now records its account when the send is leased and intended,
---    and the acknowledgement writes it as the message's provenance. An echo of
---    another account leaves the message unproven. Nothing is backfilled and no
---    account is read back from a later binding.
--- 2. The reservation recognises a client with only an open enquiry, supplies the
---    current message plus up to four earlier turns of the same integration_key,
---    and states open booking, deposit and follow-up facts without amounts.
+-- 1. A CRM send records its integration_key at lease and intent, and the
+--    acknowledgement keeps it as the message's provenance.
+-- 2. integration_key names a binding, not a provider account. The Worker sends a
+--    domain-separated SHA256 of the account it actually saw: the phone_number_id
+--    or professional account of a verified webhook entry, or the one in the send
+--    endpoint. It is private, append-only and never leaves the database.
+-- 3. The reservation recognises a client with only an open enquiry, supplies
+--    proven turns of one account out of the newest five, and states open
+--    booking, deposit and follow-up facts without amounts.
 --
--- HOLD: no immutable provider account identity is recorded, so a context with
--- anything earlier stays incomplete.
---
--- Changes no admission: everything stays disabled and the pilot's six calls stay
--- spent. Apply before the matching Worker. Rollback: drop the trigger.
+-- Nothing is backfilled and the old RPCs keep their signatures. Changes no
+-- admission: everything stays disabled and the pilot's six calls stay spent.
+-- Apply before the matching Worker.
 set local lock_timeout = '2s';
 set local statement_timeout = '15s';
 
@@ -91,6 +91,233 @@ begin
 end;
 $migration$;
 
+-- Append-only evidence bound to one message's provenance and provider receipt.
+create table crm_private.communication_account_evidence (
+  message_id uuid primary key references public.communication_messages(id) on delete cascade,
+  artist_id uuid not null,
+  client_id uuid,
+  conversation_id uuid not null,
+  channel text not null,
+  integration_key text not null,
+  provider_message_id text not null,
+  account_fingerprint text not null check (account_fingerprint ~ '^[0-9a-f]{64}$'),
+  recorded_at timestamptz not null default clock_timestamp()
+);
+alter table crm_private.communication_account_evidence enable row level security;
+revoke all on crm_private.communication_account_evidence from public, anon, authenticated, service_role;
+
+create function crm_private.keep_communication_account_evidence()
+returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception 'account evidence is append-only';
+end;
+$$;
+revoke all on function crm_private.keep_communication_account_evidence() from public, anon, authenticated, service_role;
+create trigger keep_communication_account_evidence
+  before update on crm_private.communication_account_evidence
+  for each row execute function crm_private.keep_communication_account_evidence();
+
+create function crm_private.record_account_evidence(p_message_id uuid, p_fingerprint text)
+returns void
+language sql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  insert into crm_private.communication_account_evidence
+    (message_id, artist_id, client_id, conversation_id, channel, integration_key, provider_message_id, account_fingerprint)
+  select a.message_id, a.artist_id, a.client_id, a.conversation_id, a.channel, a.integration_key,
+    m.provider_message_id, p_fingerprint
+  from crm_private.communication_message_accounts a
+  join public.communication_messages m on m.id = a.message_id
+  where a.message_id = p_message_id and m.provider_message_id is not null
+    and p_fingerprint ~ '^[0-9a-f]{64}$'
+  on conflict (message_id) do nothing;
+$$;
+revoke all on function crm_private.record_account_evidence(uuid, text) from public, anon, authenticated, service_role;
+
+-- New ingestion only: a duplicate (changed=false) is never stamped.
+create function public.service_record_communication_inbound_with_account(
+  p_artist_id uuid, p_channel text, p_integration_key text, p_external_contact_id text,
+  p_provider_message_id text, p_provider_timestamp timestamptz, p_message_type text,
+  p_body text default null, p_attachments jsonb default '[]'::jsonb,
+  p_provider_referral jsonb default null, p_account_fingerprint text default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_receipt jsonb;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'account-bound ingestion is backend-only' using errcode = '42501';
+  end if;
+  if p_channel = 'whatsapp' then
+    v_receipt := public.record_whatsapp_inbound_message(p_artist_id, p_integration_key, p_external_contact_id,
+      p_provider_message_id, p_provider_timestamp, p_message_type, p_body);
+  else
+    v_receipt := public.record_communication_inbound_message(p_artist_id, p_channel, p_integration_key,
+      p_external_contact_id, p_provider_message_id, p_provider_timestamp, p_message_type, p_body,
+      p_attachments, p_provider_referral);
+  end if;
+  if (v_receipt ->> 'changed')::boolean then
+    perform crm_private.record_account_evidence((v_receipt ->> 'message_id')::uuid, p_account_fingerprint);
+  end if;
+  return v_receipt;
+end;
+$$;
+
+create function public.service_record_communication_echo_with_account(
+  p_artist_id uuid, p_channel text, p_integration_key text, p_external_contact_id text,
+  p_provider_message_id text, p_provider_timestamp timestamptz, p_message_type text,
+  p_body text default null, p_attachments jsonb default '[]'::jsonb,
+  p_account_fingerprint text default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_receipt jsonb;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'account-bound ingestion is backend-only' using errcode = '42501';
+  end if;
+  v_receipt := public.record_communication_outbound_echo(p_artist_id, p_channel, p_integration_key,
+    p_external_contact_id, p_provider_message_id, p_provider_timestamp, p_message_type, p_body, p_attachments);
+  if (v_receipt ->> 'changed')::boolean then
+    perform crm_private.record_account_evidence((v_receipt ->> 'message_id')::uuid, p_account_fingerprint);
+  end if;
+  return v_receipt;
+end;
+$$;
+
+-- The legacy acknowledgement does everything it did. The fingerprint is kept only
+-- for this worker's live lease and recorded intent, and only if an echo that got
+-- there first names the same account. The echo takes the same lock.
+create function public.service_record_outbox_result_with_account(
+  p_outbox_id uuid, p_worker_id text, p_succeeded boolean,
+  p_provider_message_id text default null, p_error_code text default null,
+  p_account_fingerprint text default null
+) returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+declare
+  v_job public.integration_outbox%rowtype;
+  v_artist_id uuid;
+  v_kind public.outbox_kind;
+  v_proven boolean := false;
+  v_result jsonb;
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'account-bound acknowledgement is backend-only' using errcode = '42501';
+  end if;
+  select o.artist_id, o.kind into v_artist_id, v_kind from public.integration_outbox o where o.id = p_outbox_id;
+  if v_kind is null or v_kind not in ('whatsapp_message', 'instagram_message') then
+    raise exception 'a message outbox job is required' using errcode = '22023';
+  end if;
+  if p_succeeded and p_provider_message_id is not null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended(v_artist_id::text || ':' || p_provider_message_id, 0));
+    select * into v_job from public.integration_outbox o where o.id = p_outbox_id for update;
+    v_proven := v_job.status = 'leased' and v_job.leased_by = p_worker_id
+      and v_job.provider_send_started_at is not null
+      and exists (select 1 from crm_private.communication_send_accounts s
+        where s.outbox_id = p_outbox_id and s.intent_at is not null)
+      and not exists (
+        select 1 from public.communication_messages sent
+        join public.communication_messages echo on echo.artist_id = sent.artist_id
+          and echo.channel = sent.channel and echo.provider_message_id = p_provider_message_id
+          and echo.id <> sent.id
+        left join crm_private.communication_account_evidence e on e.message_id = echo.id
+        where sent.id = v_job.communication_message_id
+          and (e.account_fingerprint is distinct from p_account_fingerprint
+            or e.conversation_id is distinct from sent.conversation_id));
+  end if;
+
+  if v_kind = 'whatsapp_message' then
+    v_result := public.record_whatsapp_outbox_result(p_outbox_id, p_worker_id, p_succeeded,
+      p_provider_message_id, p_error_code);
+  else
+    v_result := public.record_communication_outbox_result(p_outbox_id, p_worker_id, p_succeeded,
+      p_provider_message_id, p_error_code);
+  end if;
+  if v_proven and v_result ->> 'status' = 'succeeded' then
+    perform crm_private.record_account_evidence(v_job.communication_message_id, p_account_fingerprint);
+  end if;
+  return v_result;
+end;
+$$;
+
+revoke all on function public.service_record_communication_inbound_with_account(uuid, text, text, text, text, timestamptz, text, text, jsonb, jsonb, text) from public, anon, authenticated;
+revoke all on function public.service_record_communication_echo_with_account(uuid, text, text, text, text, timestamptz, text, text, jsonb, text) from public, anon, authenticated;
+revoke all on function public.service_record_outbox_result_with_account(uuid, text, boolean, text, text, text) from public, anon, authenticated;
+grant execute on function public.service_record_communication_inbound_with_account(uuid, text, text, text, text, timestamptz, text, text, jsonb, jsonb, text) to service_role;
+grant execute on function public.service_record_communication_echo_with_account(uuid, text, text, text, text, timestamptz, text, text, jsonb, text) to service_role;
+grant execute on function public.service_record_outbox_result_with_account(uuid, text, boolean, text, text, text) to service_role;
+
+do $migration$
+declare
+  v_definition text := pg_get_functiondef(
+    'public.record_communication_outbound_echo(uuid,text,text,text,text,timestamptz,text,text,jsonb)'::regprocedure);
+  v_old constant text := 'perform crm_private.require_active_artist(p_artist_id);';
+begin
+  if (length(v_definition) - length(replace(v_definition, v_old, ''))) <> length(v_old) then
+    raise exception 'Expected exactly one fragment in the echo';
+  end if;
+  execute replace(v_definition, v_old, v_old || $new$
+  perform pg_catalog.pg_advisory_xact_lock(
+    pg_catalog.hashtextextended(p_artist_id::text || ':' || p_provider_message_id, 0));$new$);
+end;
+$migration$;
+
+-- The newest five non-reaction messages up to the event. Only text proven to
+-- come from the current message's account is supplied; anything else in the
+-- window keeps the context incomplete. Older history outside it does not.
+create function crm_private.clef_reply_turns(
+  p_message_id uuid, p_occurred_at timestamptz, p_client_id uuid, p_artist_id uuid,
+  p_conversation_id uuid, p_channel text, p_integration_key text,
+  out turns jsonb, out complete boolean
+)
+language sql
+stable
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+  with recent as (
+    select p.id, coalesce(p.provider_timestamp, p.created_at) as at,
+      case p.direction when 'inbound' then 'client' else 'studio' end as speaker,
+      case when p.id = p_message_id then p.body else left(p.body, 600) end as text,
+      p.id <> p_message_id and char_length(p.body) > 600 as cut,
+      p.message_type = 'text' and btrim(coalesce(p.body, '')) <> '' as readable,
+      e.account_fingerprint
+    from public.communication_messages p
+    left join crm_private.communication_account_evidence e on e.message_id = p.id
+      and e.provider_message_id = p.provider_message_id and e.integration_key = p_integration_key
+      and e.client_id = p_client_id and e.artist_id = p_artist_id
+      and e.conversation_id = p_conversation_id and e.channel = p_channel and p.channel::text = p_channel
+    where p.conversation_id = p_conversation_id and p.artist_id = p_artist_id
+      and p.message_type <> 'reaction'
+      and (p.direction = 'inbound' or p.status in ('sent', 'delivered', 'read'))
+      and coalesce(p.provider_timestamp, p.created_at) <= p_occurred_at
+    order by (p.id = p_message_id) desc, coalesce(p.provider_timestamp, p.created_at) desc, p.id desc
+    limit 5
+  ), judged as (
+    select r.*, coalesce(r.readable and r.account_fingerprint = c.account_fingerprint, false) as proven
+    from recent r left join recent c on c.id = p_message_id
+  )
+  select jsonb_agg(jsonb_build_object('speaker', j.speaker, 'text', j.text) order by j.at, j.id)
+      filter (where j.id = p_message_id or j.proven),
+    coalesce(bool_and(j.proven and not coalesce(j.cut, false)), false)
+  from judged j;
+$$;
+revoke all on function crm_private.clef_reply_turns(uuid, timestamptz, uuid, uuid, uuid, text, text) from public, anon, authenticated, service_role;
+
 alter table crm_private.clef_reply_shadow_evidence
   drop constraint clef_reply_shadow_evidence_relationship_check,
   add constraint clef_reply_shadow_evidence_relationship_check
@@ -166,42 +393,9 @@ begin
     return jsonb_build_object('status', 'budget');
   end if;
 
-  -- The current message and at most four earlier turns recorded under the same
-  -- integration_key. That key names a binding, not a provider account: no
-  -- phone-number or account identity is stored with a message, its lease,
-  -- intent or acknowledgement. So context that depends on anything earlier is
-  -- never complete, and nothing is closed on it.
-  with recent as (
-    select p.id, coalesce(p.provider_timestamp, p.created_at) as at,
-      case p.direction when 'inbound' then 'client' else 'studio' end as speaker,
-      case when p.id = v_event.message_id then p.body else left(p.body, 600) end as text,
-      p.id = v_event.message_id or (p.channel::text = v_event.channel and exists (
-        select 1 from crm_private.communication_message_accounts a
-        where a.message_id = p.id and a.integration_key = v_event.integration_key
-          and a.client_id = v_event.job_client_id and a.artist_id = v_event.job_artist_id
-          and a.conversation_id = v_event.conversation_id and a.channel = v_event.channel)) as proven
-    from public.communication_messages p
-    where p.conversation_id = v_event.conversation_id and p.artist_id = v_event.job_artist_id
-      and p.message_type = 'text' and btrim(coalesce(p.body, '')) <> ''
-      and (p.direction = 'inbound' or p.status in ('sent', 'delivered', 'read'))
-      and coalesce(p.provider_timestamp, p.created_at) <= v_event.occurred_at
-  ), ranked as (
-    select r.*,
-      row_number() over (partition by r.proven
-        order by (r.id = v_event.message_id) desc, r.at desc, r.id desc) as newest_of_kind
-    from recent r
-  )
-  select jsonb_agg(jsonb_build_object('speaker', k.speaker, 'text', k.text) order by k.at, k.id)
-      filter (where k.proven and k.newest_of_kind <= 5)
-  into v_turns
-  from ranked k;
-
-  v_complete := not exists (
-    select 1 from public.communication_messages p
-    where p.conversation_id = v_event.conversation_id and p.artist_id = v_event.job_artist_id
-      and p.id <> v_event.message_id and p.message_type <> 'reaction'
-      and (p.direction = 'inbound' or p.status in ('sent', 'delivered', 'read'))
-      and coalesce(p.provider_timestamp, p.created_at) <= v_event.occurred_at);
+  select t.turns, t.complete into v_turns, v_complete
+  from crm_private.clef_reply_turns(v_event.message_id, v_event.occurred_at, v_event.job_client_id,
+    v_event.job_artist_id, v_event.conversation_id, v_event.channel, v_event.integration_key) t;
 
   -- Open obligations on record. Facts only: no amounts, dates or identifiers.
   v_deposit_outstanding := exists (select 1 from public.projects p

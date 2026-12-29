@@ -109,9 +109,8 @@ Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new rese
 
 The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete.
 
-- A CRM send records its account at lease and send intent; the acknowledgement writes it as provenance. A disagreeing echo or a rebinding leaves the message unproven. Old rows stay unproven.
-- HOLD: the only account on record is `integration_key`, which names a binding. No immutable phone-number or provider-account identity is stored with inbound, lease, intent or ACK, so a context with anything earlier is incomplete and closes nothing. Lifting it needs that identity recorded from the signed route on every path.
-- A request without a question mark, or a deferral with something open, is not closed whatever the model says.
-- `existing_enquiry` is a relationship of its own. Context is the current message plus up to four earlier turns of the same key.
-- The model also gets open booking, deposit and follow-up booleans. "I will get back to you when I'm ready" closes a reply only with complete context and nothing open; a question never closes.
-- Order: apply the migration, then release the Worker. The new Worker refuses a claim without the new facts, after the reservation is spent. The pilot's six calls are used up; another run needs its own admission.
+- Account identity is a SHA256 of `vishar-provider-account:v1:<channel>:<id>`: the `phone_number_id` or professional account of a verified webhook entry, or the one in the send endpoint. It is private, append-only and never sent to the model or logged. A plain hash of a numeric id hides it from casual reading, not from guessing.
+- Context is the newest five non-reaction messages. Only text proven to the current message's account is supplied; an unknown, other-account, cut or media item keeps it incomplete. Older history outside the window does not.
+- Unstamped paths stay unknown: reactions, applied booking-card taps, Instagram booking quick replies, anything stored before the Worker release. A send whose early echo is unknown or of another account is left unproven.
+- `existing_enquiry` is a relationship of its own. The model also gets open booking, deposit and follow-up booleans. A question, an actionable request, or a deferral with something open is not closed whatever the model says.
+- Order: apply the migration, then release the Workers. A new Worker against the old database falls back to the old RPCs on 404 and records no account. The pilot's six calls are used up; another run needs its own admission.

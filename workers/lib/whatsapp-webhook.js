@@ -5,6 +5,7 @@
 // artist-scoped encrypted binding. No request field can choose artist_id,
 // integration_key, credential binding or destination.
 
+import { providerAccountFingerprint, rpcWithAccount } from './provider-account.js';
 import { queueCommunicationMedia } from './communication-media.js';
 import { bindingNameFor } from './provider-routing.js';
 
@@ -395,15 +396,18 @@ async function ingestMessages(value, route, supabase, accounting) {
 
     const receipt = messageType === 'reaction'
       ? await recordReaction(supabase, route, message, contactWaId, providerMessageId, providerTimestamp, 'inbound')
-      : await supabase.rpc('record_whatsapp_inbound_message', {
-        p_artist_id: route.artistId,
-        p_integration_key: route.integrationKey,
-        p_contact_wa_id: contactWaId,
-        p_provider_message_id: providerMessageId,
-        p_provider_timestamp: providerTimestamp,
-        p_message_type: messageType,
-        p_body: body,
-      });
+      // route was chosen by the verified signature, WABA and phone_number_id.
+      : await rpcWithAccount(supabase, 'service_record_communication_inbound_with_account',
+        'record_whatsapp_inbound_message', {
+          p_artist_id: route.artistId,
+          p_integration_key: route.integrationKey,
+          p_contact_wa_id: contactWaId,
+          p_provider_message_id: providerMessageId,
+          p_provider_timestamp: providerTimestamp,
+          p_message_type: messageType,
+          p_body: body,
+        }, await providerAccountFingerprint('whatsapp', route.phoneNumberId),
+        { p_channel: 'whatsapp', p_external_contact_id: contactWaId, p_contact_wa_id: undefined });
     // Refused before anything was written: unknown thread, account or target.
     if (messageType === 'reaction' && receipt === null) {
       countNotStored(accounting, 'reaction_unbound');
@@ -532,17 +536,18 @@ async function ingestEchoes(value, route, supabase, accounting) {
     const echoReceipt = normalised.messageType === 'reaction'
       ? await recordReaction(supabase, route, echo, normalised.contactWaId,
         normalised.providerMessageId, normalised.providerTimestamp, 'outbound')
-      : await supabase.rpc('record_communication_outbound_echo', {
-        p_artist_id: route.artistId,
-        p_channel: 'whatsapp',
-        p_integration_key: route.integrationKey,
-        p_external_contact_id: normalised.contactWaId,
-        p_provider_message_id: normalised.providerMessageId,
-        p_provider_timestamp: normalised.providerTimestamp,
-        p_message_type: normalised.messageType,
-        p_body: normalised.body,
-        p_attachments: [],
-      });
+      : await rpcWithAccount(supabase, 'service_record_communication_echo_with_account',
+        'record_communication_outbound_echo', {
+          p_artist_id: route.artistId,
+          p_channel: 'whatsapp',
+          p_integration_key: route.integrationKey,
+          p_external_contact_id: normalised.contactWaId,
+          p_provider_message_id: normalised.providerMessageId,
+          p_provider_timestamp: normalised.providerTimestamp,
+          p_message_type: normalised.messageType,
+          p_body: normalised.body,
+          p_attachments: [],
+        }, await providerAccountFingerprint('whatsapp', route.phoneNumberId));
     if (normalised.messageType === 'reaction' && echoReceipt === null) {
       countNotStored(accounting, 'reaction_unbound');
       continue;

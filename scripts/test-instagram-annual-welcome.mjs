@@ -1,3 +1,4 @@
+import { providerAccountFingerprint } from '../workers/lib/provider-account.js';
 import assert from 'node:assert/strict';
 import { sendInstagramMessage } from '../workers/lib/instagram.js';
 
@@ -18,7 +19,8 @@ for (const [label, fetchImpl] of [
 }
 assert.deepEqual(await sendInstagramMessage({ ...args,
   fetchImpl: async () => Response.json({ message_id: 'fixture-message-id' }),
-}), { delivered: true, providerMessageId: 'fixture-message-id' });
+}), { delivered: true, providerMessageId: 'fixture-message-id',
+  accountFingerprint: await providerAccountFingerprint('instagram', '17841400000000001') });
 assert.equal((await sendInstagramMessage({ ...args,
   fetchImpl: async () => Response.json({ error: { code: 190 } }, { status: 401 }),
 })).delivered, false);
