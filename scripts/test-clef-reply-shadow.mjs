@@ -135,6 +135,28 @@ h = harness({ ...claim, relationship: 'known_client', turns: [{ speaker: 'client
 await runClefReplyShadow(env(async () => closing), JOB, h.supabase, {}, deps);
 assert.equal(h.calls[1].args.p_reply_state, 'unclear');
 
+// A confidently wrong "no reply needed" closes neither a request written without
+// a question mark nor a deferral with something open. Plain thanks still close.
+for (const [text, over, expected] of [
+  ['Can you send the payment link', {}, 'unclear'],
+  ['Could we move to Friday', {}, 'unclear'],
+  ['Is Friday still free', {}, 'unclear'],
+  ['Where do I come for my appointment', {}, 'unclear'],
+  ['Thanks! Please send the address.', {}, 'unclear'],
+  ['Можете прислать ссылку на оплату', {}, 'unclear'],
+  ["I'll get back to you when I'm ready.", { has_open_follow_up: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { deposit_outstanding: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { has_pending_booking: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", { has_upcoming_booking: true }, 'unclear'],
+  ["I'll get back to you when I'm ready.", {}, 'no_reply_needed'],
+  ['Thanks, see you Friday', { has_confirmed_booking: true }, 'no_reply_needed'],
+  ['Great, thank you so much!', {}, 'no_reply_needed'],
+]) {
+  h = harness({ ...claim, relationship: 'known_client', turns: [{ speaker: 'client', text }], ...over });
+  await runClefReplyShadow(env(async () => closing), JOB, h.supabase, {}, deps);
+  assert.equal(h.calls[1].args.p_reply_state, expected, text);
+}
+
 // Over the size limit the oldest turns are dropped and the same hold applies.
 const long = (speaker) => ({ speaker, text: 'я'.repeat(600) });
 h = harness({ ...claim, relationship: 'known_client',

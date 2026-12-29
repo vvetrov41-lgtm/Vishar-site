@@ -6,8 +6,11 @@
 --    another account leaves the message unproven. Nothing is backfilled and no
 --    account is read back from a later binding.
 -- 2. The reservation recognises a client with only an open enquiry, supplies the
---    current message plus up to four earlier proven turns, and states open
---    booking, deposit and follow-up facts without amounts.
+--    current message plus up to four earlier turns of the same integration_key,
+--    and states open booking, deposit and follow-up facts without amounts.
+--
+-- HOLD: no immutable provider account identity is recorded, so a context with
+-- anything earlier stays incomplete.
 --
 -- Changes no admission: everything stays disabled and the pilot's six calls stay
 -- spent. Apply before the matching Worker. Rollback: drop the trigger.
@@ -112,7 +115,6 @@ declare
   v_month timestamptz;
   v_turns jsonb;
   v_complete boolean;
-  v_since timestamptz;
   v_deposit_outstanding boolean;
   v_pending_booking boolean;
   v_open_follow_up boolean;
@@ -164,15 +166,15 @@ begin
     return jsonb_build_object('status', 'budget');
   end if;
 
-  -- The current message and at most four earlier turns whose account is on
-  -- record. Context is complete only when the five newest text turns are all
-  -- proven, none of the earlier ones had to be cut, and no other kind of
-  -- message sits between them.
+  -- The current message and at most four earlier turns recorded under the same
+  -- integration_key. That key names a binding, not a provider account: no
+  -- phone-number or account identity is stored with a message, its lease,
+  -- intent or acknowledgement. So context that depends on anything earlier is
+  -- never complete, and nothing is closed on it.
   with recent as (
     select p.id, coalesce(p.provider_timestamp, p.created_at) as at,
       case p.direction when 'inbound' then 'client' else 'studio' end as speaker,
       case when p.id = v_event.message_id then p.body else left(p.body, 600) end as text,
-      p.id <> v_event.message_id and char_length(p.body) > 600 as cut,
       p.id = v_event.message_id or (p.channel::text = v_event.channel and exists (
         select 1 from crm_private.communication_message_accounts a
         where a.message_id = p.id and a.integration_key = v_event.integration_key
@@ -185,24 +187,21 @@ begin
       and coalesce(p.provider_timestamp, p.created_at) <= v_event.occurred_at
   ), ranked as (
     select r.*,
-      row_number() over (order by (r.id = v_event.message_id) desc, r.at desc, r.id desc) as newest,
       row_number() over (partition by r.proven
         order by (r.id = v_event.message_id) desc, r.at desc, r.id desc) as newest_of_kind
     from recent r
   )
   select jsonb_agg(jsonb_build_object('speaker', k.speaker, 'text', k.text) order by k.at, k.id)
-      filter (where k.proven and k.newest_of_kind <= 5),
-    coalesce(bool_and(k.proven) filter (where k.newest <= 5), false)
-      and not coalesce(bool_or(k.cut) filter (where k.proven and k.newest_of_kind <= 5), false),
-    min(k.at) filter (where k.proven and k.newest_of_kind <= 5)
-  into v_turns, v_complete, v_since
+      filter (where k.proven and k.newest_of_kind <= 5)
+  into v_turns
   from ranked k;
 
-  v_complete := v_complete and not exists (
+  v_complete := not exists (
     select 1 from public.communication_messages p
     where p.conversation_id = v_event.conversation_id and p.artist_id = v_event.job_artist_id
-      and p.message_type not in ('text', 'reaction')
-      and coalesce(p.provider_timestamp, p.created_at) between v_since and v_event.occurred_at);
+      and p.id <> v_event.message_id and p.message_type <> 'reaction'
+      and (p.direction = 'inbound' or p.status in ('sent', 'delivered', 'read'))
+      and coalesce(p.provider_timestamp, p.created_at) <= v_event.occurred_at);
 
   -- Open obligations on record. Facts only: no amounts, dates or identifiers.
   v_deposit_outstanding := exists (select 1 from public.projects p

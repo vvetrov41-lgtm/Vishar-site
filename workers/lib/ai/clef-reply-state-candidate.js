@@ -130,6 +130,28 @@ const WHEN = "(?: (?:tomorrow|today|on the day|for (?:my|the) (?:session|appoint
 const END = "[ .!?)]*$";
 const firstContact = new RegExp(`^(?:${GREETING}|(?:${GREETING}[ ,.!]+)?${WHEREABOUTS})${END}`,'u');
 const bookedLocation = new RegExp(`^(?:${GREETING}[ ,.!]+)?(?:${WHEREABOUTS}|${ARRIVAL})${WHEN}${END}`,'u');
+// Requests the client expects an answer to, often typed without a question
+// mark. Matched only at the start of a sentence, after greetings or thanks, and
+// only to stop a closure.
+const OPENERS = /^(?:(?:hi|hello|hey|ok|okay|great|perfect|thanks|thank you|also|and|but|so|sorry|привет|здравствуйте|спасибо|хорошо|отлично|а|и|но)(?: there)?[ ,:-]+)+/u;
+const DAY = "(?:mon|tues|wednes|thurs|fri|satur|sun)day|today|tomorrow|next week|(?:that|the|this) (?:day|date|time|slot)|(?:the )?\\d{1,2}(?:st|nd|rd|th)";
+const ACTIONABLE = [
+  /^(?:can|could|would|will|may) (?:you|we|i) (?:please |possibly |maybe |just )?(?:send|resend|share|move|reschedule|rebook|change|swap|postpone|push|cancel|book|pay|confirm|have|get|come|bring|do)\b/u,
+  /^please (?:send|resend|share|move|reschedule|change|cancel|book|confirm)\b/u,
+  /^i (?:need|want|have|would like|'d like)(?: to)? (?:move|reschedule|rebook|change|cancel|postpone|pay|book)\b/u,
+  new RegExp(`^(?:is|are) (?:${DAY}) (?:still )?(?:free|available|open|ok|okay|good)\\b`, 'u'),
+  new RegExp(`^${ARRIVAL}`, 'u'),
+  /^(?:вы )?(?:можете|можно|могли бы)(?: вы| ли| мне| нам)* (?:прислать|отправить|перенести|отменить|изменить|подтвердить|оплатить|записаться)(?![а-я])/u,
+  /^(?:пришлите|отправьте|перенесите|отмените|подтвердите)(?![а-я])/u,
+  /^(?:мне )?(?:нужно|надо|хочу) (?:перенести|отменить|изменить|оплатить|записаться)(?![а-я])/u,
+  /^(?:пятница|суббота|воскресенье|понедельник|вторник|среда|четверг|завтра) (?:еще |все еще )?(?:свободн|занят)/u,
+];
+export const isActionableRequest = text => typeof text==='string' &&
+  normalizeText(text).split(/[.!;…]+/).some(sentence => {
+    const s = sentence.trim().replace(OPENERS, '');
+    return ACTIONABLE.some(pattern => pattern.test(s));
+  });
+
 function ruledEnquiry({text,relationship,confirmedBooking,enquiry}) {
   if(typeof text!=='string'||enquiry==='new_enquiry') return null;
   if(isEmojiOnlyText(text)) return enquiry==='no_new_enquiry'?'review':null;
@@ -162,8 +184,10 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
     normalizeClefReply({model:candidateResult.model,answers:{reply_needed:a.reply_needed,closure:a.closure}}):null;
   const identityKnown=relationshipFact(relationship)!=='unknown';
   const enquiry=identityKnown?normalizeClefEnquiry(candidateResult):null;
-  // An emoji alone carries no established target, and a question is not closed.
-  const heldReply=reply==='no_reply_needed'&&(isEmojiOnlyText(text)||/[?？]/.test(text??''));
+  // An emoji alone carries no established target; a question or a request is not
+  // closed, and neither is a deferral with something still open.
+  const heldReply=reply==='no_reply_needed'&&(isEmojiOnlyText(text)||/[?？]/.test(text??'')||
+    isActionableRequest(text)||(clientInitiates===true&&openObligation!==false));
   const ruled=identityKnown?ruledEnquiry({text,relationship,confirmedBooking,enquiry}):null;
   const overruled=ruled!==null&&ruled!==enquiry;
   let replyState=heldReply?'unclear':reply??'unclear';

@@ -110,7 +110,8 @@ Rollback: unset the variable, or set `daily_call_limit` to 0; both stop new rese
 The pilot returned 6 of 6 relationships `unknown` and 4 of 6 contexts incomplete.
 
 - A CRM send records its account at lease and send intent; the acknowledgement writes it as provenance. A disagreeing echo or a rebinding leaves the message unproven. Old rows stay unproven.
-- The account identity is `integration_key`, the one ingestion records from the signed webhook route. Nothing records a phone-number or provider-account fingerprint, so a credential swapped under the same key is not detected.
-- `existing_enquiry` is a relationship of its own. Context is the current message plus up to four earlier proven turns; an unproven or cut turn, or media between them, keeps it incomplete.
+- HOLD: the only account on record is `integration_key`, which names a binding. No immutable phone-number or provider-account identity is stored with inbound, lease, intent or ACK, so a context with anything earlier is incomplete and closes nothing. Lifting it needs that identity recorded from the signed route on every path.
+- A request without a question mark, or a deferral with something open, is not closed whatever the model says.
+- `existing_enquiry` is a relationship of its own. Context is the current message plus up to four earlier turns of the same key.
 - The model also gets open booking, deposit and follow-up booleans. "I will get back to you when I'm ready" closes a reply only with complete context and nothing open; a question never closes.
 - Order: apply the migration, then release the Worker. The new Worker refuses a claim without the new facts, after the reservation is spent. The pilot's six calls are used up; another run needs its own admission.

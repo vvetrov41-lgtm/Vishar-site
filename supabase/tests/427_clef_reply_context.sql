@@ -109,12 +109,12 @@ select is((select c ->> 'status' from claim), 'reserved', 'reserved');
 select is((select c ->> 'relationship' from claim), 'existing_enquiry', 'an open enquiry is its own relationship');
 select is((select string_agg(t ->> 'text', ' | ') from claim, jsonb_array_elements(c -> 'turns') t),
   'Studio turn 1 | Is Friday still free?', 'only proven turns are supplied');
-select is((select c ->> 'context_complete' from claim), 'false', 'unproven turns keep the context incomplete');
+select is((select c ->> 'context_complete' from claim), 'false', 'anything earlier keeps the context incomplete');
 select is((select (c - 'turns' - 'message_id' - 'dispatch_within_ms' - 'status' - 'relationship' - 'context_complete') from claim),
   '{"deposit_outstanding": false, "has_confirmed_booking": false, "has_open_follow_up": false, "has_pending_booking": false, "has_upcoming_booking": false}'::jsonb,
   'obligations are booleans, with no amounts');
 
--- With only proven turns left, the next message has complete context.
+-- Matching integration_key is not provider identity: still incomplete.
 update public.communication_messages set status = 'failed', failed_at = now(), error_code = 'provider_failed' where id in
   ('f4277002-1111-4111-8111-111111111111', 'f4277003-1111-4111-8111-111111111111');
 select public.record_communication_inbound_message('a1111111-1111-4111-8111-111111111111', 'whatsapp',
@@ -133,7 +133,7 @@ update public.crm_agent_jobs set status = 'processing', lease_token = 'f427a222-
 select is((select string_agg(t ->> 'text', ' | ') || ' / ' || (c ->> 'context_complete')
     from (select public.service_reserve_clef_reply_shadow('f4278111-1111-4111-8111-111111111111',
       'f427a222-1111-4111-8111-111111111111') as c) x, jsonb_array_elements(c -> 'turns') t group by c),
-  'Studio turn 1 | Is Friday still free? | Or Saturday? / true', 'proven turns alone are complete context');
+  'Studio turn 1 | Is Friday still free? | Or Saturday? / false', 'matching keys alone never complete a context');
 
 select * from finish(true);
 rollback;
