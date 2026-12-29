@@ -27,12 +27,16 @@ account, no freshness, the Today acknowledgement listed and never applied. A
 message recorded for this client but now in another client's conversation is
 counted as `relinked`, and a client whose only record that was stays a unit.
 
+`urgent` counts only records whose own `client_id` is the selected client, so
+another client's link stays a plain review count.
+
 ## Enumeration
 
 `crm_private.next_action_units(artist, after_kind, after_id, limit 1..200)` pages
 the unit set by `(kind, id)`: every client named by an enquiry, project, session,
 conversation, follow-up, email, Gmail activity or recorded message of the artist,
-and every conversation without a client. Same gate, ids only. `complete` covers
+and every conversation without a client. Same gate, ids only. The cursor is both
+values or neither, kind `client` or `conversation`; anything else is `22023`. `complete` covers
 one sweep: a unit created behind the cursor during paging waits for the next one.
 
 ## Queue candidate (test only)
@@ -43,7 +47,7 @@ The resolver is still test SQL, so this composer is not part of the migration.
 | Case | Row |
 |---|---|
 | resolver has an action | its primary rule; `review` set if records are unplaced |
-| unplaced move request or unconfirmed date in 7 days | `unplaced_urgent`, rank 10 |
+| unplaced move request or unconfirmed date in 7 days, naming this client | `unplaced_urgent`, rank 10 |
 | unplaced failed email or due follow-up, above anything resolved | `unplaced_urgent`, rank 30 or 70 |
 | only unplaced records | `record_unplaced`, review |
 | over the message bound | `fact_bound`, review |

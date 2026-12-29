@@ -1661,6 +1661,11 @@ begin
   if p_limit is null or p_limit not between 1 and 200 then
     raise exception 'page size must be 1 to 200' using errcode = '22023';
   end if;
+  -- half a cursor, or a foreign kind, would skip units and still say complete
+  if (p_after_kind is null) is distinct from (p_after_id is null)
+    or p_after_kind not in ('client','conversation')
+  then raise exception 'cursor needs both a unit kind and an id' using errcode = '22023';
+  end if;
   select coalesce(jsonb_agg(jsonb_build_object('kind', kind, 'id', id) order by n) filter (where n <= p_limit), '[]'),
     count(*) > p_limit
     into v_units, v_more
@@ -1722,8 +1727,10 @@ begin
         union all select 'email', id, project_id, enquiry_id, client_id, status = 'failed' from public.email_messages
           where artist_id = p_artist_id and status in ('failed','draft')) x
       where x.client_id = v_client or x.enquiry_id in (select id from e) or x.project_id in (select id from p)),
-  ref as (select x.kind, x.id, x.urgent, case
-        when x.client_id <> v_client then 'target_mismatch'
+  ref as (select x.kind, x.id,
+        -- urgency only from a record that itself names this client
+        coalesce(x.urgent and x.client_id = v_client, false) urgent, case
+        when x.client_id is not null and x.client_id is distinct from v_client then 'target_mismatch'
         when x.project_id is null and x.enquiry_id is null then
           case when x.kind = 'session' then 'no_unit'
                when not exists (select 1 from (
@@ -2098,6 +2105,27 @@ select ok(split_part(pg_temp.row_of(6), ' ', 1) = 'agreement_unproven' and pg_te
   like '%follow_up_due%', 'Q unplaced records keep the S1 order and the due follow-up listed');
 select throws_ok(format('select crm_private.next_action_units(%L, null, null, 201)', (select a from s2)),
   '22023', 'page size must be 1 to 200', 'Q bounded page');
+select throws_ok(format('select crm_private.next_action_units(%L, %L, %L::uuid)', s2.a, c.kind, c.id),
+  '22023', 'cursor needs both a unit kind and an id', 'Q malformed cursor: ' || c.name)
+from s2, (values ('id only', null, pg_temp.id(5)), ('kind only', 'client', null), ('foreign kind', 'project', pg_temp.id(5)),
+  ('empty kind', '', pg_temp.id(5))) c(name, kind, id);
+select is((crm_private.next_action_units(a, 'conversation', pg_temp.id(19))->>'complete')
+  || (crm_private.next_action_units(a, 'conversation', pg_temp.id(19))->'units')::text, 'true[]',
+  'Q a whole cursor resumes after it') from s2;
+-- other clients' due follow-up and failed email on client 5's project: counted, never urgent
+select set_config('request.jwt.claims', '{"role":"service_role"}', true);
+insert into public.email_messages (id, artist_id, client_id, project_id, to_email, subject, body, status, failed_at)
+  select pg_temp.id(52), a, pg_temp.id(6), pg_temp.id(25), 'na-6@example.test', 'Synthetic', 'Synthetic', 'failed', now()
+  from s2;
+select pg_temp.member();
+create function pg_temp.hot(client int) returns text language sql as $$
+  select string_agg((x->>'kind') || ':' || (x->>'count') || ':' || (x->>'urgent'), ' ' order by x->>'kind', x->>'reason')
+  from jsonb_array_elements(pg_temp.f('client', pg_temp.id(client))->'unresolved') x $$;
+select is(pg_temp.hot(5), 'email:2:0 follow_up:1:0', 'Q foreign links carry no urgency');
+select ok((select rule from pg_temp.sweep(200) where id = pg_temp.id(5)) <> 'unplaced_urgent'
+  and (select review from pg_temp.sweep(200) where id = pg_temp.id(5)), 'Q they stay a review flag only');
+select ok(pg_temp.hot(6) like '%follow_up:1:1%', 'Q the same client''s own unplaced due follow-up stays urgent');
+
 select throws_ok(format('select crm_private.next_action_units(%L)', pg_temp.id(70)),
   '42501', 'next-action facts are not available', 'Q no enumeration of an artist without membership');
 
