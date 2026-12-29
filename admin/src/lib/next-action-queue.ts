@@ -36,65 +36,86 @@ const object = (value: unknown): Record<string, unknown> =>
 const text = (value: unknown): string => typeof value === 'string' && value !== '' ? value : fail('missing text');
 const textOrNull = (value: unknown): string | null => value === null ? null : text(value);
 const texts = (value: unknown): string[] => Array.isArray(value) ? value.map(text) : fail('not a list');
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const ID = new RegExp(`^${UUID}$`);
+const TARGET = new RegExp(`^(project|enquiry|conversation|gmail|client):${UUID}$`);
+const match = (value: unknown, shape: RegExp): string =>
+  typeof value === 'string' && shape.test(value) ? value : fail('malformed id');
+const within = (value: unknown, min: number, max: number): number =>
+  Number.isSafeInteger(value) && (value as number) >= min && (value as number) <= max
+    ? value as number : fail('number out of range');
+// The order of next_action_units: kind, then id, both as plain code units.
+const later = (a: UnitRef, b: UnitRef) => a.kind > b.kind || (a.kind === b.kind && a.id > b.id);
 
 function unit(value: unknown): UnitRef {
   const { kind, id } = object(value);
-  return kind === 'client' || kind === 'conversation' ? { kind, id: text(id) } : fail('unknown unit kind');
+  return kind === 'client' || kind === 'conversation' ? { kind, id: match(id, ID) } : fail('unknown unit kind');
 }
 
 function row(value: unknown): QueueRow {
   const v = object(value);
   const review = typeof v.review === 'boolean' ? v.review : fail('review flag');
   const block = BLOCKS.includes(v.block as string) ? v.block as QueueBlock : fail('unknown block');
+  const rule = text(v.rule);
+  const rank = within(v.rank, 1, 99);
+  const also = texts(v.also);
+  const unplaced = v.unplaced === null ? null : within(v.unplaced, 0, Number.MAX_SAFE_INTEGER);
+  // Done is only what the server positively says is empty; anything else is checked.
+  const done = rule === 'nothing_open' && rank === 98 && !review && also.length === 0 && unplaced === 0;
   return {
     unit: unit(v.unit),
-    rule: text(v.rule),
-    rank: Number.isInteger(v.rank) ? v.rank as number : fail('rank'),
-    // A row that asks for review is never presented as done.
-    block: block === 'clear' && review ? 'review' : block,
+    rule,
+    rank,
+    block: block === 'clear' && !done ? 'review' : block,
     review,
-    also: texts(v.also),
-    unplaced: v.unplaced === null ? null : Number.isInteger(v.unplaced) ? v.unplaced as number : fail('unplaced'),
-    target: textOrNull(v.target),
-    conversationId: textOrNull(v.conversation_id),
+    also,
+    unplaced,
+    target: v.target === null ? null : match(v.target, TARGET),
+    conversationId: v.conversation_id === null ? null : match(v.conversation_id, ID),
     evidence: textOrNull(v.evidence),
     missing: v.missing === null ? null : texts(v.missing),
   };
 }
 
-/** One page, accepted whole or not at all: it must be about the artist asked for. */
-export function parseQueuePage(value: unknown, artistId: string): QueuePage {
+/**
+ * One page, accepted whole or not at all: the artist asked for, units strictly
+ * after the cursor, and a next cursor that is exactly the last unit read.
+ */
+export function parseQueuePage(value: unknown, artistId: string, after: UnitRef | null = null): QueuePage {
   const v = object(value);
   if (v.version !== 'next-action-queue.v1') fail('unknown version');
   if (v.artist_id !== artistId) fail('another artist');
   if (!Array.isArray(v.rows)) fail('rows');
   if (typeof v.complete !== 'boolean') fail('completeness');
   if (v.complete !== (v.next_after === null)) fail('cursor disagrees with completeness');
-  return { rows: (v.rows as unknown[]).map(row), next: v.complete ? null : unit(v.next_after) };
+  const rows = (v.rows as unknown[]).map(row);
+  let previous = after;
+  for (const item of rows) {
+    if (previous && !later(item.unit, previous)) fail('units out of order');
+    previous = item.unit;
+  }
+  if (v.complete) return { rows, next: null };
+  const last = rows[rows.length - 1];
+  if (!last) return fail('empty incomplete page');
+  const next = unit(v.next_after);
+  if (next.kind !== last.unit.kind || next.id !== last.unit.id) fail('cursor is not the last unit');
+  return { rows, next };
 }
 
 const key = (u: UnitRef) => `${u.kind}:${u.id}`;
 
 /**
- * Reads every page. A repeated unit or a cursor that does not move is an error;
- * hitting the page limit returns what was read, marked incomplete.
+ * Reads every page. A page that does not continue where the last one ended is an
+ * error; hitting the page limit returns what was read, marked incomplete.
  */
 export async function readQueue(read: ReadQueuePage, artistId: string, maxPages = 50): Promise<Queue> {
   const rows: QueueRow[] = [];
-  const seen = new Set<string>();
-  const cursors = new Set<string>();
   let after: UnitRef | null = null;
   for (let page = 0; page < maxPages; page += 1) {
-    const result: QueuePage = parseQueuePage(await read(artistId, after), artistId);
-    for (const item of result.rows) {
-      if (seen.has(key(item.unit))) fail('unit listed twice');
-      seen.add(key(item.unit));
-      rows.push(item);
-    }
+    const result: QueuePage = parseQueuePage(await read(artistId, after), artistId, after);
+    rows.push(...result.rows);
     after = result.next;
     if (!after) return { rows: sort(rows), complete: true };
-    if (cursors.has(key(after))) fail('cursor did not move');
-    cursors.add(key(after));
   }
   return { rows: sort(rows), complete: false };
 }

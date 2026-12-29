@@ -2078,7 +2078,10 @@ begin
           coalesce(min(case when (x->>'urgent')::int > 0 then case x->>'kind' when 'session' then 10 when 'email' then 30 else 70 end end), 99)
         into v_open, v_urgent
         from jsonb_array_elements(v_ans->'unresolved') x where x->>'kind' <> 'acknowledgement';
-      if v_urgent < coalesce(v_rank, 99) then v_rule := 'unplaced_urgent'; v_rank := v_urgent; v_review := true;
+      if v_urgent < coalesce(v_rank, 99) then
+        -- the placed duty it outranks stays listed
+        if v_rule is not null and v_rule <> 'closed' then v_also := v_also || to_jsonb(v_rule); end if;
+        v_rule := 'unplaced_urgent'; v_rank := v_urgent; v_review := true;
         v_block := 'review'; v_first := null; v_target := null;
       elsif v_rule is null and v_open > 0 then v_rule := 'record_unplaced'; v_rank := 65; v_review := true;
         v_block := 'review';
@@ -2160,8 +2163,9 @@ select throws_ok(format('select crm_private.next_action_units(%L)', pg_temp.id(7
   '42501', 'next-action facts are not available', 'Q no enumeration of an artist without membership');
 
 -- the S4 row shape, on the same synthetic data
-create temp table paged on commit drop as
-  select r from jsonb_array_elements(pg_temp.queue_page((select a from s2), null, null, 200)->'rows') r;
+create temp table paged_at on commit drop as select r, n from jsonb_array_elements(
+  pg_temp.queue_page((select a from s2), null, null, 200)->'rows') with ordinality x(r, n);
+create temp view paged as select r from paged_at;
 select is((select string_agg(distinct k, ',' order by k) from paged, jsonb_object_keys(r) k),
   'also,block,conversation_id,evidence,missing,rank,review,rule,target,unit,unplaced', 'S4 exact row keys');
 select is((select count(*)::int from paged where r->>'block' not in ('act','to_confirm','waiting','review','clear')
@@ -2174,6 +2178,12 @@ select is((select count(*)::int from paged p where p.r->>'conversation_id' is no
     where c->>'id' = p.r->>'conversation_id')), 0, 'S4 a conversation is only ever the unit''s own');
 select ok((select (r->>'block') = 'review' and r->>'target' is null
     from paged where r->'unit'->>'id' = pg_temp.id(9)::text), 'S4 an oversized unit claims no target');
+
+with p as (select pg_temp.queue_page((select a from s2), null, null, 2) doc)
+select ok((select doc->'next_after' = doc->'rows'->-1->'unit' from p), 'S4 the cursor is the last row''s unit');
+select is((select string_agg(x.r->'unit'->>'id', ' ' order by x.n) from paged_at x),
+  (select string_agg(x.r->'unit'->>'id', ' ' order by x.r->'unit'->>'kind' collate "C", x.r->'unit'->>'id') from paged_at x),
+  'S4 rows arrive in unit order');
 
 -- a client reaction is not a new message
 create temp table before_reaction on commit drop as select pg_temp.codes3('client', pg_temp.id(4)) codes;
@@ -2211,6 +2221,9 @@ select is((select rule || ' ' || rank from pg_temp.sweep(200) where id = pg_temp
 select is((select rule from pg_temp.sweep(200) where id = pg_temp.id(5)), 'reschedule_requested',
   'Q an urgent booking leads over the pause');
 select ok(pg_temp.codes3('client', pg_temp.id(5)) like '%on_hold%', 'Q and the pause stays listed');
+select ok((select r->>'rule' = 'unplaced_urgent' and r->'also' ? 'agreement_unproven' and r->'also' ? 'follow_up_due'
+    from jsonb_array_elements(pg_temp.queue_page((select a from s2), null, null, 200)->'rows') r
+    where r->'unit'->>'id' = pg_temp.id(6)::text), 'S4 the outranked primary stays in also');
 select set_config('request.jwt.claims', '{"role":"service_role"}', true);
 select throws_ok(format($q$insert into public.payment_transactions (idempotency_key, payment_request_id, artist_id,
     transaction_type, direction, amount, currency, status, occurred_at, recorded_by_kind)

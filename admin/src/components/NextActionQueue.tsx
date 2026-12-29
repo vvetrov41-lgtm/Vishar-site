@@ -84,9 +84,12 @@ export function NextActionQueue({ artistId, read, labelFor, language }: {
   if (failed) return <p role="alert">{copy.failed}</p>;
   if (!queue) return <p role="status">{copy.loading}</p>;
 
-  const rule = (code: string) => RULES[code]?.[language === 'ru' ? 1 : 0] ?? copy.unknown;
-  // An unknown rule is work to check, whatever block it arrived in.
-  const blockOf = (row: QueueRow): QueueBlock => (RULES[row.rule] ? row.block : 'review');
+  // Own keys only: a code such as "constructor" is unknown, not a label.
+  const known = (code: string) => Object.prototype.hasOwnProperty.call(RULES, code);
+  const rule = (code: string) => (known(code) ? RULES[code]![language === 'ru' ? 1 : 0] : copy.unknown);
+  // An unknown rule, primary or also, is work to check whatever block it arrived in.
+  const blockOf = (row: QueueRow): QueueBlock =>
+    known(row.rule) && (row.block === 'clear' || row.also.every(known)) ? row.block : 'review';
   const open = queue.rows.filter((row) => blockOf(row) !== 'clear');
   return (
     <section>
@@ -101,7 +104,7 @@ export function NextActionQueue({ artistId, read, labelFor, language }: {
               {rows.map((row) => (
                 <li key={`${row.unit.kind}:${row.unit.id}`}>
                   <strong>{labelFor(row.unit) ?? copy.unnamed}</strong>
-                  {' · '}{rule(row.rule)}
+                  {' · '}{row.rule === 'nothing_open' ? copy.unknown : rule(row.rule)}
                   {row.also.length > 0 && <small> {copy.also}: {row.also.map(rule).join(', ')}</small>}
                 </li>
               ))}

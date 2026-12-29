@@ -5,16 +5,18 @@ import { render, screen } from '@testing-library/react';
 import { NextActionQueue, nextActionQueueEnabled } from '../components/NextActionQueue';
 import { parseQueuePage, readQueue, QueueContractError } from '../lib/next-action-queue';
 
-const row = (id: string, over: Record<string, unknown> = {}) => ({
-  unit: { kind: 'client', id }, rule: 'reply_required', rank: 20, block: 'act', review: false, also: [],
+const uuid = (n: string) => `00000000-0000-4000-8000-${n.padStart(12, '0')}`;
+const row = (n: string, over: Record<string, unknown> = {}) => ({
+  unit: { kind: 'client', id: uuid(n) }, rule: 'reply_required', rank: 20, block: 'act', review: false, also: [],
   unplaced: 0, target: null, conversation_id: null, evidence: null, missing: null, ...over,
 });
 const page = (rows: unknown[], next: unknown = null, over: Record<string, unknown> = {}) => ({
   version: 'next-action-queue.v1', artist_id: 'artist-a', rows, complete: next === null, next_after: next, ...over,
 });
-const cursor = (id: string) => ({ kind: 'client', id });
+const cursor = (n: string) => ({ kind: 'client', id: uuid(n) });
+const clear = { rule: 'nothing_open', rank: 98, block: 'clear' };
 const show = (read: () => Promise<unknown>) => render(
-  <NextActionQueue artistId="artist-a" read={read} language="en" labelFor={(unit) => `Synthetic ${unit.id}`} />,
+  <NextActionQueue artistId="artist-a" read={read} language="en" labelFor={(unit) => `Synthetic ${Number(unit.id.slice(-12))}`} />,
 );
 
 afterEach(() => vi.unstubAllEnvs());
@@ -40,24 +42,64 @@ describe('next action queue', () => {
     ['unknown version', page([], null, { version: 'next-action-queue.v2' })],
     ['complete with a cursor', page([], null, { next_after: cursor('1') })],
     ['incomplete without a cursor', page([], null, { complete: false })],
-    ['unknown unit kind', page([row('1', { unit: { kind: 'project', id: '1' } })])],
+    ['unknown unit kind', page([row('1', { unit: { kind: 'project', id: uuid('1') } })])],
     ['absent field', page([row('1', { conversation_id: undefined })])],
+    ['empty incomplete page', page([], cursor('1'))],
+    ['cursor past the last unit', page([row('1')], cursor('2'))],
+    ['cursor before the last unit', page([row('1'), row('2')], cursor('1'))],
+    ['cursor of another kind', page([row('1')], { kind: 'conversation', id: uuid('1') })],
+    ['units out of order', page([row('2'), row('1')])],
+    ['unit twice', page([row('1'), row('1')])],
+    ['negative count', page([row('1', { unplaced: -1 })])],
+    ['fractional count', page([row('1', { unplaced: 0.5 })])],
+    ['rank zero', page([row('1', { rank: 0 })])],
+    ['rank beyond the table', page([row('1', { rank: 100 })])],
+    ['unit id', page([row('1', { unit: { kind: 'client', id: '1' } })])],
+    ['target', page([row('1', { target: 'project:1' })])],
+    ['conversation id', page([row('1', { conversation_id: 'constructor' })])],
   ])('refuses a page: %s', (_name, value) => {
     expect(() => parseQueuePage(value, 'artist-a')).toThrow(QueueContractError);
   });
 
-  it('pages in rank order and reports a capped read as incomplete', async () => {
+  it('pages in unit order, shows rank order and reports a capped read as incomplete', async () => {
     const pages = [page([row('2', { rank: 70 })], cursor('2')), page([row('3', { rank: 10 })])];
     const read = vi.fn(async () => pages[read.mock.calls.length - 1]);
     const queue = await readQueue(read, 'artist-a');
-    expect(queue.rows.map((item) => item.unit.id)).toEqual(['3', '2']);
+    expect(queue.rows.map((item) => item.unit.id)).toEqual([uuid('3'), uuid('2')]);
     expect(read).toHaveBeenLastCalledWith('artist-a', cursor('2'));
     expect((await readQueue(async () => page([row('2')], cursor('2')), 'artist-a', 1)).complete).toBe(false);
   });
 
-  it('refuses a unit listed twice and a cursor that does not move', async () => {
-    await expect(readQueue(async () => page([row('1')], cursor('1')), 'artist-a')).rejects.toThrow('twice');
-    await expect(readQueue(async () => page([], cursor('1')), 'artist-a')).rejects.toThrow('did not move');
+  it('refuses a later page that repeats or goes back', async () => {
+    for (const second of ['2', '1']) {
+      const pages = [page([row('2')], cursor('2')), page([row(second)])];
+      const read = vi.fn(async () => pages[read.mock.calls.length - 1]);
+      await expect(readQueue(read, 'artist-a')).rejects.toThrow('out of order');
+    }
+  });
+
+  it('is clear only on a positively empty nothing_open row', () => {
+    const block = (over: Record<string, unknown>) =>
+      parseQueuePage(page([row('1', { ...clear, ...over })]), 'artist-a').rows[0]!.block;
+    expect(block({})).toBe('clear');
+    for (const over of [{ rule: 'reply_required' }, { rule: 'constructor' }, { rank: 20 }, { review: true },
+      { also: ['follow_up_due'] }, { unplaced: 1 }, { unplaced: null }]) {
+      expect(block(over)).toBe('review');
+    }
+  });
+
+  it('surfaces prototype names, unknown extras and a contradicting clear row', async () => {
+    show(async () => page([
+      row('1', { rule: 'constructor', block: 'waiting' }),
+      row('2', { rule: 'on_hold', rank: 88, block: 'waiting', also: ['toString'] }),
+      row('3', { ...clear, also: ['follow_up_due'] }),
+      row('4', { ...clear, unplaced: 2 }),
+    ]));
+    expect(await screen.findByRole('heading', { name: 'To check' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Waiting' })).toBeNull();
+    expect(screen.getAllByRole('listitem')).toHaveLength(4);
+    expect(screen.getByText(/Also: Do the follow-up/)).toBeTruthy();
+    expect(screen.queryByText('Nothing open.')).toBeNull();
   });
 
   it('keeps a paused obligation, an unknown rule and a new question visible', async () => {
@@ -65,7 +107,7 @@ describe('next action queue', () => {
       row('1', { rule: 'on_hold', rank: 88, block: 'waiting', also: ['agreement_unproven', 'source_stale'] }),
       row('2', { rule: 'a_later_rule', block: 'clear' }),
       row('3'),
-      row('4', { rule: 'nothing_open', rank: 98, block: 'clear' }),
+      row('4', clear),
     ]));
     expect(await screen.findByText('Synthetic 3')).toBeTruthy();
     expect(screen.getByText(/Also: Confirm what is agreed, Check the source/)).toBeTruthy();
