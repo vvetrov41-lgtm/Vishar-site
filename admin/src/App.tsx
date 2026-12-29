@@ -4,7 +4,7 @@
 // active CRM profile is shown why, not a broken dashboard - and it is told the
 // same thing the database would enforce anyway.
 
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { AppShell } from './components/AppShell';
 import { LanguageSync } from './components/LanguageSync';
 import './components/AppShell.css';
@@ -21,6 +21,7 @@ import { matchRoute, useRouter } from './lib/router';
 import { captureEvent, screenForPath } from './lib/product-analytics';
 import { isPathAvailableOnSurface, useSurface } from './lib/surface';
 import { useSession } from './lib/session';
+import { nextActionQueueEnabled } from './lib/next-action-queue-flag';
 import { AccountPage } from './pages/AccountPage';
 import { MfaChallengePage } from './pages/MfaChallengePage';
 import { OwnerTwoFactorBanner } from './components/OwnerTwoFactorBanner';
@@ -124,6 +125,9 @@ function SignedOutRoutes() {
   if (path === '/signup') return <SignUpPage />;
   return <LoginPage />;
 }
+
+// Loaded only when the route below is reached in a build that turned it on.
+const NextActionsPage = lazy(() => import('./pages/NextActionsPage').then((page) => ({ default: page.NextActionsPage })));
 
 function Routes() {
   const { path } = useRouter();
@@ -238,6 +242,15 @@ function Routes() {
     return (
       <RequireCapability capability="viewSessions">
         <FocusedAppointmentPage appointmentId={appointmentDetail.id} />
+      </RequireCapability>
+    );
+  }
+
+  // Off by default: the path then falls through like any unknown one.
+  if (path === '/next-actions' && nextActionQueueEnabled()) {
+    return (
+      <RequireCapability capability="viewEnquiries">
+        <Suspense fallback={<LoadingState />}><NextActionsPage /></Suspense>
       </RequireCapability>
     );
   }

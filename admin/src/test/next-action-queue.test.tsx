@@ -2,7 +2,9 @@
 // on a failed, partial or foreign answer. Synthetic data only.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { NextActionQueue, nextActionQueueEnabled } from '../components/NextActionQueue';
+import { NextActionQueue } from '../components/NextActionQueue';
+import { createNextActionQueueApi } from '../lib/next-action-queue-api';
+import { nextActionQueueEnabled } from '../lib/next-action-queue-flag';
 import { parseQueuePage, readQueue, QueueContractError } from '../lib/next-action-queue';
 
 const uuid = (n: string) => `00000000-0000-4000-8000-${n.padStart(12, '0')}`;
@@ -22,14 +24,28 @@ const show = (read: () => Promise<unknown>) => render(
 afterEach(() => vi.unstubAllEnvs());
 
 describe('next action queue', () => {
-  it('is off by default and nothing imports the screen', () => {
+  it('is off by default and reached only through the flagged lazy route', () => {
     expect(nextActionQueueEnabled()).toBe(false);
     const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../test/**'],
       { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
-    const importers = Object.keys(sources)
-      .filter((file) => /['"][^'"]*(NextActionQueue|next-action-queue)['"]/.test(sources[file]!));
-    expect(Object.keys(sources).length).toBeGreaterThan(100);
-    expect(importers).toEqual(['../components/NextActionQueue.tsx']);
+    const importers = (name: string) => Object.keys(sources)
+      .filter((file) => new RegExp(`(from|import\\()\\s*['"][^'"]*/${name}['"]`).test(sources[file]!));
+    expect(importers('NextActionQueue')).toEqual(['../pages/NextActionsPage.tsx']);
+    expect(importers('NextActionsPage')).toEqual(['../App.tsx']);
+    expect(sources['../App.tsx']).toContain("path === '/next-actions' && nextActionQueueEnabled()");
+  });
+
+  it('calls only the queue function, with a whole cursor, and fails on an error', async () => {
+    const rpc = vi.fn(async (_name: string, _args: unknown) => ({ data: page([]), error: null as unknown }));
+    const api = createNextActionQueueApi({ rpc } as never);
+    await api.readNextActionQueuePage('artist-a', null);
+    await api.readNextActionQueuePage('artist-a', cursor('1') as never);
+    expect(rpc.mock.calls).toEqual([
+      ['read_next_action_queue', { p_artist_id: 'artist-a', p_after_kind: null, p_after_id: null }],
+      ['read_next_action_queue', { p_artist_id: 'artist-a', p_after_kind: 'client', p_after_id: uuid('1') }],
+    ]);
+    rpc.mockResolvedValueOnce({ data: null as never, error: { code: '42501', message: 'synthetic' } });
+    await expect(api.readNextActionQueuePage('artist-a', null)).rejects.toThrow();
   });
 
   it('keeps unknown values as null and never calls a review row done', () => {

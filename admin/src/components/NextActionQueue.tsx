@@ -1,11 +1,7 @@
-// Dormant read-only Next Action queue. Nothing imports this screen: mounting it
-// is a separate decision, and it stays off unless a build sets the flag.
-import { useEffect, useState } from 'react';
+// Dormant read-only Next Action queue. It is reachable only through the route
+// that a build adds when VITE_CRM_NEXT_ACTION_QUEUE_ENABLED is true.
+import { useEffect, useState, type ReactNode } from 'react';
 import { readQueue, type Queue, type QueueBlock, type QueueRow, type ReadQueuePage, type UnitRef } from '../lib/next-action-queue';
-
-export function nextActionQueueEnabled(): boolean {
-  return import.meta.env.VITE_CRM_NEXT_ACTION_QUEUE_ENABLED === 'true';
-}
 
 const RULES: Record<string, [string, string]> = {
   reschedule_requested: ['Offer a new time', 'Предложить новое время'],
@@ -64,7 +60,7 @@ type State = { artistId: string; queue: Queue | null; failed: boolean };
 export function NextActionQueue({ artistId, read, labelFor, language }: {
   artistId: string;
   read: ReadQueuePage;
-  labelFor: (unit: UnitRef) => string | null;
+  labelFor: (unit: UnitRef) => ReactNode;
   language: 'en' | 'ru';
 }) {
   const [state, setState] = useState<State>({ artistId, queue: null, failed: false });
