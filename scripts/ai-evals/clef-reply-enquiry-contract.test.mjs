@@ -115,5 +115,12 @@ const promised=[{speaker:'client',text:'Can we change the design?'},{speaker:'st
 assert.equal(pendingStudioFollowup(promised),true);
 assert.deepEqual(pick('Thanks.','no_new_enquiry',{relationship:'existing_enquiry',studioFollowupPending:true}),['unclear','server_rule','review','server_rule']);
 assert.equal(pendingStudioFollowup([{speaker:'studio',text:'I checked the design, all settled.'},{speaker:'client',text:'Thanks'}]),false);
-assert.equal(clefReplyEnquiryPlan(textGate).contract,'clef-reply-enquiry.2026-12-30-v4');
+assert.equal(clefReplyEnquiryPlan(textGate).contract,'clef-reply-enquiry.2026-12-30-v4.1');
 console.log('PASS v4 promise and existing-enquiry location guards');
+
+ // Paid real replay exposed a contradictory closure for an unconfirmed booking.
+const awaitingBooking={relationship:'existing_enquiry',confirmedBooking:false,contextComplete:true};
+assert.deepEqual(pick('Brilliant','existing_request',awaitingBooking,.049,.8307),['unclear','server_rule','existing_request','classified']);
+assert.deepEqual(pick('Brilliant','existing_request',{...awaitingBooking,confirmedBooking:true},.049,.8307),['no_reply_needed','classified','existing_request','classified']);
+assert.deepEqual(pick('Thank you','no_new_enquiry',awaitingBooking,.049,.8307),['no_reply_needed','classified','no_new_enquiry','classified']);
+console.log('PASS: unconfirmed existing booking kept under review, routine and confirmed unchanged.');
