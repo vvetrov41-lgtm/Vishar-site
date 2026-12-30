@@ -158,7 +158,7 @@ for (const [text, over, expected] of [
 }
 
 // Over the size limit the oldest turns are dropped and the same hold applies.
-const long = (speaker) => ({ speaker, text: 'я'.repeat(600) });
+const long = (speaker) => ({ speaker, text: 'я'.repeat(2000) });
 h = harness({ ...claim, relationship: 'known_client',
   turns: [long('client'), long('studio'), long('client'), long('studio'), { speaker: 'client', text: 'я'.repeat(2000) }] });
 let sent;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {CLEF_REPLY_MODEL,CLEF_REPLY_QUESTIONS,CLEF_REPLY_ENQUIRY_QUESTIONS,
-  clefReplyEnquiryPlan,selectClefReplyEnquiryShadow,normalizeClefReply} from '../../workers/lib/ai/clef-reply-state-candidate.js';
+  clefReplyEnquiryPlan,selectClefReplyEnquiryShadow,normalizeClefReply,pendingStudioFollowup} from '../../workers/lib/ai/clef-reply-state-candidate.js';
 
 // Synthetic expected outcomes/decoder vectors only; no model invocation or
 // measured classification claim. Text labels define the future eval intent.
@@ -108,3 +108,12 @@ for(const text of ['Where are you based?','Куда мне приехать за
   assert.deepEqual(pick(text,'review',booked).slice(2),['existing_request','server_rule'],text);
 assert.deepEqual(pick('Where are you based?','review',{relationship:'known_client'}).slice(2),['review','abstained']);
 console.log('PASS: 15 EN/RU synthetic vectors, combined six-question plan, independent reply preservation, reaction admission and fail-open validation.');
+
+// v4: explicit existing enquiry location and outstanding studio promise hold attention.
+assert.deepEqual(pick('Whereabouts are you located?','review',{relationship:'existing_enquiry',contextComplete:false}).slice(2),['existing_request','server_rule']);
+const promised=[{speaker:'client',text:'Can we change the design?'},{speaker:'studio',text:'I’ll have a think and get back to you.'},{speaker:'client',text:'Thanks.'}];
+assert.equal(pendingStudioFollowup(promised),true);
+assert.deepEqual(pick('Thanks.','no_new_enquiry',{relationship:'existing_enquiry',studioFollowupPending:true}),['unclear','server_rule','review','server_rule']);
+assert.equal(pendingStudioFollowup([{speaker:'studio',text:'I checked the design, all settled.'},{speaker:'client',text:'Thanks'}]),false);
+assert.equal(clefReplyEnquiryPlan(textGate).contract,'clef-reply-enquiry.2026-12-30-v4');
+console.log('PASS v4 promise and existing-enquiry location guards');
