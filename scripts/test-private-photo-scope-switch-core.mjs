@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {createCloudflareAdapter} from './private-photo-scope-protected-adapter.mjs';
 import {runScopeSwitch,scopePayload,digest,transition,ENABLE,SCOPE,verifyScopeForAdmit1} from './private-photo-scope-switch-core.mjs';
 const ids=Array.from({length:14},(_,i)=>'00000000-0000-4000-8000-'+String(i+1).padStart(12,'0'));
 const [priorId,priorDeploy,onId,onDeploy,offId,offDeploy,user,parent,image]=ids;
@@ -38,7 +39,7 @@ function fixture({unknown=false}={}){
    const r={id:deployment,strategy:'percentage',versions:[{version_id:id,percentage:100}]};receipts.set(deployment,r);return r;
   },deployment:async id=>receipts.get(id)
  };
- return {port,stats:()=>({uploads,promotes,active,latest,deployment}),stop:()=>{closed=false;stopped=true},versions,custody};
+ return {port,stats:()=>({uploads,promotes,active,latest,deployment}),stop:()=>{closed=false;stopped=true},versions,custody,setLatest:id=>{latest=id}};
 }
 const f=fixture(),onApproval=approval('on',tuple,priorId,priorDeploy);
 const on=await runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:f.port,clock:()=>now});
@@ -82,3 +83,26 @@ assert.equal(expiry.custody.length,1);assert.equal(expiry.custody[0].record.depl
 assert.throws(()=>scopePayload({...tuple,actor_profile_id:ids[10]},now),/scope_identity/);
 assert.throws(()=>scopePayload({...tuple,target_mode:'arbitrary'},now),/scope_identity/);
 console.log('PASS synthetic exact ON/STOP/OFF, immutable modules/other bindings, scoped owner refusal and unknown promotion no rollback/retry');
+
+// Actual failure class: prior API-created inert candidate was never promoted,
+// and only its exact scope differs from the live dormant source.
+const failedId=ids[11],failedAnnotation={...annotations,'workers/triggered_by':'create_version_api'};
+const recovery={id:failedId,annotations:failedAnnotation,scopeDigest:digest(token)};
+const recover=fixture();
+recover.versions.set(failedId,{...prior,id:failedId,bindings:transition(bare,token),annotations:failedAnnotation});
+recover.setLatest(failedId);
+const recovered=await runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:recover.port,previousInert:recovery,clock:()=>now});
+assert.equal(recovered.version,onId);assert.equal(recover.stats().promotes,1);assert.notEqual(recover.stats().active,failedId);
+const wrong=fixture();
+wrong.versions.set(failedId,{...prior,id:failedId,bindings:transition(bare,'wrong'),annotations:failedAnnotation});
+wrong.setLatest(failedId);
+await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:wrong.port,previousInert:recovery,clock:()=>now}),/prior_inert_scope_conflict/);
+assert.equal(wrong.stats().uploads,0);
+let request;
+const adapter=createCloudflareAdapter({env:{CLOUDFLARE_ACCOUNT_ID:'787a19ac4890ba7a114d44cabf085588',CLOUDFLARE_API_TOKEN:'synthetic'},pins,readActionProof:async()=>({}),fetchImpl:async(url,options)=>{request={url,options};return {ok:true,json:async()=>({success:true,result:{id:onId}})}}});
+assert.deepEqual(await adapter.uploadInert({main_module:'vishar-mcp.js',compatibility_date:config.compatibility_date,usage_model:'standard',modules,bindings:[{name:'existing',type:'inherit',version_id:priorId}],annotations:{'workers/tag':'b'.repeat(40),'workers/message':'synthetic version upload'}}),{id:onId});
+assert.match(request.url,/\/workers\/scripts\/vishar-mcp-production\/versions\?bindings_inherit=strict$/);
+assert.equal(request.options.method,'POST');assert.equal(request.options.headers['Content-Type'],undefined);
+const meta=JSON.parse(request.options.body.get('metadata'));assert.deepEqual(meta.bindings,[{name:'existing',type:'inherit',version_id:'latest'}]);
+for(const m of modules){const part=request.options.body.get(m.name);assert.equal(part.name,m.name);assert.equal(part.type,m.content_type);assert.equal(Buffer.from(await part.arrayBuffer()).toString('base64'),m.content_base64)}
+console.log('PASS documented multipart upload and exact inert candidate recovery');
