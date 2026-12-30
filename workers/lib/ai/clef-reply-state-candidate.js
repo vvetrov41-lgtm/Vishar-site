@@ -50,7 +50,7 @@ export function selectClefReplyShadow({mode='off',incumbentReplyState,admitted=f
 // Additive, unvalidated multi-axis contract. The historical reply-only decoder,
 // questions and benchmark are intentionally unchanged. One future call may
 // supply all six questions; there is no executor or second invocation here.
-export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-30-v4';
+export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-30-v4.1';
 export const CLEF_ENQUIRY_STATES = Object.freeze([
   'new_enquiry','existing_request','potential_enquiry','no_new_enquiry','review',
 ]);
@@ -194,6 +194,11 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
   }
   // An explicit studio follow-up is still actionable even after client courtesy.
   if(studioFollowupPending===true&&enquiryState==='no_new_enquiry'){ enquiryState='review'; enquiryStatus='server_rule'; }
+  // An active request on an enquiry without a confirmed booking is not a
+  // closed conversation merely because its latest acknowledgement is courteous.
+  if(replyState==='no_reply_needed'&&enquiryState==='existing_request'&&relationshipFact(relationship)==='existing_enquiry'&&confirmedBooking!==true){
+    replyState='unclear'; replyStatus='server_rule';
+  }
   // With earlier turns missing, the model's reading closes nothing. A deterministic
   // rule rests on the current text and server facts, so it stands.
   if(contextComplete!==true){
