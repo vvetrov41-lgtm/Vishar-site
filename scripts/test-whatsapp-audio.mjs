@@ -101,4 +101,34 @@ assert.equal(failRecords[1].args.p_error_code,'whatsapp_audio_inference_failed')
 assert.equal(failRecords[1].args.p_transcript,null);
 assert.ok(!JSON.stringify(failRecords).includes('sensitive provider body'));
 
+// A lying or absent HTTP length must not allow the stream to accumulate
+// more than the already verified Meta descriptor or hard 8 MiB cap.
+for (const contentLength of [null, '1']) {
+  let pulls = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(4 * 1024 * 1024);
+  const oversize = new ReadableStream({
+    pull(controller) {
+      pulls++;
+      if (pulls <= 4) controller.enqueue(chunk);
+      else controller.close();
+    },
+    cancel() { cancelled = true; },
+  }, {highWaterMark: 0});
+  const fake = async (url, init) => {
+    if (url.startsWith('https://graph.facebook.com/')) {
+      return Response.json({url:'https://lookaside.fbsbx.com/whatsapp?sig=synthetic',mime_type:'audio/ogg',file_size:8 * 1024 * 1024});
+    }
+    const headers = {'content-type':'audio/ogg'};
+    if (contentLength !== null) headers['content-length'] = contentLength;
+    return new Response(oversize,{headers});
+  };
+  const before = modelCalls;
+  await assert.rejects(transcribeWhatsappAudio(env,job,fake),
+    error => error.code === 'whatsapp_audio_too_large');
+  assert.equal(pulls,3,'read no further after crossing 8 MiB');
+  assert.equal(cancelled,true,'oversize body must be cancelled');
+  assert.equal(modelCalls,before,'oversize audio never reaches inference');
+}
+
 console.log('WhatsApp audio tests passed: token isolation, authenticated downloads, bounded inference, retries, safe failure codes, no sends.');

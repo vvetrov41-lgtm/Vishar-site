@@ -134,16 +134,41 @@ export async function transcribeWhatsappAudio(env, job, fetchImpl = fetch) {
   if (Number.isFinite(declaredSize) && declaredSize > MAX_AUDIO_BYTES) {
     failure('whatsapp_audio_too_large');
   }
-  let buffer;
-  try {
-    buffer = await media.arrayBuffer();
-  } catch {
-    failure('whatsapp_audio_download_failed');
+  // Match the shared communication-media drain's bounded stream pattern.
+  // Content-Length may be absent or understated: stop before retaining any
+  // chunk that exceeds either the verified Meta descriptor or the hard cap.
+  const reader = media.body?.getReader?.();
+  if (!reader) failure('whatsapp_audio_download_failed');
+  const chunks = [];
+  let total = 0;
+  const expectedSize = Number(descriptor.file_size);
+  for (;;) {
+    let step;
+    try {
+      step = await reader.read();
+    } catch {
+      failure('whatsapp_audio_download_failed');
+    }
+    if (step.done) break;
+    const chunk = step.value instanceof Uint8Array ? step.value : new Uint8Array(step.value);
+    if (chunk.byteLength > MAX_AUDIO_BYTES - total || chunk.byteLength > expectedSize - total) {
+      try { await reader.cancel(); } catch { /* the cap already decided */ }
+      failure(chunk.byteLength > MAX_AUDIO_BYTES - total
+        ? 'whatsapp_audio_too_large' : 'whatsapp_audio_size_mismatch');
+    }
+    chunks.push(chunk);
+    total += chunk.byteLength;
   }
-  if (buffer.byteLength < 1 || buffer.byteLength > MAX_AUDIO_BYTES
-      || buffer.byteLength !== Number(descriptor.file_size)) {
+  if (total < 1 || total !== expectedSize) {
     failure('whatsapp_audio_size_mismatch');
   }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const buffer = bytes.buffer;
 
   let result;
   try {
