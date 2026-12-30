@@ -29,9 +29,11 @@ const DENIED_CODES = /^(42501|28...|401|403|PGRST30[0-3])$/;
 
 /**
  * A timeout or a lost connection says nothing about access. A refusal, or
- * anything not recognised here, is still read as "no access".
+ * anything not recognised here, is still read as "no access". An explicit
+ * refusal wins over whatever its text says.
  */
 export function isTransientFailure(cause: unknown): boolean {
+  if (isAccessDenied(cause)) return false;
   const error = (cause as { cause?: unknown } | null)?.cause ?? cause;
   const { code, message } = (error ?? {}) as { code?: unknown; message?: unknown };
   if (typeof code === 'string' && code !== '') return TRANSIENT_CODES.test(code);
@@ -40,8 +42,10 @@ export function isTransientFailure(cause: unknown): boolean {
 
 /** The server said no: 42501, 401 or 403. */
 export function isAccessDenied(cause: unknown): boolean {
-  const { code, status } = (((cause as { cause?: unknown } | null)?.cause ?? cause) ?? {}) as { code?: unknown; status?: unknown };
-  return DENIED_CODES.test(String(code ?? '')) || status === 401 || status === 403;
+  return [cause, (cause as { cause?: unknown } | null)?.cause].some((error) => {
+    const { code, status } = (error ?? {}) as { code?: unknown; status?: unknown };
+    return DENIED_CODES.test(String(code ?? '')) || Number(status) === 401 || Number(status) === 403;
+  });
 }
 
 /**

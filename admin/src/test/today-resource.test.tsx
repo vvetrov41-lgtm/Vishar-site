@@ -30,7 +30,9 @@ describe('Today snapshots', () => {
   });
 
   it.each([
-    ['a refusal', { code: '42501' }], ['an expired token', { code: 'PGRST301' }], ['HTTP 403', { status: 403 }], ['an unrecognised failure', undefined],
+    ['a refusal', { code: '42501' }], ['an expired token', { code: 'PGRST301' }], ['HTTP 403', { status: 403 }],
+    ['HTTP 403 worded as an outage', { status: 403, message: 'service unavailable' }], ['HTTP 401 worded as a lost connection', { status: 401, message: 'Failed to fetch' }],
+    ['HTTP 403 with a timeout code', { status: 403, code: '57014' }], ['an unrecognised failure', undefined],
   ])('drops the snapshot after %s, on screen and for the next open', async (_name, cause) => {
     const api = {}; const loader = vi.fn().mockResolvedValueOnce('private').mockRejectedValue(Object.assign(new Error('no'), { cause }));
     const hook = renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader));

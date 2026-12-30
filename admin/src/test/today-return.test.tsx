@@ -31,7 +31,7 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
   const reads: string[] = [];
   let listener: (event: string, session: unknown) => void = () => {};
   const world = {
-    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, failures: {} as Record<string, unknown>, holdProfile: null as Promise<void> | null, reads,
+    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, failures: {} as Record<string, unknown>, holdProfile: null as Promise<void> | null, holdSession: null as Promise<void> | null, reads,
     session() {
       return world.role && { access_token: world.token, user: { id: PROFILES[world.role].id, email: PROFILES[world.role].email, email_confirmed_at: '2026-01-01T00:00:00Z' } };
     },
@@ -59,7 +59,7 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
     rpc: (name: string, args?: Record<string, unknown>) => active().rpc(name, args),
     storage: { from: (bucket: string) => (active() as any).storage.from(bucket) },
     auth: {
-      getSession: async () => ({ data: { session: world.session() }, error: null }),
+      getSession: async () => { await world.holdSession; return { data: { session: world.session() }, error: null }; },
       signInWithPassword: async () => ({ data: {}, error: null }),
       signOut: async () => { world.role = null; return { error: null }; },
       onAuthStateChange: (next: typeof listener) => { listener = next; return { data: { subscription: { unsubscribe: () => {} } } }; },
@@ -218,6 +218,24 @@ describe('one person at a time', () => {
     expect(screen.queryByText('Alpha row')).not.toBeInTheDocument();
     expect(document.querySelector('#password')).not.toBeNull();
   });
+
+  it.each([['SIGNED_OUT', null], ['SIGNED_IN', 'booking_manager'], ['TOKEN_REFRESHED', 'booking_manager']] as const)(
+    'takes the last person off the screen on %s before getSession answers', async (event, next) => {
+      const world = browser({ owner: { role: 'owner', todayPulse: pulse('Alpha row') }, booking_manager: { role: 'booking_manager', todayPulse: pulse('Beta row') } });
+      await screen.findByText('Alpha row');
+      await settle();
+      let answer!: () => void;
+      world.holdSession = new Promise((done) => { answer = done; });
+      world.role = next;
+      await world.emit(event);
+      expect(document.body.textContent).not.toContain('Alpha row');
+      expect(document.body.textContent).not.toContain(PROFILES.owner.display_name);
+      expect(document.querySelector('#password') !== null).toBe(next === null);
+      await act(async () => { answer(); });
+      if (next) expect(await screen.findByText('Beta row')).toBeVisible();
+      else { await settle(); expect(document.querySelector('#password')).not.toBeNull(); }
+      expect(document.body.textContent).not.toContain('Alpha row');
+    });
 
   it('never hands a snapshot or a view to another user or a late answer to the next one', async () => {
     const api = {};
@@ -532,6 +550,22 @@ describe('what a return to the tab reads again', () => {
     await comeBack();
     await settle();
     expect(screen.queryByText('Chase references')).not.toBeInTheDocument();
+  });
+
+  it.each([['refused', DENIED, false], ['timed out too', TIMEOUT, true]])('decides about finance rows by their own failure beside timeouts: %s', async (_name, failure, kept) => {
+    let fail = false;
+    const candidate = { id: 'e1', amount: 321, currency: 'GBP', occurred_at: '2026-09-01T07:00:00Z', status: 'candidate', confirmed: false, matched_payment_request: null, match_options: [],
+      suggested_payment_request: { payment_request_id: 'r1', client_name: 'Money Client', purpose: 'deposit', request_status: 'open', amount: 321, outstanding_amount: 321, currency: 'GBP', session_start_at: null, session_end_at: null } };
+    const world = browser({ owner: { role: 'owner', rpcHandlers: { list_monzo_reconciliation_candidates: (args) => (fail ? { data: null, error: failure }
+      : { data: args?.p_artist_id === VLADIMIR_ARTIST_ID ? [candidate] : [], error: null }) } } });
+    await waitFor(() => expect(document.body.textContent).toContain('Money Client'));
+    await settle();
+    fail = true;
+    world.failures = { projects: TIMEOUT, follow_ups: TIMEOUT, integration_outbox: TIMEOUT };
+    vi.setSystemTime(new Date('2026-09-01T08:01:00Z'));
+    await comeBack();
+    await settle();
+    expect(document.body.textContent?.includes('Money Client')).toBe(kept);
   });
 
   it('asks for an access check when only the client names are refused', async () => {

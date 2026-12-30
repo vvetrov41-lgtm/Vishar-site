@@ -258,6 +258,16 @@ export function SessionProvider({
     checked.current = null;
     renewAccess(null);
   }, [renewAccess]);
+  /** Takes the last person off the screen at once, before anything is asked about the next. */
+  const dropActor = useCallback((next: string | null) => {
+    forgetViewer(next);
+    setProfile(null);
+    setMemberships([]);
+    setAccount(null);
+    setEmail(null);
+    setMfaEnrolled(null);
+    setState(next === null ? 'signed_out' : 'loading');
+  }, [forgetViewer]);
   /** What the database has just confirmed this person may do. */
   const admit = useCallback((found: Profile, granted: ArtistMembership[]) => {
     const fingerprint = accessFingerprint(found, granted);
@@ -296,26 +306,12 @@ export function SessionProvider({
     const user = data?.session?.user;
     const userId = user?.id;
     if (!userId) {
-      forgetViewer(null);
-      setProfile(null);
-      setMemberships([]);
-      setAccount(null);
-      setEmail(null);
-      setState('signed_out');
+      dropActor(null);
       return;
     }
-    if (viewer.current !== userId) {
-      const switched = viewer.current !== null;
-      forgetViewer(userId);
-      if (switched) {
-        // Another account in this browser: nothing of the last one stays up.
-        setProfile(null);
-        setMemberships([]);
-        setAccount(null);
-        setMfaEnrolled(null);
-        setState('loading');
-      }
-    }
+    if (viewer.current === null) forgetViewer(userId);
+    // Another account in this browser: nothing of the last one stays up.
+    else if (viewer.current !== userId) dropActor(userId);
     setEmail(typeof user?.email === 'string' ? user.email : null);
     // The same person, already let in: a lost connection is not a withdrawal.
     const known = checked.current !== null;
@@ -433,7 +429,7 @@ export function SessionProvider({
       setAccount(null);
       setState('no_profile');
     }
-  }, [client, api, inviteMode, mfa, forgetViewer, admit]);
+  }, [client, api, inviteMode, mfa, forgetViewer, dropActor, admit]);
 
   useEffect(() => {
     void load();
@@ -442,11 +438,16 @@ export function SessionProvider({
       // The first check above already answers for the session found at start.
       if (event === 'INITIAL_SESSION') return;
       if (event === 'SIGNED_IN' && isSessionEcho(checked.current, session)) return;
-      if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') clearTodayCache();
+      // The event itself names who is signed in now. getSession may be slow, and
+      // the last person must not stay on screen until it answers.
+      const actor = session?.user?.id;
+      if (event === 'SIGNED_OUT') dropActor(null);
+      else if (actor && viewer.current !== null && actor !== viewer.current) dropActor(actor);
+      else if (event === 'USER_UPDATED') clearTodayCache();
       void load();
     });
     return () => data.subscription.unsubscribe();
-  }, [client, load]);
+  }, [client, load, dropActor]);
 
   // A refused read may mean access was withdrawn since the last check. Some
   // refusals are ordinary, so they cause at most one check a minute.

@@ -101,16 +101,23 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
 function tolerantReads() {
   let failure: unknown = null;
   let answered = false;
+  let gap = false;
+  const note = (cause: unknown) => {
+    noteFailure(cause);
+    if (failure === null || isTransientFailure(failure)) failure = cause;
+  };
   return {
+    /** The failure of a source that has its own notice on screen. */
+    note,
     async read<T>(request: Promise<T[]>): Promise<T[]> {
       try { const rows = await request; answered = true; return rows; }
       catch (cause) {
-        noteFailure(cause);
-        if (failure === null || isTransientFailure(failure)) failure = cause;
+        note(cause);
+        gap = true;
         return [];
       }
     },
-    get partial() { return failure !== null; },
+    get partial() { return gap; },
     orThrow() { if (failure !== null && !answered) throw failure; },
   };
 }
@@ -177,7 +184,7 @@ export function DashboardPage() {
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? sources.read(todayRequest('enquiries', () => api.listEnquiries({ artistId }))) : Promise.resolve([]),
       mayViewEnquiries ? sources.read(todayRequest('conversations', () => api.listConversations({ limit: 50 }))) : Promise.resolve([]),
-      mayViewEnquiries ? sources.read(todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { emailUnavailable = true; throw cause; })) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { sources.note(cause); emailUnavailable = true; return []; }) : Promise.resolve([]),
     ]);
     sources.orThrow();
 
@@ -222,12 +229,12 @@ export function DashboardPage() {
             && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
           readable.map((id) => api.listMonzoReconciliationCandidates(id).catch((cause: unknown) => {
-            noteFailure(cause);
+            sources.note(cause);
             candidatesUnavailable = true;
             return [];
           })),
         )).flat();
-      })()
+      })().catch((cause: unknown) => { sources.note(cause); candidatesUnavailable = true; return []; })
       : Promise.resolve([]);
 
     const [projects, followUps, failedJobs, acknowledgements, candidates] = await Promise.all([
@@ -235,7 +242,7 @@ export function DashboardPage() {
       can(role, 'viewFollowUps') ? sources.read(api.listFollowUps({ open: true, artistId })) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? sources.read(api.listFailedJobs(artistId)) : Promise.resolve([]),
       can(role, 'viewNotifications')
-        ? api.listAttentionAcknowledgements(artistId).catch((cause: unknown) => unread(cause) ?? [])
+        ? api.listAttentionAcknowledgements(artistId).catch((cause: unknown) => { sources.note(cause); return []; })
         : Promise.resolve([]),
       candidatesPromise,
     ]);
