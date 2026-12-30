@@ -113,8 +113,9 @@ export interface SessionValue {
   accessKey: string;
   /** Counts confirmed checks, so lists that access decides can follow them. */
   accessCheck: number;
-  /** Records which artists the database lists, and returns the key that holds from now on. */
-  confirmArtists: (artistIds: string[]) => string;
+  /** Records which artists the database listed for `askedUnder`, and returns the key
+   *  that holds from now on, or null when access has changed since the question. A list never read is null. */
+  confirmArtists: (artistIds: string[] | null, askedUnder: string) => string | null;
   /** The server's answer about this account: the user-facing role, whether it
    *  founded its own tenant, and whether it may delete itself. Null while it
    *  is loading, and after a read that failed - callers fall back to the
@@ -268,7 +269,9 @@ export function SessionProvider({
     setMemberships(granted);
     confirmed.current = granted;
   }, [renewAccess]);
-  const confirmArtists = useCallback((artistIds: string[]) => {
+  const confirmArtists = useCallback((artistIds: string[] | null, askedUnder: string) => {
+    if (askedUnder !== access.current.key) return null;
+    if (artistIds === null) return askedUnder;
     const artists = [...artistIds].sort().join(',');
     if (access.current.artists !== null && access.current.artists !== artists) {
       clearInboxCache();
@@ -411,7 +414,9 @@ export function SessionProvider({
       if (nextEnrolled !== undefined) setMfaEnrolled(nextEnrolled);
 
       if (!known) todayTiming('auth_ready', performance.now());
-      checked.current = { userId, token: data.session?.access_token ?? null, at: Date.now() };
+      checked.current = { userId, token: data.session?.access_token ?? null,
+        // Capabilities that could not be read after a role change are asked for on the next return.
+        at: nextMemberships === undefined && confirmed.current.length === 0 ? -Infinity : Date.now() };
       setAccessCheck((count) => count + 1);
       setState(inviteMode ? 'password_setup' : 'active');
     } catch (cause) {

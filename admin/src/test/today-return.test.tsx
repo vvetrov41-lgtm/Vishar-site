@@ -15,6 +15,7 @@ import { clearTodayCache, setTodayCacheOwner, trackTodayWrites, useTodayResource
 import { CLIENT_ID, KRISTINA_ARTIST_ID, MEMBERSHIPS, PROFILES, VLADIMIR_ARTIST_ID, createFakeClient, type FakeClientOptions } from './fixtures';
 
 const TIMEOUT = { code: '57014', message: 'canceling statement due to statement timeout' };
+const DENIED = { code: '42501', message: 'permission denied' };
 const pulse = (subject: string) => ({
   enabled: true, generated_at: '2026-09-01T08:00:00Z', artists: [], items: [{
     key: subject, kind: 'conflict', artist_id: VLADIMIR_ARTIST_ID, client_id: CLIENT_ID, subject,
@@ -30,7 +31,7 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
   const reads: string[] = [];
   let listener: (event: string, session: unknown) => void = () => {};
   const world = {
-    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, holdProfile: null as Promise<void> | null, reads,
+    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, failures: {} as Record<string, unknown>, holdProfile: null as Promise<void> | null, reads,
     session() {
       return world.role && { access_token: world.token, user: { id: PROFILES[world.role].id, email: PROFILES[world.role].email, email_confirmed_at: '2026-01-01T00:00:00Z' } };
     },
@@ -46,6 +47,12 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
         const fail = world.failProfile; const hold = world.holdProfile;
         query.maybeSingle = async () => { await hold; return fail ? { data: null, error: fail } : world.profile !== undefined ? { data: world.profile, error: null } : single(); };
         return query;
+      }
+      const failure = world.failures[table];
+      if (failure) {
+        const refused: any = new Proxy({}, { get: (_target, name) => (name === 'then'
+          ? (done: (value: unknown) => unknown) => Promise.resolve({ data: null, error: failure }).then(done) : () => refused) });
+        return refused;
       }
       return active().from(table);
     },
@@ -350,6 +357,65 @@ describe('the same person with changed access', () => {
     expect(after.filter((row) => row.selected !== null || row.artists === 2)).toEqual([]);
   });
 
+  // The old list may land at any point between the confirmed change and React's render of it.
+  it.each(Array.from({ length: 13 }, (_, ticks) => ticks))('ignores an artist list asked for under the previous access (%i ticks later)', async (ticks) => {
+    const slow = gate(); const rights = gate(); let mode: 'ok' | 'slow' | 'timeout' = 'ok';
+    const both = [{ id: VLADIMIR_ARTIST_ID, is_active: true, display_name: 'V' }, { id: KRISTINA_ARTIST_ID, is_active: true, display_name: 'K' }];
+    const seen: { key: string; selected: string | null; artists: number }[] = [];
+    let choose!: (id: string) => void;
+    const Probe = () => {
+      const scope = useArtistScope(); choose = scope.setSelectedArtistId;
+      seen.push({ key: useSession().accessKey, selected: scope.selectedArtistId, artists: scope.artists.length });
+      return null;
+    };
+    const Active = () => (useSession().state === 'active' ? <ArtistScopeProvider><Probe /></ArtistScopeProvider> : null);
+    const options: FakeClientOptions = { role: 'booking_manager', membershipOverrides: grant(true), rpcHandlers: { list_accessible_artists: async () => {
+      if (mode === 'timeout') return { data: null, error: TIMEOUT };
+      if (mode === 'slow') await slow.wait;
+      return { data: both, error: null };
+    } } };
+    const world = browser({ booking_manager: options }, <Active />);
+    await waitFor(() => expect(seen.at(-1)?.artists).toBe(2));
+    act(() => choose(KRISTINA_ARTIST_ID));
+    const { key } = seen.at(-1)!;
+    // The same access checked again: its list is still on the way when rights change.
+    mode = 'slow'; world.token = 't2';
+    await world.emit('TOKEN_REFRESHED');
+    await settle();
+    mode = 'timeout'; options.membershipOverrides = grant(false); world.token = 't3';
+    options.tableBarrier = { artist_memberships: rights.wait };
+    await world.emit('TOKEN_REFRESHED');
+    await settle();
+    await act(async () => {
+      rights.open();
+      for (let tick = 0; tick < ticks; tick += 1) await null;
+      slow.open();
+      for (let tick = 0; tick < 40; tick += 1) await null;
+    });
+    await settle();
+    const after = seen.filter((row) => row.key !== key);
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.filter((row) => row.selected !== null || row.artists > 0)).toEqual([]);
+  });
+
+  it('asks for capabilities again when they timed out after a role change', async () => {
+    const options: FakeClientOptions = { role: 'owner', todayPulse: pulse('Alpha row') };
+    const world = browser({ owner: options });
+    await screen.findByText('Alpha row');
+    options.failTable = 'artist_memberships';
+    world.profile = { ...PROFILES.owner, role: 'booking_manager' }; world.token = 't2';
+    await world.emit('TOKEN_REFRESHED');
+    await settle();
+    options.failTable = undefined;
+    const before = world.reads.filter((table) => table === 'artist_memberships').length;
+    await world.emit('SIGNED_IN');
+    await settle();
+    expect(world.reads.filter((table) => table === 'artist_memberships')).toHaveLength(before + 1);
+    await world.emit('SIGNED_IN');
+    await settle();
+    expect(world.reads.filter((table) => table === 'artist_memberships')).toHaveLength(before + 1);
+  });
+
   it('starts healing suggestions again and hides them once the role may not see them', async () => {
     const suggestion = { anchor_session_id: 's1', client_id: CLIENT_ID, client_name: 'Healed Client', project_title: null, last_session_at: '2026-08-01T10:00:00Z', days_since: 31, draft_message: 'How is it?' };
     const world = browser({ owner: { role: 'owner', todayPulse: pulse('Alpha row'), rpcHandlers: {
@@ -453,6 +519,31 @@ describe('what a return to the tab reads again', () => {
     await comeBack();
     await waitFor(() => expect(screen.queryByText(/Part of Today could not be read/)).not.toBeInTheDocument());
     expect(lanes.map((table) => seen(world, table))).toEqual(before.map((count, index) => count + (index === 1 ? 1 : 0)));
+  });
+
+  it('drops the old rows of a lane when a refusal comes beside a timeout', async () => {
+    const options: FakeClientOptions = { role: 'owner', tableRows: {} };
+    const world = browser({ owner: options });
+    await screen.findByText('Chase references');
+    await settle();
+    // Projects time out first; every other source of the lane is refused.
+    world.failures = { projects: TIMEOUT, follow_ups: DENIED, integration_outbox: DENIED };
+    vi.setSystemTime(new Date('2026-09-01T08:01:00Z'));
+    await comeBack();
+    await settle();
+    expect(screen.queryByText('Chase references')).not.toBeInTheDocument();
+  });
+
+  it('asks for an access check when only the client names are refused', async () => {
+    const world = browser({ owner: { role: 'owner', todayPulse: pulse('Alpha row') } });
+    await screen.findByText('Alpha row');
+    await settle();
+    const before = seen(world, 'profiles');
+    world.failures = { clients: DENIED };
+    vi.setSystemTime(new Date('2026-09-01T08:01:00Z'));
+    await comeBack();
+    await settle();
+    expect(seen(world, 'profiles')).toBe(before + 1);
   });
 
   it('says when the schedule came without names, and recovers', async () => {

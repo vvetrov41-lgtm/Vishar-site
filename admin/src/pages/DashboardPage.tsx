@@ -16,7 +16,7 @@ import { compactMoment, countTodayGroups, TODAY_GROUPS, clientGroupTitle, gather
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
-import { noteFailure } from '../lib/session-recheck';
+import { isTransientFailure, noteFailure } from '../lib/session-recheck';
 import { useTodayResource, useTodayView } from '../lib/today-resource';
 import { todayNavigationStart, todayRequest, todayTiming } from '../lib/today-performance';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
@@ -95,7 +95,8 @@ const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
 
 /**
  * Reads several sources so that one failing does not take the others with it.
- * Only when every one of them failed is there nothing to show.
+ * Only when every one of them failed is there nothing to show. A refusal among
+ * the failures speaks for the lane: a timeout beside it must not keep old rows.
  */
 function tolerantReads() {
   let failure: unknown = null;
@@ -103,12 +104,19 @@ function tolerantReads() {
   return {
     async read<T>(request: Promise<T[]>): Promise<T[]> {
       try { const rows = await request; answered = true; return rows; }
-      catch (cause) { noteFailure(cause); failure ??= cause; return []; }
+      catch (cause) {
+        noteFailure(cause);
+        if (failure === null || isTransientFailure(failure)) failure = cause;
+        return [];
+      }
     },
     get partial() { return failure !== null; },
     orThrow() { if (failure !== null && !answered) throw failure; },
   };
 }
+
+/** For an optional read: its loss is shown as a gap, but a refusal is still noticed. */
+function unread(cause: unknown): null { noteFailure(cause); return null; }
 
 export function DashboardPage() {
   const api = useApi();
@@ -156,7 +164,7 @@ export function DashboardPage() {
       const appointments = can(role, 'viewSessions')
         ? await todayRequest('appointments', () => api.listAppointments({ artistId: selectedArtistId ?? undefined, from: daysAgoIso(90) })) : [];
       // Times without names still say when the day starts.
-      const clients = await todayRequest('names', () => api.listClientsByIds(appointments.map((row) => row.client_id))).catch(() => null);
+      const clients = await todayRequest('names', () => api.listClientsByIds(appointments.map((row) => row.client_id))).catch(unread);
       return { appointments, clientNames: new Map((clients ?? []).map((row) => [row.id, row.full_name])), partial: clients === null };
     }, undefined, (answer) => answer.partial);
 
@@ -165,27 +173,28 @@ export function DashboardPage() {
   const coreState = useTodayResource<TodayCoreData>(api, readyKey, 'navigation', async () => {
     const artistId = selectedArtistId ?? undefined;
     const sources = tolerantReads();
+    let emailUnavailable = false;
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? sources.read(todayRequest('enquiries', () => api.listEnquiries({ artistId }))) : Promise.resolve([]),
       mayViewEnquiries ? sources.read(todayRequest('conversations', () => api.listConversations({ limit: 50 }))) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { noteFailure(cause); return null; }) : Promise.resolve([]),
+      mayViewEnquiries ? sources.read(todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { emailUnavailable = true; throw cause; })) : Promise.resolve([]),
     ]);
     sources.orThrow();
 
-    const emailThreads = groupEmailThreads(emailMessages ?? []);
+    const emailThreads = groupEmailThreads(emailMessages);
 
     // Resolve only names needed by the critical path. Project/follow-up-only
     // clients are resolved in the supplemental lane and merged later.
     const clients = await todayRequest('names', () => api.listClientsByIds([
       ...enquiries.map((enquiry) => enquiry.client_id),
       ...emailThreads.map((thread) => thread.client_id ?? ''),
-    ])).catch(() => null);
+    ])).catch(unread);
 
     return {
       enquiries,
       conversations,
       emailThreads,
-      emailUnavailable: emailMessages === null,
+      emailUnavailable,
       partial: sources.partial || clients === null,
       clientNames: new Map((clients ?? []).map((entry) => [entry.id, entry.full_name])),
     };
@@ -212,7 +221,8 @@ export function DashboardPage() {
           (membership) => membership.artist_id === id && membership.is_active
             && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
-          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => {
+          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch((cause: unknown) => {
+            noteFailure(cause);
             candidatesUnavailable = true;
             return [];
           })),
@@ -225,7 +235,7 @@ export function DashboardPage() {
       can(role, 'viewFollowUps') ? sources.read(api.listFollowUps({ open: true, artistId })) : Promise.resolve([]),
       can(role, 'viewIntegrationJobs') ? sources.read(api.listFailedJobs(artistId)) : Promise.resolve([]),
       can(role, 'viewNotifications')
-        ? api.listAttentionAcknowledgements(artistId).catch(() => [])
+        ? api.listAttentionAcknowledgements(artistId).catch((cause: unknown) => unread(cause) ?? [])
         : Promise.resolve([]),
       candidatesPromise,
     ]);
@@ -234,7 +244,7 @@ export function DashboardPage() {
     const clients = await api.listClientsByIds([
       ...projects.map((project) => project.client_id),
       ...followUps.map((followUp) => followUp.client_id ?? ''),
-    ]).catch(() => null);
+    ]).catch(unread);
 
     return {
       projects,
@@ -407,8 +417,8 @@ export function DashboardPage() {
   const staleSince = outdated.length ? Math.min(...outdated.map((state) => state.updatedAt)) : null;
   // The server list failing is not an error yet: the browser list replaces it.
   const fallbackError = [coreState, supplementalState, scheduleState].find((state) => state.error && !state.data && !state.loading)?.error ?? null;
-  const listPartial = serverPulse ? Boolean(coreData?.partial)
-    : fallbackReady && Boolean(coreData?.partial || supplementalData.partial);
+  // An enabled server pulse is complete by itself; the lanes beside it only enrich links.
+  const listPartial = !serverPulse && fallbackReady && Boolean(coreData?.partial || supplementalData.partial);
 
   const scheduleRows = (rows: Appointment[]) => (
     <div className="list">

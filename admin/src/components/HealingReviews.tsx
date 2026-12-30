@@ -16,6 +16,7 @@ import { useLanguage } from '../lib/i18n';
 import { Link } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
+import { noteFailure } from '../lib/session-recheck';
 import { useTodayResource } from '../lib/today-resource';
 import { OperationKeys } from '../lib/visit-outcome';
 import {
@@ -116,6 +117,7 @@ function HealingReviewsBlock({ artistIds, canDecide }: HealingReviewsProps) {
           followups: followups?.items ?? [],
         };
       } catch (cause) {
+        noteFailure(cause);
         // A membership without client or conversation access, or a database
         // without these functions yet, simply has nothing to show here.
         if (cause instanceof ReviewRequestError && (cause.refusal === 'unavailable' || cause.refusal === 'permission')) {

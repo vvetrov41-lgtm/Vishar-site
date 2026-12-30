@@ -61,7 +61,8 @@ export function ArtistScopeProvider({children}:{children:ReactNode}) {
       const active=accessible.filter(artist=>artist.is_active);
       // A different set of artists is different access: everything read before
       // is discarded together with the list.
-      const key=confirmArtists(active.map(artist=>artist.id));
+      const key=confirmArtists(active.map(artist=>artist.id),accessKey);
+      if(key===null)return;
       answered.current=`${key}|${accessCheck}`;
       setReadFor(key);setError(false);
       setArtists(active);
@@ -71,7 +72,9 @@ export function ArtistScopeProvider({children}:{children:ReactNode}) {
     }).catch((cause:unknown)=>{
       if(cancelled)return;
       if(again&&isTransientFailure(cause))return;
-      const key=again?confirmArtists([]):accessKey;
+      // The same key guard as above: a late failure says nothing about new access.
+      const key=confirmArtists(again?[]:null,accessKey);
+      if(key===null)return;
       answered.current=`${key}|${accessCheck}`;
       setReadFor(key);
       setArtists([]);setSelected(null);persist(null);setError(true);
