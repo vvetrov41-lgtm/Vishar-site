@@ -107,7 +107,7 @@ async function main(){
    join auth.sessions s on s.oauth_client_id=oc.id and s.user_id=p.id and (s.not_after is null or s.not_after>now())
    where p.id=${u}::uuid and p.role='owner' and p.is_active
    and (select count(*) from public.profiles p2 where p2.role='owner' and p2.is_active)=1
-   and crm_private.capability_from_grant(p.role,a.access_level,a.can_view_finance,a.can_manage_finance,a.can_manage_sessions,a.can_manage_integrations,'manage')
+   and a.access_level <> 'read_only'::public.artist_access_level
    and exists(select 1 from auth.refresh_tokens rt where rt.session_id=s.id and rt.revoked=false)
    and o.id=${sqlQuote(metadata.object_id)}::uuid and to_jsonb(o)->>'version'=${sqlQuote(metadata.object_version)}
    and o.updated_at=${sqlQuote(metadata.object_updated_at)}::timestamptz and o.metadata->>'size'=${sqlQuote(metadata.byte_size)}
