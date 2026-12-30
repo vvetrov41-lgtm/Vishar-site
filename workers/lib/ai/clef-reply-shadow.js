@@ -10,7 +10,7 @@
 // depend on it.
 
 import {
-  CLEF_ENQUIRY_CONTRACT, CLEF_REPLY_MODEL, clefReplyEnquiryPlan, selectClefReplyEnquiryShadow,
+  CLEF_ENQUIRY_CONTRACT, CLEF_REPLY_MODEL, clefReplyEnquiryPlan, selectClefReplyEnquiryShadow, pendingStudioFollowup,
 } from './clef-reply-state-candidate.js';
 import { explicitClientContactBoundary } from '../crm-agent.js';
 import { accountNeuronReader, hasNeuronHeadroom } from './clef-account-usage.js';
@@ -101,6 +101,7 @@ export async function runClefReplyShadow(env, job, supabase, facts,
     const { shadow } = selectClefReplyEnquiryShadow({
       ...admitted, text: claim.turns.at(-1).text, confirmedBooking: claim.has_confirmed_booking,
       contextComplete, candidateResult,
+      studioFollowupPending: claim.has_open_follow_up || pendingStudioFollowup(request.state.turns),
       clientInitiates: explicitClientContactBoundary(
         [{ source: 'communication', direction: 'inbound', text: claim.turns.at(-1).text }]) === 'client_initiates',
       openObligation: claim.has_upcoming_booking || claim.has_confirmed_booking || claim.has_pending_booking
