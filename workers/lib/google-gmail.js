@@ -93,6 +93,8 @@ async function openToken(value, secret) {
     || parsed.refresh_token.length < 8
     || parsed.refresh_token.length > 8192
     || !hasRequiredScopes(parsed.scope)
+    || (Object.hasOwn(parsed, 'provider_subject_digest')
+      && (typeof parsed.provider_subject_digest !== 'string' || !/^[a-f0-9]{64}$/.test(parsed.provider_subject_digest)))
   ) {
     throw new Error('gmail_token_envelope_invalid');
   }
