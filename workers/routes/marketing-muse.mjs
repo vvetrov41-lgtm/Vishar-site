@@ -63,16 +63,23 @@ export async function handleMuseM08Request(request,env,{fetchImpl=fetch,clock=Da
  if(env?.MUSE_M08_RECEIVE_ENABLED!=='true'||!isMuseM08Path(request))return response(404,{code:'not_found'});
  const url=new URL(request.url);
  if(url.protocol!=='https:'||url.search||request.method!=='POST')return response(404,{code:'not_found'});
- const auth=request.headers.get('authorization')||'';
- const credential=auth.startsWith('Bearer ')?auth.slice(7):'';
- if(credential.length<32||credential.length>512||/[^\x21-\x7e]/.test(credential))return response(401,{code:'unauthorized'});
  try{
+  // The platform rate-limit namespace counts per Cloudflare location.
+  // One server-owned coarse key covers both paths without trusting headers
+  // or generating a separate bucket for each unverified token. It also
+  // bounds requests without an authorization header. Fail closed.
+  const limiter=env.PUBLIC_WRITE_RATE_LIMIT;
+  if(typeof limiter?.limit!=='function')return unavailable();
+  const preAuth=await limiter.limit({key:'muse-m08-preauth:v1'});
+  if(preAuth?.success===false)return response(429,{code:'rate_limited'});
+  if(preAuth?.success!==true)return unavailable();
+  const auth=request.headers.get('authorization')||'';
+  const credential=auth.startsWith('Bearer ')?auth.slice(7):'';
+  if(credential.length<32||credential.length>512||/[^\x21-\x7e]/.test(credential))return response(401,{code:'unauthorized'});
   const now=clock();
   if(!Number.isSafeInteger(now)||now<=0)return unavailable();
   const resolved=await resolveCredential(env,credential,now);
   if(!resolved)return response(401,{code:'unauthorized'});
-  const limiter=env.PUBLIC_WRITE_RATE_LIMIT;
-  if(typeof limiter?.limit!=='function')return unavailable();
   const limited=await limiter.limit({key:'muse-m08:'+resolved.credentialId});
   if(limited?.success===false)return response(429,{code:'rate_limited'});
   if(limited?.success!==true)return unavailable();

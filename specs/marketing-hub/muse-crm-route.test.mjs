@@ -27,9 +27,9 @@ test('disabled and unexpected paths never read request or call DB',async()=>{
  for(const r of [req('unknown'),req('admit','',{},'GET'),req('admit',JSON.stringify(input),{},'POST','?mode=reconcile')])assert.equal((await active.run(r)).status,404);
  assert.equal(h.calls.length+active.calls.length+h.limits.length+active.limits.length,0);
 });
-test('invalid token and missing or malformed binding have no limiter or DB access',async()=>{
+test('invalid token and missing or malformed binding use only pre-auth budget, no DB access',async()=>{
  for(const [patch,r] of [[{},req('admit',JSON.stringify(input),{authorization:'Bearer '+'x'.repeat(40)})],[{MUSE_M08_BINDING:undefined},req()],[{MUSE_M08_BINDING:'{}'},req()],[{MUSE_M08_BINDING:JSON.stringify({...config,ownership:[{...mapping,active:false,binding_epoch:1,effective_from_ms:bound}]})},req()]]){
-  const h=harness(patch);assert.equal((await h.run(r)).status,401);assert.equal(h.calls.length+h.limits.length,0);
+  const h=harness(patch);assert.equal((await h.run(r)).status,401);assert.equal(h.calls.length,0);assert.deepEqual(h.limits,[{key:'muse-m08-preauth:v1'}]);
  }
 });
 test('limiter fail closed, bounded actual body and exact content type',async()=>{
@@ -59,4 +59,43 @@ test('slow streaming body is bounded and cannot invoke RPC',async()=>{
  const body=new ReadableStream({cancel(){cancelled=true;}});
  const request=new Request('https://synthetic.example/internal/marketing-muse/v1/admit',{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body,duplex:'half'});
  const res=await h.run(request);assert.equal(res.status,408);assert.equal(cancelled,true);assert.equal(h.calls.length,0);
+});
+
+test('pre-auth budget is shared by admit/reconcile and cannot be keyed by attacker inputs',async()=>{
+ const h=harness();
+ for(const [mode,headers] of [
+  ['admit',{authorization:'Bearer '+'x'.repeat(40),'CF-Connecting-IP':'192.0.2.1'}],
+  ['reconcile',{authorization:'Bearer '+'y'.repeat(40),'CF-Connecting-IP':'192.0.2.2'}],
+  ['admit',{authorization:''}],
+ ])assert.equal((await h.run(req(mode,JSON.stringify(input),headers))).status,401);
+ assert.equal(h.limits.length,3);
+ assert.deepEqual(h.limits,[{key:'muse-m08-preauth:v1'},{key:'muse-m08-preauth:v1'},{key:'muse-m08-preauth:v1'}]);
+ assert.equal(h.calls.length,0);
+});
+
+test('pre-auth denial never accesses credential binding, authorization, body, clock or DB',async()=>{
+ for(const mode of ['admit','reconcile'])for(const [limiter,status] of [
+  [undefined,503],[{limit:async()=>({success:false})},429],
+  [{limit:async()=>({})},503],[{limit:async()=>{throw Error('synthetic');}},503],
+ ]){
+  const touched=[];
+  const r=req(mode);
+  const request={url:r.url,method:r.method,get headers(){touched.push('headers');throw Error('must not read');},get body(){touched.push('body');throw Error('must not read');}};
+  const env={MUSE_M08_RECEIVE_ENABLED:'true',PUBLIC_WRITE_RATE_LIMIT:limiter,get MUSE_M08_BINDING(){touched.push('binding');throw Error('must not read');}};
+  const res=await handleMuseM08Request(request,env,{clock:()=>{touched.push('clock');return now;},dbFactory:()=>{touched.push('db');throw Error('must not access');}});
+  assert.equal(res.status,status);
+  assert.deepEqual(touched,[]);
+ }
+});
+
+test('authorised requests use distinct pre-auth and existing credential budgets',async()=>{
+ const h=harness();
+ assert.equal((await h.run(req())).status,201);
+ assert.deepEqual(h.limits,[{key:'muse-m08-preauth:v1'},{key:'muse-m08:'+principal.credentialId}]);
+ assert.equal(h.calls.length,1);
+ let calls=0;
+ const limited=harness({PUBLIC_WRITE_RATE_LIMIT:{limit:async()=>({success:++calls===1})}});
+ assert.equal((await limited.run(req('reconcile'))).status,429);
+ assert.equal(calls,2);
+ assert.equal(limited.calls.length,0);
 });
