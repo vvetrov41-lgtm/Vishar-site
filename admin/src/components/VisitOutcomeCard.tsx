@@ -5,6 +5,7 @@ import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
 import { formatDateTime, formatMoney } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { Link } from '../lib/router';
+import { isTransientFailure } from '../lib/session-recheck';
 import { useApi, useOptionalSession } from '../lib/session';
 import { canAccess } from '../lib/permissions';
 import { suggestSessionPrice, type ArtistSessionPricing } from '../lib/session-pricing';
@@ -48,7 +49,12 @@ export interface VisitOutcomeCardProps {
   onSaved?: () => void;
 }
 
-export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode = 'today', onSaved }: VisitOutcomeCardProps) {
+/** Changed access is a new card: finance, a filled-in form and late answers of the old one go. */
+export function VisitOutcomeCard(props: VisitOutcomeCardProps) {
+  return <VisitOutcome key={useOptionalSession()?.accessKey} {...props} />;
+}
+
+function VisitOutcome({ sessionId, subject, at, appointmentType, mode = 'today', onSaved }: VisitOutcomeCardProps) {
   const api = useApi();
   const { language } = useLanguage();
   const copy = COPY[language];
@@ -78,6 +84,20 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
   const [followDate, setFollowDate] = useState('');
   const [closeEnquiry, setCloseEnquiry] = useState(false);
 
+  const allowed = useRef<string | null>(null);
+  /** Nothing entered or suggested under other rights is kept. */
+  function startOver() {
+    setPricing(null);
+    setStep('ask');
+    setPrice('');
+    setReceived('');
+    setMethod(null);
+    setOutside(false);
+    setNotes('');
+    setError(null);
+    setFieldError(null);
+  }
+
   useEffect(() => {
     let cancelled = false;
     setLoadError(null);
@@ -86,6 +106,9 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
     const read = () => api.getVisitOutcomeContext(sessionId);
     (mode === 'today' ? sharedTodayRead(api, `visit:${sessionId}`, read) : read()).then(async (data) => {
       if (cancelled) return;
+      const can = JSON.stringify(data.can);
+      if (allowed.current !== null && allowed.current !== can) startOver();
+      allowed.current = can;
       setContext(data);
       if (data.outcome?.state === 'confirmed') setStep((current) => (current === 'ask' ? 'saved' : current));
       if (data.can.view_finance && TATTOO_TYPES.includes(data.session.appointment_type)) {
@@ -96,6 +119,8 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
       }
     }).catch((reason) => {
       if (cancelled) return;
+      // Only a timeout or a lost connection leaves the last answer on screen.
+      if (!isTransientFailure(reason)) { startOver(); setContext(null); }
       if (reason instanceof VisitOutcomeError && reason.refusal === 'unavailable') setUnavailable(true);
       setLoadError(reason instanceof Error ? reason.message : copy.loadFailed);
     });

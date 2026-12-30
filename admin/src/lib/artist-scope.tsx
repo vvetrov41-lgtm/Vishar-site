@@ -1,10 +1,11 @@
 // Central usability scope for artist-owned CRM records.
 // RLS remains the security boundary; options come only from the database RPC.
 import {
-  createContext, useCallback, useContext, useEffect, useMemo, useState,
+  createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState,
   type ReactNode,
 } from 'react';
 import { useSession } from './session';
+import { isTransientFailure } from './session-recheck';
 import type { Artist } from './types';
 
 export const ARTIST_SCOPE_STORAGE_KEY = 'vishar-crm-artist-scope';
@@ -30,32 +31,53 @@ function persist(value: string | null) {
 }
 
 export function ArtistScopeProvider({children}:{children:ReactNode}) {
-  const {state,api}=useSession();
-  const [artists,setArtists]=useState<Artist[]>([]);
-  const [selectedArtistId,setSelected]=useState<string|null>(null);
-  const [loading,setLoading]=useState(state === 'active');
+  const {state,api,accessKey,accessCheck,confirmArtists}=useSession();
+  const [known,setArtists]=useState<Artist[]>([]);
+  const [chosen,setSelected]=useState<string|null>(null);
+  const [reading,setLoading]=useState(state === 'active');
+  // The access the list was read under. Under any other it does not exist yet,
+  // from the very first render, so no child can use an artist that was lost.
+  const [readFor,setReadFor]=useState<string|null>(null);
+  const answered=useRef<string|null>(null);
+  const current=readFor===accessKey;
+  const loading=reading||(state==='active'&&!current);
+  const artists=useMemo(()=>(current?known:[]),[current,known]);
+  const selectedArtistId=current?chosen:null;
   const [error,setError]=useState(false);
 
   useEffect(()=>{
     let cancelled=false;
     if(state!=='active'||!api){
-      setArtists([]);setSelected(null);setLoading(false);setError(false);
+      setArtists([]);setSelected(null);setLoading(false);setError(false);setReadFor(null);answered.current=null;
       return ()=>{cancelled=true;};
     }
-    setLoading(true);setError(false);
+    const check=`${accessKey}|${accessCheck}`;
+    if(answered.current===check)return ()=>{cancelled=true;};
+    // The same access checked again: the list is confirmed behind the screen.
+    const again=answered.current!==null&&answered.current.startsWith(`${accessKey}|`);
+    if(!again){setLoading(true);setError(false);}
     void api.listAccessibleArtists().then(accessible=>{
       if(cancelled)return;
       const active=accessible.filter(artist=>artist.is_active);
+      // A different set of artists is different access: everything read before
+      // is discarded together with the list.
+      const key=confirmArtists(active.map(artist=>artist.id));
+      answered.current=`${key}|${accessCheck}`;
+      setReadFor(key);setError(false);
       setArtists(active);
       const persisted=readPersisted();
       if(persisted&&active.some(artist=>artist.id===persisted))setSelected(persisted);
       else { setSelected(null); persist(null); }
-    }).catch(()=>{
+    }).catch((cause:unknown)=>{
       if(cancelled)return;
+      if(again&&isTransientFailure(cause))return;
+      const key=again?confirmArtists([]):accessKey;
+      answered.current=`${key}|${accessCheck}`;
+      setReadFor(key);
       setArtists([]);setSelected(null);persist(null);setError(true);
     }).finally(()=>{if(!cancelled)setLoading(false);});
     return ()=>{cancelled=true;};
-  },[state,api]);
+  },[state,api,accessKey,accessCheck,confirmArtists]);
 
   const setSelectedArtistId=useCallback((artistId:string|null)=>{
     const valid=artistId===null||artists.some(artist=>artist.id===artistId);
@@ -65,7 +87,11 @@ export function ArtistScopeProvider({children}:{children:ReactNode}) {
 
   const value=useMemo(()=>({artists,selectedArtistId,loading,error,setSelectedArtistId}),
     [artists,selectedArtistId,loading,error,setSelectedArtistId]);
-  return <ArtistScopeContext.Provider value={value}>{children}</ArtistScopeContext.Provider>;
+  return <ArtistScopeContext.Provider value={value}>
+    {/* Every screen starts afresh under changed access: no form, answer or running
+        effect from before may carry over. */}
+    <Fragment key={accessKey}>{children}</Fragment>
+  </ArtistScopeContext.Provider>;
 }
 export function useArtistScope(): ArtistScopeValue {
   const value=useContext(ArtistScopeContext);

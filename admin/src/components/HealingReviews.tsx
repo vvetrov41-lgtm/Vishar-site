@@ -14,7 +14,8 @@ import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
 import { Link } from '../lib/router';
-import { useApi } from '../lib/session';
+import { useApi, useSession } from '../lib/session';
+import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 import { useTodayResource } from '../lib/today-resource';
 import { OperationKeys } from '../lib/visit-outcome';
 import {
@@ -73,7 +74,14 @@ function ChannelChoice({ id, options, value, onChange, disabled, stage }: {
   </div>;
 }
 
-export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; canDecide: boolean }) {
+interface HealingReviewsProps { artistIds: string[]; canDecide: boolean }
+
+/** Changed access is a new block: lists, drafts and late answers of the old one go. */
+export function HealingReviews(props: HealingReviewsProps) {
+  return <HealingReviewsBlock key={useSession().accessKey} {...props} />;
+}
+
+function HealingReviewsBlock({ artistIds, canDecide }: HealingReviewsProps) {
   const api = useApi();
   const { t, language } = useLanguage();
   const [open, setOpen] = useState<Open>(null);
@@ -88,7 +96,7 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
 
   // Kept with the rest of Today, per user and artist, so the block is already
   // there on return. Only the newest answer for this exact scope is shown.
-  const { data, error: readError, reload: load } = useTodayResource<{ lists: ArtistLists[]; failed: boolean }>(api, scope, 'healing', async () => {
+  const { data, error: readError, reload: load, refresh } = useTodayResource<{ lists: ArtistLists[]; failed: boolean }>(api, scope, 'healing', async () => {
     const ids = scope ? scope.split(',') : [];
     const results = await Promise.all(ids.map(async (artistId): Promise<ArtistLists | 'unavailable' | 'failed'> => {
       try {
@@ -120,7 +128,8 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
       lists: results.filter((row): row is ArtistLists => typeof row === 'object'),
       failed: results.includes('failed'),
     };
-  });
+  }, undefined, (answer) => answer.failed);
+  useAppointmentResponseRefresh(() => { void refresh(); }, !busy && !open && !uncertain);
   const lists = data?.lists ?? null;
   const loadError = Boolean(data?.failed || readError);
 

@@ -18,7 +18,7 @@ import {
   type ReactNode,
 } from 'react';
 import { clearTodayCache, setTodayCacheOwner, trackTodayWrites } from './today-resource';
-import { isSessionEcho, isTransientFailure, type CheckedAccess } from './session-recheck';
+import { accessFingerprint, isSessionEcho, isTransientFailure, onAccessDenied, type CheckedAccess } from './session-recheck';
 import { todayTiming } from './today-performance';
 import { apiMessage, createApi, type Api, type CrmClient } from './api';
 import { createAccountApi, type AccountApi, type AccountOverview } from './account-api';
@@ -107,6 +107,14 @@ export interface SessionValue {
   checkinHost?: CheckinHostFactory;
   checkinDue?: CheckinDueReader;
   memberships: ArtistMembership[];
+  /** Names the confirmed access: it changes with the person, their role or
+   *  capabilities, or the artists they reach. Anything read under another key
+   *  must not be shown. */
+  accessKey: string;
+  /** Counts confirmed checks, so lists that access decides can follow them. */
+  accessCheck: number;
+  /** Records which artists the database lists, and returns the key that holds from now on. */
+  confirmArtists: (artistIds: string[]) => string;
   /** The server's answer about this account: the user-facing role, whether it
    *  founded its own tenant, and whether it may delete itself. Null while it
    *  is loading, and after a read that failed - callers fall back to the
@@ -138,6 +146,8 @@ export interface SessionValue {
   mfaEnrolled: boolean | null;
   verifyMfa: (code: string) => Promise<void>;
 }
+
+const DENIAL_RECHECK_MS = 60_000;
 
 const SessionContext = createContext<SessionValue | null>(null);
 
@@ -222,17 +232,51 @@ export function SessionProvider({
   // not land after a sign-out or an account switch.
   const checks = useRef(0);
   const viewer = useRef<string | null>(null);
+  const role = useRef<string | null>(null);
+  const confirmed = useRef<ArtistMembership[]>([]);
   const checked = useRef<CheckedAccess | null>(null);
-  /** Drops everything remembered for the previous person. */
+  const access = useRef<{ generation: number; key: string; fingerprint: string | null; artists: string | null }>(
+    { generation: 0, key: '0', fingerprint: null, artists: null });
+  const [accessKey, setAccessKey] = useState('0');
+  const [accessCheck, setAccessCheck] = useState(0);
+  /** Starts a new generation: nothing read before it, or still on its way, is used after. */
+  const renewAccess = useCallback((fingerprint: string | null, artists: string | null = null) => {
+    const generation = access.current.generation + 1;
+    const key = String(generation);
+    access.current = { generation, key, fingerprint, artists };
+    setTodayCacheOwner(`${viewer.current}#${key}`);
+    clearTodayCache();
+    setAccessKey(key);
+  }, []);
+  /** Drops everything remembered for the previous person, or for withdrawn access. */
   const forgetViewer = useCallback((next: string | null) => {
     // A page reload starts with nobody known: the remembered inbox position is
     // this person's own and stays.
     if (viewer.current !== null) clearInboxCache();
     viewer.current = next;
     checked.current = null;
-    setTodayCacheOwner(next);
-    clearTodayCache();
-  }, []);
+    renewAccess(null);
+  }, [renewAccess]);
+  /** What the database has just confirmed this person may do. */
+  const admit = useCallback((found: Profile, granted: ArtistMembership[]) => {
+    const fingerprint = accessFingerprint(found, granted);
+    if (fingerprint !== access.current.fingerprint) {
+      if (access.current.fingerprint !== null) clearInboxCache();
+      renewAccess(fingerprint);
+    }
+    setProfile(found);
+    setMemberships(granted);
+    confirmed.current = granted;
+  }, [renewAccess]);
+  const confirmArtists = useCallback((artistIds: string[]) => {
+    const artists = [...artistIds].sort().join(',');
+    if (access.current.artists !== null && access.current.artists !== artists) {
+      clearInboxCache();
+      renewAccess(access.current.fingerprint, artists);
+    }
+    access.current.artists = artists;
+    return access.current.key;
+  }, [renewAccess]);
 
   const load = useCallback(async () => {
     const check = ++checks.current;
@@ -296,7 +340,8 @@ export function SessionProvider({
       const found = await api.currentProfile(userId);
       if (superseded()) return;
       if (!found) {
-        checked.current = null;
+        if (known) setState('loading');
+        forgetViewer(userId);
         setProfile(null);
         setMemberships([]);
         setAccount(null);
@@ -319,14 +364,18 @@ export function SessionProvider({
         setState(policy.is_open ? 'setup' : 'no_profile');
         return;
       }
-      setProfile(found);
       if (!found.is_active) {
-        checked.current = null;
+        forgetViewer(userId);
+        setProfile(found);
         setMemberships([]);
         setAccount(null);
         setState('deactivated');
         return;
       }
+
+      // A changed role counts at once, with no capability until those are read.
+      if (known && role.current !== found.role) admit(found, []);
+      role.current = found.role;
 
       // Three independent reads, so they do not wait for each other.
       const [nextMemberships, nextAccount, nextEnrolled] = await Promise.all([
@@ -357,28 +406,29 @@ export function SessionProvider({
           : undefined,
       ]);
       if (superseded()) return;
-      if (nextMemberships !== undefined) setMemberships(nextMemberships);
+      admit(found, nextMemberships ?? confirmed.current);
       if (nextAccount !== undefined) setAccount(nextAccount);
       if (nextEnrolled !== undefined) setMfaEnrolled(nextEnrolled);
 
       if (!known) todayTiming('auth_ready', performance.now());
       checked.current = { userId, token: data.session?.access_token ?? null, at: Date.now() };
+      setAccessCheck((count) => count + 1);
       setState(inviteMode ? 'password_setup' : 'active');
     } catch (cause) {
       if (superseded()) return;
       // Someone already let in keeps their screen through a timeout or a lost
       // connection: the database still decides every read behind it.
-      if (known && isTransientFailure(cause)) return;
+      if (checked.current !== null && isTransientFailure(cause)) return;
       // Otherwise a profile that cannot be read is treated as no access: the
       // safe reading of "the database would not tell me who you are" is that
       // you are not staff.
-      checked.current = null;
+      forgetViewer(userId);
       setProfile(null);
       setMemberships([]);
       setAccount(null);
       setState('no_profile');
     }
-  }, [client, api, inviteMode, mfa, forgetViewer]);
+  }, [client, api, inviteMode, mfa, forgetViewer, admit]);
 
   useEffect(() => {
     void load();
@@ -392,6 +442,15 @@ export function SessionProvider({
     });
     return () => data.subscription.unsubscribe();
   }, [client, load]);
+
+  // A refused read may mean access was withdrawn since the last check. Some
+  // refusals are ordinary, so they cause at most one check a minute.
+  const askedAt = useRef(-Infinity);
+  useEffect(() => onAccessDenied(() => {
+    if (checked.current === null || performance.now() - askedAt.current < DENIAL_RECHECK_MS) return;
+    askedAt.current = performance.now();
+    void load();
+  }), [load]);
 
   const signIn = useCallback(async (email: string, password: string) => {
     if (!client) throw new Error(apiMessage('The CRM is not configured.'));
@@ -556,6 +615,9 @@ export function SessionProvider({
       checkinHost: state==='active'&&profile?.is_active?checkinHosts.factory:undefined,
       checkinDue: state==='active'&&profile?.is_active?checkinHosts.due:undefined,
       memberships,
+      accessKey,
+      accessCheck,
+      confirmArtists,
       account,
       api,
       error,
@@ -572,7 +634,7 @@ export function SessionProvider({
       verifyMfa,
     }),
     [
-      state, profile, memberships, account, api, error, email, checkinHosts,
+      state, profile, memberships, accessKey, accessCheck, confirmArtists, account, api, error, email, checkinHosts,
       signIn, signOut, completePasswordSetup,
       signUp, resendVerification, completeArtistSetup, load,
       mfa, mfaEnrolled, verifyMfa,

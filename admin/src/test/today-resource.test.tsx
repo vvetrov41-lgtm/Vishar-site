@@ -19,7 +19,7 @@ describe('Today snapshots', () => {
   });
 
   it('keeps a stale snapshot visible during refresh and after refresh failure', async () => {
-    const api = {}; const loader = vi.fn().mockResolvedValueOnce('previous').mockRejectedValueOnce(new Error('unavailable'));
+    const api = {}; const loader = vi.fn().mockResolvedValueOnce('previous').mockRejectedValueOnce(Object.assign(new Error('unavailable'), { cause: { code: '57014' } }));
     const first = renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader, 1000));
     await waitFor(() => expect(first.result.current.data).toBe('previous'));
     first.unmount(); vi.setSystemTime(new Date('2026-09-01T00:00:02Z'));
@@ -27,6 +27,18 @@ describe('Today snapshots', () => {
     expect(next.result.current.data).toBe('previous');
     await waitFor(() => expect(next.result.current.error).toBe('unavailable'));
     expect(next.result.current.data).toBe('previous');
+  });
+
+  it.each([
+    ['a refusal', { code: '42501' }], ['an expired token', { code: 'PGRST301' }], ['HTTP 403', { status: 403 }], ['an unrecognised failure', undefined],
+  ])('drops the snapshot after %s, on screen and for the next open', async (_name, cause) => {
+    const api = {}; const loader = vi.fn().mockResolvedValueOnce('private').mockRejectedValue(Object.assign(new Error('no'), { cause }));
+    const hook = renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader));
+    await waitFor(() => expect(hook.result.current.data).toBe('private'));
+    await act(async () => { await hook.result.current.reload(); });
+    expect(hook.result.current).toMatchObject({ data: null, error: 'no', loading: false });
+    hook.unmount();
+    expect(renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader)).result.current.data).toBeNull();
   });
 
   it('does not reuse another scope or an old authenticated API snapshot', async () => {

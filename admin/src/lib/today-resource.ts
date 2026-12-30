@@ -4,10 +4,15 @@
 // at once and refreshes it behind the screen when it is no longer fresh or when
 // something was written in between. Nothing is persisted or shared across tabs.
 //
-// Ownership: every key starts with the signed-in user, callers add the artist
-// scope, and a change of user discards everything, requests in flight included.
+// Ownership: every key starts with the owner, which names the signed-in user and
+// the generation of their confirmed access (see lib/session). Callers add the
+// artist scope. A new owner discards everything, requests in flight included.
+//
+// An old answer outlives a failed refresh only when the failure was the network
+// or a timeout. After a refusal, or anything unrecognised, it is dropped.
 
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { isTransientFailure, noteFailure } from './session-recheck';
 import { TODAY_TIMING_STAGES, todayTiming, type TodayTimingStage } from './today-performance';
 
 interface Snapshot<T> { data: T | null; error: string | null; loading: boolean; updatedAt: number }
@@ -49,10 +54,10 @@ function bound(map: Map<string, unknown>, limit: number) {
 
 export function clearTodayCache() { stores = new WeakMap(); }
 
-/** Names the signed-in user. Another user, or none, discards every snapshot. */
-export function setTodayCacheOwner(userId: string | null) {
-  if (userId === owner) return;
-  owner = userId;
+/** Names whose access the snapshots were read under. Any other value discards them all. */
+export function setTodayCacheOwner(next: string | null) {
+  if (next === owner) return;
+  owner = next;
   clearTodayCache();
 }
 
@@ -79,7 +84,10 @@ export function trackTodayWrites<T extends object>(api: T): T {
 }
 
 export function useTodayResource<T>(
-  api: object, scope: string | null, resource: string, loader: () => Promise<T>, freshMs = TODAY_FRESH_MS,
+  api: object, scope: string | null, resource: string, loader: () => Promise<T>,
+  freshMs = TODAY_FRESH_MS,
+  /** An answer with gaps is read again on the next occasion, not after freshMs. */
+  incomplete: (data: T) => boolean = () => false,
 ) {
   const store = storeFor(api);
   const key = `${owner}:${scope}:${resource}`;
@@ -101,7 +109,7 @@ export function useTodayResource<T>(
     if (!force) {
       if (current.pending && !written) return current.pending;
       if (!current.pending && current.failedAt && Date.now() - current.failedAt < FAILURE_PAUSE_MS) return Promise.resolve();
-      if (!current.failedAt && !written && current.updatedAt && Date.now() - current.updatedAt < freshMs) return Promise.resolve();
+      if (!current.failedAt && !written && current.updatedAt && Date.now() - current.updatedAt < (current.snapshot.data !== null && incomplete(current.snapshot.data) ? FAILURE_PAUSE_MS : freshMs)) return Promise.resolve();
     }
     const version = ++current.version;
     current.epoch = store.epoch;
@@ -117,8 +125,11 @@ export function useTodayResource<T>(
       current.snapshot = { data, error: null, loading: false, updatedAt: current.updatedAt };
     }).catch((cause: unknown) => {
       if (version !== current.version) return;
+      noteFailure(cause);
       current.failedAt = Date.now();
-      current.snapshot = { ...current.snapshot, error: cause instanceof Error ? cause.message : 'Could not load that.', loading: false };
+      const kept = isTransientFailure(cause) ? current.snapshot : EMPTY;
+      if (kept === EMPTY) current.updatedAt = 0;
+      current.snapshot = { ...kept, error: cause instanceof Error ? cause.message : 'Could not load that.', loading: false };
     }).finally(() => {
       timing(resource === 'navigation' ? 'navigation_data' : resource, performance.now() - start);
       if (version !== current.version) return;
@@ -161,7 +172,10 @@ export function sharedTodayRead<T>(api: object, name: string, loader: () => Prom
   store.reads.delete(key);
   store.reads.set(key, read);
   bound(store.reads, 60);
-  read.value.catch(() => { if (store.reads.get(key) === read) store.reads.delete(key); });
+  read.value.catch((cause: unknown) => {
+    noteFailure(cause);
+    if (store.reads.get(key) === read) store.reads.delete(key);
+  });
   return read.value as Promise<T>;
 }
 

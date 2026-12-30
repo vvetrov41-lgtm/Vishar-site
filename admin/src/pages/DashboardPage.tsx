@@ -16,6 +16,7 @@ import { compactMoment, countTodayGroups, TODAY_GROUPS, clientGroupTitle, gather
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
+import { noteFailure } from '../lib/session-recheck';
 import { useTodayResource, useTodayView } from '../lib/today-resource';
 import { todayNavigationStart, todayRequest, todayTiming } from '../lib/today-performance';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
@@ -102,7 +103,7 @@ function tolerantReads() {
   return {
     async read<T>(request: Promise<T[]>): Promise<T[]> {
       try { const rows = await request; answered = true; return rows; }
-      catch (cause) { failure ??= cause; return []; }
+      catch (cause) { noteFailure(cause); failure ??= cause; return []; }
     },
     get partial() { return failure !== null; },
     orThrow() { if (failure !== null && !answered) throw failure; },
@@ -157,7 +158,7 @@ export function DashboardPage() {
       // Times without names still say when the day starts.
       const clients = await todayRequest('names', () => api.listClientsByIds(appointments.map((row) => row.client_id))).catch(() => null);
       return { appointments, clientNames: new Map((clients ?? []).map((row) => [row.id, row.full_name])), partial: clients === null };
-    });
+    }, undefined, (answer) => answer.partial);
 
   // These records enrich reply links and power the browser fallback. Their
   // errors cannot hide an enabled server pulse or a completed schedule.
@@ -167,7 +168,7 @@ export function DashboardPage() {
     const [enquiries, conversations, emailMessages] = await Promise.all([
       mayViewEnquiries ? sources.read(todayRequest('enquiries', () => api.listEnquiries({ artistId }))) : Promise.resolve([]),
       mayViewEnquiries ? sources.read(todayRequest('conversations', () => api.listConversations({ limit: 50 }))) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => null) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { noteFailure(cause); return null; }) : Promise.resolve([]),
     ]);
     sources.orThrow();
 
@@ -188,7 +189,7 @@ export function DashboardPage() {
       partial: sources.partial || clients === null,
       clientNames: new Map((clients ?? []).map((entry) => [entry.id, entry.full_name])),
     };
-  });
+  }, undefined, (answer) => answer.partial || Boolean(answer.emailUnavailable));
 
   // The same people, and below the same rows, as the Integrations page.
   const integrationState = useTodayResource<IntegrationStatus[]>(api, readyKey, 'integrations', async () =>
@@ -245,7 +246,7 @@ export function DashboardPage() {
       partial: sources.partial || clients === null,
       clientNames: new Map((clients ?? []).map((entry) => [entry.id, entry.full_name])),
     };
-  });
+  }, undefined, (answer) => answer.partial || Boolean(answer.candidatesUnavailable));
 
   // `failed` is part of the cached value, so the warning survives a revalidation.
   const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, fallbackKey, 'gmail', async () => {
@@ -254,8 +255,8 @@ export function DashboardPage() {
       .then((snapshots) => ({ failed: false, items: snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      })) })).catch(() => ({ items: [], failed: true }));
-  });
+      })) })).catch((cause: unknown) => { noteFailure(cause); return { items: [], failed: true }; });
+  }, undefined, (answer) => answer.failed);
 
   const fallbackReady = fallbackKey !== null
     && coreState.data !== null && scheduleState.data !== null && supplementalState.data !== null;
@@ -277,12 +278,12 @@ export function DashboardPage() {
       [integrationState, false],
       [supplementalState, supplementalState.data?.partial || supplementalState.data?.candidatesUnavailable],
       [gmailState, gmailState.data?.failed],
-    ] as const) void (state.error || incomplete ? state.reload() : state.refresh());
+    ] as const) void (!state.loading && (state.error || incomplete) ? state.reload() : state.refresh());
   };
-  // Coming back to the browser tab updates what is on screen in place.
+  // Coming back to the browser tab updates what is on screen in place: each lane
+  // in use at most once, and only if it is out of date, failed or incomplete.
   useAppointmentResponseRefresh(() => {
-    void pulseState.refresh();
-    void scheduleState.refresh();
+    for (const state of [pulseState, scheduleState, coreState, integrationState, supplementalState, gmailState]) void state.refresh();
   });
   // "Today" in the menu opens a new history entry, which the router starts at
   // the top. The same content is already here, so the operator's place is too.
@@ -402,11 +403,12 @@ export function DashboardPage() {
         || gmailState.data?.failed || gmailState.error));
 
   // A failed refresh leaves the previous answer up, and says how old it is.
-  const outdated = [pulseState, scheduleState].filter((state) => state.data && state.error);
+  const outdated = [pulseState, scheduleState, ...(serverPulse ? [] : [coreState, supplementalState, gmailState])].filter((state) => state.data && state.error);
   const staleSince = outdated.length ? Math.min(...outdated.map((state) => state.updatedAt)) : null;
   // The server list failing is not an error yet: the browser list replaces it.
   const fallbackError = [coreState, supplementalState, scheduleState].find((state) => state.error && !state.data && !state.loading)?.error ?? null;
-  const listPartial = !serverPulse && fallbackReady && Boolean(coreData?.partial || supplementalData.partial);
+  const listPartial = serverPulse ? Boolean(coreData?.partial)
+    : fallbackReady && Boolean(coreData?.partial || supplementalData.partial);
 
   const scheduleRows = (rows: Appointment[]) => (
     <div className="list">
@@ -471,6 +473,13 @@ export function DashboardPage() {
       {staleSince ? (
         <p className="notice warn" role="status">
           {t('today.refreshFailed', { time: compactMoment(new Date(staleSince).toISOString(), now, language) })}{' '}
+          <button type="button" className="badge" onClick={reload}>{t('common.tryAgain')}</button>
+        </p>
+      ) : null}
+
+      {scheduleState.data?.partial ? (
+        <p className="notice warn" role="status">
+          {t('today.schedulePartial')}{' '}
           <button type="button" className="badge" onClick={reload}>{t('common.tryAgain')}</button>
         </p>
       ) : null}

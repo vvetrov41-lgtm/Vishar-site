@@ -1,4 +1,7 @@
-// When an Auth event is news, and when a failed access check is only the network.
+// When an Auth event is news, what a failed read says about access, and what
+// counts as the same access.
+
+import type { ArtistMembership, Profile } from './types';
 
 /** How long an unchanged session is trusted before a return re-checks access. */
 export const ACCESS_RECHECK_MS = 5 * 60_000;
@@ -20,8 +23,9 @@ export function isSessionEcho(
     && now - checked.at < ACCESS_RECHECK_MS;
 }
 
-const TRANSIENT_CODES = /^(57014|08...|53...|PGRST00[0-3])$/;
-const TRANSIENT_TEXT = /failed to fetch|load failed|networkerror|network request failed|fetch failed|timeout|timed out/i;
+const TRANSIENT_CODES = /^(57014|08...|53...|40001|40P01|PGRST00[0-3])$/;
+const TRANSIENT_TEXT = /failed to fetch|load failed|networkerror|network request failed|fetch failed|time-?out|timed out|bad gateway|service unavailable/i;
+const DENIED_CODES = /^(42501|28...|401|403|PGRST30[0-3])$/;
 
 /**
  * A timeout or a lost connection says nothing about access. A refusal, or
@@ -33,3 +37,29 @@ export function isTransientFailure(cause: unknown): boolean {
   if (typeof code === 'string' && code !== '') return TRANSIENT_CODES.test(code);
   return typeof message === 'string' && TRANSIENT_TEXT.test(message);
 }
+
+/** The server said no: 42501, 401 or 403. */
+export function isAccessDenied(cause: unknown): boolean {
+  const { code, status } = (((cause as { cause?: unknown } | null)?.cause ?? cause) ?? {}) as { code?: unknown; status?: unknown };
+  return DENIED_CODES.test(String(code ?? '')) || status === 401 || status === 403;
+}
+
+/**
+ * Everything that decides what this person may read, in one comparable value.
+ * Two equal values mean what was read under the first is still theirs to see.
+ */
+export function accessFingerprint(profile: Profile, memberships: ArtistMembership[]): string {
+  return JSON.stringify([profile.id, profile.role, profile.is_active, memberships.map((row) => [
+    row.artist_id, row.access_level, row.can_view_finance, row.can_manage_finance,
+    row.can_manage_sessions, row.can_manage_integrations, row.is_active,
+  ].join(':')).sort()]);
+}
+
+let denied: (() => void) | null = null;
+/** The session provider listens: a refused read is a reason to check access now. */
+export function onAccessDenied(listener: () => void): () => void {
+  denied = listener;
+  return () => { if (denied === listener) denied = null; };
+}
+/** Call with a failed read that is otherwise swallowed. */
+export function noteFailure(cause: unknown) { if (isAccessDenied(cause)) denied?.(); }
