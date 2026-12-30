@@ -1,3 +1,4 @@
+import { sharedTodayRead } from '../lib/today-resource';
 import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { cancelLabelFor, confirmDialog } from '../lib/confirm-dialog';
@@ -80,12 +81,17 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
   useEffect(() => {
     let cancelled = false;
     setLoadError(null);
-    api.getVisitOutcomeContext(sessionId).then(async (data) => {
+    // Every card on Today asks when it appears, and again on each visit to the
+    // screen; an answer from seconds ago, with nothing written since, is reused.
+    const read = () => api.getVisitOutcomeContext(sessionId);
+    (mode === 'today' ? sharedTodayRead(api, `visit:${sessionId}`, read) : read()).then(async (data) => {
       if (cancelled) return;
       setContext(data);
       if (data.outcome?.state === 'confirmed') setStep((current) => (current === 'ask' ? 'saved' : current));
       if (data.can.view_finance && TATTOO_TYPES.includes(data.session.appointment_type)) {
-        const artistPricing = await api.getArtistSessionPricing(data.session.artist_id).catch(() => null);
+        const artistPricing = await sharedTodayRead(
+          api, `pricing:${data.session.artist_id}`, () => api.getArtistSessionPricing(data.session.artist_id),
+        ).catch(() => null);
         if (!cancelled) setPricing(artistPricing);
       }
     }).catch((reason) => {
@@ -94,7 +100,7 @@ export function VisitOutcomeCard({ sessionId, subject, at, appointmentType, mode
       setLoadError(reason instanceof Error ? reason.message : copy.loadFailed);
     });
     return () => { cancelled = true; };
-  }, [api, sessionId, refresh, copy.loadFailed]);
+  }, [api, sessionId, mode, refresh, copy.loadFailed]);
 
   useAppointmentResponseRefresh(() => setRefresh((value) => value + 1), !busy && (step === 'saved' || step === 'ask'));
 

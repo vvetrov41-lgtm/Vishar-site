@@ -61,7 +61,7 @@ describe('Today snapshots', () => {
     const api = {}; const response = deferred<string>(); const loader = vi.fn().mockResolvedValueOnce('previous').mockImplementationOnce(() => response.promise);
     const first = renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader));
     await waitFor(() => expect(first.result.current.data).toBe('previous'));
-    vi.setSystemTime(new Date('2026-09-01T00:03:00Z'));
+    vi.setSystemTime(new Date('2026-09-01T00:31:00Z'));
     first.rerender(); expect(first.result.current.data).toBe('previous');
     first.unmount();
     const next = renderHook(() => useTodayResource(api, 'owner:a', 'pulse', loader));

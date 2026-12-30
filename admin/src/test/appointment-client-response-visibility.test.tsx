@@ -10,9 +10,15 @@ it('refreshes response facts on return and removes listeners on unmount', () => 
   const reload = vi.fn();
   const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const { unmount } = renderHook(() => useAppointmentResponseRefresh(reload));
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(10_000);
+  // The browser announces one return twice; it is one refresh.
   window.dispatchEvent(new Event('focus'));
   document.dispatchEvent(new Event('visibilitychange'));
+  expect(reload).toHaveBeenCalledTimes(1);
+  clock.mockReturnValue(20_000);
+  document.dispatchEvent(new Event('visibilitychange'));
   expect(reload).toHaveBeenCalledTimes(2);
+  clock.mockReturnValue(30_000);
   visibility.mockReturnValue('hidden');
   document.dispatchEvent(new Event('visibilitychange'));
   expect(reload).toHaveBeenCalledTimes(2);
@@ -21,6 +27,7 @@ it('refreshes response facts on return and removes listeners on unmount', () => 
   window.dispatchEvent(new Event('focus'));
   expect(reload).toHaveBeenCalledTimes(2);
   visibility.mockRestore();
+  clock.mockRestore();
 });
 
 const BASE_APPOINTMENT: Appointment = {

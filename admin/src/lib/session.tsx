@@ -17,7 +17,8 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { clearTodayCache } from './today-resource';
+import { clearTodayCache, setTodayCacheOwner, trackTodayWrites } from './today-resource';
+import { isSessionEcho, isTransientFailure, type CheckedAccess } from './session-recheck';
 import { todayTiming } from './today-performance';
 import { apiMessage, createApi, type Api, type CrmClient } from './api';
 import { createAccountApi, type AccountApi, type AccountOverview } from './account-api';
@@ -178,7 +179,7 @@ export function SessionProvider({
   useEffect(()=>()=>checkinHosts.invalidateAll(false),[checkinHosts]);
   const api = useMemo<CrmApi | null>(() => {
     if (!client) return null;
-    return Object.assign(
+    return trackTodayWrites(Object.assign(
       createApi(client, { teamInviteUrl }),
       createAccountApi(client),
       createAppointmentApi(client),
@@ -214,10 +215,28 @@ export function SessionProvider({
       createFinanceGoalsApi(client),
       createLeadMagnetsApi(client),
       createSessionPricingApi(client),
-    );
+    ));
   }, [client, teamInviteUrl]);
 
+  // Only the newest check may write: an answer about the previous account must
+  // not land after a sign-out or an account switch.
+  const checks = useRef(0);
+  const viewer = useRef<string | null>(null);
+  const checked = useRef<CheckedAccess | null>(null);
+  /** Drops everything remembered for the previous person. */
+  const forgetViewer = useCallback((next: string | null) => {
+    // A page reload starts with nobody known: the remembered inbox position is
+    // this person's own and stays.
+    if (viewer.current !== null) clearInboxCache();
+    viewer.current = next;
+    checked.current = null;
+    setTodayCacheOwner(next);
+    clearTodayCache();
+  }, []);
+
   const load = useCallback(async () => {
+    const check = ++checks.current;
+    const superseded = () => check !== checks.current;
     if (!client || !api) {
       setMemberships([]);
       setAccount(null);
@@ -226,9 +245,11 @@ export function SessionProvider({
     }
 
     const { data } = await client.auth.getSession();
+    if (superseded()) return;
     const user = data?.session?.user;
     const userId = user?.id;
     if (!userId) {
+      forgetViewer(null);
       setProfile(null);
       setMemberships([]);
       setAccount(null);
@@ -236,11 +257,28 @@ export function SessionProvider({
       setState('signed_out');
       return;
     }
+    if (viewer.current !== userId) {
+      const switched = viewer.current !== null;
+      forgetViewer(userId);
+      if (switched) {
+        // Another account in this browser: nothing of the last one stays up.
+        setProfile(null);
+        setMemberships([]);
+        setAccount(null);
+        setMfaEnrolled(null);
+        setState('loading');
+      }
+    }
     setEmail(typeof user?.email === 'string' ? user.email : null);
+    // The same person, already let in: a lost connection is not a withdrawal.
+    const known = checked.current !== null;
 
     if (mfa) {
       try {
-        if (await needsChallenge(mfa)) {
+        const challenge = await needsChallenge(mfa);
+        if (superseded()) return;
+        if (challenge) {
+          forgetViewer(userId);
           setProfile(null);
           setMemberships([]);
           setAccount(null);
@@ -256,7 +294,9 @@ export function SessionProvider({
 
     try {
       const found = await api.currentProfile(userId);
+      if (superseded()) return;
       if (!found) {
+        checked.current = null;
         setProfile(null);
         setMemberships([]);
         setAccount(null);
@@ -275,18 +315,21 @@ export function SessionProvider({
         }
 
         const policy = await api.selfServiceSignupPolicy();
+        if (superseded()) return;
         setState(policy.is_open ? 'setup' : 'no_profile');
         return;
       }
       setProfile(found);
       if (!found.is_active) {
+        checked.current = null;
         setMemberships([]);
         setAccount(null);
         setState('deactivated');
         return;
       }
 
-      try {
+      // Three independent reads, so they do not wait for each other.
+      const [nextMemberships, nextAccount, nextEnrolled] = await Promise.all([
         // Not api.listTeamMemberships(): that calls list_team_memberships(),
         // an owner-only RPC that raises for every other role. A booking
         // manager's own scoped capabilities are readable directly, without
@@ -294,54 +337,57 @@ export function SessionProvider({
         // (`profile_id = auth.uid() AND is_active_user()`) - the `.eq`
         // filters here mirror that policy rather than substitute for it, so
         // this reads exactly the caller's own active memberships either way.
-        const { data, error } = await client
-          .from('artist_memberships')
-          .select('profile_id, artist_id, access_level, can_view_finance, can_manage_finance, can_manage_sessions, can_manage_integrations, is_active')
-          .eq('profile_id', found.id)
-          .eq('is_active', true);
-        if (error) throw error;
-        setMemberships((data ?? []) as ArtistMembership[]);
-      } catch {
-        // Membership flags only shape the visible navigation. If this read ever
-        // fails, hide scoped affordances rather than widening access.
-        setMemberships([]);
-      }
-
-      try {
-        setAccount(await api.accountOverview());
-      } catch {
+        (async () => {
+          const { data: rows, error: refused } = await client
+            .from('artist_memberships')
+            .select('profile_id, artist_id, access_level, can_view_finance, can_manage_finance, can_manage_sessions, can_manage_integrations, is_active')
+            .eq('profile_id', found.id)
+            .eq('is_active', true);
+          if (refused) throw refused;
+          return (rows ?? []) as ArtistMembership[];
+          // Membership flags only shape the visible navigation. If this read
+          // is refused, hide scoped affordances rather than widening access.
+        })().catch((cause: unknown) => (known && isTransientFailure(cause) ? undefined : [])),
         // Only a label and a Danger zone depend on this. A failure leaves the
         // interface saying what it said before the server was asked - the
         // authorization role - rather than guessing at a friendlier answer.
-        setAccount(null);
-      }
+        api.accountOverview().catch((cause: unknown) => (known && isTransientFailure(cause) ? undefined : null)),
+        mfa
+          ? verifiedFactors(mfa).then((factors) => factors.length > 0).catch(() => (known ? undefined : null))
+          : undefined,
+      ]);
+      if (superseded()) return;
+      if (nextMemberships !== undefined) setMemberships(nextMemberships);
+      if (nextAccount !== undefined) setAccount(nextAccount);
+      if (nextEnrolled !== undefined) setMfaEnrolled(nextEnrolled);
 
-      if (mfa) {
-        try {
-          setMfaEnrolled((await verifiedFactors(mfa)).length > 0);
-        } catch {
-          setMfaEnrolled(null);
-        }
-      }
-
-      todayTiming('auth_ready', performance.now());
+      if (!known) todayTiming('auth_ready', performance.now());
+      checked.current = { userId, token: data.session?.access_token ?? null, at: Date.now() };
       setState(inviteMode ? 'password_setup' : 'active');
-    } catch {
-      // A profile that cannot be read is treated as no access rather than as a
-      // transient error: the safe reading of "the database would not tell me
-      // who you are" is that you are not staff.
+    } catch (cause) {
+      if (superseded()) return;
+      // Someone already let in keeps their screen through a timeout or a lost
+      // connection: the database still decides every read behind it.
+      if (known && isTransientFailure(cause)) return;
+      // Otherwise a profile that cannot be read is treated as no access: the
+      // safe reading of "the database would not tell me who you are" is that
+      // you are not staff.
+      checked.current = null;
       setProfile(null);
       setMemberships([]);
       setAccount(null);
       setState('no_profile');
     }
-  }, [client, api, inviteMode, mfa]);
+  }, [client, api, inviteMode, mfa, forgetViewer]);
 
   useEffect(() => {
     void load();
     if (!client) return undefined;
-    const { data } = client.auth.onAuthStateChange((event) => {
-      if (event === 'SIGNED_OUT' || event === 'SIGNED_IN' || event === 'USER_UPDATED') clearTodayCache();
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      // The first check above already answers for the session found at start.
+      if (event === 'INITIAL_SESSION') return;
+      if (event === 'SIGNED_IN' && isSessionEcho(checked.current, session)) return;
+      if (event === 'SIGNED_OUT' || event === 'USER_UPDATED') clearTodayCache();
       void load();
     });
     return () => data.subscription.unsubscribe();
@@ -370,8 +416,8 @@ export function SessionProvider({
   const signOut = useCallback(async () => {
     checkinSignoutIntent.current=true;
     checkinHosts.invalidateAll();
-    clearTodayCache();
-    clearInboxCache();
+    checks.current += 1;
+    forgetViewer(null);
     if (!client) return;
     await client.auth.signOut();
     if (inviteMode) {
@@ -384,7 +430,7 @@ export function SessionProvider({
     setEmail(null);
     setMfaEnrolled(null);
     setState('signed_out');
-  }, [client, inviteMode, checkinHosts]);
+  }, [client, inviteMode, checkinHosts, forgetViewer]);
 
   const completePasswordSetup = useCallback(async (password: string) => {
     if (!client || !inviteMode || state !== 'password_setup' || !profile?.is_active) {
