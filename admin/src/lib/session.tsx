@@ -482,20 +482,21 @@ export function SessionProvider({
     checkinSignoutIntent.current=true;
     checkinHosts.invalidateAll();
     checks.current += 1;
-    forgetViewer(null);
     if (!client) return;
-    await client.auth.signOut();
+    // Off the screen now, not when the Auth server has answered.
+    dropActor(null);
+    // The sign-in form waits for it: finishing late, this would end a new session.
+    setState('loading');
+    try {
+      await client.auth.signOut();
+    } finally {
+      setState('signed_out');
+    }
     if (inviteMode) {
       clearStaffInviteUrl();
       setInviteMode(false);
     }
-    setProfile(null);
-    setMemberships([]);
-    setAccount(null);
-    setEmail(null);
-    setMfaEnrolled(null);
-    setState('signed_out');
-  }, [client, inviteMode, checkinHosts, forgetViewer]);
+  }, [client, inviteMode, checkinHosts, dropActor]);
 
   const completePasswordSetup = useCallback(async (password: string) => {
     if (!client || !inviteMode || state !== 'password_setup' || !profile?.is_active) {

@@ -31,7 +31,7 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
   const reads: string[] = [];
   let listener: (event: string, session: unknown) => void = () => {};
   const world = {
-    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, failures: {} as Record<string, unknown>, holdProfile: null as Promise<void> | null, holdSession: null as Promise<void> | null, reads,
+    role: Object.keys(accounts)[0] as Role | null, token: 't1', failProfile: null as unknown, profile: undefined as unknown, failures: {} as Record<string, unknown>, holdProfile: null as Promise<void> | null, holdSession: null as Promise<void> | null, holdSignOut: null as Promise<void> | null, reads,
     session() {
       return world.role && { access_token: world.token, user: { id: PROFILES[world.role].id, email: PROFILES[world.role].email, email_confirmed_at: '2026-01-01T00:00:00Z' } };
     },
@@ -61,7 +61,7 @@ function browser(accounts: Partial<Record<Role, FakeClientOptions>>, ui: ReactNo
     auth: {
       getSession: async () => { await world.holdSession; return { data: { session: world.session() }, error: null }; },
       signInWithPassword: async () => ({ data: {}, error: null }),
-      signOut: async () => { world.role = null; return { error: null }; },
+      signOut: async () => { await world.holdSignOut; world.role = null; return { error: null }; },
       onAuthStateChange: (next: typeof listener) => { listener = next; return { data: { subscription: { unsubscribe: () => {} } } }; },
     },
   } as unknown as CrmClient;
@@ -236,6 +236,26 @@ describe('one person at a time', () => {
       else { await settle(); expect(document.querySelector('#password')).not.toBeNull(); }
       expect(document.body.textContent).not.toContain('Alpha row');
     });
+
+  it('takes the screen away on Sign out before the Auth server answers, and reads nothing more', async () => {
+    const rpcCalls: Calls = []; let leave!: () => Promise<void>;
+    const Leave = () => { leave = useSession().signOut; return <App />; };
+    const world = browser({ owner: { role: 'owner', todayPulse: pulse('Alpha row'), rpcCalls } }, <Leave />);
+    await screen.findByText('Alpha row');
+    await settle();
+    let answer!: () => void;
+    world.holdSignOut = new Promise((done) => { answer = done; });
+    const before = rpcCalls.length;
+    let left!: Promise<void>;
+    await act(async () => { left = leave(); });
+    await settle();
+    expect(document.querySelector('#password')).toBeNull();
+    expect(document.body.textContent).not.toContain('Alpha row');
+    expect(document.body.textContent).not.toContain(PROFILES.owner.display_name);
+    expect(rpcCalls).toHaveLength(before);
+    await act(async () => { answer(); await left; });
+    expect(document.querySelector('#password')).not.toBeNull();
+  });
 
   it('never hands a snapshot or a view to another user or a late answer to the next one', async () => {
     const api = {};
