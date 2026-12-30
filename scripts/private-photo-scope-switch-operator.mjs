@@ -262,7 +262,11 @@ async function main(){
   verifyEligibleOwnerTarget,verifyOnReceipt,verifyPublicCatalogue,
   persistOwnReceipt:async x=>{const r=await custody.persistOwnReceipt(x);ownCustodyConfirmed=true;return r}};
  try{
-  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port});
+  // The 30 December failed upload is known and inactive. The retry must
+  // never promote it. Exact scope fingerprint is non-secret and no client IDs
+  // or pixels are persisted here. No new DB migration is needed.
+  const previousInert=op==='on'?{id:'cb252a1c-1699-4a9f-a5b1-0e730f07beb3',annotations:{'workers/tag':'b6ee932e091ad05938e4b59e7eb6ba9556285f2b','workers/message':'MCP photo owner scope on b6ee932e091ad05938e4b59e7eb6ba9556285f2b marker 13c5245556020dd32d60535c2aa8e593df503919','workers/triggered_by':'create_version_api'},scopeDigest:'52dd27625bfd7de3a40d78271d50d82b7431a2f04778fa24b521e9218e7eddc5'}:undefined;
+  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port,previousInert});
   need(ownCustodyConfirmed,'receipt_custody_unproved');
   // No token, tuple, private digest, client/file IDs or target content in public output.
   console.log('PHOTO_SCOPE_RESULT '+JSON.stringify({operation:op,version:result.version,deployment:result.deployment,custody:'confirmed',catalogue:224}));

@@ -75,7 +75,22 @@ export function createCloudflareAdapter({env,pins,fetchImpl,readActionProof}){
    const {bindings,annotations,...settingsWithoutBindingsAndAnnotations}=settings;
    return {traffic:traffic(deployments),latest:(latest.items??latest)[0]?.id,bindings,annotations,settingsWithoutBindingsAndAnnotations,cron,subdomain,route,actionProof};
   },
-  uploadInert:body=>call(versions+'?deploy=false','POST',body),
+  uploadInert:async body=>{
+   // Use the same documented non-deploying multipart endpoint as Wrangler.
+   // The newer JSON Create Version API emits create_version_api instead of
+   // version_upload, which the existing durable receipt schema rejects.
+   const {modules,bindings,...metadata}=body;
+   need(Object.keys(metadata).every(k=>['main_module','compatibility_date','compatibility_flags','usage_model','annotations'].includes(k)),'multipart_config_unsupported');
+   need(Array.isArray(modules)&&modules.length===4&&Array.isArray(bindings),'multipart_shape');
+   // Legacy Upload Version resolves inherit only against latest. The core
+   // verifies that exact latest version and every non-scope binding first.
+   const form=new FormData();
+   form.set('metadata',JSON.stringify({...metadata,bindings:bindings.map(b=>b.type==='inherit'?{type:'inherit',name:b.name,version_id:'latest'}:b)}));
+   for(const m of modules)form.set(m.name,new File([Buffer.from(m.content_base64,'base64')],m.name,{type:m.content_type}));
+   const r=await fetchImpl(root+script+'/versions?bindings_inherit=strict',{method:'POST',redirect:'error',signal:AbortSignal.timeout(25000),headers:{Authorization:'Bearer '+env.CLOUDFLARE_API_TOKEN},body:form});
+   need(r.ok,'cloudflare_unconfirmed');
+   const json=await r.json();need(json?.success===true,'cloudflare_unconfirmed');return json.result;
+  },
   promote:id=>{need(UUID.test(id),'version_id');return call(script+'/deployments?force=false','POST',{strategy:'percentage',versions:[{version_id:id,percentage:100}]})},
   deployment:id=>{need(UUID.test(id),'deployment_id');return call(script+'/deployments/'+id)}
  };
