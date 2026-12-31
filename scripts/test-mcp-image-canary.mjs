@@ -127,7 +127,8 @@ test('the switch changes no discovery answer and is off unless exactly "true"', 
   const out = await ask(ON, 'tools/call', args, fake, TOKEN);
   assert.equal(out.content[0].type, 'image');
   assert.equal(out.content[0].mimeType, 'image/jpeg');
-  assert.equal(JSON.parse(out.content[1].text).representation, 'preview');
+  assert.equal(out.content.length, 1);
+  assert.equal(out._meta['vishar/imageRepresentation'].representation, 'preview');
   assert.deepEqual(fake.seen, { consume: 1, download: 1 });
 });
 

@@ -338,7 +338,7 @@ export const PRIVATE_IMAGE_TOOL = Object.freeze({
 // Offered in place of the original-only tool when previews are switched on.
 export const PRIVATE_IMAGE_PREVIEW_TOOL = Object.freeze({
   ...PRIVATE_IMAGE_TOOL,
-  description: 'View one authorized image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns the image first, followed by text metadata describing its representation. Inspect the actual image item (including any image in content_items); text metadata alone is not visual evidence. representation "original" is the stored file; "preview" is a smaller JPEG copy made because the original exceeds the transport limit, so say you saw a reduced preview and do not judge fine detail from it. Set representation to "original" to refuse previews. If an image is unavailable, too large or cannot be previewed, explain that you could not view it. Does not support Gmail attachments or external URLs.',
+  description: 'View one authorized image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns exactly one image content item. Inspect the actual image item (including any image in content_items); metadata alone is not visual evidence. Auto mode may return a reduced JPEG preview if the original exceeds the transport limit. Do not claim original quality or judge fine detail unless an original is confirmed. Set representation to "original" to refuse previews. If an image is unavailable, too large or cannot be previewed, explain that you could not view it. Does not support Gmail attachments or external URLs.',
   inputSchema: {
     ...PRIVATE_IMAGE_TOOL.inputSchema,
     properties: {
@@ -561,18 +561,16 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           lease,
           canary,
         }, fetchImpl);
-        // Keep the image first, as in the working original-only response.
-        // Preserve representation metadata after the image; metadata is not proof of visual access.
-        const content = !previewer
-          ? (result.representation ? [result.image, { type: 'text', text: JSON.stringify(result.representation) }] : [result])
-          : args.representation === 'original'
-            ? [result, { type: 'text', text: JSON.stringify({ representation: 'original' }) }]
-            : [result.image, { type: 'text', text: JSON.stringify(result.representation) }];
+        // The ordinary chat bridge has failed to render mixed image/text results in
+        // both orders. Match the original-only successful wire shape: one image.
+        // Keep representation information out of the model content array.
+        const image = result.image ?? result;
+        const representation = result.representation ?? (args.representation === 'original' ? {representation:'original'} : undefined);
         return rpcResult(body.id, {
           resultType: 'complete',
-          content,
+          content: [image],
           isError: false,
-          _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META },
+          _meta: { 'io.modelcontextprotocol/serverInfo': SERVER_META, ...(representation ? {'vishar/imageRepresentation':representation} : {}) },
         });
       } catch (error) {
         if (error instanceof McpPluginActionError) {
