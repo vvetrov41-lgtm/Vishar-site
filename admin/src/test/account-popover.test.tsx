@@ -36,17 +36,22 @@ function renderShell(path = '/', localised = false) {
   });
 }
 
-// The shell keeps loading after the trigger first appears, so a node captured
-// by `findByRole` can be replaced by a later render before the click reaches
-// it. Clicking a detached node silently does nothing and the panel never opens,
-// which is why this always re-queries immediately before clicking and then
-// waits for the panel rather than asserting on the same tick.
+// ArtistScopeProvider intentionally remounts its children when the confirmed
+// artist-access fingerprint changes. The first visible trigger is therefore
+// not necessarily the final shell. Wait for the fixture's artist scope to be
+// confirmed, then query and click the live trigger in the same turn.
 async function accountTrigger() {
   return screen.findByRole('button', { name: /your account/i });
 }
 
 async function openPopover() {
-  const trigger = await accountTrigger();
+  await waitFor(() => {
+    const scope = document.getElementById('artist-scope');
+    expect(scope).not.toBeNull();
+    expect(scope).toBeEnabled();
+    expect(scope?.querySelector(`option[value="${VLADIMIR_ARTIST_ID}"]`)).not.toBeNull();
+  });
+  const trigger = screen.getByRole('button', { name: /your account/i });
   fireEvent.click(trigger);
   await waitFor(() => expect(panel()).not.toBeNull());
   return trigger;
