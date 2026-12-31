@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { NextActionQueue } from '../components/NextActionQueue';
 import { createNextActionQueueApi } from '../lib/next-action-queue-api';
-import { nextActionQueueEnabled } from '../lib/next-action-queue-flag';
+import { nextActionQueueEnabled, withNextActionQueueNav } from '../lib/next-action-queue-flag';
+import { isPathAvailableOnSurface } from '../lib/surface';
+import type { NavItem } from '../lib/permissions';
 import { parseQueuePage, readQueue, QueueContractError } from '../lib/next-action-queue';
 
 const uuid = (n: string) => `00000000-0000-4000-8000-${n.padStart(12, '0')}`;
@@ -25,6 +27,8 @@ afterEach(() => vi.unstubAllEnvs());
 
 describe('next action queue', () => {
   it('is off by default and reached only through the flagged lazy route', () => {
+    vi.stubEnv('VITE_CRM_SURFACE', 'internal');
+    vi.stubEnv('VITE_CRM_NEXT_ACTION_QUEUE_ENABLED', 'false');
     expect(nextActionQueueEnabled()).toBe(false);
     const sources = import.meta.glob(['../**/*.{ts,tsx}', '!../test/**'],
       { query: '?raw', import: 'default', eager: true }) as Record<string, string>;
@@ -33,6 +37,24 @@ describe('next action queue', () => {
     expect(importers('NextActionQueue')).toEqual(['../pages/NextActionsPage.tsx']);
     expect(importers('NextActionsPage')).toEqual(['../App.tsx']);
     expect(sources['../App.tsx']).toContain("path === '/next-actions' && nextActionQueueEnabled()");
+  });
+
+  it('offers the pilot only on the internal enabled build, with existing Today access', () => {
+    const items: NavItem[] = [{ path: '/', label: 'Today', capability: 'viewEnquiries' },
+      { path: '/inbox', label: 'Inbox', capability: 'viewEnquiries' }];
+    vi.stubEnv('VITE_CRM_SURFACE', 'public');
+    vi.stubEnv('VITE_CRM_NEXT_ACTION_QUEUE_ENABLED', 'true');
+    expect(nextActionQueueEnabled()).toBe(false);
+    expect(withNextActionQueueNav(items, 'public')).toEqual(items);
+    expect(isPathAvailableOnSurface('/next-actions', 'public')).toBe(false);
+    vi.stubEnv('VITE_CRM_SURFACE', 'internal');
+    expect(nextActionQueueEnabled()).toBe(true);
+    expect(withNextActionQueueNav(items, 'internal').map((item) => item.path))
+      .toEqual(['/', '/next-actions', '/inbox']);
+    expect(withNextActionQueueNav([], 'internal')).toEqual([]);
+    expect(withNextActionQueueNav(items, 'public')).toEqual(items);
+    vi.stubEnv('VITE_CRM_NEXT_ACTION_QUEUE_ENABLED', 'false');
+    expect(withNextActionQueueNav(items, 'internal')).toEqual(items);
   });
 
   it('calls only the queue function, with a whole cursor, and fails on an error', async () => {

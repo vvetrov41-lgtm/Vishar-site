@@ -257,14 +257,16 @@ jobs:
           set -euo pipefail
           case "$GEO_READ_ADMISSION" in true|false) ;; *) exit 1 ;; esac
           export VITE_MARKETING_GEO_IMPORT_ENABLED=false
+          export VITE_CRM_NEXT_ACTION_QUEUE_ENABLED=false
           if [ "$STAGE" = 'deploy-internal' ]; then
             export VITE_CRM_SURFACE='internal'
             export VITE_MARKETING_GEO_ENABLED="$GEO_READ_ADMISSION"
+            export VITE_CRM_NEXT_ACTION_QUEUE_ENABLED=true
           else
             export VITE_CRM_SURFACE='public'
             export VITE_MARKETING_GEO_ENABLED=false
           fi
-          npm test
+          VITE_CRM_NEXT_ACTION_QUEUE_ENABLED=false npm test
           npm run typecheck
           npm run build
 
@@ -289,9 +291,11 @@ jobs:
           node scripts/check-creative-observation-artifact.mjs admin/dist "$VITE_MARKETING_CREATIVE_OBSERVATION_READ_ENABLED"
           if [ "$STAGE" = 'deploy-internal' ]; then
             node scripts/check-marketing-geo-artifact.mjs admin/dist "$GEO_READ_ADMISSION"
+            node scripts/check-next-action-artifact.mjs admin/dist true
             grep -R -Fq 'VITE_CRM_SURFACE:"internal"' admin/dist
           else
             node scripts/check-marketing-geo-artifact.mjs admin/dist false
+            node scripts/check-next-action-artifact.mjs admin/dist false
             if grep -R -Fq 'VITE_CRM_SURFACE:"internal"' admin/dist; then
               echo 'The public build carries the internal surface. Refusing.' >&2
               exit 1
