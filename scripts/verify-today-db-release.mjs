@@ -336,6 +336,25 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const remote = rows.map(row => row[2]).filter(Boolean);
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
+  // #1803 / #1799: the explicitly approved 493 -> 495 ordered pair.
+  // Admit only the exact prior ledger and these two reviewed SQL files.
+  const nextActionPushPair=[
+    ['20261231110000_next_action_queue.sql','7302395cce562e0a5661d0fe1b93553aebc2b5132895814b99c5cda19284f21e'],
+    ['20261231110500_web_push_owner_pilot.sql','70cf9da320d58e4dcf0ef6763a58ac03bb8de944ef69f152576b9182e31c672b'],
+  ];
+  const pairVersions=nextActionPushPair.map(([file])=>file.split('_',1)[0]);
+  if(pairVersions.some(v=>local.includes(v)&&!remote.includes(v))){
+    if(rows.length!==495||local.length!==495||remote.length!==493
+      || remote.at(-1)!=='20261231010000'
+      || local.at(-2)!==pairVersions[0]||local.at(-1)!==pairVersions[1]
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<493?local[i]:''))
+      || sha256(remote.join(','))!=='d797dc5afae26470c6bde82b6a22e7e637218a041158098787c730209398a52a'
+      || nextActionPushPair.some(([file,hash])=>sha256(readFileSync(new URL('../supabase/migrations/'+file,import.meta.url)))!==hash))
+      throw new Error('Next Action and Web Push release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return pairVersions;
+  }
   const potentialVersion='20261231010000';
   if(local.includes(potentialVersion)&&!remote.includes(potentialVersion)){
     if(rows.length!==493||local.length!==493||remote.length!==492
