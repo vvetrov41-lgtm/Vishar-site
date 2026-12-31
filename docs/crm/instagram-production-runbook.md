@@ -224,6 +224,34 @@ instagram_business_basic
 instagram_business_manage_messages
 ```
 
+### Reel insights (prepared, off)
+
+`GET /v1/insights/reel?artist_id=<uuid>&media_id=<id>` returns lifetime views,
+reach, shares, saves and skip rate of one Reel owned by the connected account.
+It uses the operator authorization of `/v1/connections/status` (a CRM session
+whose profile may manage that artist's integrations) and never returns or
+refreshes a token. `INSTAGRAM_INSIGHTS_ENABLED` turns on both the route and the
+extra OAuth scope; while it is `"false"` the route answers 404 and the consent
+screen is unchanged.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 401 / 403 | `session_required` / `not_permitted` | CRM session missing, expired or without this right |
+| 404 | `not_found` / `instagram_reel_not_found` | flag off / not a video of this account |
+| 409 | `instagram_insights_permission_missing` | the artist has not granted insights |
+| 409 | `instagram_reconnect_required` | no usable token for the bound account |
+| 429 | `rate_limited` / `instagram_rate_limited` | this Worker's limit / Meta's limit |
+
+To activate, in this order and each with separate owner approval:
+
+1. Make `instagram_business_manage_insights` available to the Meta app. Without
+   it, adding the scope could break the consent screen for messaging too.
+2. Pass `ENABLE_INSTAGRAM_INSIGHTS` in the deploy workflow and release.
+3. Each artist reconnects as in 2.7. An existing token does not gain the scope.
+
+There is no unattended caller: a CRM session is short-lived, and no machine
+credential for this route exists.
+
 ### 2.7 Each artist connects their own account
 
 Once rollout step 5 has enabled onboarding, each artist signs in themselves. Nobody

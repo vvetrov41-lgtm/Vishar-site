@@ -6,6 +6,7 @@
 //   GET  /oauth/instagram/callback   Meta redirect, binds the account
 //   GET  /v1/connections/status      non-secret connection state for the CRM
 //   POST /v1/connections/disconnect  operator disconnect, destroys the token
+//   GET  /v1/insights/reel           insights of one own Reel, off by default
 //   GET  /webhook                    Meta verification challenge
 //   POST /webhook                    signed Meta notifications
 //   scheduled                        token renewal, outbound drain, enrichment
@@ -32,6 +33,7 @@
 // Nothing here logs a token, a participant identifier or message content.
 
 import {
+  INSTAGRAM_INSIGHTS_SCOPE,
   INSTAGRAM_SCOPES,
   InstagramError,
   REFRESH_WHEN_REMAINING_SECONDS,
@@ -42,6 +44,7 @@ import {
   exchangeLongLivedToken,
   getConnectedAccount,
   getParticipantProfile,
+  getReelInsights,
   getVoiceAttachment,
   loadToken,
   refreshLongLivedToken,
@@ -295,13 +298,17 @@ async function startConnection(request, url, env, db) {
     created_at: Date.now(),
   }), { expirationTtl: STATE_TTL_SECONDS });
 
+  const scopes = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true'
+    ? [...INSTAGRAM_SCOPES, INSTAGRAM_INSIGHTS_SCOPE]
+    : INSTAGRAM_SCOPES;
   return json(200, {
     authorize_url: authorizationUrl({
       clientId: env.INSTAGRAM_APP_ID,
       redirectUri: REDIRECT_URI,
       state,
+      scopes,
     }),
-    scopes: INSTAGRAM_SCOPES,
+    scopes,
     expires_in: STATE_TTL_SECONDS,
   });
 }
@@ -490,6 +497,71 @@ async function connectionStatus(request, url, env, db) {
     token_expires_at: expiresAt,
     needs_reconnect: Boolean(authorised.is_enabled) && !hasToken,
   });
+}
+
+const INSIGHTS_FAILURE_STATUS = Object.freeze({
+  instagram_reel_not_found: 404,
+  instagram_insights_permission_missing: 409,
+  instagram_reconnect_required: 409,
+  instagram_rate_limited: 429,
+});
+
+/**
+ * Insights of one published Reel, for the artist the CRM session may manage.
+ *
+ * Same authorization as the other operator routes. The account comes from the
+ * database, the token from this Worker's vault, and both must agree. The token
+ * is only read: this route never refreshes, disables or deletes a connection,
+ * so it cannot affect messaging.
+ */
+async function reelInsights(request, url, env, db, fetchImpl) {
+  if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '/v1/insights/reel') return null;
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true') return json(404, { error: 'not_found' });
+  if (request.method !== 'GET') {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
+  }
+
+  const session = bearer(request);
+  if (!session) return json(401, { error: 'session_required' });
+  const artistId = url.searchParams.get('artist_id') || '';
+  if (!UUID.test(artistId)) return json(400, { error: 'invalid_artist_id' });
+  const mediaId = url.searchParams.get('media_id') || '';
+  if (!INSTAGRAM_USER_ID.test(mediaId)) return json(400, { error: 'invalid_media_id' });
+
+  let authorised;
+  try {
+    authorised = await authorizeConnection(db, session, artistId);
+  } catch (error) {
+    return authorizationFailure(error);
+  }
+
+  let stored = null;
+  try {
+    if (authorised.is_enabled === true) stored = await loadToken(env, artistId);
+  } catch {
+    stored = null;
+  }
+  if (
+    !stored
+    || stored.integration_key !== authorised.integration_key
+    || stored.instagram_user_id !== authorised.instagram_user_id
+    || stored.expires_at <= Date.now()
+  ) {
+    return json(409, { error: 'instagram_reconnect_required' });
+  }
+
+  try {
+    return json(200, await getReelInsights({
+      mediaId,
+      accountId: authorised.instagram_user_id,
+      accessToken: stored.access_token,
+    }, fetchImpl));
+  } catch (error) {
+    const code = safeFailureCode(error);
+    console.warn(JSON.stringify({ event: 'instagram_reel_insights_failed', code }));
+    return json(INSIGHTS_FAILURE_STATUS[code] ?? 502, { error: code });
+  }
 }
 
 async function disconnect(request, url, env, db) {
@@ -1013,6 +1085,8 @@ export default {
     if (callback) return callback;
     const status = await connectionStatus(request, url, env, db);
     if (status) return status;
+    const insights = await reelInsights(request, url, env, db, fetch);
+    if (insights) return insights;
     const disconnected = await disconnect(request, url, env, db);
     if (disconnected) return disconnected;
 
@@ -1034,6 +1108,7 @@ export const __testing = Object.freeze({
   startConnection,
   oauthCallback,
   connectionStatus,
+  reelInsights,
   disconnect,
   instagramDeliver,
   instagramPrepare,

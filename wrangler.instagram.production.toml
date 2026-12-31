@@ -31,6 +31,10 @@ SUPABASE_URL = "https://vfjexhfdbrjmuxfdvbdx.supabase.co"
 INSTAGRAM_OAUTH_ENABLED = "false"
 INSTAGRAM_DRAIN_ENABLED = "false"
 INSTAGRAM_ENRICHMENT_ENABLED = "false"
+# Reel insights route and its extra OAuth scope. The deploy workflow does not
+# pass ENABLE_INSTAGRAM_INSIGHTS, so every release keeps this off until a
+# separately reviewed change adds it.
+INSTAGRAM_INSIGHTS_ENABLED = "false"
 
 # The tracked template is deliberately inert. Every capability is off, and the
 # guarded production deploy workflow is what flips a flag and appends the KV

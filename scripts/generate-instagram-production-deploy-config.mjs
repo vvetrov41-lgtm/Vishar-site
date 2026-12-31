@@ -37,6 +37,7 @@ const required = [
   'INSTAGRAM_OAUTH_ENABLED = "false"',
   'INSTAGRAM_DRAIN_ENABLED = "false"',
   'INSTAGRAM_ENRICHMENT_ENABLED = "false"',
+  'INSTAGRAM_INSIGHTS_ENABLED = "false"',
 ];
 for (const needle of required) {
   if (!text.includes(needle)) throw new Error(`production template is missing ${needle}`);
@@ -105,6 +106,7 @@ const flag = (name, envName) => {
 const oauthEnabled = flag('INSTAGRAM_OAUTH_ENABLED', 'ENABLE_INSTAGRAM_OAUTH');
 const drainEnabled = flag('INSTAGRAM_DRAIN_ENABLED', 'ENABLE_INSTAGRAM_DRAIN');
 flag('INSTAGRAM_ENRICHMENT_ENABLED', 'ENABLE_INSTAGRAM_ENRICHMENT');
+flag('INSTAGRAM_INSIGHTS_ENABLED', 'ENABLE_INSTAGRAM_INSIGHTS');
 
 text += `\nINSTAGRAM_APP_ID = "${appId}"\n`;
 text += `SUPABASE_PUBLISHABLE_KEY = "${publishableKey}"\n`;

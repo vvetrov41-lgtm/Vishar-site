@@ -46,6 +46,11 @@ export const INSTAGRAM_SCOPES = Object.freeze([
   'instagram_business_manage_messages',
 ]);
 
+// Requested in addition only when INSTAGRAM_INSIGHTS_ENABLED is "true".
+export const INSTAGRAM_INSIGHTS_SCOPE = 'instagram_business_manage_insights';
+// The Reels Lab contract. A closed list: a caller can never name a metric.
+const REEL_METRICS = Object.freeze(['views', 'reach', 'shares', 'saved', 'reels_skip_rate']);
+
 export const LONG_LIVED_TOKEN_SECONDS = 60 * 24 * 60 * 60;
 // Meta refuses a refresh for a token younger than 24 hours and after it has
 // expired, so the connector renews well inside the window rather than at the
@@ -182,7 +187,7 @@ export async function deleteToken(env, artistId) {
 // OAuth
 // ---------------------------------------------------------------------------
 
-export function authorizationUrl({ clientId, redirectUri, state }) {
+export function authorizationUrl({ clientId, redirectUri, state, scopes = INSTAGRAM_SCOPES }) {
   const url = new URL('/oauth/authorize', AUTHORIZE_ORIGIN);
   url.searchParams.set('client_id', clientId);
   url.searchParams.set('redirect_uri', redirectUri);
@@ -192,7 +197,7 @@ export function authorizationUrl({ clientId, redirectUri, state }) {
   // user must authenticate with the professional account being connected.
   url.searchParams.set('force_reauth', 'true');
   // Meta documents this list as comma separated for Instagram Business Login.
-  url.searchParams.set('scope', INSTAGRAM_SCOPES.join(','));
+  url.searchParams.set('scope', scopes.join(','));
   url.searchParams.set('state', state);
   return url.toString();
 }
@@ -346,13 +351,16 @@ export async function refreshLongLivedToken({ accessToken, fetchImpl = fetch }) 
 async function graphGet(path, {
   accessToken,
   fields,
+  metric,
   fetchImpl = fetch,
+  failure = null,
   unreachableCode = 'instagram_unreachable',
   redirectedCode = 'instagram_graph_redirected',
   voiceDiagnostic = false,
 }) {
   const url = new URL(`/${INSTAGRAM_GRAPH_VERSION}${path}`, GRAPH_ORIGIN);
   if (fields) url.searchParams.set('fields', fields);
+  if (metric) url.searchParams.set('metric', metric);
 
   let response;
   try {
@@ -366,6 +374,7 @@ async function graphGet(path, {
   if (response.status >= 300 && response.status < 400) {
     throw new InstagramError(redirectedCode);
   }
+  if (failure && !response.ok) throw await failure(response);
   if (response.status === 401 || response.status === 403) {
     throw new InstagramError('instagram_credentials_rejected');
   }
@@ -396,6 +405,73 @@ export async function getVoiceAttachment({messageId,accountId,contactId,accessTo
   const url=attachments[0]?.file_url;
   if(typeof url!=='string'||!url) throw new InstagramError('instagram_voice_unavailable');
   return url;
+}
+
+async function insightsFailure(response) {
+  // Only Meta's numeric code is read; its text can quote the request.
+  let code = null;
+  try {
+    code = (await response.json())?.error?.code;
+  } catch {
+    code = null;
+  }
+  if (response.status === 429 || [4, 17, 32, 613].includes(code)) {
+    return new InstagramError('instagram_rate_limited');
+  }
+  if (response.status === 401 || code === 190) return new InstagramError('instagram_reconnect_required');
+  if (response.status === 403 || code === 10 || (code >= 200 && code <= 299)) {
+    return new InstagramError('instagram_insights_permission_missing');
+  }
+  return new InstagramError('instagram_insights_read_failed');
+}
+
+/**
+ * Lifetime insights of one published Reel owned by the connected account.
+ *
+ * Two fixed reads. Ownership is proven from the first before insights are
+ * requested. `media_product_type` does not exist for Instagram Login, so a
+ * Reel is recognised as a VIDEO for which Meta serves `reels_skip_rate`, a
+ * Reels-only metric. Only contract fields are copied out.
+ */
+export async function getReelInsights({ mediaId, accountId, accessToken }, fetchImpl = fetch) {
+  if (!INSTAGRAM_USER_ID.test(mediaId ?? '') || !INSTAGRAM_USER_ID.test(accountId ?? '')) {
+    throw new InstagramError('instagram_insights_request_invalid');
+  }
+  const read = { accessToken, fetchImpl, failure: insightsFailure };
+  const media = await graphGet(`/${mediaId}`, { ...read, fields: 'id,owner,timestamp,media_type' });
+  if (
+    String(media.id ?? '') !== mediaId
+    || String(media.owner?.id ?? '') !== accountId
+    || media.media_type !== 'VIDEO'
+    || !Number.isFinite(Date.parse(media.timestamp))
+  ) {
+    throw new InstagramError('instagram_reel_not_found');
+  }
+
+  const insights = await graphGet(`/${mediaId}/insights`, { ...read, metric: REEL_METRICS.join(',') });
+  if (!Array.isArray(insights.data)) throw new InstagramError('instagram_response_invalid');
+  const data = insights.data.filter((entry) => REEL_METRICS.includes(entry?.name)).map((entry) => {
+    const value = entry.values?.[0]?.value;
+    if (
+      entry.period !== 'lifetime'
+      || !String(entry.id ?? '').startsWith(`${mediaId}/insights/`)
+      || (value !== undefined && !Number.isFinite(value))
+    ) {
+      throw new InstagramError('instagram_response_invalid');
+    }
+    // An absent value stays absent: unknown is not zero.
+    return {
+      id: `${mediaId}/insights/${entry.name}/lifetime`,
+      name: entry.name,
+      period: 'lifetime',
+      values: value === undefined ? [] : [{ value }],
+    };
+  });
+  return {
+    captured_at: new Date().toISOString(),
+    media: { id: mediaId, owner: { id: accountId }, timestamp: media.timestamp },
+    insights: { data },
+  };
 }
 
 /** The connected account itself, used to verify the binding server-side. */
