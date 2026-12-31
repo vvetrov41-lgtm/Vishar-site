@@ -39,10 +39,11 @@ export type CrmSurface = 'public' | 'internal';
  * Deliberately short, and deliberately not "everything that looks
  * administrative". `/workspaces` is absent because a self-service artist owns
  * their own solo organization and has to be able to open it; it is
- * tenant-scoped by `workspace_access`, not installation-level. What is here is
- * the installation's own people and roles.
+ * tenant-scoped by `workspace_access`, not installation-level. /users belongs
+ * to the installation. /next-actions is a tenant-scoped read-only pilot whose
+ * UI is admitted only by the internal build, not an installation permission.
  */
-export const INTERNAL_ONLY_PATHS: readonly string[] = ['/users'];
+export const INTERNAL_ONLY_PATHS: readonly string[] = ['/users', '/next-actions'];
 
 export function readSurface(env: Record<string, string | undefined>): CrmSurface {
   return (env.VITE_CRM_SURFACE ?? '').trim() === 'internal' ? 'internal' : 'public';

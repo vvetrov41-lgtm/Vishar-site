@@ -16,6 +16,7 @@ import { useArtistScope } from '../lib/artist-scope';
 import { useControlPlaneAccess } from '../lib/control-plane-access';
 import { isPathAvailableOnSurface, useSurface } from '../lib/surface';
 import { ACCOUNT_PATH } from '../lib/account-api';
+import { withNextActionQueueNav } from '../lib/next-action-queue-flag';
 import { useSheetDrag } from '../lib/use-sheet-drag';
 import { QuickSwitcher, type QuickDestination } from './QuickSwitcher';
 
@@ -25,6 +26,7 @@ import { QuickSwitcher, type QuickDestination } from './QuickSwitcher';
 // returns the key it was given when the key is not in the dictionary.
 export const NAV_KEYS: Record<string, string> = {
   '/': 'nav.dashboard',
+  '/next-actions': 'nav.nextActions',
   '/inbox': 'nav.inbox',
   '/enquiries': 'nav.enquiries',
   '/clients': 'nav.clients',
@@ -101,8 +103,11 @@ export function useNavItems(): NavItem[] {
   // database refuses it to a non-owner anyway; this stops the public build
   // showing a door that only the operator environment has.
   const surface = useSurface();
-  const roleItems = navItemsFor(profile?.role, memberships)
-    .filter((item) => isPathAvailableOnSurface(item.path, surface));
+  const roleItems = withNextActionQueueNav(
+    navItemsFor(profile?.role, memberships)
+      .filter((item) => isPathAvailableOnSurface(item.path, surface)),
+    surface,
+  );
   return useMemo<NavItem[]>(() => {
     if (!canOpenControlPlane) return roleItems;
     const workspaces: NavItem = {
@@ -116,7 +121,7 @@ export function useNavItems(): NavItem[] {
     if (usersAt === -1) return [...roleItems, workspaces];
     return [...roleItems.slice(0, usersAt), workspaces, ...roleItems.slice(usersAt)];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canOpenControlPlane, profile?.role, memberships]);
+  }, [canOpenControlPlane, profile?.role, memberships, surface]);
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -702,6 +707,7 @@ function pageScopeFor(path: string): PageScope {
   if (path === '/clients' || path.startsWith('/clients/')) return 'shared';
   if (
     path === '/'
+    || path === '/next-actions'
     || path === '/enquiries'
     || path.startsWith('/enquiries/')
     || path === '/projects'
@@ -792,6 +798,8 @@ export function NavIcon({ path }: { path: string }) {
   };
 
   switch (path) {
+    case '/next-actions':
+      return <svg {...common}><path d="m3 6 2 2 4-4M11 6h10m-18 6 2 2 4-4m2 2h10m-18 6 2 2 4-4m2 2h10" /></svg>;
     case '/':
       return <svg {...common}><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>;
     // The Inbox holds a thumb slot, so it cannot fall through to the default

@@ -52,6 +52,7 @@ const EN = {
 
   'nav.sections': 'Sections',
   'nav.dashboard': 'Today',
+  'nav.nextActions': 'Next actions',
   'nav.inbox': 'Inbox',
   'nav.enquiries': 'Enquiries',
   'nav.clients': 'Clients',
@@ -833,6 +834,7 @@ const RU: Record<TranslationKey, string> = {
 
   'nav.sections': 'Разделы',
   'nav.dashboard': 'Сегодня',
+  'nav.nextActions': 'Следующие действия',
   'nav.inbox': 'Сообщения',
   'nav.enquiries': 'Заявки',
   'nav.clients': 'Клиенты',

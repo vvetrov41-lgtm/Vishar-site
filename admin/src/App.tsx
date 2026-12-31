@@ -127,7 +127,9 @@ function SignedOutRoutes() {
 }
 
 // Loaded only when the route below is reached in a build that turned it on.
-const NextActionsPage = lazy(() => import('./pages/NextActionsPage').then((page) => ({ default: page.NextActionsPage })));
+const NextActionsPage = nextActionQueueEnabled()
+  ? lazy(() => import('./pages/NextActionsPage').then((page) => ({ default: page.NextActionsPage })))
+  : null;
 
 function Routes() {
   const { path } = useRouter();
@@ -149,8 +151,8 @@ function Routes() {
 
   // Checked before every route below, so a typed URL or a stale bookmark for an
   // operator-only screen says where it lives rather than rendering it. Not a
-  // security boundary: the database refuses those operations to a non-owner on
-  // either host, which is what actually protects them.
+  // security boundary: the database enforces the applicable owner or artist
+  // membership on either host, which is what actually protects the data.
   if (!isPathAvailableOnSurface(path, surface)) {
     return (
       <EmptyState
@@ -247,7 +249,7 @@ function Routes() {
   }
 
   // Off by default: the path then falls through like any unknown one.
-  if (path === '/next-actions' && nextActionQueueEnabled()) {
+  if (path === '/next-actions' && nextActionQueueEnabled() && NextActionsPage) {
     return (
       <RequireCapability capability="viewEnquiries">
         <Suspense fallback={<LoadingState />}><NextActionsPage /></Suspense>

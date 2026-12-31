@@ -7,8 +7,10 @@ import type { UnitRef } from '../lib/next-action-queue';
 import { useSession } from '../lib/session';
 
 const COPY = {
-  en: { choose: 'Choose one artist to see the queue.', client: 'Open client', conversation: 'Open conversation' },
-  ru: { choose: 'Выберите одного артиста, чтобы увидеть очередь.', client: 'Открыть клиента', conversation: 'Открыть переписку' },
+  en: { choose: 'Choose one artist to see the queue.', client: 'Open client', conversation: 'Open conversation',
+    pilot: 'Read-only pilot. Check account identity, message freshness and bank matches manually when evidence is incomplete.' },
+  ru: { choose: 'Выберите одного артиста, чтобы увидеть очередь.', client: 'Открыть клиента', conversation: 'Открыть переписку',
+    pilot: 'Пилот только для чтения. При недостатке данных проверьте аккаунт, актуальность сообщений и банковские операции вручную.' },
 } as const;
 
 export function NextActionsPage() {
@@ -21,5 +23,8 @@ export function NextActionsPage() {
   const link = (unit: UnitRef) => unit.kind === 'client'
     ? <a href={`#/clients/${unit.id}`}>{copy.client}</a>
     : <a href={`#/inbox/${unit.id}`}>{copy.conversation}</a>;
-  return <NextActionQueue artistId={artistId} language={language} read={api.readNextActionQueuePage} labelFor={link} />;
+  return <>
+    <p className="muted">{copy.pilot}</p>
+    <NextActionQueue artistId={artistId} language={language} read={api.readNextActionQueuePage} labelFor={link} />
+  </>;
 }
