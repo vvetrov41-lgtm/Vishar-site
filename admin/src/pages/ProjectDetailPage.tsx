@@ -15,6 +15,7 @@ import { SessionPricesPanel } from '../components/SessionPricesPanel';
 import { SessionCheckout } from '../components/SessionCheckout';
 import { ProjectDepositPanel } from '../components/ProjectDepositPanel';
 import { GroupedDepositReceiptPanel } from '../components/GroupedDepositReceiptPanel';
+import { TransferProofsSection } from '../components/TransferProofsSection';
 import { ProjectInvoicesPanel } from '../components/ProjectInvoicesPanel';
 import { ProjectDepositRequirementControl } from '../components/ProjectDepositRequirementControl';
 import { ProjectEstimatePanel } from '../components/ProjectEstimatePanel';
@@ -483,6 +484,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
             refreshKey={financeRefreshKey} onChanged={reloadAfterFinancialChange} />
           <GroupedDepositReceiptPanel key={project.id} appointments={appointments} sessionFinance={sessionFinance}
             onChanged={reloadAfterFinancialChange} />
+          <TransferProofsSection projectId={project.id} refreshKey={financeRefreshKey} />
         </Section>
       ) : null}
 
