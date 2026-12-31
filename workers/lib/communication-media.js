@@ -9,9 +9,10 @@
 // Provider sources are never logged. WhatsApp media is read through the Graph
 // media endpoint with the artist's own binding; Instagram media only from
 // https Meta CDN hosts, with every redirect re-checked.
-import { createSupabaseClient } from './supabase.js';
+import { createSupabaseClient, createTransferProofSupabaseClient } from './supabase.js';
 import { GRAPH_API_VERSION } from './whatsapp.js';
 import { bufferToBase64, isWhatsappMediaUrl, resolveWhatsappMediaBinding } from './whatsapp-audio.js';
+import { isTransferProofVisionActive, transferProofActivationCutoff } from './transfer-proof.js';
 
 export const MEDIA_BUCKET = 'communication-media';
 export const MAX_MEDIA_BYTES = 8 * 1024 * 1024;
@@ -294,6 +295,7 @@ export async function processMediaJob(env, supabase, raw, fetchImpl = fetch, wor
 
 export async function drainCommunicationMedia(env, {
   supabase = null,
+  transferProofSupabase = null,
   fetchImpl = fetch,
   workerId = 'media-' + crypto.randomUUID().replace(/-/g, ''),
 } = {}) {
@@ -325,7 +327,24 @@ export async function drainCommunicationMedia(env, {
         p_error_code: errorCode,
         p_retry: errorCode ? !FINAL_CODES.has(errorCode) : true,
       });
-      if (result?.media_path) outcome.stored += 1;
+      if (result?.media_path) {
+        outcome.stored += 1;
+        // Dormant by default: requires both TRANSFER_PROOF_VISION_ENABLED=true
+        // and TRANSFER_PROOF_VISION_CLEARED=true. Enqueues a durable idempotent
+        // job only for stored inbound contact images; never fails the media job.
+        if (raw?.kind === 'image' && isTransferProofVisionActive(env)) {
+          try {
+            const proofDb = transferProofSupabase || createTransferProofSupabaseClient(env, fetchImpl);
+            const enqueued = await proofDb.rpc('service_enqueue_transfer_proof_job', {
+              p_message_id: raw.message_id,
+              p_activated_at: transferProofActivationCutoff(env),
+            });
+            if (enqueued?.queued === true) {
+              outcome.transfer_proof_enqueued = (outcome.transfer_proof_enqueued ?? 0) + 1;
+            }
+          } catch { /* best-effort: claim sweep reconciles missed enqueues */ }
+        }
+      }
       else if (result?.transcript) outcome.transcribed += 1;
       else outcome.failed += 1;
     } catch {

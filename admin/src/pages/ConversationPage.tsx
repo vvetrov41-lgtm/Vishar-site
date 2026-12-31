@@ -57,6 +57,7 @@ import {
 } from '../lib/messenger';
 import { MessagePhoto } from '../components/MessagePhoto';
 import { MessageAudio } from '../components/MessageAudio';
+import { TransferProofBadge } from '../components/TransferProofBadge';
 
 const COPY = {
   en: {
@@ -1141,6 +1142,9 @@ function MessageBubble({
           </div>
         ) : null}
         {photoPath ? <MessagePhoto path={photoPath} copy={copy} /> : null}
+        {message.transfer_proof ? (
+          <TransferProofBadge proof={message.transfer_proof} language={language} />
+        ) : null}
         {audioPath ? <MessageAudio path={audioPath} label={copy.audioOpen} loading={copy.audioPending} failedLabel={copy.audioFailed} /> : null}
         {audioPending ? <div className="chat-photo-note" role="status">{copy.audioPending}</div> : null}
         {audioPath && !transcript ? <div className="chat-photo-note">{copy.audioTranscriptPending}</div> : null}
@@ -1160,7 +1164,7 @@ function MessageBubble({
         </div>
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
-      {!outbound && photoPath && referenceTarget ? (
+      {!outbound && photoPath && referenceTarget && message.transfer_proof?.classification !== 'receipt' ? (
         <ChatPhotoReference
           key={`${referenceTarget.enquiryId}:${message.id}`}
           messageId={message.id}

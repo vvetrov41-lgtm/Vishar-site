@@ -105,6 +105,23 @@ export interface ClientConversation {
   operator_read_at: string | null;
 }
 
+export interface TransferProofSummary {
+  classification: 'receipt' | 'reference' | 'uncertain';
+  evidence_status: 'sender_submitted' | 'verified_received' | 'rejected';
+  match_status: 'auto_matched' | 'needs_manual_match' | 'manually_matched' | 'not_applicable';
+  extracted_amount: number | null;
+  extracted_currency: string | null;
+  extracted_transfer_date: string | null;
+  payment_request_id: string | null;
+}
+
+export interface ProjectTransferProofRow extends TransferProofSummary {
+  id: string;
+  media_path: string;
+  source_channel: 'whatsapp' | 'instagram' | 'email';
+  created_at: string;
+}
+
 export interface ConversationMessage {
   id: string;
   direction: CommunicationDirection;
@@ -119,6 +136,8 @@ export interface ConversationMessage {
   media_path?: string | null;
   /** not_ingested | pending | stored | unavailable */
   media_state?: string | null;
+  /** Optional transfer-proof classification metadata (never raw OCR or bank details). */
+  transfer_proof?: TransferProofSummary | null;
 }
 
 export const MESSAGE_MEDIA_BUCKET = 'communication-media';
@@ -366,7 +385,58 @@ export function createCommunicationsApi(client: CrmClient) {
       const result = await query;
       if (result.error) throw new ApiError(apiMessage('Could not load those messages.'), result.error);
       const rows = (result.data ?? []) as ConversationMessage[];
+      const imageIds = rows
+        .filter((row) => row.message_type === 'image' && row.direction === 'inbound' && row.media_state === 'stored')
+        .map((row) => row.id)
+        .filter((id) => UUID.test(id));
+      if (imageIds.length > 0) {
+        try {
+          const proofResult = await client
+            .from('communication_transfer_proofs')
+            .select('communication_message_id, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id')
+            .in('communication_message_id', imageIds);
+          if (!proofResult.error && Array.isArray(proofResult.data) && proofResult.data.length > 0) {
+            const byMessageId = new Map<string, TransferProofSummary>();
+            for (const item of proofResult.data as (TransferProofSummary & { communication_message_id?: string })[]) {
+              if (typeof item.communication_message_id === 'string') {
+                byMessageId.set(item.communication_message_id, {
+                  classification: item.classification,
+                  evidence_status: item.evidence_status,
+                  match_status: item.match_status,
+                  extracted_amount: item.extracted_amount,
+                  extracted_currency: item.extracted_currency,
+                  extracted_transfer_date: item.extracted_transfer_date,
+                  payment_request_id: item.payment_request_id,
+                });
+              }
+            }
+            return rows.map((row) => {
+              const proof = byMessageId.get(row.id);
+              return proof ? { ...row, transfer_proof: proof } : row;
+            }).sort(compareMessages);
+          }
+        } catch {
+          // Non-finance roles must still see conversation photos and references.
+        }
+      }
       return [...rows].sort(compareMessages);
+    },
+
+    /**
+     * Transfer proofs attached to one project. Enforced by database RLS
+     * (`can_view_artist_finance`); returns an empty list if unavailable/denied.
+     */
+    async listProjectTransferProofs(projectId: string): Promise<ProjectTransferProofRow[]> {
+      if (!UUID.test(projectId)) return [];
+      const result = await client
+        .from('communication_transfer_proofs')
+        .select('id, media_path, source_channel, created_at, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id')
+        .eq('project_id', projectId)
+        .eq('classification', 'receipt')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (result.error || !Array.isArray(result.data)) return [];
+      return result.data as ProjectTransferProofRow[];
     },
 
     /**
