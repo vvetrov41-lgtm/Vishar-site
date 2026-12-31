@@ -30,7 +30,7 @@ import { ClientContextStrip } from '../components/ClientContextStrip';
 import { ChatPhotoReference, chatPhotoReferencesEnabled, type ReferenceTarget } from '../components/ChatPhotoReference';
 import { ConversationOperatorState } from '../components/ConversationOperatorState';
 import { AiReplyHint, aiReplyHintEnabled } from '../components/AiReplyHint';
-import { can } from '../lib/permissions';
+import { can, canAccess } from '../lib/permissions';
 import { useDebouncedValue } from '../lib/use-debounced-value';
 import {
   compareMessages,
@@ -58,6 +58,7 @@ import {
 import { MessagePhoto } from '../components/MessagePhoto';
 import { MessageAudio } from '../components/MessageAudio';
 import { TransferProofBadge } from '../components/TransferProofBadge';
+import { TransferProofsSection } from '../components/TransferProofsSection';
 
 const COPY = {
   en: {
@@ -278,7 +279,7 @@ export function ConversationPage(props: { conversationId: string }) {
 
 function ConversationView({ conversationId }: { conversationId: string }) {
   const api = useApi();
-  const { profile } = useSession();
+  const { profile, memberships } = useSession();
   const { language } = useLanguage();
   const { navigate } = useRouter();
   const copy = COPY[language];
@@ -595,6 +596,11 @@ function ConversationView({ conversationId }: { conversationId: string }) {
           <ClientContextStrip clientId={conversation.client_id} artistId={conversation.artist_id} />
         </div>
       ) : null}
+
+      <TransferProofsSection
+        conversationId={conversation.id}
+        mayManage={canAccess(profile?.role, 'manageFinance', memberships.filter((m) => m.artist_id === conversation.artist_id))}
+      />
 
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 
@@ -1164,7 +1170,9 @@ function MessageBubble({
         </div>
         {tone === 'failed' ? <div className="chat-error">{copy.deliveryError}</div> : null}
       </div>
-      {!outbound && photoPath && referenceTarget && message.transfer_proof?.classification !== 'receipt' ? (
+      {!outbound && photoPath && referenceTarget
+        && message.transfer_proof?.classification !== 'receipt'
+        && message.image_category !== 'transfer_proof' ? (
         <ChatPhotoReference
           key={`${referenceTarget.enquiryId}:${message.id}`}
           messageId={message.id}

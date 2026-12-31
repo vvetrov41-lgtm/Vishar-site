@@ -36,6 +36,8 @@ const ACTIVE_ENV = {
   TRANSFER_PROOF_VISION_ENABLED: 'true',
   TRANSFER_PROOF_VISION_CLEARED: 'true',
   TRANSFER_PROOF_VISION_ACTIVATED_AT: ACTIVE_CUTOFF,
+  TRANSFER_PROOF_DAILY_LIMIT: '2',
+  AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'workers_ai',
 };
 const NOW_MS = Date.parse('2026-12-31T14:00:00Z');
 
@@ -185,6 +187,9 @@ const fakeSupabase = {
     if (name === 'service_claim_transfer_proof_jobs') {
       return [{ job_id: JOB_1, message_id: MSG_1, artist_id: ARTIST_A, media_path: VALID_PATH }];
     }
+    if (name === 'service_reserve_transfer_proof_inference') {
+      return { status: 'reserved' };
+    }
     if (name === 'service_complete_transfer_proof_job') {
       completed.push(args);
       return { completed: true };
@@ -214,11 +219,26 @@ assert.equal(aiCalls, 0);
 assert.equal(storageFetches, 0);
 assert.ok(TRANSFER_PROOF_VISION_ACTIVATION_CONDITIONS.length >= 3);
 
+// Default daily budget is 0 / OFF: drain must skip without claiming or calling AI.
+const defaultOffDrain = await drainTransferProofClassification(
+  {
+    TRANSFER_PROOF_VISION_ENABLED: 'true',
+    TRANSFER_PROOF_VISION_CLEARED: 'true',
+    TRANSFER_PROOF_VISION_ACTIVATED_AT: ACTIVE_CUTOFF,
+    AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'workers_ai',
+  },
+  { supabase: fakeSupabase, fetchImpl: fakeFetch, runTask: fakeRunTask },
+);
+assert.equal(defaultOffDrain.skipped, true);
+assert.equal(defaultOffDrain.reason, 'transfer_proof_budget_disabled');
+assert.equal(aiCalls, 0);
+assert.equal(storageFetches, 0);
+
 const activeDrain = await drainTransferProofClassification(
   ACTIVE_ENV,
   { supabase: fakeSupabase, fetchImpl: fakeFetch, runTask: fakeRunTask, workerId: 'proof-test-worker' },
 );
-assert.deepEqual(activeDrain, { skipped: false, claimed: 1, classified: 1, failed: 0, unrecorded: 0 });
+assert.deepEqual(activeDrain, { skipped: false, claimed: 1, classified: 1, deferred: 0, failed: 0, unrecorded: 0 });
 assert.equal(storageFetches, 1);
 assert.equal(aiCalls, 1);
 assert.equal(completed[0].p_classification, 'receipt');
@@ -264,9 +284,10 @@ await assert.rejects(
   (err) => err?.code === 'rpc_not_allowed',
 );
 
-// 7. Cloudflare-only route guard refuses external provider overrides.
-assert.equal(isCloudflareOnlyTransferProofRoute({}), true);
-assert.equal(isCloudflareOnlyTransferProofRoute({ AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'workers_ai,qwen' }), true);
+// 7. Single-model Cloudflare-only route guard refuses multi-provider or external overrides.
+assert.equal(isCloudflareOnlyTransferProofRoute({}), false);
+assert.equal(isCloudflareOnlyTransferProofRoute({ AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'workers_ai,qwen' }), false);
+assert.equal(isCloudflareOnlyTransferProofRoute({ AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'workers_ai' }), true);
 assert.equal(isCloudflareOnlyTransferProofRoute({ AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'openai' }), false);
 assert.equal(isCloudflareOnlyTransferProofRoute({ AI_ROUTE_VISION_DOCUMENT_EXTRACTION: 'qwen,openai' }), false);
 const refusedRoute = await classifyLeasedTransferProofJob(

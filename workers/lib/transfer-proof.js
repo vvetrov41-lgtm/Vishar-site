@@ -18,7 +18,7 @@
 //   * Worker reads the EXACT private storage object from the leased job, never
 //     caller-supplied bytes.
 
-import { runModelTask } from './ai/router.js';
+import { isDailyQuotaFailure, runModelTask } from './ai/router.js';
 import { resolveTask, MAX_IMAGE_BYTES } from './ai/tasks.js';
 import { createTransferProofSupabaseClient } from './supabase.js';
 
@@ -38,6 +38,18 @@ const FINAL_CODES = new Set([
   'invalid_media_path', 'media_type_invalid', 'media_too_large', 'output_invalid',
   'provider_route_refused',
 ]);
+
+/**
+ * Daily inference cap for transfer-proof classification. Defaults to 0 (OFF).
+ */
+export function transferProofDailyLimit(env) {
+  const raw = typeof env?.TRANSFER_PROOF_DAILY_LIMIT === 'string'
+    ? env.TRANSFER_PROOF_DAILY_LIMIT.trim()
+    : '';
+  if (!/^[0-9]{1,3}$/.test(raw)) return 0;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 100) : 0;
+}
 
 export const TRANSFER_PROOF_VISION_ACTIVATION_CONDITIONS = Object.freeze([
   'Owner approval of financial-image handling policy for bank transfer screenshots',
@@ -196,6 +208,7 @@ export function matchTransferProofToPaymentRequest(
   const candidates = paymentRequests.filter((req) => {
     if (!req || req.artist_id !== context.artist_id || req.client_id !== context.client_id) return false;
     if (context.project_id && req.project_id !== context.project_id) return false;
+    if (req.purpose && req.purpose !== 'deposit') return false;
     if (req.status !== 'pending') return false;
     if (req.expires_at) {
       const expiresMs = Date.parse(req.expires_at);
@@ -206,6 +219,12 @@ export function matchTransferProofToPaymentRequest(
       if (!Number.isFinite(createdDate.getTime())) return false;
       if (classification.transfer_date < createdDate.toISOString().slice(0, 10)) return false;
     }
+    if (context.message_created_at) {
+      const msgDate = new Date(Date.parse(context.message_created_at));
+      if (!Number.isFinite(msgDate.getTime())) return false;
+      if (classification.transfer_date > msgDate.toISOString().slice(0, 10)) return false;
+    }
+    if (context.duplicate_sha256 || req.has_active_proof) return false;
     if (req.currency !== classification.currency) return false;
     const reqAmount = Number(req.amount);
     const netPaid = Number(req.net_paid ?? 0);
@@ -275,13 +294,19 @@ async function readBoundedImage(response) {
 }
 
 /**
- * Verifies the effective route for vision_document_extraction stays strictly
- * on Cloudflare Workers AI binding tiers (never external providers like OpenAI).
+ * Verifies the effective route for vision_document_extraction stays strictly on
+ * a SINGLE Cloudflare Workers AI binding tier (no silent fallback spend and no
+ * external providers like OpenAI).
  */
 export function isCloudflareOnlyTransferProofRoute(env) {
   const plan = resolveTask(env, TRANSFER_PROOF_TASK, KNOWN_PROVIDER_IDS);
-  if (!plan || !Array.isArray(plan.chain) || plan.chain.length === 0) return false;
-  return plan.chain.every((id) => ALLOWED_TRANSFER_PROOF_PROVIDERS.has(id));
+  if (!plan || !Array.isArray(plan.chain) || plan.chain.length !== 1) return false;
+  return ALLOWED_TRANSFER_PROOF_PROVIDERS.has(plan.chain[0]);
+}
+
+async function sha256Hex(buffer) {
+  const digest = await crypto.subtle.digest('SHA-256', buffer);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 /**
@@ -308,7 +333,12 @@ export async function readStoredCommunicationImage(supabase, job, fetchImpl = fe
   if (!image || !job.media_path.toLowerCase().endsWith(`.${image.ext}`)) {
     return { ok: false, errorCode: 'media_type_invalid' };
   }
-  return { ok: true, mimeType: image.mime, dataBase64: bytesToBase64(bounded.buffer) };
+  return {
+    ok: true,
+    mimeType: image.mime,
+    dataBase64: bytesToBase64(bounded.buffer),
+    contentSha256: await sha256Hex(bounded.buffer),
+  };
 }
 
 /**
@@ -332,9 +362,27 @@ export async function classifyLeasedTransferProofJob(env, supabase, job, deps = 
     return { ok: false, errorCode: 'provider_route_refused' };
   }
 
+  // Reserve a daily budget slot BEFORE reading/calling the model.
+  const dailyLimit = transferProofDailyLimit(env);
+  if (dailyLimit <= 0) {
+    return { ok: false, errorCode: 'budget_disabled' };
+  }
+  const reservation = await supabase.rpc('service_reserve_transfer_proof_inference', {
+    p_job_id: job?.job_id,
+    p_worker_id: deps.workerId ?? null,
+    p_daily_limit: dailyLimit,
+  });
+  if (reservation?.status === 'budget_exhausted') {
+    return { ok: false, errorCode: 'budget_exhausted', deferReason: 'budget_exhausted' };
+  }
+  if (reservation?.status !== 'reserved') {
+    return { ok: false, errorCode: 'budget_disabled', deferReason: null };
+  }
+
   const stored = await readStoredCommunicationImage(supabase, job, fetchImpl);
   if (!stored.ok) return stored;
 
+  const plan = resolveTask(env, TRANSFER_PROOF_TASK, KNOWN_PROVIDER_IDS);
   const routed = await runTask(
     env,
     TRANSFER_PROOF_TASK,
@@ -346,9 +394,14 @@ export async function classifyLeasedTransferProofJob(env, supabase, job, deps = 
     {
       requiredKeys: [...ALLOWED_KEYS],
       validateJson: (json) => validateTransferProofClassification(json) !== null || 'transfer_proof_contract',
+      // Force exactly one provider attempt, never fallback.
+      experiment: { provider: plan.chain[0] },
     },
   );
   if (!routed?.ok) {
+    if (isDailyQuotaFailure(routed)) {
+      return { ok: false, errorCode: 'ai_quota_exhausted', deferReason: 'ai_quota_exhausted' };
+    }
     return { ok: false, errorCode: routed?.errorCode ?? 'ai_unavailable' };
   }
 
@@ -356,7 +409,7 @@ export async function classifyLeasedTransferProofJob(env, supabase, job, deps = 
   if (!valid) {
     return { ok: false, errorCode: 'output_invalid' };
   }
-  return { ok: true, result: valid, classifier_source: 'vision' };
+  return { ok: true, result: valid, contentSha256: stored.contentSha256, classifier_source: 'vision' };
 }
 
 /**
@@ -381,6 +434,18 @@ export async function drainTransferProofClassification(env, {
       activation_conditions: TRANSFER_PROOF_VISION_ACTIVATION_CONDITIONS,
     };
   }
+  // Default daily limit is 0 / OFF: never claim jobs when budget is disabled.
+  if (transferProofDailyLimit(env) <= 0) {
+    return {
+      skipped: true,
+      reason: 'transfer_proof_budget_disabled',
+      claimed: 0,
+      classified: 0,
+      deferred: 0,
+      failed: 0,
+      unrecorded: 0,
+    };
+  }
   const db = supabase || createTransferProofSupabaseClient(env, fetchImpl);
   const rows = await db.rpc('service_claim_transfer_proof_jobs', {
     p_worker_id: workerId, p_limit: 2, p_lease_seconds: 180, p_activated_at: activatedAt,
@@ -389,18 +454,34 @@ export async function drainTransferProofClassification(env, {
     throw new Error('transfer_proof_claim_invalid');
   }
 
-  const outcome = { skipped: false, claimed: rows.length, classified: 0, failed: 0, unrecorded: 0 };
+  const outcome = { skipped: false, claimed: rows.length, classified: 0, deferred: 0, failed: 0, unrecorded: 0 };
   for (const job of rows) {
     let result = null;
+    let contentSha256 = null;
     let errorCode = null;
+    let deferReason = null;
     try {
-      const classified = await classifyLeasedTransferProofJob(env, db, job, { fetchImpl, runTask });
-      if (classified.ok) result = classified.result;
-      else errorCode = classified.errorCode ?? 'classification_failed';
+      const classified = await classifyLeasedTransferProofJob(env, db, job, { fetchImpl, runTask, workerId });
+      if (classified.ok) {
+        result = classified.result;
+        contentSha256 = classified.contentSha256 ?? null;
+      } else {
+        errorCode = classified.errorCode ?? 'classification_failed';
+        deferReason = classified.deferReason ?? null;
+      }
     } catch {
       errorCode = 'classification_failed';
     }
     try {
+      if (deferReason) {
+        await db.rpc('service_defer_transfer_proof_quota', {
+          p_job_id: job?.job_id,
+          p_worker_id: workerId,
+          p_reason: deferReason,
+        });
+        outcome.deferred += 1;
+        continue;
+      }
       await db.rpc('service_complete_transfer_proof_job', {
         p_job_id: job?.job_id,
         p_worker_id: workerId,
@@ -410,6 +491,7 @@ export async function drainTransferProofClassification(env, {
         p_transfer_date: result?.transfer_date ?? null,
         p_error_code: errorCode,
         p_retry: errorCode ? !FINAL_CODES.has(errorCode) : true,
+        p_content_sha256: contentSha256,
       });
       if (result) outcome.classified += 1;
       else outcome.failed += 1;
