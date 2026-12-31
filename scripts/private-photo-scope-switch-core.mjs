@@ -124,7 +124,7 @@ function checkApproval(approval,op,pins,tokenHash){
  req(pinUUID(approval.baselineVersion)&&pinUUID(approval.baselineDeployment),'approval_baseline_missing');
  if(op==='on')req(approval.baselineVersion===pins.dormantVersion&&approval.baselineDeployment===pins.dormantDeployment,'approval_baseline_drift');
 }
-export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port,clock=Date.now}){
+export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port,previousInert,clock=Date.now}){
  verifyPins(pins);req(operation==='on'||operation==='off','operation_invalid');
  // Protected outer adapter MUST verify canonical ref, immutable owner marker,
  // normal CI and one-run lock itself: booleans here are not user authorization.
@@ -158,9 +158,21 @@ export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port
    const s=await port.snapshot();readTraffic(s,sourceVersion,sourceDeployment,latest);verifySettings(s,pins,settingsBindings,settingsAnnotations);
    verifyVersion(await port.version(sourceVersion),sourceVersion,pins,sourceBindings,operation==='on'?pins.dormantAnnotations:sourceAnnotations);
  };
- await authority();await checkSource();
+ await authority();
+ // Recover only the positively identified, never-promoted earlier upload.
+ // It is not approved for traffic. All module/config/other bindings and
+ // the active dormant deployment still have to match the original pins.
+ if(previousInert!==undefined&&operation==='on'){
+  req(keys(previousInert,['id','annotations','scopeDigest'])&&pinUUID(previousInert.id)&&SHA.test(previousInert.scopeDigest),'prior_inert_shape');
+  const prior=await port.version(previousInert.id);
+  const priorToken=prior.bindings?.find(b=>b.name===SCOPE)?.text;
+  req(typeof priorToken==='string'&&digest(priorToken)===previousInert.scopeDigest,'prior_inert_scope_conflict');
+  const priorBindings=transition(off,priorToken);
+  verifyVersion(prior,previousInert.id,pins,priorBindings,previousInert.annotations);
+  await checkSource(previousInert.id,priorBindings,previousInert.annotations);
+ }else await checkSource();
  const targetAnnotation=annotation(approval.source,approval.message);
- // No route, cron, service, CPU or code change; exact ?deploy=false API required.
+ // No route, cron, service, CPU or code change; use the non-deploying Upload Version endpoint.
  let created;
  try{created=await port.uploadInert(body(sourceObject,sourceBindings,desired,sourceVersion,approval.source,approval.message))}
  catch{fail('UPLOAD_UNKNOWN_NO_RETRY')}

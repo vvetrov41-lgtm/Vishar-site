@@ -374,8 +374,11 @@ describe('today workspace', () => {
 
     // No artist is selected on a cold start. The screen must still ask about
     // money rather than repeating the Payments deadlock in a new place.
-    const financeCalls = rpcCalls.filter((call) => call.name === 'list_monzo_reconciliation_candidates');
-    expect(financeCalls.length).toBeGreaterThan(0);
+    // The browser list, and its finance read, starts once the server has said
+    // it has no list of its own.
+    await waitFor(() => expect(
+      rpcCalls.filter((call) => call.name === 'list_monzo_reconciliation_candidates').length,
+    ).toBeGreaterThan(0));
   });
 
   describe('server pulse', () => {

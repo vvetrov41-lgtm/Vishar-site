@@ -133,6 +133,7 @@ export const CRM_AGENT_RPCS = new Set([
   'service_record_client_reply_state',
   'service_reserve_clef_reply_shadow',
   'service_reserve_clef_reply_shadow_residual',
+  'service_reserve_clef_reply_shadow_paid_v41',
   'service_record_clef_reply_shadow',
   'service_telegram_today_pulse',
 ]);

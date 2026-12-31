@@ -104,8 +104,10 @@ export function targetMetadataSql(t){
  join auth.oauth_clients oc on oc.id::text=gc.oauth_client_id and oc.deleted_at is null and oc.client_type::text='public' and oc.token_endpoint_auth_method='none'
  where p.id=${u}::uuid and p.role='owner' and p.is_active
  and (select count(*) from public.profiles p2 where p2.role='owner' and p2.is_active)=1
- and crm_private.capability_from_grant(p.role,a.access_level,a.can_view_finance,a.can_manage_finance,
-   a.can_manage_sessions,a.can_manage_integrations,'manage')
+ -- The owner-only predicate above makes the live 'manage' capability exactly
+ -- equivalent to non-read-only artist access. The Management API read role
+ -- cannot execute the postgres-only capability_from_grant function.
+ and a.access_level <> 'read_only'::public.artist_access_level
  and exists(select 1 from auth.oauth_consents co where co.client_id=oc.id and co.user_id=p.id and co.revoked_at is null)
  and exists(select 1 from auth.sessions s where s.oauth_client_id=oc.id and s.user_id=p.id and (s.not_after is null or s.not_after>now())
    and exists(select 1 from auth.refresh_tokens rt where rt.session_id=s.id and rt.revoked=false))
@@ -134,6 +136,56 @@ function github(path){
  try{return JSON.parse(execFileSync('gh',['api',path],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000,maxBuffer:8*1024*1024}))}
  catch{throw Error('github_readback_unknown')}
 }
+const managementLabels=new Set(['ledger','receipt_manifest','closed_readiness','target_metadata']);
+const sqlErrorCategories=[
+ ['42501','permission_denied'],
+ ['25006','read_only'],
+ ['42703','undefined_column'],
+ ['42883','undefined_function'],
+ ['42P01','undefined_table'],
+ ['42601','syntax_error'],
+ ['57014','statement_timeout'],
+];
+function classifyManagementError(status,bodyText){
+ let parsed=null;
+ try{parsed=bodyText?JSON.parse(bodyText):null}catch{parsed=null}
+ const rawCode=typeof parsed?.code==='string'?parsed.code:'';
+ const msg=typeof parsed?.message==='string'?parsed.message.toLowerCase():
+  typeof parsed?.error==='string'?parsed.error.toLowerCase():
+  typeof bodyText==='string'?bodyText.toLowerCase():'';
+ for(const [sqlState,name] of sqlErrorCategories){if(rawCode===sqlState)return name;}
+ if(status===429||msg.includes('rate limit')||msg.includes('too many requests'))return 'rate_limited';
+ if(status===401)return 'unauthorized';
+ if(msg.includes('permission denied'))return 'permission_denied';
+ if(status===403)return 'forbidden';
+ if(msg.includes('read-only transaction')||msg.includes('read only transaction'))return 'read_only';
+ if(msg.includes('statement timeout')||msg.includes('canceling statement'))return 'statement_timeout';
+ if(status===404)return 'not_found';
+ if(status===400)return 'bad_request';
+ if(status>=500)return 'server_error';
+ return 'other';
+}
+export async function managementReadback({label,query,accessToken,fetchImpl=fetch,url=DB_QUERY}){
+ const safeLabel=managementLabels.has(label)?label:'unknown';
+ let r;
+ try{
+  r=await fetchImpl(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
+   headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},body:JSON.stringify({query,read_only:true})});
+ }catch(err){
+  if(err?.name==='TimeoutError')throw Error(`management_${safeLabel}_timeout`);
+  if(err?.name==='AbortError')throw Error(`management_${safeLabel}_aborted`);
+  throw Error(`management_${safeLabel}_network_error`);
+ }
+ const status=Number.isInteger(r?.status)&&r.status>=0&&r.status<=999?r.status:0;
+ if(!r?.ok){
+  let bodyText='';try{bodyText=await r.text()}catch{bodyText=''}
+  throw Error(`management_${safeLabel}_http_${status}_${classifyManagementError(status,bodyText)}`);
+ }
+ let rows;
+ try{rows=await r.json()}catch{throw Error(`management_${safeLabel}_http_${status}_invalid_json`)}
+ need(Array.isArray(rows),`management_${safeLabel}_http_${status}_non_array`);
+ return rows;
+}
 async function main(){
  const e=process.env,op=e.GITHUB_REF_NAME===REF+'on'?'on':e.GITHUB_REF_NAME===REF+'off'?'off':null;
  need(op&&e.GITHUB_JOB==='switch'&&e.GITHUB_WORKFLOW_REF===REPO+'/'+WORKFLOW+'@refs/heads/'+e.GITHUB_REF_NAME&&RUN.test(e.GITHUB_RUN_ID??''),'operator_ref');
@@ -151,10 +203,8 @@ async function main(){
    run.actor?.login===e.GITHUB_REPOSITORY_OWNER&&run.triggering_actor?.login===e.GITHUB_REPOSITORY_OWNER,'own_run_unproved');
   return true;
  };
- async function management(query){
-  const r=await fetch(DB_QUERY,{method:'POST',redirect:'error',signal:AbortSignal.timeout(15000),
-   headers:{Authorization:'Bearer '+e.SUPABASE_ACCESS_TOKEN,'Content-Type':'application/json'},body:JSON.stringify({query,read_only:true})});
-  need(r.ok,'management_readback_unknown');const rows=await r.json();need(Array.isArray(rows),'management_readback_unknown');return rows;
+ async function management(label,query){
+  return managementReadback({label,query,accessToken:e.SUPABASE_ACCESS_TOKEN,fetchImpl:fetch,url:DB_QUERY});
  }
  async function rpc(name,body){
   need(rpcNames.has(name),'rpc_denied');
@@ -165,14 +215,14 @@ async function main(){
  const verifiedMigrationGate=async()=>{
   verifyDbReceipt(pin,github(ROOT+'actions/runs/'+pin.run),github(ROOT+'actions/runs/'+pin.run+'/jobs?per_page=100'),e.GITHUB_REPOSITORY_OWNER);
   need(['ahead','identical'].includes(github(ROOT+'compare/'+pin.source+'...'+e.APPROVED_SHA).status),'receipt_db_source_not_ancestor');
-  const rows=await management(LOGICAL_LEDGER_QUERY);need(rows.length===1&&digest(rows[0])===digest(pin.ledger),'receipt_db_ledger_drift');
-  const meta=await management(receiptManifestProofSql(readFileSync('supabase/function-manifest.tsv','utf8')));
+  const rows=await management('ledger',LOGICAL_LEDGER_QUERY);need(rows.length===1&&digest(rows[0])===digest(pin.ledger),'receipt_db_ledger_drift');
+  const meta=await management('receipt_manifest',receiptManifestProofSql(readFileSync('supabase/function-manifest.tsv','utf8')));
   need(meta.length===1&&meta[0].functions_exact===true&&meta[0].table_exact===true,'receipt_acl_manifest_drift');
   return true;
  };
- const verifyClosedZeroPermits=async()=>{const r=await management(readinessSql('photo-canary-dormant'));return r.length===1&&r[0].available===true;};
+ const verifyClosedZeroPermits=async()=>{const r=await management('closed_readiness',readinessSql('photo-canary-dormant'));return r.length===1&&r[0].available===true;};
  const verifyStopped=async()=>assertState(await rpc('service_read_image_preview_canary',{})).state==='STOPPED';
- const readTarget=async t=>{await protectedOwnerLock();const rows=await management(targetMetadataSql(t));need(rows.length===1&&rows[0].metadata,'selected_target_unproved');return rows[0].metadata};
+ const readTarget=async t=>{await protectedOwnerLock();const rows=await management('target_metadata',targetMetadataSql(t));need(rows.length===1&&rows[0].metadata,'selected_target_unproved');return rows[0].metadata};
  const verifyEligibleOwnerTarget=createEligibleOwnerTargetVerifier(readTarget);
  const readActionProof=async()=>{
   const root='https://api.cloudflare.com/client/v4/accounts/'+e.CLOUDFLARE_ACCOUNT_ID+'/workers/scripts/vishar-gpt-actions-production';
@@ -212,7 +262,11 @@ async function main(){
   verifyEligibleOwnerTarget,verifyOnReceipt,verifyPublicCatalogue,
   persistOwnReceipt:async x=>{const r=await custody.persistOwnReceipt(x);ownCustodyConfirmed=true;return r}};
  try{
-  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port});
+  // The 30 December failed upload is known and inactive. The retry must
+  // never promote it. Exact scope fingerprint is non-secret and no client IDs
+  // or pixels are persisted here. No new DB migration is needed.
+  const previousInert=op==='on'?{id:'cb252a1c-1699-4a9f-a5b1-0e730f07beb3',annotations:{'workers/tag':'b6ee932e091ad05938e4b59e7eb6ba9556285f2b','workers/message':'MCP photo owner scope on b6ee932e091ad05938e4b59e7eb6ba9556285f2b marker 13c5245556020dd32d60535c2aa8e593df503919','workers/triggered_by':'create_version_api'},scopeDigest:'52dd27625bfd7de3a40d78271d50d82b7431a2f04778fa24b521e9218e7eddc5'}:undefined;
+  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port,previousInert});
   need(ownCustodyConfirmed,'receipt_custody_unproved');
   // No token, tuple, private digest, client/file IDs or target content in public output.
   console.log('PHOTO_SCOPE_RESULT '+JSON.stringify({operation:op,version:result.version,deployment:result.deployment,custody:'confirmed',catalogue:224}));

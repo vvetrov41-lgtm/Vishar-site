@@ -16,13 +16,14 @@ import { compactMoment, countTodayGroups, TODAY_GROUPS, clientGroupTitle, gather
 import './Today.css';
 import { ArtistRelationship } from '../components/ArtistRelationship';
 import { appointmentAttendanceState, appointmentDisplayStatus } from '../lib/appointment-display-status';
-import { useTodayResource } from '../lib/today-resource';
+import { isTransientFailure, noteFailure } from '../lib/session-recheck';
+import { useTodayResource, useTodayView } from '../lib/today-resource';
 import { todayNavigationStart, todayRequest, todayTiming } from '../lib/today-performance';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { formatDate, formatDateTime, relativeDue } from '../lib/format';
 import { useLanguage, type Language } from '../lib/i18n';
 import { can, canAccess } from '../lib/permissions';
-import { Link } from '../lib/router';
+import { Link, recalledScroll, useRouter } from '../lib/router';
 import { useApi, useSession } from '../lib/session';
 import { useArtistScope } from '../lib/artist-scope';
 import { groupEmailThreads, type EmailThread } from '../lib/email-threads';
@@ -67,11 +68,11 @@ interface TodayCoreData {
   emailThreads: EmailThread[];
   clientNames: Map<string, string>;
   emailUnavailable?: boolean;
+  /** A source or the names could not be read; the rest is still shown. */
+  partial: boolean;
 }
 
 interface TodaySupplementalData {
-  /** Null when the status could not be read, which must not look like health. */
-  integrationStatuses: IntegrationStatus[] | null;
   projects: Project[];
   followUps: FollowUp[];
   candidates: MonzoReconciliationCandidate[];
@@ -79,20 +80,50 @@ interface TodaySupplementalData {
   failedJobCount: number;
   acknowledgements: AttentionAcknowledgement[];
   clientNames: Map<string, string>;
+  partial: boolean;
 }
 
 const EMPTY_SUPPLEMENTAL_DATA: TodaySupplementalData = {
-  integrationStatuses: [],
   projects: [],
   followUps: [],
   candidates: [],
   failedJobCount: 0,
   acknowledgements: [],
   clientNames: new Map(),
+  partial: false,
 };
 
-/** A pulse that could not be read; a switched-off one still answers. */
-const PULSE_FAILED: TodayPulse = { generated_at: '', enabled: false, items: [], artists: [] };
+/**
+ * Reads several sources so that one failing does not take the others with it.
+ * Only when every one of them failed is there nothing to show. A refusal among
+ * the failures speaks for the lane: a timeout beside it must not keep old rows.
+ */
+function tolerantReads() {
+  let failure: unknown = null;
+  let answered = false;
+  let gap = false;
+  const note = (cause: unknown) => {
+    noteFailure(cause);
+    if (failure === null || isTransientFailure(failure)) failure = cause;
+  };
+  return {
+    /** The failure of a source that has its own notice on screen. */
+    note,
+    async read<T>(request: Promise<T[]>): Promise<T[]> {
+      try { const rows = await request; answered = true; return rows; }
+      catch (cause) {
+        note(cause);
+        gap = true;
+        return [];
+      }
+    },
+    get partial() { return gap; },
+    orThrow() { if (failure !== null && !answered) throw failure; },
+  };
+}
+
+/** For an optional read: its loss is shown as a gap, but a refusal is still noticed. */
+function unread(cause: unknown): null { noteFailure(cause); return null; }
 
 export function DashboardPage() {
   const api = useApi();
@@ -107,16 +138,17 @@ export function DashboardPage() {
   const mayManageIntegrations = canAccess(role, 'manageIntegrations', memberships);
   const mayDismissAttention = can(role, 'manageNotifications');
   const mayViewEnquiries = can(role, 'viewEnquiries');
-  const [showAll, setShowAll] = useState(false);
   const [dismissing, setDismissing] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [savedVisits, setSavedVisits] = useState<string[]>([]);
-  const [group, setGroup] = useState<TodayGroup | null>(null);
 
   // Every cache key includes the authenticated profile, capabilities, artist
   // and calendar day. Customer data stays in memory, never browser storage.
   const scopeKey = JSON.stringify([profile?.id, role, memberships, selectedArtistId, new Date().toDateString()]);
   const readyKey = scopeLoading ? null : scopeKey;
+  // What the operator narrowed or unfolded is still so after a visit elsewhere.
+  const [showAll, setShowAll] = useTodayView(api, scopeKey, 'show-all', false);
+  const [group, setGroup] = useTodayView<TodayGroup | null>(api, scopeKey, 'group', null);
   const mountedAt = useRef(todayNavigationStart());
   const contentMeasured = useRef(false);
   useEffect(() => {
@@ -129,44 +161,58 @@ export function DashboardPage() {
   // Pulse already contains client names. It must not wait for navigation,
   // email grouping, the schedule, or a second name-resolution request.
   const pulseState = useTodayResource<TodayPulse | null>(api, readyKey, 'pulse', () =>
-    api.getTodayPulse(selectedArtistId ?? undefined).catch(() => PULSE_FAILED), 1000);
-  const scheduleState = useTodayResource<{ appointments: Appointment[]; clientNames: Map<string, string> }>(
+    api.getTodayPulse(selectedArtistId ?? undefined));
+  const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
+  // The browser list is built only when the server has no list to give. Its
+  // reads are heavy, and next to an enabled pulse nothing on screen uses them.
+  const fallbackKey = !serverPulse && (pulseState.data || pulseState.error) ? readyKey : null;
+  const scheduleState = useTodayResource<{ appointments: Appointment[]; clientNames: Map<string, string>; partial: boolean }>(
     api, readyKey, 'schedule', async () => {
       const appointments = can(role, 'viewSessions')
         ? await todayRequest('appointments', () => api.listAppointments({ artistId: selectedArtistId ?? undefined, from: daysAgoIso(90) })) : [];
-      const clients = await todayRequest('names', () => api.listClientsByIds(appointments.map((row) => row.client_id)));
-      return { appointments, clientNames: new Map(clients.map((row) => [row.id, row.full_name])) };
-    }, 1000);
+      // Times without names still say when the day starts.
+      const clients = await todayRequest('names', () => api.listClientsByIds(appointments.map((row) => row.client_id))).catch(unread);
+      return { appointments, clientNames: new Map((clients ?? []).map((row) => [row.id, row.full_name])), partial: clients === null };
+    }, undefined, (answer) => answer.partial);
 
   // These records enrich reply links and power the browser fallback. Their
   // errors cannot hide an enabled server pulse or a completed schedule.
   const coreState = useTodayResource<TodayCoreData>(api, readyKey, 'navigation', async () => {
     const artistId = selectedArtistId ?? undefined;
+    const sources = tolerantReads();
+    let emailUnavailable = false;
     const [enquiries, conversations, emailMessages] = await Promise.all([
-      mayViewEnquiries ? todayRequest('enquiries', () => api.listEnquiries({ artistId })) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('conversations', () => api.listConversations({ limit: 50 })) : Promise.resolve([]),
-      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch(() => null) : Promise.resolve([]),
+      mayViewEnquiries ? sources.read(todayRequest('enquiries', () => api.listEnquiries({ artistId }))) : Promise.resolve([]),
+      mayViewEnquiries ? sources.read(todayRequest('conversations', () => api.listConversations({ limit: 50 }))) : Promise.resolve([]),
+      mayViewEnquiries ? todayRequest('email', () => api.listEmailMessages({ artistId, limit: 200 })).catch((cause: unknown) => { sources.note(cause); emailUnavailable = true; return []; }) : Promise.resolve([]),
     ]);
+    sources.orThrow();
 
-    const emailThreads = groupEmailThreads(emailMessages ?? []);
+    const emailThreads = groupEmailThreads(emailMessages);
 
     // Resolve only names needed by the critical path. Project/follow-up-only
     // clients are resolved in the supplemental lane and merged later.
     const clients = await todayRequest('names', () => api.listClientsByIds([
       ...enquiries.map((enquiry) => enquiry.client_id),
       ...emailThreads.map((thread) => thread.client_id ?? ''),
-    ]));
+    ])).catch(unread);
 
     return {
       enquiries,
       conversations,
       emailThreads,
-      emailUnavailable: emailMessages === null,
-      clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
+      emailUnavailable,
+      partial: sources.partial || clients === null,
+      clientNames: new Map((clients ?? []).map((entry) => [entry.id, entry.full_name])),
     };
-  });
+  }, undefined, (answer) => answer.partial || Boolean(answer.emailUnavailable));
 
-  const supplementalState = useTodayResource<TodaySupplementalData>(api, readyKey, 'supplemental', async () => {
+  // The same people, and below the same rows, as the Integrations page.
+  const integrationState = useTodayResource<IntegrationStatus[]>(api, readyKey, 'integrations', async () =>
+    mayManageIntegrations ? api.listIntegrationStatus() : []);
+
+  const supplementalState = useTodayResource<TodaySupplementalData>(api, fallbackKey, 'supplemental', async () => {
+    const sources = tolerantReads();
     const artistId = selectedArtistId ?? undefined;
 
     let candidatesUnavailable = false;
@@ -174,62 +220,62 @@ export function DashboardPage() {
       ? (async () => {
         const artistIds = selectedArtistId
           ? [selectedArtistId]
-          : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
+          // Already read for the artist switcher, unless that read failed.
+          : (scopeError ? (await api.listAccessibleArtists()).filter((artist) => artist.is_active) : artists).map((artist) => artist.id);
         // The database refuses artists whose finance this person cannot see;
         // asking for them would make an expected refusal look like a failure.
         const readable = role === 'owner' ? artistIds : artistIds.filter((id) => memberships.some(
           (membership) => membership.artist_id === id && membership.is_active
             && (membership.can_view_finance || membership.can_manage_finance)));
         return (await Promise.all(
-          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch(() => {
+          readable.map((id) => api.listMonzoReconciliationCandidates(id).catch((cause: unknown) => {
+            sources.note(cause);
             candidatesUnavailable = true;
             return [];
           })),
         )).flat();
-      })()
+      })().catch((cause: unknown) => { sources.note(cause); candidatesUnavailable = true; return []; })
       : Promise.resolve([]);
 
-    const [integrationStatuses, projects, followUps, failedJobs, acknowledgements, candidates] = await Promise.all([
-      // The same people, and below the same rows, as the Integrations page.
-      mayManageIntegrations ? api.listIntegrationStatus().catch(() => null) : Promise.resolve([]),
-      can(role, 'viewProjects') ? api.listProjects(undefined, artistId) : Promise.resolve([]),
-      can(role, 'viewFollowUps') ? api.listFollowUps({ open: true, artistId }) : Promise.resolve([]),
-      can(role, 'viewIntegrationJobs') ? api.listFailedJobs(artistId) : Promise.resolve([]),
+    const [projects, followUps, failedJobs, acknowledgements, candidates] = await Promise.all([
+      can(role, 'viewProjects') ? sources.read(api.listProjects(undefined, artistId)) : Promise.resolve([]),
+      can(role, 'viewFollowUps') ? sources.read(api.listFollowUps({ open: true, artistId })) : Promise.resolve([]),
+      can(role, 'viewIntegrationJobs') ? sources.read(api.listFailedJobs(artistId)) : Promise.resolve([]),
       can(role, 'viewNotifications')
-        ? api.listAttentionAcknowledgements(artistId).catch(() => [])
+        ? api.listAttentionAcknowledgements(artistId).catch((cause: unknown) => { sources.note(cause); return []; })
         : Promise.resolve([]),
       candidatesPromise,
     ]);
+    sources.orThrow();
 
     const clients = await api.listClientsByIds([
       ...projects.map((project) => project.client_id),
       ...followUps.map((followUp) => followUp.client_id ?? ''),
-    ]);
+    ]).catch(unread);
 
     return {
-      integrationStatuses,
       projects,
       followUps,
       candidates,
       candidatesUnavailable,
       failedJobCount: failedJobs.length,
       acknowledgements,
-      clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
+      partial: sources.partial || clients === null,
+      clientNames: new Map((clients ?? []).map((entry) => [entry.id, entry.full_name])),
     };
-  });
+  }, undefined, (answer) => answer.partial || Boolean(answer.candidatesUnavailable));
 
   // `failed` is part of the cached value, so the warning survives a revalidation.
-  const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, readyKey, 'gmail', async () => {
+  const gmailState = useTodayResource<{ items: GmailAwaitingReply[]; failed: boolean }>(api, fallbackKey, 'gmail', async () => {
     if (!mayViewEnquiries) return { items: [], failed: false };
     return api.listGmailMetadataSnapshots(selectedArtistId ?? undefined)
       .then((snapshots) => ({ failed: false, items: snapshots.map((entry) => ({
         artist_id: entry.artist_id, client_id: entry.client_id, client_name: null,
         subject: entry.subject, last_message_at: entry.last_message_at, direction: entry.direction,
-      })) })).catch(() => ({ items: [], failed: true }));
-  });
+      })) })).catch((cause: unknown) => { noteFailure(cause); return { items: [], failed: true }; });
+  }, undefined, (answer) => answer.failed);
 
-  const serverPulse = pulseState.data?.enabled ? pulseState.data : null;
-  const fallbackReady = !scopeLoading && !pulseState.loading && !serverPulse
+  const fallbackReady = fallbackKey !== null
     && coreState.data !== null && scheduleState.data !== null && supplementalState.data !== null;
   const meaningful = Boolean(serverPulse || scheduleState.data || fallbackReady);
   useEffect(() => {
@@ -240,14 +286,34 @@ export function DashboardPage() {
     });
     return () => cancelAnimationFrame(frame);
   }, [meaningful, scopeKey]);
+  // A lane that failed or came back incomplete is read again; the others only
+  // if they are out of date. A request already on its way is never repeated.
   const reload = () => {
-    pulseState.reload(); scheduleState.reload(); coreState.reload();
-    supplementalState.reload(); gmailState.reload();
+    for (const [state, incomplete] of [
+      [pulseState, false], [scheduleState, scheduleState.data?.partial],
+      [coreState, coreState.data?.partial || coreState.data?.emailUnavailable],
+      [integrationState, false],
+      [supplementalState, supplementalState.data?.partial || supplementalState.data?.candidatesUnavailable],
+      [gmailState, gmailState.data?.failed],
+    ] as const) void (!state.loading && (state.error || incomplete) ? state.reload() : state.refresh());
   };
+  // Coming back to the browser tab updates what is on screen in place: each lane
+  // in use at most once, and only if it is out of date, failed or incomplete.
   useAppointmentResponseRefresh(() => {
-    pulseState.reload();
-    scheduleState.reload();
+    for (const state of [pulseState, scheduleState, coreState, integrationState, supplementalState, gmailState]) void state.refresh();
   });
+  // "Today" in the menu opens a new history entry, which the router starts at
+  // the top. The same content is already here, so the operator's place is too.
+  const { fullPath, search } = useRouter();
+  const returning = useRef(pulseState.data !== null || scheduleState.data !== null);
+  useEffect(() => {
+    const y = returning.current && search.get('waiting') !== '1' ? recalledScroll(fullPath) : null;
+    if (!y) return undefined;
+    const frame = requestAnimationFrame(() => window.scrollTo({ top: y, left: 0, behavior: 'auto' }));
+    return () => cancelAnimationFrame(frame);
+    // Once per visit: later changes must not move the page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const coreData = coreState.data;
   const supplementalData = supplementalState.data ?? EMPTY_SUPPLEMENTAL_DATA;
   const data: TodayData = {
@@ -256,6 +322,8 @@ export function DashboardPage() {
     conversations: coreData?.conversations ?? [],
     emailThreads: coreData?.emailThreads ?? [],
     ...supplementalData,
+    // Null when the status could not be read, which must not look like health.
+    integrationStatuses: integrationState.data ?? (integrationState.error ? null : []),
     clientNames: new Map([
       ...(coreData?.clientNames ?? []), ...supplementalData.clientNames,
       ...(scheduleState.data?.clientNames ?? []),
@@ -273,7 +341,7 @@ export function DashboardPage() {
   const integrationStatuses = (data.integrationStatuses ?? []).filter(
     (status) => status.owner_kind !== 'artist' || visibleIntegrationArtists.has(status.owner_id));
   const integrationStatusUnavailable = mayManageIntegrations
-    && (data.integrationStatuses === null || Boolean(supplementalState.error));
+    && Boolean(integrationState.error);
   const snapshot = summariseToday({
     now,
     appointments: data.appointments,
@@ -341,14 +409,23 @@ export function DashboardPage() {
     : gmailSources.some((entry) => entry.source === 'unavailable') ? 'today.gmailUnavailable' : 'today.gmailStale';
   const attentionPending = scopeLoading
     || (!scheduleState.data && !scheduleState.error)
-    || (serverPulse ? mayManageIntegrations && !supplementalState.data && !supplementalState.error
-      : !fallbackReady || (!gmailState.data && !gmailState.error));
+    || (mayManageIntegrations && !integrationState.data && !integrationState.error)
+    || (!serverPulse && (!fallbackReady || (!gmailState.data && !gmailState.error)));
   const attentionIncomplete = Boolean(scopeError) || integrationStatusUnavailable || Boolean(scheduleState.error)
+    || Boolean(pulseState.error)
     || (serverPulse
       ? pulseGmailGap !== null
-      : Boolean(pulseState.data === PULSE_FAILED || coreState.error || supplementalState.error
+      : Boolean(coreState.error || supplementalState.error || coreData?.partial || supplementalData.partial
         || supplementalData.candidatesUnavailable || coreData?.emailUnavailable
         || gmailState.data?.failed || gmailState.error));
+
+  // A failed refresh leaves the previous answer up, and says how old it is.
+  const outdated = [pulseState, scheduleState, ...(serverPulse ? [] : [coreState, supplementalState, gmailState])].filter((state) => state.data && state.error);
+  const staleSince = outdated.length ? Math.min(...outdated.map((state) => state.updatedAt)) : null;
+  // The server list failing is not an error yet: the browser list replaces it.
+  const fallbackError = [coreState, supplementalState, scheduleState].find((state) => state.error && !state.data && !state.loading)?.error ?? null;
+  // An enabled server pulse is complete by itself; the lanes beside it only enrich links.
+  const listPartial = !serverPulse && fallbackReady && Boolean(coreData?.partial || supplementalData.partial);
 
   const scheduleRows = (rows: Appointment[]) => (
     <div className="list">
@@ -380,7 +457,7 @@ export function DashboardPage() {
       continued={options.continued}
       lead={options.lead}
       now={now}
-      navigationPending={!coreData && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
+      navigationPending={!coreData && !coreState.error && ['reply', 'email_send_failed', 'email_draft_to_approve'].includes(item.kind)}
       canDismiss={mayDismissAttention && options.dismissable !== false}
       dismissing={dismissing === item.key}
       onDismiss={(target) => { void dismissAttention(target, item.key); }}
@@ -409,6 +486,20 @@ export function DashboardPage() {
       <p className="today-context">
         {formatDate(now.toISOString(), language)} · {sessionCountLabel(language, snapshot.today.length)}
       </p>
+
+      {staleSince ? (
+        <p className="notice warn" role="status">
+          {t('today.refreshFailed', { time: compactMoment(new Date(staleSince).toISOString(), now, language) })}{' '}
+          <button type="button" className="badge" onClick={reload}>{t('common.tryAgain')}</button>
+        </p>
+      ) : null}
+
+      {scheduleState.data?.partial ? (
+        <p className="notice warn" role="status">
+          {t('today.schedulePartial')}{' '}
+          <button type="button" className="badge" onClick={reload}>{t('common.tryAgain')}</button>
+        </p>
+      ) : null}
 
       {scheduleState.data ? (
         <TodayNextUp
@@ -453,14 +544,14 @@ export function DashboardPage() {
       <Section title={t('today.needsYou')}>
         {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
         {serverPulse ? <PulseSummary pulse={serverPulse} gmailNotice={pulseGmailGap} /> : null}
-        {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={coreState.reload} /> : null}
+        {serverPulse && coreState.error ? <ErrorState message={coreState.error} onRetry={() => { void coreState.reload(); }} /> : null}
         {/* The server pulse carries its own Gmail notice. */}
         {!serverPulse && (coreData?.emailUnavailable || gmailState.data?.failed)
           ? <p className="notice warn" role="alert">{t('today.messagesUnknown')}</p> : null}
         {integrationStatusUnavailable ? <p className="notice warn" role="alert">{t('today.integrationsUnknown')}</p> : null}
+        {listPartial && needsYou.length > 0 ? <p className="notice warn" role="status">{t('today.partial')}</p> : null}
         {!serverPulse && !fallbackReady ? (
-          coreState.error || supplementalState.error || pulseState.error ?
-            <ErrorState message={coreState.error ?? supplementalState.error ?? pulseState.error!} onRetry={reload} /> :
+          fallbackError ? <ErrorState message={fallbackError} onRetry={reload} /> :
             <LoadingState label={t('today.loading')} />
         ) : needsYou.length === 0 ? (
           attentionPending ? <LoadingState label={t('today.loading')} />
@@ -489,6 +580,7 @@ export function DashboardPage() {
               <NeedsYouGroup
                 key={rows[0]!.clientId ? `client-${rows[0]!.clientId}` : rows[0]!.key}
                 rows={rows}
+                scope={scopeKey}
                 title={clientGroupTitle(rows, data.clientNames.get(rows[0]!.clientId ?? '') ?? null) ?? t('today.noSubject')}
                 first={index === 0}
                 render={renderRow}
@@ -511,13 +603,14 @@ export function DashboardPage() {
       {/* One block through loading, empty and ready, so nothing jumps. */}
       <ScheduleFold
         title={t('today.schedule')}
+        name="schedule" scope={scopeKey}
         fixed={!scheduleState.data || snapshot.today.length === 0}
         hint={scheduleState.data && snapshot.today.length > 0
           ? confirmedLabel(language, snapshot.today.filter((row) => appointmentAttendanceState(row, now.getTime()) === 'client_confirmed').length, snapshot.today.length)
           : ''}
       >
         {!scheduleState.data ? (
-          scheduleState.error ? <ErrorState message={scheduleState.error} onRetry={scheduleState.reload} />
+          scheduleState.error && !scheduleState.loading ? <ErrorState message={scheduleState.error} onRetry={() => { void scheduleState.reload(); }} />
             : <LoadingState label={t('today.loading')} />
         ) : (
           <>
@@ -561,6 +654,7 @@ export function DashboardPage() {
         <Section title={t('today.ahead')}><EmptyState compact title={t('today.noAhead')} /></Section>
       ) : (
         <ScheduleFold
+          name="ahead" scope={scopeKey}
           title={t('today.ahead')}
           hint={`${snapshot.ahead.length} · ${compactMoment(snapshot.ahead[0]!.start_at, now, language)}, ${data.clientNames.get(snapshot.ahead[0]!.client_id) ?? t('today.noSubject')}`}
         >
@@ -580,16 +674,19 @@ const GROUP_LABELS: Record<Language, Record<TodayGroup | 'all', string>> = {
 };
 
 /** A day's or a week's bookings in one line until they are asked for. */
-function ScheduleFold({ title, hint, fixed = false, children }: {
+function ScheduleFold({ name, scope, title, hint, fixed = false, children }: {
+  name: string;
+  scope: string;
   title: string;
   hint: string;
   /** Loading, a failed read or an empty day is shown, not folded away. */
   fixed?: boolean;
   children: ReactNode;
 }) {
+  const [open, setOpen] = useTodayView(useApi(), scope, `fold-${name}`, false);
   return (
     <section className="card today-fold">
-      <details open={fixed || undefined}>
+      <details open={fixed || open || undefined} onToggle={(event) => { if (!fixed) setOpen(event.currentTarget.open); }}>
         <summary><h2>{title}</h2><span className="today-fold-hint">{hint}</span></summary>
         {children}
       </details>
@@ -606,15 +703,16 @@ interface RowOptions { groupTitle?: string; continued?: boolean; lead?: boolean;
 
 const FIRST_CLIENTS = 5;
 
-function NeedsYouGroup({ rows, title, first, render }: {
+function NeedsYouGroup({ rows, scope, title, first, render }: {
   rows: TodayItem[];
+  scope: string;
   /** Who the block is about. A single row keeps its own title. */
   title: string;
   first: boolean;
   render: (item: TodayItem, options: RowOptions) => ReactNode;
 }) {
   const { language } = useLanguage();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useTodayView(useApi(), scope, `client-${rows[0]!.clientId ?? rows[0]!.key}`, false);
   const [top, ...rest] = rows;
   if (rest.length === 0) return <>{render(top!, { lead: first })}</>;
   const words = [...new Set(rest.map((item) => todayShort(item.kind, language)))].join(', ');

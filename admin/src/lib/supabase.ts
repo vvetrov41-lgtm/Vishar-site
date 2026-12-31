@@ -11,6 +11,7 @@
 import { createClient } from '@supabase/supabase-js';
 import type { CrmClient } from './api';
 import { createBookingWakeFetch } from './booking-wake-fetch';
+import { withRefusalStatus } from './refusal-status-fetch';
 
 const STAFF_INVITE_PARAMETER = 'staff_invite';
 const STAFF_INVITE_VALUE = '1';
@@ -280,7 +281,7 @@ export function createCrmClient(
   const { url, publishableKey, configured } = readConfig(env, allowLocal);
   if (!configured) return null;
   return createClient(url, publishableKey, {
-    global: { fetch: createBookingWakeFetch(url, typeof window === 'undefined' ? '' : window.location.origin) },
+    global: { fetch: withRefusalStatus(createBookingWakeFetch(url, typeof window === 'undefined' ? '' : window.location.origin)) },
     auth: {
       persistSession: true,
       autoRefreshToken: true,

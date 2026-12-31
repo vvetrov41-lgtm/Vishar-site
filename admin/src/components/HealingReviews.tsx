@@ -10,11 +10,14 @@
 // shows what it answers and sends the artist's decision with an operation id.
 // It has its own RPCs and does not change crm_private.pulse_items.
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
 import { Link } from '../lib/router';
-import { useApi } from '../lib/session';
+import { useApi, useSession } from '../lib/session';
+import { useAppointmentResponseRefresh } from '../lib/use-appointment-response-refresh';
+import { noteFailure } from '../lib/session-recheck';
+import { useTodayResource } from '../lib/today-resource';
 import { OperationKeys } from '../lib/visit-outcome';
 import {
   ReviewRequestError,
@@ -72,11 +75,16 @@ function ChannelChoice({ id, options, value, onChange, disabled, stage }: {
   </div>;
 }
 
-export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; canDecide: boolean }) {
+interface HealingReviewsProps { artistIds: string[]; canDecide: boolean }
+
+/** Changed access is a new block: lists, drafts and late answers of the old one go. */
+export function HealingReviews(props: HealingReviewsProps) {
+  return <HealingReviewsBlock key={useSession().accessKey} {...props} />;
+}
+
+function HealingReviewsBlock({ artistIds, canDecide }: HealingReviewsProps) {
   const api = useApi();
   const { t, language } = useLanguage();
-  const [lists, setLists] = useState<ArtistLists[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,13 +93,11 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
   // The original operation id must be reused until the server confirms it.
   const [uncertain, setUncertain] = useState<string | null>(null);
   const keys = useRef(new OperationKeys());
-  // Only the newest load may write: an older one, or one for a scope that
-  // has since changed, must not put another artist's buttons on screen.
-  const generation = useRef(0);
   const scope = artistIds.join(',');
 
-  const load = useCallback(async () => {
-    const mine = ++generation.current;
+  // Kept with the rest of Today, per user and artist, so the block is already
+  // there on return. Only the newest answer for this exact scope is shown.
+  const { data, error: readError, reload: load, refresh } = useTodayResource<{ lists: ArtistLists[]; failed: boolean }>(api, scope, 'healing', async () => {
     const ids = scope ? scope.split(',') : [];
     const results = await Promise.all(ids.map(async (artistId): Promise<ArtistLists | 'unavailable' | 'failed'> => {
       try {
@@ -111,6 +117,7 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
           followups: followups?.items ?? [],
         };
       } catch (cause) {
+        noteFailure(cause);
         // A membership without client or conversation access, or a database
         // without these functions yet, simply has nothing to show here.
         if (cause instanceof ReviewRequestError && (cause.refusal === 'unavailable' || cause.refusal === 'permission')) {
@@ -119,22 +126,22 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
         return 'failed';
       }
     }));
-    if (mine !== generation.current) return;
-    setLists(results.filter((row): row is ArtistLists => typeof row === 'object'));
-    setLoadError(results.includes('failed'));
-  }, [api, scope]);
-
-  useEffect(() => () => { generation.current += 1; }, []);
+    return {
+      lists: results.filter((row): row is ArtistLists => typeof row === 'object'),
+      failed: results.includes('failed'),
+    };
+  }, undefined, (answer) => answer.failed);
+  useAppointmentResponseRefresh(() => { void refresh(); }, !busy && !open && !uncertain);
+  const lists = data?.lists ?? null;
+  const loadError = Boolean(data?.failed || readError);
 
   useEffect(() => {
-    setLists(null);
     setOpen(null);
     setNotice(null);
     setError(null);
     setUncertain(null);
     keys.current.reset();
-    void load();
-  }, [load]);
+  }, [api, scope]);
 
   const suggestions = (lists ?? []).flatMap((row) => row.suggestions.map((item) => ({ artistId: row.artistId, item })));
   const followups = (lists ?? []).flatMap((row) => row.followups.map((item) => ({
@@ -143,7 +150,7 @@ export function HealingReviews({ artistIds, canDecide }: { artistIds: string[]; 
   const count = suggestions.length + followups.filter(({ item }) => item.status === 'replied').length;
 
   if (!lists && !loadError) return null;
-  if (suggestions.length === 0 && followups.length === 0 && !notice && !loadError) return null;
+  if (suggestions.length === 0 && followups.length === 0 && !notice && !busy && !loadError) return null;
 
   async function act(id: string, scopeKey: unknown, run: (operationId: string) => Promise<void>, done: string) {
     if (busy) return;
