@@ -214,6 +214,7 @@ export function participantLabel(
 }
 
 export function createCommunicationsApi(client: CrmClient) {
+  let potentialUnavailable = false;
   // Per signed-in client: a URL minted for one operator never reaches another.
   const mediaUrlCache = new Map<string, { url: string; at: number }>();
   return {
@@ -267,6 +268,27 @@ export function createCommunicationsApi(client: CrmClient) {
       });
       if (result.error) throw new ApiError(apiMessage('Could not load the inbox.'), result.error);
       return assertConversations(result.data ?? []);
+    },
+
+    /**
+     * Which of these unmatched conversations the server can prove are a first
+     * greeting or a studio-location question. Only a label: without the
+     * projection, or on any error, nothing is marked and the list stays as is.
+     */
+    async listPotentialEnquiries(artistId: string, conversationIds: string[]): Promise<Set<string>> {
+      const asked = new Set(conversationIds.slice(0, 100));
+      if (potentialUnavailable || asked.size === 0) return new Set();
+      const result = await client.rpc('list_unmatched_potential_enquiries', {
+        p_artist_id: artistId,
+        p_conversation_ids: [...asked],
+      });
+      // An older database has no such function: stop asking for this session.
+      if ((result.error as { code?: string } | null)?.code === 'PGRST202') potentialUnavailable = true;
+      if (result.error || !Array.isArray(result.data)) return new Set();
+      return new Set((result.data as { conversation_id?: unknown; reason?: unknown }[])
+        .filter((row) => typeof row?.conversation_id === 'string' && asked.has(row.conversation_id)
+          && (row.reason === 'first_contact_greeting' || row.reason === 'first_contact_location'))
+        .map((row) => row.conversation_id as string));
     },
 
     async getConversation(conversationId: string): Promise<ConversationDetail | null> {

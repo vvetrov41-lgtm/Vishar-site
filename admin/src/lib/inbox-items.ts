@@ -68,6 +68,8 @@ export interface InboxItem {
   link_state?: 'linked' | 'unmatched';
   /** Extra text the list search may match: handle, address, subject. */
   search_text?: (string | null)[];
+  /** Server-proven first contact in the unmatched queue. A label, never a count. */
+  potential_enquiry?: boolean;
 }
 
 export function isWaiting(item: Pick<InboxItem, 'reason'>): boolean {
