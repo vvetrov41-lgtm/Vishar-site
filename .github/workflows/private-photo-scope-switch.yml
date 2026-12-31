@@ -3,8 +3,8 @@ name: Private photo owner scope switch
 on:
   push:
     branches:
-      - 'release/private-crm-rc1800-backend-auth-photo-owner-scope-on'
-      - 'release/private-crm-rc1800-backend-auth-photo-owner-scope-off'
+      - 'release/private-crm-rc1811-backend-auth-photo-owner-scope-on'
+      - 'release/private-crm-rc1811-backend-auth-photo-owner-scope-off'
 
 permissions:
   contents: read

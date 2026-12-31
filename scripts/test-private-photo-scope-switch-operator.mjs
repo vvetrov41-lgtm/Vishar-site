@@ -5,7 +5,7 @@ import {parseProtectedPayload,parseDbPin,targetMetadataSql} from './private-phot
 import {pushBranches,filterMatches} from './check-release-ref-routing.mjs';
 
 test('exact outer refs isolate owner scope; placeholder, extra fields and noncanonical secret fail closed',()=>{
- const refs=['on','off'].map(s=>'release/private-crm-rc1800-backend-auth-photo-owner-scope-'+s);
+ const refs=['on','off'].map(s=>'release/private-crm-rc1811-backend-auth-photo-owner-scope-'+s);
  for(const ref of refs){
   const actual=readdirSync('.github/workflows').filter(n=>/\.ya?ml$/.test(n)&&filterMatches(pushBranches(readFileSync('.github/workflows/'+n,'utf8')),ref)).sort();
   assert.deepEqual(actual,['private-photo-scope-switch.yml','whatsapp-production-onboarding-validation.yml']);
