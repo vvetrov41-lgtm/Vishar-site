@@ -116,9 +116,39 @@ select is((select sum(neurons)::int from crm_private.clef_reply_shadow_budget_le
 update crm_private.clef_reply_shadow_residual_admission set enabled = false;
 select is(pg_temp.pilot() ->> 'status', 'off', 'revoked');
 
+-- The separate fixed paid identity preserves the original closed pilot.
+create function pg_temp.paid_v41() returns jsonb language sql as $$
+  select public.service_reserve_clef_reply_shadow_paid_v41(
+    'f4081111-1111-4111-8111-111111111111', 'f40a1111-1111-4111-8111-111111111111');
+$$;
+select is(pg_temp.paid_v41() ->> 'status', 'off', 'a different budget cannot enter paid mode');
+select pg_temp.reset();
+update crm_private.clef_reply_shadow_admission set
+  budget_identity = 'clef2-v41-owner-20261230', daily_call_limit = 3, daily_neuron_limit = 4290,
+  monthly_call_limit = 12, monthly_neuron_limit = 17160, expires_at = now() + interval '47 hours'
+where singleton;
+select pg_temp.claim();
+update crm_private.clef_reply_shadow_residual_admission set integration_key = 'vladimir-staging' where singleton;
+select is(pg_temp.paid_v41() ->> 'status', 'out_of_scope', 'paid owner scope refuses wrong provider account');
+select is(pg_temp.reserve() ->> 'status', 'out_of_scope', 'regular RPC cannot bypass paid scope');
+select is(pg_temp.spent(), 0, 'refusal does not spend');
+update crm_private.clef_reply_shadow_residual_admission set integration_key = 'vladimir-production' where singleton;
+insert into crm_private.clef_reply_shadow_budget_ledger (event_hash,budget_identity,reserved_at,neurons)
+select encode(sha256(convert_to('paid_v41_test_' || n, 'UTF8')), 'hex'),
+  'clef2-v41-owner-20261230', clock_timestamp() - interval '40 days', 1430
+from generate_series(1,6) n;
+select is(pg_temp.paid_v41() ->> 'status', 'budget', 'seventh attempt refused across a month boundary');
+select is(pg_temp.reserve() ->> 'status', 'budget', 'regular RPC cannot bypass paid lifetime cap');
+select pg_temp.reset();
+select is(pg_temp.paid_v41() ->> 'status', 'reserved', 'closed original pilot provides exact owner scope');
+select is(pg_temp.spent(), 1, 'one real reservation counted once in the shared ledger');
+select is(pg_temp.pilot() ->> 'status', 'off', 'historical pilot remains closed');
+
 set local role authenticated;
 select throws_ok($$ select public.service_reserve_clef_reply_shadow_residual(gen_random_uuid(), gen_random_uuid()) $$,
   '42501', null, 'not callable by a signed-in user');
+select throws_ok($$ select public.service_reserve_clef_reply_shadow_paid_v41(gen_random_uuid(), gen_random_uuid()) $$,
+  '42501', null, 'paid mode not callable by a signed-in user');
 reset role;
 
 select * from finish();

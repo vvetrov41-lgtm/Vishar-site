@@ -1373,3 +1373,18 @@ for (const invalid of [
   assert.ok(!yaml.includes('upload-artifact'));
   console.log('WhatsApp media captions: confirmed 467 history, one pending, fail closed PASS');
 }
+
+// The finite Clef paid observation installs only its reviewed dormant RPCs.
+{
+  const pending='20261231001500';
+  const applied=[...new Set([...readdirSync('supabase/migrations')
+    .filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pending),CAPTION_HISTORY.version])].sort();
+  const standIn=Buffer.from('-- test only; not private production SQL');
+  const pinned={...CAPTION_HISTORY,read:()=>standIn,sha256:createHash('sha256').update(standIn).digest('hex')};
+  const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+  assert.equal(applied.length,490);
+  assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
+  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20261231001600']),pinned),/history or exact SQL mismatch/);
+  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.filter(v=>v!==CAPTION_HISTORY.version),[pending]),pinned),/history or exact SQL mismatch/);
+  assert.throws(()=>verifyTodayReleaseLineage(ledger([...applied,pending],[]),pinned));
+}

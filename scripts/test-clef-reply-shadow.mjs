@@ -234,4 +234,12 @@ for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'o
   assert.equal(h.calls[0].name, 'service_reserve_clef_reply_shadow_residual');
   assert.equal(calls, reservation === claim ? 1 : 0);
 }
+// A separately paid mode can never fall back to the general or old pilot RPC.
+for (const reservation of [{ status: 'off' }, { status: 'budget' }, { status: 'out_of_scope' }, claim]) {
+  h = harness(reservation);
+  let calls = 0;
+  await runClefReplyShadow({ ...env(async () => { calls += 1; return answer; }), CLEF_REPLY_SHADOW: 'paid_v41' }, JOB, h.supabase);
+  assert.equal(h.calls[0].name, 'service_reserve_clef_reply_shadow_paid_v41');
+  assert.equal(calls, reservation === claim ? 1 : 0);
+}
 console.log('Clef reply shadow tests passed.');
