@@ -15,6 +15,19 @@ import {
  * channel and with which amounts, or exactly what is missing. Read-only: the
  * card and its channel are decided by the database from the stored CRM facts.
  */
+type CrmApi = ReturnType<typeof useApi>;
+
+type LoadState =
+  | { gen: number; kind: 'ready'; status: BookingCardStatus }
+  | { gen: number; kind: 'error' };
+
+interface RequestKey {
+  api: CrmApi;
+  sessionId: string;
+  refreshKey: string | number | undefined;
+  gen: number;
+}
+
 export function BookingCardStatusLine({
   sessionId,
   refreshKey,
@@ -24,18 +37,52 @@ export function BookingCardStatusLine({
 }) {
   const api = useApi();
   const { language, locale } = useLanguage();
-  const [status, setStatus] = useState<BookingCardStatus | null>(null);
+  const [req, setReq] = useState<RequestKey>({ api, sessionId, refreshKey, gen: 0 });
+  const [loadState, setLoadState] = useState<LoadState | null>(null);
+
+  // Synchronously advance the request generation whenever any input changes
+  // (including A -> B -> A before B settles), so old A and late B can never
+  // reappear during render or after an out-of-order resolution.
+  let activeGen = req.gen;
+  if (req.api !== api || req.sessionId !== sessionId || req.refreshKey !== refreshKey) {
+    activeGen = req.gen + 1;
+    setReq({ api, sessionId, refreshKey, gen: activeGen });
+    setLoadState(null);
+  }
 
   useEffect(() => {
+    const expectedGen = activeGen;
     let cancelled = false;
     api.getSessionBookingCardStatus(sessionId)
-      .then((value) => { if (!cancelled) setStatus(value); })
-      .catch(() => { if (!cancelled) setStatus(null); });
+      .then((value) => {
+        if (!cancelled) {
+          setLoadState((prev) => (prev && prev.gen > expectedGen ? prev : { gen: expectedGen, kind: 'ready', status: value }));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLoadState((prev) => (prev && prev.gen > expectedGen ? prev : { gen: expectedGen, kind: 'error' }));
+        }
+      });
     return () => { cancelled = true; };
-  }, [api, sessionId, refreshKey]);
+  }, [api, sessionId, refreshKey, activeGen]);
 
-  if (!status || !status.reason) return null;
+  const current = loadState && loadState.gen === activeGen ? loadState : null;
+
+  if (!current) return null;
   const ru = language === 'ru';
+  if (current.kind === 'error') {
+    return (
+      <p className="meta booking-card-status" data-state="error">
+        {ru
+          ? 'Карточка записи: не удалось проверить статус'
+          : 'Booking card: could not check status'}
+      </p>
+    );
+  }
+
+  const status = current.status;
+  if (!status.reason) return null;
   if (status.reason === 'appointment_type_without_card' || status.reason === 'appointment_in_past') {
     return null;
   }
