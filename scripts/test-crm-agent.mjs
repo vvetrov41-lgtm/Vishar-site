@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import assert from 'node:assert/strict';
+import './check-next-action-draft.mjs';
 import {
   CLIENT_STATE_SYSTEM, DRAFTABLE_ACTION_TYPES, NEXT_ACTION_TYPES,
   isSafeClientDraft, validateClientBrief, validateClientStateAnalysis, validateNextAction,
