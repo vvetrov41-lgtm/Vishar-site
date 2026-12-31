@@ -195,6 +195,20 @@ for (const entry of DOMAIN_OPERATIONS) {
 }
 
 {
+  const entry = DOMAIN_OPERATIONS.find((candidate) => candidate.id === 'recordSessionReceipt');
+  const body = { request_id: ID, purpose: 'deposit', amount: 150 };
+  const route = (bodyOverride) => {
+    const r = requestFor(entry, { bodyOverride });
+    return routeForDomainOperation(r.request, r.url, r.body);
+  };
+  const expected = { p_session_id: ID, p_request_id: ID, p_purpose: 'deposit', p_amount: 150 };
+  assert.deepEqual(route(body).payload, { ...expected, p_method: 'other' },
+    'omitted receipt method must be supplied to the required RPC argument');
+  assert.deepEqual(route({ ...body, method: 'bank_transfer' }).payload, { ...expected, p_method: 'bank_transfer' });
+  assert.throws(() => route({ ...body, method: 'unverified' }), /invalid_field:method/);
+}
+
+{
   const entry = DOMAIN_OPERATIONS.find((candidate) => candidate.id === 'recordGroupedSessionDepositReceipt');
   const { body } = requestFor(entry);
   const good = requestFor(entry);
