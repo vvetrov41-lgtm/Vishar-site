@@ -115,14 +115,14 @@ export interface ConversationMessage {
   attachments: { type: string }[];
   created_at: string;
   error_code: string | null;
-  /** Private `communication-media` object of a stored client photo. */
+  /** Private `communication-media` object of a stored client photo or voice note. */
   media_path?: string | null;
   /** not_ingested | pending | stored | unavailable */
   media_state?: string | null;
 }
 
 export const MESSAGE_MEDIA_BUCKET = 'communication-media';
-const MESSAGE_MEDIA_PATH = /^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp)$/;
+const MESSAGE_MEDIA_PATH = /^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp|ogg|m4a|mp3|aac|amr|wav)$/;
 // A signed URL lives five minutes; the screen reuses it for four, so a
 // scrolled-back photo does not re-mint and an open one never shows a dead link.
 const MEDIA_URL_SECONDS = 300;
@@ -219,7 +219,7 @@ export function createCommunicationsApi(client: CrmClient) {
   const mediaUrlCache = new Map<string, { url: string; at: number }>();
   return {
     /**
-     * A short-lived signed URL for one stored client photo. Only a path of the
+     * A short-lived signed URL for one stored client image or voice note. Only a path of the
      * shape the database accepts is signed; storage RLS decides who may read
      * it. The URL is cached in memory only, never stored or logged.
      */

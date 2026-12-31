@@ -55,6 +55,7 @@ export const ALLOWED_RPCS = new Set([
   'service_queue_communication_media',
   'service_claim_communication_media',
   'service_complete_communication_media',
+  'service_stage_communication_audio',
   'record_whatsapp_message_status',
   // A reply typed in the WhatsApp Business app (Coexistence echo). Never opens
   // a conversation; idempotent on the provider message id.

@@ -470,11 +470,15 @@ async function ingestMessages(value, route, supabase, accounting) {
     if (messageType === 'audio') {
       const mediaId = typeof message?.audio?.id === 'string' ? message.audio.id.trim() : '';
       if (/^[0-9]{5,32}$/.test(mediaId)) {
-        const mediaReceipt = await supabase.rpc('service_queue_whatsapp_audio_transcription', {
+        const mediaReceipt = await supabase.rpc('service_queue_communication_media', {
           p_artist_id: route.artistId,
+          p_channel: 'whatsapp',
           p_integration_key: route.integrationKey,
           p_provider_message_id: providerMessageId,
+          p_kind: 'audio',
           p_media_id: mediaId,
+          p_media_url: null,
+          p_caption: null,
         });
         if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
       }

@@ -372,6 +372,25 @@ async function graphGet(path, {
   return readJson(response, 'instagram_response_invalid');
 }
 
+// An exact message lookup through the existing Instagram Login token. The
+// provider must confirm the same message and conversation participants.
+export async function getVoiceAttachment({messageId,accountId,contactId,accessToken},fetchImpl=fetch) {
+  if (!/^[A-Za-z0-9_=.:+-]{8,255}$/.test(messageId??'')||!INSTAGRAM_USER_ID.test(accountId??'')
+    || !IGSID.test(contactId??'') || !accessToken) throw new InstagramError('instagram_voice_request_invalid');
+  const data=await graphGet('/'+encodeURIComponent(messageId),{
+    accessToken,fields:'id,from,to,attachments',fetchImpl,
+    unreachableCode:'instagram_voice_unreachable',redirectedCode:'instagram_voice_redirected',
+  });
+  const to=Array.isArray(data?.to?.data)?data.to.data:[];
+  const attachments=Array.isArray(data?.attachments?.data)?data.attachments.data:[];
+  if(data?.id!==messageId||String(data?.from?.id??'')!==contactId||to.length!==1
+    || String(to[0]?.id??'')!==accountId||attachments.length!==1)
+    throw new InstagramError('instagram_voice_identity_mismatch');
+  const url=attachments[0]?.file_url;
+  if(typeof url!=='string'||!url) throw new InstagramError('instagram_voice_unavailable');
+  return url;
+}
+
 /** The connected account itself, used to verify the binding server-side. */
 export async function getConnectedAccount(accessToken, fetchImpl = fetch) {
   const parsed = await graphGet('/me', {

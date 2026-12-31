@@ -137,7 +137,7 @@ function fakeSupabase() {
     async rpc(name, args) { name = legacyRpcName(name, args, 'whatsapp');
       calls.push({ name, args });
       if (name === 'service_apply_whatsapp_booking_card_action') return { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' };
-      if (['service_queue_communication_media','service_queue_whatsapp_audio_transcription'].includes(name)) return { queued: true };
+      if (['service_queue_communication_media'].includes(name)) return { queued: true };
       if (name === 'service_record_whatsapp_media_caption') return { recorded: true, changed: true };
       return inboundReceipt();
     },
@@ -990,13 +990,14 @@ await test('signed voice note queues its Meta media id privately after inbound p
   assert.equal(response.status, 200);
   assert.deepEqual(db.calls.map(c => c.name), [
     'record_whatsapp_inbound_message',
-    'service_queue_whatsapp_audio_transcription',
+    'service_queue_communication_media',
   ]);
   assert.equal(db.calls[0].args.p_message_type, 'audio');
   assert.equal(db.calls[0].args.p_body, null);
   assert.deepEqual(db.calls[1].args, {
-    p_artist_id: V_ID, p_integration_key: 'vladimir-production',
-    p_provider_message_id: audio.id, p_media_id: audio.audio.id,
+    p_artist_id: V_ID, p_channel:'whatsapp', p_integration_key: 'vladimir-production',
+    p_provider_message_id: audio.id, p_kind:'audio', p_media_id: audio.audio.id,
+    p_media_url:null, p_caption:null,
   });
 });
 
@@ -1008,7 +1009,7 @@ await test('failed media queue persistence makes the webhook retryable', async (
   const db = fakeSupabase();
   db.rpc = async (name,args) => { name = legacyRpcName(name, args, 'whatsapp');
     db.calls.push({name,args});
-    if (name === 'service_queue_whatsapp_audio_transcription') throw new Error('queue down');
+    if (name === 'service_queue_communication_media') throw new Error('queue down');
     return inboundReceipt();
   };
   const response = await handleWhatsappWebhook(
@@ -1074,7 +1075,7 @@ await test('mixed batch retry recovers audio queue after ambiguous second receip
       if (first && id === text.id) return null; // commit occurred but ACK lost
       return inboundReceipt(changed);
     }
-    assert.equal(name, 'service_queue_whatsapp_audio_transcription');
+    assert.equal(name, 'service_queue_communication_media');
     assert.ok(records.has(id)); jobs.add(id);
     return { queued: true };
   } };
@@ -1084,7 +1085,7 @@ await test('mixed batch retry recovers audio queue after ambiguous second receip
   assert.equal((await handleWhatsappWebhook(request(), env(), db)).status, 200);
   assert.equal(records.size, 2);
   assert.equal(jobs.size, 1);
-  assert.equal(calls.filter(n => n === 'service_queue_whatsapp_audio_transcription').length, 2);
+  assert.equal(calls.filter(n => n === 'service_queue_communication_media').length, 2);
 });
 
 await test('invalid ordinary audio receipt stops before queueing the media', async () => {

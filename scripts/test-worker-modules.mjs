@@ -371,6 +371,7 @@ test('the RPC allow-list is exactly the intake surface', () => {
     'service_resolve_whatsapp_booking_card_payload',
     'service_resolve_whatsapp_lifecycle_payload',
     'service_run_calendar_oauth_recovery',
+    'service_stage_communication_audio',
   ]);
 });
 

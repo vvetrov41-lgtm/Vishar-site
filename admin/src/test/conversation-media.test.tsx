@@ -33,7 +33,7 @@ describe('conversation media', () => {
       { id: 'b2222222-2222-4222-8222-222222222222', message_type: 'image', body: null, attachments: [{ type: 'image' }],
         media_state: 'pending', media_path: null, created_at: '2026-08-18T09:07:00Z' },
       { id: 'b3333333-3333-4333-8333-333333333333', message_type: 'audio', body: 'Can we move it to Friday?',
-        attachments: [{ type: 'audio' }], media_state: 'not_ingested', media_path: null, created_at: '2026-08-18T09:08:00Z' },
+        attachments: [{ type: 'audio' }], media_state: 'stored', media_path: `artists/${ARTIST}/messages/b3333333-3333-4333-8333-333333333333.m4a`, created_at: '2026-08-18T09:08:00Z' },
       { id: 'b4444444-4444-4444-8444-444444444444', message_type: 'image', body: null, attachments: [{ type: 'image' }],
         media_state: 'unavailable', media_path: null, created_at: '2026-08-18T09:09:00Z' },
     ]);
@@ -49,6 +49,9 @@ describe('conversation media', () => {
 
     const transcript = screen.getByText('Can we move it to Friday?').closest('.chat-bubble') as HTMLElement;
     expect(within(transcript).getByText('Transcript')).toBeInTheDocument();
+    const player=await within(transcript).findByLabelText('Open original voice note',{selector:'audio'});
+    expect(player.getAttribute('src')).toContain('.m4a');
+    expect(within(transcript).queryByRole('img')).not.toBeInTheDocument();
 
     // A photo that could not be fetched keeps its chip.
     expect(screen.getAllByText('Photo')).toHaveLength(1);

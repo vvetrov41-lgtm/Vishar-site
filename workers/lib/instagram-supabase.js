@@ -27,6 +27,8 @@ const BACKEND_RPCS = new Set([
   'service_record_outbox_result_with_account',
   // Private media queue: a photo or voice-note CDN URL, never stored on the message.
   'service_queue_communication_media',
+  'service_claim_instagram_voice_recovery',
+  'service_complete_instagram_voice_recovery',
   'record_communication_read_receipt',
   'claim_communication_outbox',
   'record_communication_outbox_result',

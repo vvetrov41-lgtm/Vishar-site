@@ -336,6 +336,19 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const remote = rows.map(row => row[2]).filter(Boolean);
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
+  // Exact next voice-storage migration after the verified 495 ledger.
+  const voiceVersion='20261231124536';
+  if(local.includes(voiceVersion)&&!remote.includes(voiceVersion)){
+    if(rows.length!==496||local.length!==496||remote.length!==495
+      || local.at(-1)!==voiceVersion||remote.at(-1)!=='20261231110500'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<495?local[i]:''))
+      || sha256(remote.join(','))!=='6392e0dbb2aad5d15b97e7d20447860733526e183201a01d83c7ed688fe56872'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231124536_communication_voice_storage.sql',import.meta.url)))!=='19a12073937c7bdfd7f690748a2316ba05d3aac23252a7471932dc6806bef1e0')
+      throw new Error('Voice storage release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [voiceVersion];
+  }
   // #1803 / #1799: the explicitly approved 493 -> 495 ordered pair.
   // Admit only the exact prior ledger and these two reviewed SQL files.
   const nextActionPushPair=[
