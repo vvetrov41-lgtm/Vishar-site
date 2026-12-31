@@ -269,6 +269,25 @@ released as a migration and `service_claim_reel_insights` and
 `service_record_reel_insights` join the Worker's allow-list, the schedule stops
 before reading anything.
 
+#### Receipts and stored readings (source only, off)
+
+`/v1/insights/reels` lets Reels Lab hand over what a person already published
+and fetch the readings back. Same operator authorization as above, both flags
+required, no request to Meta and no use of the token vault. Its RPCs are also
+only in the draft, so today it answers 404, or 503 if the flags were turned on.
+
+| Request | Result |
+| --- | --- |
+| `POST` JSON `artist_id`, `media_id`, `published_at`, `placement`, `variant_id`, `render_sha256`, optional `graduated_at` | `{"added": true}`, or `false` for the same receipt again |
+| `GET ?artist_id=` | `{"readings": [...]}`: three slots per Reel of the current account, newest 300 Reels |
+| `DELETE ?artist_id=&media_id=` | `{"deleted": true}`; removes the receipt and its readings here, not the post |
+
+An unknown field is refused, so a caption, client detail or token is not
+accepted. To send `graduated_at` later, repeat the original receipt with it.
+Errors: 400 `invalid_reel_receipt`, 409 `reel_receipt_conflict` (delete, then
+send the corrected one), 409 `instagram_reconnect_required`, 503
+`reel_insights_unavailable`.
+
 ### 2.7 Each artist connects their own account
 
 Once rollout step 5 has enabled onboarding, each artist signs in themselves. Nobody

@@ -12,9 +12,16 @@ begin;
 -- Published Reels
 -- ---------------------------------------------------------------------------
 
+-- Kept for 90 days after publication: the last reading is taken on day 7, and
+-- Reels Lab keeps its own copy.
+create function crm_private.reel_insight_retention()
+returns interval language sql immutable as $$ select interval '90 days' $$;
+revoke all on function crm_private.reel_insight_retention()
+  from public, anon, authenticated, service_role;
+
 create table crm_private.reel_insight_posts (
   media_id          text primary key,
-  artist_id         uuid not null references public.artists(id) on delete restrict,
+  artist_id         uuid not null references public.artists(id) on delete cascade,
   -- The account that published it, fixed at registration. A later reconnect to
   -- another account can therefore never read or answer for this post.
   integration_key   text not null,
@@ -42,7 +49,7 @@ create table crm_private.reel_insight_posts (
 -- ---------------------------------------------------------------------------
 
 create table crm_private.reel_insight_readings (
-  media_id      text not null references crm_private.reel_insight_posts(media_id) on delete restrict,
+  media_id      text not null references crm_private.reel_insight_posts(media_id) on delete cascade,
   age_hours     integer not null,
   claim_token   uuid not null,
   claimed_at    timestamptz not null,
@@ -99,6 +106,9 @@ begin
   perform crm_private.require_active_artist(p_artist_id);
   if p_published_at is null or p_published_at > now() then
     raise exception 'the publication time is missing or in the future' using errcode = '22023';
+  end if;
+  if p_published_at < now() - crm_private.reel_insight_retention() then
+    raise exception 'this Reel is older than the retention period' using errcode = '22023';
   end if;
 
   select i.integration_key, i.configuration ->> 'instagram_user_id'
@@ -180,6 +190,24 @@ begin
 end;
 $$;
 
+-- Removes one Reel with its readings, whichever account published it. A live
+-- claim for it stops working. Nothing on Instagram changes.
+create function public.service_delete_reel_post(p_artist_id uuid, p_media_id text)
+returns boolean
+language plpgsql
+security definer
+set search_path = pg_catalog, public, crm_private
+as $$
+begin
+  if not crm_private.is_service_backend() then
+    raise exception 'Reel insights are backend-only' using errcode = '42501';
+  end if;
+  delete from crm_private.reel_insight_posts p
+  where p.media_id = p_media_id and p.artist_id = p_artist_id;
+  return found;
+end;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- Claim and record
 -- ---------------------------------------------------------------------------
@@ -187,6 +215,7 @@ $$;
 -- Leases slots that are open right now: from the exact age until two hours
 -- later. An unfinished lease frees itself after four minutes, so the next
 -- five-minute tick retries it. A closed window is never offered again.
+-- The same call removes what is past retention, so no other job is needed.
 create function public.service_claim_reel_insights(p_limit integer default 5)
 returns table (
   claim_token       uuid,
@@ -208,6 +237,9 @@ begin
   if p_limit is null or p_limit not between 1 and 20 then
     raise exception 'the claim limit must be between 1 and 20' using errcode = '22023';
   end if;
+
+  delete from crm_private.reel_insight_posts p
+  where p.published_at < now() - crm_private.reel_insight_retention();
 
   return query
   with due as (
@@ -378,6 +410,8 @@ $$;
 -- `audience` is derived on read, so a graduation recorded later reclassifies
 -- the readings taken after it: 'non_followers' for a trial before graduation,
 -- 'mixed_after_graduation' for lifetime totals that include followers.
+-- Only Reels of the artist's current account are listed: the newest 300, which
+-- keeps three rows per Reel under the API's 1000-row limit.
 create function public.service_list_reel_insights(p_artist_id uuid)
 returns table (
   media_id      text,
@@ -420,11 +454,23 @@ begin
            else 'non_followers'
          end,
          r.graph_version, r.bundle
-  from crm_private.reel_insight_posts p
+  from (
+    select o.*
+    from crm_private.reel_insight_posts o
+    join public.artist_integrations i
+      on i.artist_id = o.artist_id
+     and i.integration_type = 'instagram'::public.artist_integration_type
+     and i.provider = 'instagram_login'
+     and i.integration_key = o.integration_key
+     and i.configuration ->> 'instagram_user_id' = o.instagram_user_id
+    where o.artist_id = p_artist_id
+      and o.published_at >= now() - crm_private.reel_insight_retention()
+    order by o.published_at desc, o.media_id
+    limit 300
+  ) p
   cross join (values (24), (72), (168)) as ages(hours)
   left join crm_private.reel_insight_readings r
     on r.media_id = p.media_id and r.age_hours = ages.hours
-  where p.artist_id = p_artist_id
   order by p.published_at, p.media_id, ages.hours;
 end;
 $$;
@@ -436,6 +482,7 @@ begin
   foreach v_function in array array[
     'public.service_register_reel_post(uuid, text, timestamptz, text, text, text)',
     'public.service_record_reel_graduation(uuid, text, timestamptz)',
+    'public.service_delete_reel_post(uuid, text)',
     'public.service_claim_reel_insights(integer)',
     'public.service_record_reel_insights(uuid, text, jsonb)',
     'public.service_list_reel_insights(uuid)'

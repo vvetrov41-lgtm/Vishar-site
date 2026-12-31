@@ -15,9 +15,10 @@ All are `service_role` only and check `crm_private.is_service_backend()`.
 | --- | --- |
 | `service_register_reel_post(artist, media, published_at, placement, variant_id, render_sha256)` | Adds a publication receipt. The account comes from the artist's enabled Instagram integration, never from the caller. Same receipt again: `false`. Different receipt for the same Reel or variant: refused. |
 | `service_record_reel_graduation(artist, media, graduated_at)` | When a trial Reel was opened to followers. Set once. |
-| `service_claim_reel_insights(limit)` | Leases open slots and returns `claim_token`, artist, account, media and age. |
+| `service_delete_reel_post(artist, media)` | Removes one Reel and its readings. |
+| `service_claim_reel_insights(limit)` | Removes what is past retention, leases open slots and returns `claim_token`, artist, account, media and age. |
 | `service_record_reel_insights(claim_token, graph_version, bundle)` | Stores the reading of a live claim. Same bundle again: `false`. |
-| `service_list_reel_insights(artist)` | Every slot of one artist with status, provenance and the stored bundle, which Reels Lab `import` accepts as is. |
+| `service_list_reel_insights(artist)` | Every slot of the newest 300 Reels of the artist's current account, with status, provenance and the stored bundle, which Reels Lab `import` accepts as is. |
 
 ## Rules
 
@@ -30,6 +31,10 @@ All are `service_role` only and check `crm_private.is_service_backend()`.
 - **No backfill.** Meta returns only lifetime totals, so a slot is open from its
   exact age for 2 hours. A later claim, or a reading taken outside the window or
   before its claim, is refused. An unread slot is reported as `missed`.
+- **Retention.** 90 days after publication. Older rows are not listed, and the
+  next claim deletes them. Nothing is deleted while the schedule is off.
+- **Deletion.** Deleting an artist deletes their Reels and readings; these tables
+  never block it. Disconnecting Instagram keeps them until retention.
 - **Provenance.** Reels Lab variant and render hash, account, Graph version, time
   of the read, and the exact bundle.
 - **No secrets.** A bundle with any key outside the contract is refused, so a
@@ -59,7 +64,5 @@ covered.
 2. Move the SQL under a fresh version, convert the test to pgTAP, and update the
    function and release manifests.
 3. Add the claim and record functions to the Worker's allow-list and its test.
-4. Add the operator route that registers receipts and lists readings, using the
-   existing `service_authorize_instagram_connection` check.
-5. Decide retention, and what artist deletion does with these rows (`on delete
-   restrict` for now).
+   Add the register, graduation, delete and list functions for the route
+   `/v1/insights/reels`, which is already in the Worker and off.

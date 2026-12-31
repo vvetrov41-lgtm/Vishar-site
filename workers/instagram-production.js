@@ -7,6 +7,9 @@
 //   GET  /v1/connections/status      non-secret connection state for the CRM
 //   POST /v1/connections/disconnect  operator disconnect, destroys the token
 //   GET  /v1/insights/reel           insights of one own Reel, off by default
+//   POST|GET|DELETE /v1/insights/reels
+//                                    published Reel receipts and their stored
+//                                    readings, off by default
 //   GET  /webhook                    Meta verification challenge
 //   POST /webhook                    signed Meta notifications
 //   scheduled                        token renewal, outbound drain, enrichment
@@ -802,6 +805,95 @@ export async function runInstagramMaintenance(env, fetchImpl = fetch, now = Date
   return summary;
 }
 
+const REEL_RECEIPT_FIELDS = new Set([
+  'artist_id', 'media_id', 'published_at', 'placement', 'variant_id', 'render_sha256', 'graduated_at',
+]);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+const zonedTime = (value) => typeof value === 'string' && ZONED_TIME.test(value) && !Number.isNaN(Date.parse(value));
+
+function validReceipt(body) {
+  return Object.keys(body).every((key) => REEL_RECEIPT_FIELDS.has(key))
+    && typeof body.media_id === 'string' && INSTAGRAM_USER_ID.test(body.media_id)
+    && zonedTime(body.published_at)
+    && ['trial', 'regular'].includes(body.placement)
+    && typeof body.variant_id === 'string' && SHA256_HEX.test(body.variant_id)
+    && typeof body.render_sha256 === 'string' && SHA256_HEX.test(body.render_sha256)
+    && (body.graduated_at === undefined || (body.placement === 'trial' && zonedTime(body.graduated_at)));
+}
+
+function reelStoreFailure(error) {
+  const pgcode = typeof error?.pgcode === 'string' ? error.pgcode : '';
+  if (pgcode === '23505') return json(409, { error: 'reel_receipt_conflict' });
+  if (pgcode === '23503') return json(409, { error: 'instagram_reconnect_required' });
+  if (pgcode.startsWith('22') || pgcode === '23514') return json(400, { error: 'invalid_reel_receipt' });
+  console.warn(JSON.stringify({ event: 'instagram_reel_store_failed', code: safeFailureCode(error) }));
+  return json(503, { error: 'reel_insights_unavailable' });
+}
+
+/**
+ * Receipts of Reels a person already published, and the readings stored for them.
+ *
+ * Same authorization as the other operator routes. It never contacts Meta or
+ * opens the token vault, and a receipt has no field for a caption or client.
+ * It shares the schedule's flags, because it has nothing to serve without it,
+ * and its RPCs are likewise absent from the Supabase allow-list for now.
+ */
+async function reelReceipts(request, url, env, db) {
+  if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '/v1/insights/reels') return null;
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') {
+    return json(404, { error: 'not_found' });
+  }
+  const { method } = request;
+  if (!['GET', 'POST', 'DELETE'].includes(method)) {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST, DELETE' } });
+  }
+
+  const session = bearer(request);
+  if (!session) return json(401, { error: 'session_required' });
+  let input;
+  try {
+    input = method === 'POST' ? await readJsonBody(request) : Object.fromEntries(url.searchParams);
+  } catch {
+    return json(400, { error: 'invalid_request' });
+  }
+  const artistId = typeof input.artist_id === 'string' ? input.artist_id : '';
+  if (!UUID.test(artistId)) return json(400, { error: 'invalid_artist_id' });
+  if (method === 'POST' && !validReceipt(input)) return json(400, { error: 'invalid_reel_receipt' });
+  if (method === 'DELETE' && !INSTAGRAM_USER_ID.test(input.media_id || '')) return json(400, { error: 'invalid_media_id' });
+
+  try {
+    await authorizeConnection(db, session, artistId);
+  } catch (error) {
+    return authorizationFailure(error);
+  }
+
+  const reel = { p_artist_id: artistId, p_media_id: input.media_id };
+  try {
+    if (method === 'GET') {
+      return json(200, { readings: await db.rpc('service_list_reel_insights', { p_artist_id: artistId }) });
+    }
+    if (method === 'DELETE') {
+      return json(200, { deleted: await db.rpc('service_delete_reel_post', reel) === true });
+    }
+    const added = await db.rpc('service_register_reel_post', {
+      ...reel,
+      p_published_at: input.published_at,
+      p_placement: input.placement,
+      p_variant_id: input.variant_id,
+      p_render_sha256: input.render_sha256,
+    });
+    // Both steps are idempotent, so a caller repeats the same request on failure.
+    if (input.graduated_at !== undefined) {
+      await db.rpc('service_record_reel_graduation', { ...reel, p_graduated_at: input.graduated_at });
+    }
+    return json(200, { added: added === true });
+  } catch (error) {
+    return reelStoreFailure(error);
+  }
+}
+
 /**
  * Same-age Reel readings on the shared scheduler's maintenance call.
  *
@@ -1134,6 +1226,8 @@ export default {
     if (status) return status;
     const insights = await reelInsights(request, url, env, db, fetch);
     if (insights) return insights;
+    const receipts = await reelReceipts(request, url, env, db);
+    if (receipts) return receipts;
     const disconnected = await disconnect(request, url, env, db);
     if (disconnected) return disconnected;
 
@@ -1156,6 +1250,7 @@ export const __testing = Object.freeze({
   oauthCallback,
   connectionStatus,
   reelInsights,
+  reelReceipts,
   runInsightsSchedule,
   disconnect,
   instagramDeliver,

@@ -205,6 +205,79 @@ assert.deepEqual([graph, recorded], [[], []], 'the vault token must belong to th
 // The real client refuses the RPCs until their migration and allow-list entry exist.
 assert.equal(await __testing.runInsightsSchedule({ ...env, ...both }), null);
 console.log = log;
+
+// Receipts and stored readings: off without both flags, artist-bound, no vault, no Meta.
+const stored = [{ media_id: VLADIMIR.reel, age_hours: 24, status: 'captured' }];
+let failure = null;
+let calls = [];
+const receiptDb = {
+  verifyUser: async () => ({ id: 'c1111111-1111-4111-8111-111111111111' }),
+  rpc: async (name, args) => {
+    calls.push([name, args]);
+    if (name === 'service_authorize_instagram_connection') {
+      const artist = ARTISTS.find(({ id }) => id === args.p_artist_id);
+      if (!managed.includes(artist.id)) throw Object.assign(new Error('denied'), { pgcode: '42501' });
+      return [{ artist_id: artist.id, integration_key: `${artist.slug}-instagram` }];
+    }
+    if (failure) throw Object.assign(new Error('private database text'), { pgcode: failure });
+    return name === 'service_list_reel_insights' ? stored : true;
+  },
+};
+const receipt = {
+  artist_id: VLADIMIR.id, media_id: VLADIMIR.reel, published_at: '2026-12-30T10:00:00.123456+00:00',
+  placement: 'trial', variant_id: 'a'.repeat(64), render_sha256: 'b'.repeat(64),
+};
+async function reels(method, input, { flags = both, session = SESSION, client = receiptDb } = {}) {
+  calls = [];
+  graph = [];
+  const url = new URL('https://instagram.vishartattoo.com/v1/insights/reels');
+  if (method !== 'POST') url.search = new URLSearchParams(input);
+  const response = await __testing.reelReceipts(new Request(url, {
+    method,
+    headers: { 'content-type': 'application/json', ...(session ? { authorization: `Bearer ${session}` } : {}) },
+    ...(method === 'POST' ? { body: JSON.stringify(input) } : {}),
+  }), url, { ...env, ...flags }, client);
+  assert.deepEqual(graph, []);
+  return [response.status, response.status === 405 ? null : await response.json()];
+}
+for (const flag of Object.keys(both)) {
+  assert.deepEqual(await reels('GET', { artist_id: VLADIMIR.id }, { flags: { ...both, [flag]: 'false' } }), [404, { error: 'not_found' }]);
+  assert.deepEqual(calls, []);
+}
+const own = { p_artist_id: VLADIMIR.id, p_media_id: VLADIMIR.reel };
+assert.deepEqual(await reels('POST', { ...receipt, graduated_at: '2026-12-31T10:00:00Z' }), [200, { added: true }]);
+assert.deepEqual(calls.slice(1), [
+  ['service_register_reel_post', { ...own, p_published_at: receipt.published_at, p_placement: 'trial', p_variant_id: receipt.variant_id, p_render_sha256: receipt.render_sha256 }],
+  ['service_record_reel_graduation', { ...own, p_graduated_at: '2026-12-31T10:00:00Z' }],
+]);
+assert.deepEqual(await reels('GET', { artist_id: VLADIMIR.id }), [200, { readings: stored }]);
+assert.deepEqual(calls[1], ['service_list_reel_insights', { p_artist_id: VLADIMIR.id }]);
+assert.deepEqual(await reels('DELETE', { artist_id: VLADIMIR.id, media_id: VLADIMIR.reel }), [200, { deleted: true }]);
+assert.deepEqual(calls[1], ['service_delete_reel_post', own]);
+// Refused before the database is asked anything.
+for (const bad of [{ client_name: 'x' }, { caption: 'x' }, { access_token: 'x' }, { media_id: 1 }, { published_at: '2026-12-30T10:00:00' }, { placement: 'story' }, { variant_id: 'short' }, { placement: 'regular', graduated_at: '2026-12-31T10:00:00Z' }]) {
+  assert.deepEqual(await reels('POST', { ...receipt, ...bad }), [400, { error: 'invalid_reel_receipt' }]);
+  assert.deepEqual(calls, []);
+}
+assert.equal((await reels('PUT', { artist_id: VLADIMIR.id }))[0], 405);
+assert.deepEqual(await reels('GET', { artist_id: VLADIMIR.id }, { session: null }), [401, { error: 'session_required' }]);
+managed = [VLADIMIR.id];
+for (const [method, input] of [['GET', { artist_id: KRISTINA.id }], ['POST', { ...receipt, artist_id: KRISTINA.id }], ['DELETE', { artist_id: KRISTINA.id, media_id: KRISTINA.reel }]]) {
+  assert.deepEqual(await reels(method, input), [403, { error: 'not_permitted' }]);
+  assert.equal(calls.length, 1, 'only the authorization RPC ran');
+}
+managed = ARTISTS.map((artist) => artist.id);
+for (const [pgcode, status, error] of [['23505', 409, 'reel_receipt_conflict'], ['23503', 409, 'instagram_reconnect_required'], ['22023', 400, 'invalid_reel_receipt'], ['XX000', 503, 'reel_insights_unavailable']]) {
+  failure = pgcode;
+  assert.deepEqual(await reels('POST', receipt), [status, { error }]);
+}
+// Through the deployed entry point: even with both flags on, the real client refuses the RPC for now.
+rpcs = [];
+const inert = await worker.fetch(new Request(`https://instagram.vishartattoo.com/v1/insights/reels?artist_id=${VLADIMIR.id}`, {
+  headers: { authorization: `Bearer ${SESSION}` },
+}), { ...env, ...both }, {});
+assert.deepEqual([inert.status, await inert.json()], [503, { error: 'reel_insights_unavailable' }]);
+assert.deepEqual(rpcs, ['service_authorize_instagram_connection']);
 assert.deepEqual(writes, [], 'the token vault is never written');
 console.warn = warn;
 console.log('instagram reel insights: ok');

@@ -148,11 +148,36 @@ begin
   assert public.service_register_reel_post(v, '18000000000000004', day_at, 'regular', repeat('e', 64), sha);
   update public.artist_integrations set configuration = '{"instagram_user_id": "17841400000000003"}' where artist_id = v;
   assert not exists (select 1 from public.service_claim_reel_insights(5)), 'reconnected to a different account';
+  assert not exists (select 1 from public.service_list_reel_insights(v)), 'another account does not see earlier Reels';
   update public.artist_integrations set configuration = jsonb_build_object('instagram_user_id', va) where artist_id = v;
   select c.claim_token into strict v_claim from public.service_claim_reel_insights(5) c;
   update crm_private.reel_insight_posts set published_at = published_at - interval '3 hours' where media_id = '18000000000000004';
   perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0',
     pg_temp.bundle('18000000000000004', va, day_at - interval '3 hours')), 'own window');
+
+  -- Deleting is limited to the artist's own Reel and ends its live claim.
+  assert not public.service_delete_reel_post(k, '18000000000000004');
+  assert public.service_delete_reel_post(v, '18000000000000004');
+  assert not public.service_delete_reel_post(v, '18000000000000004');
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0', good), 'replaced');
+
+  -- Retention: hidden at once, removed by the next claim, not registered again.
+  update crm_private.reel_insight_posts set published_at = now() - interval '91 days' where media_id = '18000000000000001';
+  assert not exists (select 1 from public.service_list_reel_insights(v) l where l.media_id = '18000000000000001');
+  perform public.service_claim_reel_insights(5);
+  assert (select array_agg(p.media_id order by p.media_id) from crm_private.reel_insight_posts p)
+    = array['18000000000000002', '18000000000000003'];
+  assert not exists (select 1 from crm_private.reel_insight_readings r where r.media_id = '18000000000000001');
+  perform pg_temp.refused(format('select public.service_register_reel_post(%L, %L, %L, %L, %L, %L)',
+    v, '18000000000000001', now() - interval '91 days', 'trial', repeat('a', 64), sha), 'retention');
+
+  -- These records do not block deleting an artist and go with it.
+  assert exists (select 1 from crm_private.reel_insight_readings r where r.media_id = '18000000000000002');
+  delete from public.artist_integrations where artist_id = k;
+  delete from public.artists where id = k;
+  assert not exists (select 1 from crm_private.reel_insight_posts where artist_id = k);
+  assert not exists (select 1 from crm_private.reel_insight_readings r where r.media_id = '18000000000000002');
+  assert exists (select 1 from crm_private.reel_insight_posts where artist_id = v);
 end $$;
 
 rollback;
