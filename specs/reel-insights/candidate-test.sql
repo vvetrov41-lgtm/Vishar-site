@@ -163,7 +163,11 @@ begin
   assert not exists (select 1 from public.service_list_reel_insights(v)), 'another account does not see earlier Reels';
   update public.artist_integrations set configuration = jsonb_build_object('instagram_user_id', va) where artist_id = v;
   select c.claim_token into strict v_claim from public.service_claim_reel_insights(5) c;
-  update crm_private.reel_insight_posts set published_at = published_at - interval '3 hours' where media_id = '18000000000000004';
+  -- One second before the exact age is too early, even though it is within the claim's clock slack.
+  update crm_private.reel_insight_posts set published_at = date_trunc('second', now()) - interval '24 hours' where media_id = '18000000000000004';
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0',
+    pg_temp.bundle('18000000000000004', va, date_trunc('second', now()) - interval '24 hours', date_trunc('second', now()) - interval '1 second')), 'own window');
+  update crm_private.reel_insight_posts set published_at = day_at - interval '3 hours' where media_id = '18000000000000004';
   perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0',
     pg_temp.bundle('18000000000000004', va, day_at - interval '3 hours')), 'own window');
 

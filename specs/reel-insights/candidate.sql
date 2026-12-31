@@ -295,6 +295,7 @@ as $$
 declare
   v_reading  crm_private.reel_insight_readings;
   v_post     crm_private.reel_insight_posts;
+  v_now      timestamptz;
   v_opens    timestamptz;
   v_captured timestamptz;
   v_media_at timestamptz;
@@ -323,8 +324,10 @@ begin
     if v_reading.bundle = p_bundle and v_reading.graph_version = p_graph_version then return false; end if;
     raise exception 'this reading is already recorded' using errcode = '23505';
   end if;
+  -- Wall clock after the lock: now() would still be the transaction's start.
+  v_now := clock_timestamp();
   -- An expired lease is dead even if nobody has claimed the slot again.
-  if v_reading.claimed_at < now() - interval '4 minutes' then
+  if v_reading.claimed_at < v_now - interval '4 minutes' then
     raise exception 'this claim has expired' using errcode = '55000';
   end if;
   select * into strict v_post from crm_private.reel_insight_posts p where p.media_id = v_reading.media_id;
@@ -404,17 +407,19 @@ begin
     raise exception 'the receipt and Instagram disagree about the publication time' using errcode = '22023';
   end if;
   -- Lifetime totals cannot be backfilled. The read must belong to this claim
-  -- and to the slot's own window; one minute covers clock difference.
+  -- and to the slot's own window, never before the exact age. One minute covers
+  -- clock difference against the claim and the present, not the age.
   v_opens := v_post.published_at + make_interval(hours => v_reading.age_hours);
-  if v_captured < v_reading.claimed_at - interval '1 minute'
-     or v_captured > now() + interval '1 minute'
+  if v_captured < v_opens
+     or v_captured < v_reading.claimed_at - interval '1 minute'
+     or v_captured > v_now + interval '1 minute'
      or v_captured > v_opens + interval '2 hours'
-     or now() > v_opens + interval '2 hours 5 minutes' then
+     or v_now > v_opens + interval '2 hours 5 minutes' then
     raise exception 'this reading was not taken in its own window' using errcode = '22023';
   end if;
 
   update crm_private.reel_insight_readings r
-    set captured_at = v_captured, recorded_at = now(),
+    set captured_at = v_captured, recorded_at = v_now,
         graph_version = p_graph_version, bundle = p_bundle
   where r.media_id = v_reading.media_id and r.age_hours = v_reading.age_hours;
   return true;
