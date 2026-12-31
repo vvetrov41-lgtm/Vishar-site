@@ -1443,3 +1443,17 @@ for (const invalid of [
  assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20261231124537']),pinned),/history or exact SQL mismatch/);
 }
+
+// Exact owner-test notification coexistence migration after the live voice-storage ledger.
+{
+ const pending='20261231134353';
+ const files=readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pending);
+ const applied=[...new Set([...files,CAPTION_HISTORY.version])].sort();
+ const standIn=Buffer.from('-- test only; not private production SQL');
+ const pinned={...CAPTION_HISTORY,read:()=>standIn,sha256:createHash('sha256').update(standIn).digest('hex')};
+ const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+ assert.equal(applied.length,496);
+ assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20261231134354']),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.slice(1),[pending]),pinned),/history or exact SQL mismatch/);
+}

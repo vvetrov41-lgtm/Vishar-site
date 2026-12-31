@@ -336,6 +336,19 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const remote = rows.map(row => row[2]).filter(Boolean);
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
+  // #1826: exact owner-test coexistence migration after the verified voice ledger.
+  const webPushCoexistenceVersion='20261231134353';
+  if(local.includes(webPushCoexistenceVersion)&&!remote.includes(webPushCoexistenceVersion)){
+    if(rows.length!==497||local.length!==497||remote.length!==496
+      || local.at(-1)!==webPushCoexistenceVersion||remote.at(-1)!=='20261231124536'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<496?local[i]:''))
+      || sha256(remote.join(','))!=='aa806c4629803354c1f8cf3a3e51d09b688f27ee6d4e8840345fc1917608edbb'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231134353_web_push_owner_test_coexistence.sql',import.meta.url)))!=='e6eabbac4a21e2999edd1547ccc988dbc0c97c48813430c30a75262cfabe95f1')
+      throw new Error('Web Push coexistence release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [webPushCoexistenceVersion];
+  }
   // Exact next voice-storage migration after the verified 495 ledger.
   const voiceVersion='20261231124536';
   if(local.includes(voiceVersion)&&!remote.includes(voiceVersion)){
