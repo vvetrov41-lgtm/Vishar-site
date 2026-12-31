@@ -279,7 +279,7 @@ test('photo-canary-dormant keeps the switch off and refuses admission without th
   const committed = readFileSync(new URL('../supabase/function-manifest.tsv', import.meta.url), 'utf8')
     .split('\n').filter((line) => line.includes('image_preview_canary') || line.includes('image_preview_permit'))
     .map((line) => [line.slice(0, line.indexOf('(')), line.split('\t')[1]]);
-  assert.equal(committed.length, 6);
+  assert.equal(committed.length, 7);
   assert.deepEqual([...CANARY_FUNCTION_PINS].sort(), committed.sort());
 });
 

@@ -336,6 +336,18 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const remote = rows.map(row => row[2]).filter(Boolean);
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
+  const photoRetryVersion='20261231002600';
+  if(local.includes(photoRetryVersion)&&!remote.includes(photoRetryVersion)){
+    if(rows.length!==492||local.length!==492||remote.length!==491
+      || local.at(-1)!==photoRetryVersion||remote.at(-1)!=='20261231001500'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<491?local[i]:''))
+      || sha256(remote.join(','))!=='6a77b2965fb03a98ac8b23848b39fcf2e8ea4f19ea2e1bce38c4dc34f0e69fa2'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231002600_photo_preview_retry.sql',import.meta.url)))!=='2ebf8cabc83d913d950896dd7bc5c35ccea608659e99781c458521311f4cfe62')
+      throw new Error('Photo retry release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [photoRetryVersion];
+  }
   const clefPaidVersion='20261231001500';
   if(local.includes(clefPaidVersion)&&!remote.includes(clefPaidVersion)){
     if(rows.length!==491||local.length!==491||remote.length!==490

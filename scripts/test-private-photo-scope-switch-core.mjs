@@ -17,7 +17,7 @@ const inventory=modules.map(m=>({name:m.name,type:m.content_type,bytes:Buffer.fr
 const prior={id:priorId,main_module:'vishar-mcp.js',modules,config,bindings:bare,annotations};
 const snapBase={settingsWithoutBindingsAndAnnotations:{x:false},route:['synthetic'],subdomain:{enabled:false},cron:[],actionProof:{catalogue:224}};
 const pins={workerId:'a'.repeat(32),dormantVersion:priorId,dormantDeployment:priorDeploy,dormantAnnotations:annotations,initialScriptAnnotations:annotations,modulesSha:digest(inventory),configSha:digest(config),settingsSha:digest(snapBase.settingsWithoutBindingsAndAnnotations),bindingsSha:digest(bare),routeSha:digest(snapBase.route),subdomainSha:digest(snapBase.subdomain),cronSha:digest(snapBase.cron),actionProofSha:digest(snapBase.actionProof)};
-const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-rc1800-backend-auth-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
+const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-rc1811-backend-auth-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
 function fixture({unknown=false}={}){
  let active=priorId,deployment=priorDeploy,latest=priorId,uploads=0,promotes=0,closed=true,stopped=false;
  const custody=[];
@@ -98,6 +98,24 @@ wrong.versions.set(failedId,{...prior,id:failedId,bindings:transition(bare,'wron
 wrong.setLatest(failedId);
 await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:wrong.port,previousInert:recovery,clock:()=>now}),/prior_inert_scope_conflict/);
 assert.equal(wrong.stats().uploads,0);
+// Earlier ON really was promoted and restored; require its durable historical
+// identity and expired scope before considering this new bounded attempt.
+const expiredToken=JSON.stringify({...JSON.parse(token),issuedMs:now-600000,expiresMs:now-1});
+const rolledBack={id:failedId,annotations:failedAnnotation,scopeDigest:digest(expiredToken)};
+const rolledFixture=proof=>{
+ const r=fixture();r.versions.set(failedId,{...prior,id:failedId,bindings:transition(bare,expiredToken),annotations:failedAnnotation});
+ r.setLatest(failedId);r.port.verifyRolledBackReceipt=async()=>proof;return r;
+};
+const proven=rolledFixture(true);
+assert.equal((await runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:proven.port,previousRolledBack:rolledBack,clock:()=>now})).version,onId);
+assert.equal(proven.stats().promotes,1);
+const unprovenRollback=rolledFixture(false);
+await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:unprovenRollback.port,previousRolledBack:rolledBack,clock:()=>now}),/rolled_back_receipt_unproved/);
+assert.equal(unprovenRollback.stats().uploads,0);
+const liveRollback=fixture();liveRollback.versions.set(failedId,{...prior,id:failedId,bindings:transition(bare,token),annotations:failedAnnotation});
+liveRollback.setLatest(failedId);liveRollback.port.verifyRolledBackReceipt=async()=>true;
+await assert.rejects(()=>runScopeSwitch({operation:'on',pins,approval:onApproval,tuple,port:liveRollback.port,previousRolledBack:{...rolledBack,scopeDigest:digest(token)},clock:()=>now}),/rolled_back_scope_not_expired/);
+assert.equal(liveRollback.stats().uploads,0);
 let request;
 const adapter=createCloudflareAdapter({env:{CLOUDFLARE_ACCOUNT_ID:'787a19ac4890ba7a114d44cabf085588',CLOUDFLARE_API_TOKEN:'synthetic'},pins,readActionProof:async()=>({}),fetchImpl:async(url,options)=>{request={url,options};return {ok:true,json:async()=>({success:true,result:{id:onId}})}}});
 assert.deepEqual(await adapter.uploadInert({main_module:'vishar-mcp.js',compatibility_date:config.compatibility_date,usage_model:'standard',modules,bindings:[{name:'existing',type:'inherit',version_id:priorId}],annotations:{'workers/tag':'b'.repeat(40),'workers/message':'synthetic version upload'}}),{id:onId});

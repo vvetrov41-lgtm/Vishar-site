@@ -1388,3 +1388,16 @@ for (const invalid of [
   assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.filter(v=>v!==CAPTION_HISTORY.version),[pending]),pinned),/history or exact SQL mismatch/);
   assert.throws(()=>verifyTodayReleaseLineage(ledger([...applied,pending],[]),pinned));
 }
+
+// Photo retry remains the sole pending migration after Clef dormant admission.
+{
+  const pending='20261231002600';
+  const files=readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pending);
+  const applied=[...new Set([...files,CAPTION_HISTORY.version])].sort();
+  const standIn=Buffer.from('-- test only; not private production SQL');
+  const pinned={...CAPTION_HISTORY,read:()=>standIn,sha256:createHash('sha256').update(standIn).digest('hex')};
+  const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+  assert.equal(applied.length,491);
+  assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
+  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20261231002700']),pinned),/history or exact SQL mismatch/);
+}

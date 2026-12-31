@@ -2,12 +2,12 @@ name: Private photo canary owner operator
 on:
   push:
     branches:
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-read'
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-admit1'
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-verify1'
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-admit2'
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-verify2'
-      - 'release/private-crm-rc1779-backend-auth-photo-canary-operator-stop'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-read'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-admit1'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-verify1'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-admit2'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-verify2'
+      - 'release/private-crm-rc1811-backend-auth-photo-canary-operator-stop'
 permissions:
   contents: read
   actions: read
@@ -38,7 +38,7 @@ jobs:
           [[ "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_RUN_ATTEMPT" == 1 ]]
           OPERATION="${GITHUB_REF_NAME##*-}"
           [[ "$OPERATION" =~ ^(read|admit1|verify1|admit2|verify2|stop)$ ]]
-          [[ "$GITHUB_REF_NAME" == "release/private-crm-rc1779-backend-auth-photo-canary-operator-$OPERATION" ]]
+          [[ "$GITHUB_REF_NAME" == "release/private-crm-rc1811-backend-auth-photo-canary-operator-$OPERATION" ]]
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != "$APPROVED_SHA" && "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
           [[ "$(git rev-list --parents -n 1 "$GITHUB_SHA")" == "$GITHUB_SHA $APPROVED_SHA" ]]
           [[ "$(git rev-parse "$GITHUB_SHA^{tree}")" == "$(git rev-parse "$APPROVED_SHA^{tree}")" ]]
