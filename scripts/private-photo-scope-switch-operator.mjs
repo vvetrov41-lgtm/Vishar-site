@@ -14,7 +14,7 @@ import {LOGICAL_LEDGER_QUERY} from './private-image-apply-gate.mjs';
 
 const REPO='vvetrov41-lgtm/Vishar-site', ROOT='repos/'+REPO+'/';
 const CANONICAL='agent/platform-telegram-self-service';
-const REF='release/private-crm-rc1800-backend-auth-photo-owner-scope-';
+const REF='release/private-crm-rc1811-backend-auth-photo-owner-scope-';
 const DB_REF='release/private-crm-rc1800-backend-auth-photo-scope-custody-apply';
 const DB_WORKFLOW='.github/workflows/deploy-private-production-database.yml';
 const WORKFLOW='.github/workflows/private-photo-scope-switch.yml';

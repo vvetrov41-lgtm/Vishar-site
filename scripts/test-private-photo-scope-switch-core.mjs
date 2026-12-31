@@ -17,7 +17,7 @@ const inventory=modules.map(m=>({name:m.name,type:m.content_type,bytes:Buffer.fr
 const prior={id:priorId,main_module:'vishar-mcp.js',modules,config,bindings:bare,annotations};
 const snapBase={settingsWithoutBindingsAndAnnotations:{x:false},route:['synthetic'],subdomain:{enabled:false},cron:[],actionProof:{catalogue:224}};
 const pins={workerId:'a'.repeat(32),dormantVersion:priorId,dormantDeployment:priorDeploy,dormantAnnotations:annotations,initialScriptAnnotations:annotations,modulesSha:digest(inventory),configSha:digest(config),settingsSha:digest(snapBase.settingsWithoutBindingsAndAnnotations),bindingsSha:digest(bare),routeSha:digest(snapBase.route),subdomainSha:digest(snapBase.subdomain),cronSha:digest(snapBase.cron),actionProofSha:digest(snapBase.actionProof)};
-const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-rc1800-backend-auth-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
+const approval=(op,payload,vid,did)=>{const source='b'.repeat(40),marker=op==='on'?'c'.repeat(40):'d'.repeat(40);return {source,marker,ref:'release/private-crm-rc1811-backend-auth-photo-owner-scope-'+op,operation:op,baselineVersion:vid,baselineDeployment:did,payloadSha:digest(payload),message:`MCP photo owner scope ${op} ${source} marker ${marker}`,firstAttempt:true,ownerVerified:true}};
 function fixture({unknown=false}={}){
  let active=priorId,deployment=priorDeploy,latest=priorId,uploads=0,promotes=0,closed=true,stopped=false;
  const custody=[];

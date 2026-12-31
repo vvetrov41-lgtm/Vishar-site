@@ -68,7 +68,7 @@ export async function operator(a,p,rpc,checkRuntime,checkClosed){
 }
 async function main(){
  const e=process.env,a=e.GITHUB_REF_NAME?.split('-').at(-1),raw=e.PHOTO_PAYLOAD||'';
- need(actions.includes(a)&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_REF_NAME==='release/private-crm-rc1779-backend-auth-photo-canary-operator-'+a&&/^[0-9a-f]{40}$/.test(e.GITHUB_SHA||'')&&/^[0-9a-f]{40}$/.test(e.APPROVED_SHA||'')&&e.GITHUB_SHA!==e.APPROVED_SHA,'Exact owner operation refused');
+ need(actions.includes(a)&&e.GITHUB_EVENT_NAME==='push'&&e.GITHUB_RUN_ATTEMPT==='1'&&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_REF_NAME==='release/private-crm-rc1811-backend-auth-photo-canary-operator-'+a&&/^[0-9a-f]{40}$/.test(e.GITHUB_SHA||'')&&/^[0-9a-f]{40}$/.test(e.APPROVED_SHA||'')&&e.GITHUB_SHA!==e.APPROVED_SHA,'Exact owner operation refused');
  const p=parsePayload(a,raw);
  need(e.PHOTO_APPROVAL===('PHOTO_CANARY '+a+' source='+e.APPROVED_SHA+' marker='+e.GITHUB_SHA+' payload='+ (raw?sha(raw):'none')),'Exact protected approval absent');
  need(e.SUPABASE_URL===DB&&/^sb_secret_[A-Za-z0-9_-]+$/.test(e.SUPABASE_SECRET_KEY||''),'Production RPC target refused');

@@ -120,7 +120,7 @@ function body(v,sourceBindings,desired,sourceVersion,tag,message){
 }
 function checkApproval(approval,op,pins,tokenHash){
  req(keys(approval,['source','marker','ref','operation','baselineVersion','baselineDeployment','payloadSha','message','firstAttempt','ownerVerified']),'approval_fields');
- req(GIT.test(approval.source)&&GIT.test(approval.marker)&&approval.source!==approval.marker&&approval.operation===op&&approval.firstAttempt===true&&approval.ownerVerified===true&&approval.payloadSha===tokenHash&&approval.ref==='release/private-crm-rc1800-backend-auth-photo-owner-scope-'+op&&approval.message===`MCP photo owner scope ${op} ${approval.source} marker ${approval.marker}`,'approval_mismatch');
+ req(GIT.test(approval.source)&&GIT.test(approval.marker)&&approval.source!==approval.marker&&approval.operation===op&&approval.firstAttempt===true&&approval.ownerVerified===true&&approval.payloadSha===tokenHash&&approval.ref==='release/private-crm-rc1811-backend-auth-photo-owner-scope-'+op&&approval.message===`MCP photo owner scope ${op} ${approval.source} marker ${approval.marker}`,'approval_mismatch');
  req(pinUUID(approval.baselineVersion)&&pinUUID(approval.baselineDeployment),'approval_baseline_missing');
  if(op==='on')req(approval.baselineVersion===pins.dormantVersion&&approval.baselineDeployment===pins.dormantDeployment,'approval_baseline_drift');
 }
