@@ -60,7 +60,7 @@ covered.
 
 ## Before this becomes a migration
 
-1. Agree the order with migration 498, reserved for transfer proof.
+1. Agree a version after transfer proof (`20261231140000`), which took 498.
 2. Move the SQL under a fresh version, convert the test to pgTAP, and update the
    function and release manifests.
 3. Add the claim and record functions to the Worker's allow-list and its test.

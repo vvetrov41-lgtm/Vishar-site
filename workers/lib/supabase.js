@@ -139,6 +139,13 @@ export const CRM_AGENT_RPCS = new Set([
   'service_telegram_today_pulse',
 ]);
 
+/** Dormant-gated transfer-proof classification queue; Worker never calls the direct record writer. */
+export const TRANSFER_PROOF_RPCS = new Set([
+  'service_enqueue_transfer_proof_job',
+  'service_claim_transfer_proof_jobs',
+  'service_complete_transfer_proof_job',
+]);
+
 /**
  * AI run telemetry: bounded codes and counts only, fail-open. Kept apart from
  * the job RPCs so the job surfaces stay pinned.
@@ -302,18 +309,24 @@ export function readSupabaseConfig(env) {
 }
 
 export function createSupabaseClient(env, fetchImpl = fetch) {
-  return createScopedSupabaseClient(env, fetchImpl, false);
+  return createScopedSupabaseClient(env, fetchImpl, 'shared');
 }
 export function createMuseM08SupabaseClient(env, fetchImpl = fetch) {
-  return createScopedSupabaseClient(env, fetchImpl, true);
+  return createScopedSupabaseClient(env, fetchImpl, 'muse');
 }
-function createScopedSupabaseClient(env, fetchImpl, museOnly) {
+export function createTransferProofSupabaseClient(env, fetchImpl = fetch) {
+  return createScopedSupabaseClient(env, fetchImpl, 'transfer_proof');
+}
+function createScopedSupabaseClient(env, fetchImpl, scope) {
+  const museOnly = scope === 'muse';
+  const transferProofOnly = scope === 'transfer_proof';
   const { url, authHeaders, keyKind } = readSupabaseConfig(env);
   const observe = createBackendResponseObserver('shared_backend', keyKind);
 
   async function rpc(name, args) {
     if (
-      museOnly ? !MUSE_M08_RPCS.has(name) : !ALLOWED_RPCS.has(name)
+      transferProofOnly ? !TRANSFER_PROOF_RPCS.has(name)
+      : museOnly ? !MUSE_M08_RPCS.has(name) : !ALLOWED_RPCS.has(name)
       && !META_ADS_RPCS.has(name)
       && !MUSE_META_CAPTURE_RPCS.has(name)
       && !META_DIAGNOSTIC_RPCS.has(name)

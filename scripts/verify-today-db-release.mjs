@@ -336,6 +336,19 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
   const remote = rows.map(row => row[2]).filter(Boolean);
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
+  // Transfer proof dormant schema: exact 497 -> 498 production ledger.
+  const transferProofVersion='20261231140000';
+  if(local.includes(transferProofVersion)&&!remote.includes(transferProofVersion)){
+    if(rows.length!==498||local.length!==498||remote.length!==497
+      || local.at(-1)!==transferProofVersion||remote.at(-1)!=='20261231134353'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<497?local[i]:''))
+      || sha256(remote.join(','))!=='993a258b02967b8b7dc43648d2f7ea99da53c8b29be5fdd66d565dce19a4783f'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231140000_communication_transfer_proofs.sql',import.meta.url)))!=='27d4c18ec02b168bf8b878d384cd862508f209020754c83fa6b650fa4bf26140')
+      throw new Error('Transfer proof release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [transferProofVersion];
+  }
   // #1826: exact owner-test coexistence migration after the verified voice ledger.
   const webPushCoexistenceVersion='20261231134353';
   if(local.includes(webPushCoexistenceVersion)&&!remote.includes(webPushCoexistenceVersion)){

@@ -3,6 +3,10 @@ import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { drainWhatsappTemplateSmokeTest } from './lib/whatsapp-template-smoke.js';
 import { drainWhatsappAudioTranscriptions } from './lib/whatsapp-audio.js';
 import { drainCommunicationMedia } from './lib/communication-media.js';
+import {
+  drainTransferProofClassification,
+  isTransferProofVisionActive,
+} from './lib/transfer-proof.js';
 import { maintainWhatsappBookingTemplates } from './lib/whatsapp-booking-templates.js';
 import { maintainWhatsappLifecycleTemplates } from './lib/whatsapp-booking-templates.js';
 import { maintainWhatsappCoexistenceState } from './lib/whatsapp-booking-templates.js';
@@ -47,6 +51,19 @@ async function runScheduledDrain(env) {
     }));
     throw error;
   }
+  if (isTransferProofVisionActive(env)) {
+    try {
+      const proofs = await drainTransferProofClassification(env);
+      console.log('transfer proof classification', JSON.stringify({
+        claimed: proofs.claimed, classified: proofs.classified,
+        failed: proofs.failed, unrecorded: proofs.unrecorded,
+      }));
+    } catch (error) {
+      console.error('transfer proof classification failed', JSON.stringify({
+        code: safeFailureCode(error),
+      }));
+    }
+  }
 }
 
 export function isInternalDrainRequest(request) {
@@ -77,6 +94,7 @@ export async function handleInternalDrain(
   maintainLifecycleTemplates = maintainWhatsappLifecycleTemplates,
   probeCoexistence = maintainWhatsappCoexistenceState,
   smokeTest = drainWhatsappTemplateSmokeTest,
+  drainTransferProofs = drainTransferProofClassification,
 ) {
   if (env?.VISHAR_ENVIRONMENT !== 'production' || env?.WHATSAPP_DRAIN_ENABLED !== 'true') {
     return json({ ok: true, skipped: true, claimed: 0, succeeded: 0, failed: 0, unrecorded: 0 });
@@ -217,6 +235,21 @@ export async function handleInternalDrain(
       }));
     } catch (error) {
       console.error('communication media failed', JSON.stringify({
+        code: safeFailureCode(error),
+      }));
+    }
+  }
+  // Dormant by default: requires both TRANSFER_PROOF_VISION_ENABLED=true and
+  // TRANSFER_PROOF_VISION_CLEARED=true. Count-only logs; never touches sends.
+  if (isTransferProofVisionActive(env)) {
+    try {
+      const proofs = await drainTransferProofs(env);
+      console.log('transfer proof classification', JSON.stringify({
+        claimed: proofs.claimed, classified: proofs.classified,
+        failed: proofs.failed, unrecorded: proofs.unrecorded,
+      }));
+    } catch (error) {
+      console.error('transfer proof classification failed', JSON.stringify({
         code: safeFailureCode(error),
       }));
     }
