@@ -1042,11 +1042,15 @@ insert into expected_function_acl values
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
   -- Transfer proof classification is backend only; manual assignment requires finance permission.
-  ('public.service_record_transfer_proof_classification(uuid,text,numeric,text,date,text)', false, false, true),
+  ('public.service_record_transfer_proof_classification(uuid,text,numeric,text,date,text,text)', false, false, true),
   ('public.service_enqueue_transfer_proof_job(uuid,timestamp with time zone)', false, false, true),
   ('public.service_claim_transfer_proof_jobs(text,integer,integer,timestamp with time zone)', false, false, true),
-  ('public.service_complete_transfer_proof_job(uuid,text,text,numeric,text,date,text,boolean)', false, false, true),
-  ('public.assign_transfer_proof_payment_request(uuid,uuid)', false, true, false),
+  ('public.service_complete_transfer_proof_job(uuid,text,text,numeric,text,date,text,boolean,text)', false, false, true),
+  ('public.service_reserve_transfer_proof_inference(uuid,text,integer)', false, false, true),
+  ('public.service_defer_transfer_proof_quota(uuid,text,text)', false, false, true),
+  ('public.assign_transfer_proof_payment_request(uuid,uuid,text)', false, true, false),
+  ('public.unlink_transfer_proof_payment_request(uuid,text)', false, true, false),
+  ('public.reject_transfer_proof(uuid,text)', false, true, false),
 
   -- Inbound history queue: only the verified Gmail backend can lease,
   -- commit a page or record a gap. Browser roles must never execute these.
