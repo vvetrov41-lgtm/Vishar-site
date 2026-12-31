@@ -214,7 +214,9 @@ assert.equal(modelCalls,1);
  const fake=async(url,init)=>{assert.ok(url.startsWith('https://graph.instagram.com/v25.0/'));assert.equal(init.redirect,'manual');assert.equal(init.headers.Authorization,'Bearer synthetic-test-token');return Response.json(provider);};
  assert.equal(await getVoiceAttachment(opts,fake),provider.attachments.data[0].file_url);
  await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,to:{data:[{id:'17841400000000432'}]}})),e=>e.code==='instagram_voice_identity_mismatch');
- await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,attachments:{data:[]}})),e=>e.code==='instagram_voice_identity_mismatch');
+ await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,attachments:{data:[]}})),e=>e.code==='instagram_voice_attachment_count');
+ await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({error:{message:'private-provider-body'}},{status:400})),e=>e.code==='instagram_voice_http_400'&&!e.message.includes('private-provider-body'));
+ await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,attachments:{data:[{}]}})),e=>e.code==='instagram_voice_unavailable');
 }
 
 // -------------------------------------------------------------- drain

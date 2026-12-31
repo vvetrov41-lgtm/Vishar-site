@@ -349,6 +349,7 @@ async function graphGet(path, {
   fetchImpl = fetch,
   unreachableCode = 'instagram_unreachable',
   redirectedCode = 'instagram_graph_redirected',
+  voiceDiagnostic = false,
 }) {
   const url = new URL(`/${INSTAGRAM_GRAPH_VERSION}${path}`, GRAPH_ORIGIN);
   if (fields) url.searchParams.set('fields', fields);
@@ -368,7 +369,12 @@ async function graphGet(path, {
   if (response.status === 401 || response.status === 403) {
     throw new InstagramError('instagram_credentials_rejected');
   }
-  if (!response.ok) throw new InstagramError('instagram_read_failed');
+  if (!response.ok) {
+    // Only a numeric HTTP status is retained; provider bodies can contain private data.
+    const status = response.status;
+    throw new InstagramError(voiceDiagnostic && Number.isInteger(status) && status >= 400 && status <= 599
+      ? `instagram_voice_http_${status}` : 'instagram_read_failed');
+  }
   return readJson(response, 'instagram_response_invalid');
 }
 
@@ -379,13 +385,14 @@ export async function getVoiceAttachment({messageId,accountId,contactId,accessTo
     || !IGSID.test(contactId??'') || !accessToken) throw new InstagramError('instagram_voice_request_invalid');
   const data=await graphGet('/'+encodeURIComponent(messageId),{
     accessToken,fields:'id,from,to,attachments',fetchImpl,
-    unreachableCode:'instagram_voice_unreachable',redirectedCode:'instagram_voice_redirected',
+    unreachableCode:'instagram_voice_unreachable',redirectedCode:'instagram_voice_redirected',voiceDiagnostic:true,
   });
   const to=Array.isArray(data?.to?.data)?data.to.data:[];
   const attachments=Array.isArray(data?.attachments?.data)?data.attachments.data:[];
   if(data?.id!==messageId||String(data?.from?.id??'')!==contactId||to.length!==1
-    || String(to[0]?.id??'')!==accountId||attachments.length!==1)
+    || String(to[0]?.id??'')!==accountId)
     throw new InstagramError('instagram_voice_identity_mismatch');
+  if(attachments.length!==1) throw new InstagramError('instagram_voice_attachment_count');
   const url=attachments[0]?.file_url;
   if(typeof url!=='string'||!url) throw new InstagramError('instagram_voice_unavailable');
   return url;

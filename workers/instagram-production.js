@@ -33,6 +33,7 @@
 
 import {
   INSTAGRAM_SCOPES,
+  InstagramError,
   REFRESH_WHEN_REMAINING_SECONDS,
   authorizationUrl,
   deleteToken,
@@ -897,23 +898,24 @@ export async function recoverInstagramVoice(env,db=createInstagramSupabase(env),
   if(!Array.isArray(rows)||rows.length>1) throw new Error('instagram_voice_claim_invalid');
   if(!rows.length) return {claimed:0,requeued:0};
   const job=rows[0];
-  let url=null,retry=false;
+  let url=null,retry=false,code=null;
   try {
     const token=await loadToken(env,job.artist_id);
     if(token.integration_key!==job.integration_key||token.instagram_user_id!==job.instagram_user_id
       || await providerAccountFingerprint('instagram',token.instagram_user_id)!==job.account_fingerprint)
-      throw new Error('instagram_voice_binding_mismatch');
+      throw new InstagramError('instagram_voice_binding_mismatch');
     const value=await getVoiceAttachment({messageId:job.provider_message_id,accountId:job.instagram_user_id,
       contactId:job.external_contact_id,accessToken:token.access_token},fetchImpl);
-    if(!isInstagramMediaUrl(value)) throw new Error('instagram_voice_source_invalid');
+    if(!isInstagramMediaUrl(value)) throw new InstagramError('instagram_voice_source_invalid');
     url=value;
   } catch(error) {
-    retry=error?.code==='instagram_voice_unreachable';
+    code=safeFailureCode(error);
+    retry=code==='instagram_voice_unreachable'||code==='instagram_voice_http_429'||/^instagram_voice_http_5[0-9]{2}$/.test(code);
   }
   const result=await db.rpc('service_complete_instagram_voice_recovery',{
     p_job_id:job.job_id,p_recovery_token:job.recovery_token,p_media_url:url,p_retry:retry,
   });
-  return {claimed:1,requeued:result?.requeued===true?1:0};
+  return {claimed:1,requeued:result?.requeued===true?1:0,...(code?{code}:{})};
 }
 
 async function runScheduled(env) {
