@@ -9,7 +9,7 @@
     "requiringSchemaChange": 0,
     "uiOnly": 17,
     "excludedCurrentGptOperations": 0,
-    "excludedStage2Candidates": 15,
+    "excludedStage2Candidates": 18,
     "unresolved": 0
   },
   "operations": [
@@ -9755,6 +9755,21 @@
       "operationId": "setProjectArchiveState",
       "status": "excluded_initial_release",
       "reason": "Owner-only project soft archive and restore with an appointment guard. GPT access is not enabled or routed. Not in the current 13 OpenAPI schemas."
+    },
+    {
+      "operationId": "assignTransferProofPaymentRequest",
+      "status": "excluded_initial_release",
+      "reason": "Manual evidence association only, after finance-authorized review of the same artist/client/deposit. No payment confirmation, no assistant wrapper in this release. Not in the current 13 OpenAPI schemas."
+    },
+    {
+      "operationId": "unlinkTransferProofPaymentRequest",
+      "status": "excluded_initial_release",
+      "reason": "Manual removal of an evidence association, without changing financial status. No assistant wrapper in this release. Not in the current 13 OpenAPI schemas."
+    },
+    {
+      "operationId": "rejectTransferProof",
+      "status": "excluded_initial_release",
+      "reason": "Manual evidence rejection, without marking a payment paid or unpaid. No assistant wrapper in this release. Not in the current 13 OpenAPI schemas."
     },
     {
       "operationId": "linkMonzoRecordedReceipt",
