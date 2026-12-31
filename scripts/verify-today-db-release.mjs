@@ -334,6 +334,20 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Transfer-proof activation prep (dormant): exact 499 -> 500 suffix only.
+  // Does not widen the approved 497 -> 499 Web Push pair.
+  const transferProofPrepVersion='20261231170000';
+  if(local.includes(transferProofPrepVersion)&&!remote.includes(transferProofPrepVersion)){
+    if(rows.length!==500||local.length!==500||remote.length!==499
+      || local.at(-1)!==transferProofPrepVersion||remote.at(-1)!=='20261231160000'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<499?local[i]:''))
+      || sha256(remote.join(','))!=='e24b43f054222dac16cdc78b762a360b4bc75cb7dbfb2afbcfd2412b984f471b'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231170000_transfer_proof_activation_prep.sql',import.meta.url)))!=='b2bc701a32579f0b534879de597f66c039058b9b827767cb10f92e5c2854264f')
+      throw new Error('Transfer proof activation prep release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [transferProofPrepVersion];
+  }
   // Exact ordinary owner Web Push after transfer proof; permit only the full
   // reviewed ordered pair from ledger 497, or the exact remaining suffix from 498.
   const regularPushPair=[

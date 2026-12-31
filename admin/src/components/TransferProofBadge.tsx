@@ -10,9 +10,11 @@ const COPY = {
     senderSubmitted: 'Sender screenshot — not verified received',
     verifiedReceived: 'Verified received',
     rejected: 'Rejected',
-    autoMatched: 'Matched to payment request',
-    manuallyMatched: 'Manually linked',
-    needsManualMatch: 'Manual payment selection required',
+    autoMatched: 'Possible match — check bank',
+    manuallyMatched: 'Manually linked — check bank',
+    needsManualMatch: 'Manual deposit selection required',
+    awaitingBank: 'Awaiting bank check',
+    recipientMatched: 'Studio account evidence recorded',
   },
   ru: {
     receipt: 'Подтверждение перевода',
@@ -21,9 +23,11 @@ const COPY = {
     senderSubmitted: 'Скриншот отправки — поступление не подтверждено',
     verifiedReceived: 'Поступление подтверждено',
     rejected: 'Отклонено',
-    autoMatched: 'Привязано к запросу на оплату',
-    manuallyMatched: 'Привязано вручную',
-    needsManualMatch: 'Требуется ручной выбор платежа',
+    autoMatched: 'Возможное совпадение — проверь банк',
+    manuallyMatched: 'Привязано вручную — проверь банк',
+    needsManualMatch: 'Требуется ручной выбор депозита',
+    awaitingBank: 'Ожидает сверки банка',
+    recipientMatched: 'Счёт студии подтверждён',
   },
 } as const;
 
@@ -62,6 +66,9 @@ export function TransferProofBadge({
   const money = proof.extracted_amount !== null && proof.extracted_currency
     ? formatMoney(proof.extracted_amount, proof.extracted_currency, language)
     : null;
+  const recipientLabel = proof.recipient_evidence === 'studio_account_matched'
+    ? c.recipientMatched
+    : c.awaitingBank;
 
   return (
     <div
@@ -72,6 +79,7 @@ export function TransferProofBadge({
       {money ? ` · ${money}` : ''}
       {proof.extracted_transfer_date ? ` · ${proof.extracted_transfer_date}` : ''}
       {' · '}{evidenceLabel}
+      {' · '}{recipientLabel}
       {' · '}{matchLabel}
     </div>
   );

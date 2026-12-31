@@ -113,13 +113,25 @@ export interface TransferProofSummary {
   extracted_currency: string | null;
   extracted_transfer_date: string | null;
   payment_request_id: string | null;
+  recipient_evidence?: 'unverified' | 'awaiting_bank' | 'studio_account_matched';
 }
 
 export interface ProjectTransferProofRow extends TransferProofSummary {
   id: string;
+  artist_id?: string;
+  client_id: string | null;
   media_path: string;
   source_channel: 'whatsapp' | 'instagram' | 'email';
   created_at: string;
+}
+
+export interface OpenDepositOption {
+  id: string;
+  amount: number;
+  currency: string;
+  project_id: string | null;
+  created_at: string | null;
+  expires_at: string | null;
 }
 
 export interface ConversationMessage {
@@ -138,6 +150,8 @@ export interface ConversationMessage {
   media_state?: string | null;
   /** Optional transfer-proof classification metadata (never raw OCR or bank details). */
   transfer_proof?: TransferProofSummary | null;
+  /** Non-financial image category; safe for all artist roles. */
+  image_category?: 'unknown' | 'reference' | 'transfer_proof' | null;
 }
 
 export const MESSAGE_MEDIA_BUCKET = 'communication-media';
@@ -365,7 +379,7 @@ export function createCommunicationsApi(client: CrmClient) {
     ): Promise<ConversationMessage[]> {
       let query = client
         .from('communication_messages')
-        .select('id, direction, origin, status, message_type, body, attachments, created_at, error_code, media_path, media_state')
+        .select('id, direction, origin, status, message_type, body, attachments, created_at, error_code, media_path, media_state, image_category')
         .eq('conversation_id', conversationId)
         .order('created_at', { ascending: false })
         .order('id', { ascending: false })
@@ -393,7 +407,7 @@ export function createCommunicationsApi(client: CrmClient) {
         try {
           const proofResult = await client
             .from('communication_transfer_proofs')
-            .select('communication_message_id, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id')
+            .select('communication_message_id, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id, recipient_evidence')
             .in('communication_message_id', imageIds);
           if (!proofResult.error && Array.isArray(proofResult.data) && proofResult.data.length > 0) {
             const byMessageId = new Map<string, TransferProofSummary>();
@@ -407,6 +421,7 @@ export function createCommunicationsApi(client: CrmClient) {
                   extracted_currency: item.extracted_currency,
                   extracted_transfer_date: item.extracted_transfer_date,
                   payment_request_id: item.payment_request_id,
+                  recipient_evidence: item.recipient_evidence,
                 });
               }
             }
@@ -430,13 +445,69 @@ export function createCommunicationsApi(client: CrmClient) {
       if (!UUID.test(projectId)) return [];
       const result = await client
         .from('communication_transfer_proofs')
-        .select('id, media_path, source_channel, created_at, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id')
+        .select('id, artist_id, client_id, media_path, source_channel, created_at, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id, recipient_evidence')
         .eq('project_id', projectId)
         .eq('classification', 'receipt')
         .order('created_at', { ascending: false })
         .limit(50);
       if (result.error || !Array.isArray(result.data)) return [];
       return result.data as ProjectTransferProofRow[];
+    },
+
+    async listConversationTransferProofs(conversationId: string): Promise<ProjectTransferProofRow[]> {
+      if (!UUID.test(conversationId)) return [];
+      const result = await client
+        .from('communication_transfer_proofs')
+        .select('id, artist_id, client_id, media_path, source_channel, created_at, classification, evidence_status, match_status, extracted_amount, extracted_currency, extracted_transfer_date, payment_request_id, recipient_evidence')
+        .eq('conversation_id', conversationId)
+        .eq('classification', 'receipt')
+        .order('created_at', { ascending: false })
+        .limit(50);
+      if (result.error || !Array.isArray(result.data)) return [];
+      return result.data as ProjectTransferProofRow[];
+    },
+
+    async listOpenDepositRequestsForClient(clientId: string, artistId?: string): Promise<OpenDepositOption[]> {
+      if (!UUID.test(clientId)) return [];
+      let query = client
+        .from('payment_requests')
+        .select('id, amount, currency, project_id, created_at, expires_at')
+        .eq('client_id', clientId)
+        .eq('purpose', 'deposit')
+        .eq('status', 'pending');
+      if (artistId && UUID.test(artistId)) query = query.eq('artist_id', artistId);
+      const result = await query.order('created_at', { ascending: false }).limit(20);
+      if (result.error || !Array.isArray(result.data)) return [];
+      const nowMs = Date.now();
+      return (result.data as OpenDepositOption[]).filter((row) => !row.expires_at || Date.parse(row.expires_at) > nowMs);
+    },
+
+    async assignTransferProofPaymentRequest(proofId: string, paymentRequestId: string, note?: string | null) {
+      const result = await client.rpc('assign_transfer_proof_payment_request', {
+        p_proof_id: proofId,
+        p_payment_request_id: paymentRequestId,
+        p_note: note ?? null,
+      });
+      if (result.error) throw new ApiError(apiMessage('Could not link that deposit.'), result.error);
+      return result.data;
+    },
+
+    async unlinkTransferProofPaymentRequest(proofId: string, note?: string | null) {
+      const result = await client.rpc('unlink_transfer_proof_payment_request', {
+        p_proof_id: proofId,
+        p_note: note ?? null,
+      });
+      if (result.error) throw new ApiError(apiMessage('Could not unlink that transfer proof.'), result.error);
+      return result.data;
+    },
+
+    async rejectTransferProof(proofId: string, note?: string | null) {
+      const result = await client.rpc('reject_transfer_proof', {
+        p_proof_id: proofId,
+        p_note: note ?? null,
+      });
+      if (result.error) throw new ApiError(apiMessage('Could not reject that transfer proof.'), result.error);
+      return result.data;
     },
 
     /**

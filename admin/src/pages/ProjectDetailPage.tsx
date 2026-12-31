@@ -484,7 +484,7 @@ export function ProjectDetailPage({ projectId }: { projectId: string }) {
             refreshKey={financeRefreshKey} onChanged={reloadAfterFinancialChange} />
           <GroupedDepositReceiptPanel key={project.id} appointments={appointments} sessionFinance={sessionFinance}
             onChanged={reloadAfterFinancialChange} />
-          <TransferProofsSection projectId={project.id} refreshKey={financeRefreshKey} />
+          <TransferProofsSection projectId={project.id} refreshKey={financeRefreshKey} mayManage={mayManageFinance} />
         </Section>
       ) : null}
 

@@ -144,6 +144,8 @@ export const TRANSFER_PROOF_RPCS = new Set([
   'service_enqueue_transfer_proof_job',
   'service_claim_transfer_proof_jobs',
   'service_complete_transfer_proof_job',
+  'service_reserve_transfer_proof_inference',
+  'service_defer_transfer_proof_quota',
 ]);
 
 /**

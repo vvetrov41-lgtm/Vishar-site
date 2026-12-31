@@ -258,6 +258,9 @@ export const OPERATOR_PARITY = Object.freeze([
   row('payments.session_receipt.record', 'Project Finance', 'manage_finance', 'money', A, 'recordSessionReceipt', ['public.gpt_record_session_receipt', 'public.record_session_receipt']),
   row('payments.grouped_session_receipt.record', 'Project Finance', 'manage_finance', 'money', A, 'recordGroupedSessionDepositReceipt', ['public.gpt_record_grouped_session_deposit_receipt', 'public.record_grouped_session_deposit_receipt']),
   row('payments.record_manual', 'Project Finance', 'record_payments', 'money', A, 'recordManualPayment', ['public.gpt_record_manual_payment', 'public.record_manual_payment']),
+  row('payments.transfer_proof.assign', 'Project Finance', 'manage_finance', 'write', N, 'assignTransferProofPaymentRequest', ['public.assign_transfer_proof_payment_request'], { note: 'Manual evidence association only, after finance-authorized review of the same artist/client/deposit. No payment confirmation, no assistant wrapper in this release.' }),
+  row('payments.transfer_proof.unlink', 'Project Finance', 'manage_finance', 'write', N, 'unlinkTransferProofPaymentRequest', ['public.unlink_transfer_proof_payment_request'], { note: 'Manual removal of an evidence association, without changing financial status. No assistant wrapper in this release.' }),
+  row('payments.transfer_proof.reject', 'Project Finance', 'manage_finance', 'write', N, 'rejectTransferProof', ['public.reject_transfer_proof'], { note: 'Manual evidence rejection, without marking a payment paid or unpaid. No assistant wrapper in this release.' }),
 
   // ------------------------------------------------ Billing & Reconciliation
   row('finance.invoices.list', 'Billing & Reconciliation', 'view_finance', 'read', A, 'listInvoices', ['public.list_invoices']),
