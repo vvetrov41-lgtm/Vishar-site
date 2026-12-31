@@ -334,6 +334,29 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Exact ordinary owner Web Push after transfer proof; permit only the full
+  // reviewed ordered pair from ledger 497, or the exact remaining suffix from 498.
+  const regularPushPair=[
+    ['20261231140000_communication_transfer_proofs.sql','27d4c18ec02b168bf8b878d384cd862508f209020754c83fa6b650fa4bf26140'],
+    ['20261231160000_web_push_regular_owner.sql','993c8883e6b5d75886bb30c7c27fb982dec7300d93d510e47d2dafc0cafeecc8'],
+  ];
+  const regularPushVersions=regularPushPair.map(([file])=>file.split('_',1)[0]);
+  if(local.includes(regularPushVersions[1])&&!remote.includes(regularPushVersions[1])){
+    const prefix=remote.length===497
+      ? ['20261231134353','993a258b02967b8b7dc43648d2f7ea99da53c8b29be5fdd66d565dce19a4783f']
+      : remote.length===498
+        ? [regularPushVersions[0],'a1750086d5b8c4185065a0c5b494be180987dce6894f3529d3933849ecdde988']
+        : null;
+    if(!prefix||rows.length!==499||local.length!==499||remote.at(-1)!==prefix[0]
+      || local.at(-2)!==regularPushVersions[0]||local.at(-1)!==regularPushVersions[1]
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<remote.length?local[i]:''))
+      || sha256(remote.join(','))!==prefix[1]
+      || regularPushPair.some(([file,hash])=>sha256(readFileSync(new URL('../supabase/migrations/'+file,import.meta.url)))!==hash))
+      throw new Error('Regular owner Web Push release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return regularPushVersions.slice(remote.length-497);
+  }
   // Owner-approved finite Clef shadow, installed dormant. Existing applied
   // migration prefix and exact one SQL file are verified; no second pending file.
   // Transfer proof dormant schema: exact 497 -> 498 production ledger.

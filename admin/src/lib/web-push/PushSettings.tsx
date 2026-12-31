@@ -34,6 +34,6 @@ export function PushSettings({isCurrent,eligible,owner,publicKey,registration,de
   <p>On iPhone, add CRM to your Home Screen in Safari and open it from there. Notifications are optional and contain no client details.</p>
   {ownedDevice?<button type="button" disabled={busy||needsReadback} onClick={disable}>Disable CRM delivery to this device</button>:!available?<p>This browser is not ready for Web Push. In-app notifications remain available.</p>:eligible?<button type="button" disabled={busy||needsReadback} onClick={enable}>Enable on this device</button>:null}
   <p role="status">{message}</p>
-  {ownedDevice&&<p>Owner test notification is a separate protected one-time action. No message is sent by enabling.</p>}
+  {ownedDevice&&<p>This registered device can receive notifications after owner approval. Disabling stops phone delivery without changing Telegram or email.</p>}
  </section>;
 }
