@@ -56,6 +56,7 @@ import {
   messageDelivery,
 } from '../lib/messenger';
 import { MessagePhoto } from '../components/MessagePhoto';
+import { MessageAudio } from '../components/MessageAudio';
 
 const COPY = {
   en: {
@@ -155,6 +156,10 @@ const COPY = {
     photoPending: 'Photo is loading…',
     photoClose: 'Close',
     transcriptLabel: 'Transcript',
+    audioOpen: 'Open original voice note',
+    audioPending: 'Saving voice note…',
+    audioFailed: 'Voice note unavailable',
+    audioTranscriptPending: 'Transcript pending or unavailable',
     deliveryError: 'Not delivered',
     you: 'You',
   },
@@ -255,6 +260,10 @@ const COPY = {
     photoPending: 'Фото загружается…',
     photoClose: 'Закрыть',
     transcriptLabel: 'Расшифровка',
+    audioOpen: 'Открыть оригинал голосового',
+    audioPending: 'Сохраняем голосовое…',
+    audioFailed: 'Голосовое недоступно',
+    audioTranscriptPending: 'Расшифровка ожидается или недоступна',
     deliveryError: 'Не доставлено',
     you: 'Вы',
   },
@@ -1096,12 +1105,17 @@ function MessageBubble({
     );
   }
 
-  const photoPath = message.media_state === 'stored' && message.media_path ? message.media_path : null;
+  const storedPath = message.media_state === 'stored' && message.media_path ? message.media_path : null;
+  const photoPath = message.message_type === 'image' ? storedPath : null;
+  const audioPath = message.message_type === 'audio' ? storedPath : null;
+  const audioPending = !audioPath && message.media_state === 'pending' && message.message_type === 'audio';
   const photoPending = !photoPath && message.media_state === 'pending' && message.message_type === 'image';
   const imageLabel = attachmentLabel('image', language);
+  const audioLabel = attachmentLabel('audio', language);
   // A stored or arriving photo replaces its "Photo" chip; other chips stay.
   const chips = attachmentChips(message, language)
-    .filter((chip) => !((photoPath || photoPending) && chip.startsWith(imageLabel)));
+    .filter((chip) => !((photoPath || photoPending) && chip.startsWith(imageLabel))
+      && !((audioPath || audioPending) && chip.startsWith(audioLabel)));
   const transcript = message.message_type === 'audio' && Boolean(message.body);
   const tone = messageDelivery(message);
 
@@ -1127,6 +1141,9 @@ function MessageBubble({
           </div>
         ) : null}
         {photoPath ? <MessagePhoto path={photoPath} copy={copy} /> : null}
+        {audioPath ? <MessageAudio path={audioPath} label={copy.audioOpen} loading={copy.audioPending} failedLabel={copy.audioFailed} /> : null}
+        {audioPending ? <div className="chat-photo-note" role="status">{copy.audioPending}</div> : null}
+        {audioPath && !transcript ? <div className="chat-photo-note">{copy.audioTranscriptPending}</div> : null}
         {photoPending ? <div className="chat-photo chat-photo-placeholder" role="status">{copy.photoPending}</div> : null}
         {transcript ? <span className="chat-transcript-label">{copy.transcriptLabel}</span> : null}
         {message.body ? <div className="chat-text">{message.body}</div> : null}

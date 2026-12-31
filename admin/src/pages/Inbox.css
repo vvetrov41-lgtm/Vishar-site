@@ -402,6 +402,9 @@
 }
 .chat-translation-label { color: var(--muted); font-size: 0.72rem; font-weight: 600; }
 
+.chat-audio { width: min(280px, 100%); margin-bottom: 6px; }
+.chat-audio audio { width: 100%; display: block; }
+.chat-audio a { font-size: 0.75rem; color: var(--muted); }
 .chat-transcript-label { display: block; margin-bottom: 2px; color: var(--muted); font-size: 0.72rem; font-weight: 600; }
 
 /* Client photos: a bounded thumbnail; the viewer shows the original. */

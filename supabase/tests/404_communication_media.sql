@@ -102,7 +102,7 @@ select is((select count(*)::int from crm_private.communication_media_jobs
   where communication_message_id = 'e4040000-0000-4000-8000-000000000001'), 1, 'one job per message');
 select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111',
   'whatsapp', 'vladimir-production', 'wamid.SYNTHETIC404AUDIO01', 'audio', '1234567891', null)->>'queued')::boolean,
-  false, 'WhatsApp inbound voice stays on its existing queue');
+  true, 'new WhatsApp inbound voice uses the shared queue');
 select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111',
   'instagram', 'vladimir-instagram', 'aWdfZAG404SYNTHETICAUDIO01', 'audio', null,
   'https://lookaside.fbsbx.com/ig_messaging_cdn/?asset_id=404')->>'queued')::boolean,
@@ -112,10 +112,22 @@ select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111
   'https://scontent-lhr8-1.cdninstagram.com/v/t51/404.jpg?stp=dst')->>'queued')::boolean,
   true, 'an outbound Instagram image is queued');
 
+-- Old and new webhook revisions may overlap for one provider delivery.
+select is((public.service_queue_whatsapp_audio_transcription(
+ 'a1111111-1111-4111-8111-111111111111','vladimir-production','wamid.SYNTHETIC404AUDIO01','1234567891')->>'reason'),
+ 'shared_audio_queue','old webhook replay cannot create a duplicate legacy job');
+insert into public.communication_messages(id,conversation_id,artist_id,channel,direction,origin,status,message_type,provider_message_id)
+values ('e4040000-0000-4000-8000-000000000008','c4040000-0000-4000-8000-000000000001',
+ 'a1111111-1111-4111-8111-111111111111','whatsapp','inbound','contact','received','audio','wamid.SYNTHETIC404AUDIO08');
+select public.service_queue_whatsapp_audio_transcription('a1111111-1111-4111-8111-111111111111',
+ 'vladimir-production','wamid.SYNTHETIC404AUDIO08','1234567898');
+select is((public.service_queue_communication_media('a1111111-1111-4111-8111-111111111111','whatsapp',
+ 'vladimir-production','wamid.SYNTHETIC404AUDIO08','audio','1234567898',null)->>'reason'),
+ 'legacy_whatsapp_audio_queue','new webhook replay preserves legacy job ownership');
 -- ---------------------------------------------------------------- claim
 create temporary table claimed on commit drop as
   select * from public.service_claim_communication_media('media-test-worker', 5, 120);
-select is((select count(*)::int from claimed), 3, 'three open jobs are leased');
+select is((select count(*)::int from claimed), 4, 'four open jobs are leased');
 select ok((select media_id = '1234567890' and media_url is null from claimed
   where message_id = 'e4040000-0000-4000-8000-000000000001'), 'the worker receives the WhatsApp media id');
 
@@ -138,6 +150,29 @@ select ok((select media_state = 'stored'
 select ok((select state = 'done' and media_id is null and media_url is null
   from crm_private.communication_media_jobs where communication_message_id = 'e4040000-0000-4000-8000-000000000001'),
   'the media id is wiped when the job ends');
+
+-- Raw voice is stored before inference; the same existing private policy
+-- covers both channels and another artist's path remains unreadable.
+insert into storage.objects(bucket_id,name) values
+ ('communication-media','artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000002.m4a'),
+ ('communication-media','artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000003.ogg');
+select throws_ok(format($$select public.service_stage_communication_audio(%L,'other-worker',null)$$,
+ (select job_id from claimed where message_id='e4040000-0000-4000-8000-000000000002')),'23514',null,'only the owning lease reads the audio checkpoint');
+select throws_ok(format($$select public.service_stage_communication_audio(%L,'media-test-worker',
+ 'artists/a2222222-2222-4222-8222-222222222222/messages/e4040000-0000-4000-8000-000000000002.m4a')$$,
+ (select job_id from claimed where message_id='e4040000-0000-4000-8000-000000000002')),'22023',null,'cross-artist audio path refused');
+select is((public.service_stage_communication_audio(
+ (select job_id from claimed where message_id='e4040000-0000-4000-8000-000000000002'),'media-test-worker',
+ 'artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000002.m4a')->>'media_path'),
+ 'artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000002.m4a','IG original durable checkpoint');
+select is((public.service_stage_communication_audio(
+ (select job_id from claimed where message_id='e4040000-0000-4000-8000-000000000003'),'media-test-worker',
+ 'artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000003.ogg')->>'media_path'),
+ 'artists/a1111111-1111-4111-8111-111111111111/messages/e4040000-0000-4000-8000-000000000003.ogg','WA original durable checkpoint');
+select is((public.service_complete_communication_media(
+ (select job_id from claimed where message_id='e4040000-0000-4000-8000-000000000003'),'media-test-worker',
+ null,'Да, спасибо')->>'completed')::boolean,true,'WA completes using the shared queue');
+select ok((select media_state='stored' and body='Да, спасибо' from public.communication_messages where id='e4040000-0000-4000-8000-000000000003'),'Russian transcript and playable original are both saved');
 
 select is((public.service_complete_communication_media(
   (select job_id from claimed where message_id = 'e4040000-0000-4000-8000-000000000002'), 'media-test-worker',
@@ -192,8 +227,8 @@ values
 select set_config('request.jwt.claims',
   '{"sub":"f4040000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 set local role authenticated;
-select is((select count(*)::int from storage.objects where bucket_id = 'communication-media'), 1,
-  'the artist''s manager reads the stored photo and nothing without a message row');
+select is((select count(*)::int from storage.objects where bucket_id = 'communication-media'), 3,
+  'the artist''s manager reads only the stored photo and both voice messages');
 select throws_ok($$insert into storage.objects (bucket_id, name) values
   ('communication-media', 'artists/a1111111-1111-4111-8111-111111111111/messages/x.jpg')$$,
   '42501', null, 'a browser cannot upload into the media bucket');

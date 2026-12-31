@@ -7,6 +7,7 @@ import {
 } from '../workers/lib/communication-media.js';
 import { imageCaption, normaliseEcho } from '../workers/lib/whatsapp-webhook.js';
 import { normaliseMessage } from '../workers/lib/instagram-webhook.js';
+import { getVoiceAttachment } from '../workers/lib/instagram.js';
 
 const ARTIST = 'a1111111-1111-4111-8111-111111111111';
 const OTHER = 'a2222222-2222-4222-8222-222222222222';
@@ -15,7 +16,7 @@ const MESSAGE = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8]);
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 const WEBP = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50]);
-const AUDIO = new TextEncoder().encode('fake voice note');
+const AUDIO = new Uint8Array([0,0,0,24,102,116,121,112,77,52,65,32,0,0,0,0,1,2,3,4]);
 
 let modelCalls = 0;
 const env = {
@@ -151,19 +152,70 @@ assert.deepEqual(await processMediaJob(env, supabase, igJob, igFetch),
   { media_path: `artists/${ARTIST}/messages/${MESSAGE}.png` });
 
 const evilRedirect = async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/x.png' } });
-await assert.rejects(processMediaJob(env, supabase, igJob, evilRedirect), (error) => error.code === 'media_source_invalid',
+await assert.rejects(processMediaJob(env, supabase, igJob, evilRedirect), (error) => error.code === 'media_redirect_host_refused',
   'a redirect off the Meta CDN is refused');
 const expired = async () => new Response('gone', { status: 403 });
 await assert.rejects(processMediaJob(env, supabase, igJob, expired), (error) => error.code === 'media_source_expired');
 
-const voiceFetch = async () => new Response(AUDIO, { headers: { 'content-type': 'audio/mp4' } });
-assert.deepEqual(await processMediaJob(env, supabase, { ...igJob, kind: 'audio' }, voiceFetch),
-  { transcript: 'Can we move to Friday?' });
-assert.equal(modelCalls, 1);
-const imageAsVoice = async () => new Response(AUDIO, { headers: { 'content-type': 'text/html' } });
-await assert.rejects(processMediaJob(env, supabase, { ...igJob, kind: 'audio' }, imageAsVoice),
-  (error) => error.code === 'media_type_invalid');
-assert.equal(modelCalls, 1, 'a refused file never reaches inference');
+const audioPath=mediaPath(igJob,'m4a');
+let storedPath=null, storedTranscript=null, upstreamCalls=0, writes=0, storedReads=0;
+const voiceDb={...supabase,async rpc(name,args){
+  assert.equal(name,'service_stage_communication_audio');
+  assert.equal(args.p_worker_id,'voice-unit-test');
+  if(args.p_media_path) { assert.equal(args.p_media_path,audioPath); storedPath=args.p_media_path; }
+  return {media_path:storedPath,transcript:storedTranscript};
+}};
+const voiceFetch=async(url,init)=>{
+  if(url.includes('/storage/v1/object/')) {
+    if(init.method==='POST') {writes++;assert.equal(init.headers['Content-Type'],'audio/mp4');return new Response('{}');}
+    storedReads++;return new Response(AUDIO,{headers:{'content-type':'audio/mp4'}});
+  }
+  upstreamCalls++;return new Response(AUDIO,{headers:{'content-type':'audio/mp4'}});
+};
+assert.deepEqual(await processMediaJob(env,voiceDb,{...igJob,kind:'audio'},voiceFetch,'voice-unit-test'),{transcript:'Can we move to Friday?'});
+assert.equal(modelCalls,1); assert.equal(writes,1); assert.equal(upstreamCalls,1);
+const failEnv={...env,AI:{async run(){throw new Error('temporary');}}};
+await assert.rejects(processMediaJob(failEnv,voiceDb,{...igJob,kind:'audio'},voiceFetch,'voice-unit-test'),e=>e.code==='media_inference_failed');
+assert.equal(upstreamCalls,1);assert.equal(writes,1);assert.equal(storedReads,1,'retry reads durable stored original');
+storedTranscript='Can we move to Friday?';
+assert.deepEqual(await processMediaJob(env,voiceDb,{...igJob,kind:'audio'},voiceFetch,'voice-unit-test'),{transcript:storedTranscript});
+assert.equal(modelCalls,1,'existing transcript never invokes inference again');
+storedPath=null;storedTranscript=null;
+const imageAsVoice=async()=>new Response(AUDIO,{headers:{'content-type':'text/html'}});
+await assert.rejects(processMediaJob(env,voiceDb,{...igJob,kind:'audio'},imageAsVoice,'voice-unit-test'),e=>e.code==='media_type_invalid');
+assert.equal(modelCalls,1);
+// WA now uses the same leased storage/transcribe path while provider auth
+// stays artist-bound; the actual original is Ogg, not the Graph envelope.
+{
+ const ogg=new Uint8Array([79,103,103,83,0,0,0,1,2,3,4,5]);
+ const job={...waJob,kind:'audio'};
+ let path=null;
+ const voiceDb={...supabase,async rpc(n,a){assert.equal(n,'service_stage_communication_audio');if(a.p_media_path) path=a.p_media_path;return {media_path:path,transcript:null};}};
+ const fetchVoice=async(url,init)=>{
+   if(url.startsWith('https://graph.facebook.com/')) {
+     assert.equal(init.headers.Authorization,'Bearer synthetic-test-token');
+     return Response.json({url:'https://lookaside.fbsbx.com/whatsapp?sig=1',mime_type:'audio/ogg',file_size:ogg.length});
+   }
+   if(url.startsWith('https://lookaside.fbsbx.com/')) return new Response(ogg,{headers:{'content-type':'audio/ogg'}});
+   assert.equal(init.method,'POST'); assert.equal(init.headers['Content-Type'],'audio/ogg');
+   assert.ok(url.endsWith('.ogg'));return new Response('{}');
+ };
+ const before=modelCalls;
+ assert.deepEqual(await processMediaJob(env,voiceDb,job,fetchVoice,'voice-unit-wa'),{transcript:'Can we move to Friday?'});
+ assert.equal(path,mediaPath(job,'ogg'));assert.equal(modelCalls,before+1);
+}
+
+// The Instagram recovery lookup accepts only the exact original message and
+// the same sender/recipient account pair. Never send the token to the CDN.
+{
+ const messageId='ig_mid_SYNTHETIC_VOICE',accountId='17841400000000431',contactId='17840000000000431';
+ const opts={messageId,accountId,contactId,accessToken:'synthetic-test-token'};
+ const provider={id:messageId,from:{id:contactId},to:{data:[{id:accountId}]},attachments:{data:[{file_url:'https://lookaside.fbsbx.com/voice?signature=x'}]}};
+ const fake=async(url,init)=>{assert.ok(url.startsWith('https://graph.instagram.com/v25.0/'));assert.equal(init.redirect,'manual');assert.equal(init.headers.Authorization,'Bearer synthetic-test-token');return Response.json(provider);};
+ assert.equal(await getVoiceAttachment(opts,fake),provider.attachments.data[0].file_url);
+ await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,to:{data:[{id:'17841400000000432'}]}})),e=>e.code==='instagram_voice_identity_mismatch');
+ await assert.rejects(getVoiceAttachment(opts,async()=>Response.json({...provider,attachments:{data:[]}})),e=>e.code==='instagram_voice_identity_mismatch');
+}
 
 // -------------------------------------------------------------- drain
 const records = [];

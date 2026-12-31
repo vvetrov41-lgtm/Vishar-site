@@ -3,7 +3,7 @@
 // Webhooks only queue a provider source; this drain, run by the shared
 // WhatsApp drain Worker, fetches it later. A photo is copied into the private
 // `communication-media` bucket at the one path the database accepts for its
-// message; a voice note is transcribed in memory and never stored. Nothing
+// message; a voice note is copied privately before speech recognition. Nothing
 // here sends a message, and a failure never touches an outbound send.
 //
 // Provider sources are never logged. WhatsApp media is read through the Graph
@@ -23,12 +23,12 @@ const AUDIO_MIME = new Set([
   'audio/ogg', 'audio/mp4', 'audio/mpeg', 'audio/aac', 'audio/amr', 'audio/wav', 'audio/x-wav',
   'audio/x-m4a', 'audio/m4a', 'video/mp4',
 ]);
-const MAX_REDIRECTS = 3;
+const MAX_REDIRECTS = 5;
 
 // Codes the drain must not retry: the same source will fail the same way.
 const FINAL_CODES = new Set([
   'media_job_invalid', 'media_source_invalid', 'media_too_large', 'media_type_invalid',
-  'media_transcript_invalid',
+  'media_transcript_invalid', 'media_redirect_host_refused', 'media_redirect_limit',
 ]);
 
 export class CommunicationMediaError extends Error {
@@ -164,7 +164,7 @@ async function downloadWhatsapp(env, job, fetchImpl) {
 async function downloadInstagram(job, fetchImpl) {
   let url = job.media_url;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!isInstagramMediaUrl(url)) failure('media_source_invalid');
+    if (!isInstagramMediaUrl(url)) failure('media_redirect_host_refused');
     let response;
     try {
       response = await fetchImpl(url, { method: 'GET', redirect: 'manual' });
@@ -174,7 +174,7 @@ async function downloadInstagram(job, fetchImpl) {
     if (response.status >= 300 && response.status < 400) {
       const next = response.headers.get('location');
       if (!next) failure('media_download_failed');
-      url = new URL(next, url).href;
+      try { url = new URL(next, url).href; } catch { failure('media_source_invalid'); }
       continue;
     }
     if (response.status === 403 || response.status === 404 || response.status === 410) {
@@ -183,11 +183,28 @@ async function downloadInstagram(job, fetchImpl) {
     if (!response.ok) failure('media_download_failed');
     return { buffer: await readBounded(response), mime: mimeOf(response) };
   }
-  failure('media_source_invalid');
+  failure('media_redirect_limit');
 }
 
-async function uploadImage(supabase, path, buffer, mime, fetchImpl) {
-  if (!/^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp)$/.test(path)) {
+// Validate the actual container, not the provider's MIME alone. Preserve
+// original bytes, with canonical audio MIME/extension for private playback.
+export function sniffAudio(buffer, declared) {
+  const b = new Uint8Array(buffer,0,Math.min(32,buffer.byteLength));
+  const ascii = (start,count) => String.fromCharCode(...b.slice(start,start+count));
+  if (b.length>=4 && ascii(0,4)==='OggS') return {mime:'audio/ogg',ext:'ogg'};
+  if (b.length>=12 && ascii(4,4)==='ftyp') return {mime:'audio/mp4',ext:'m4a'};
+  if (b.length>=12 && ascii(0,4)==='RIFF' && ascii(8,4)==='WAVE') return {mime:'audio/wav',ext:'wav'};
+  if (ascii(0,6)==='#!AMR\n'||ascii(0,9)==='#!AMR-WB\n') return {mime:'audio/amr',ext:'amr'};
+  if (b.length>=3 && ascii(0,3)==='ID3') return {mime:'audio/mpeg',ext:'mp3'};
+  if (b.length>=2 && b[0]===255 && (b[1]&0xe0)===0xe0) {
+    if (declared==='audio/aac' && (b[1]&0xf6)===0xf0) return {mime:'audio/aac',ext:'aac'};
+    if (declared==='audio/mpeg' && (b[1]&0x06)!==0) return {mime:'audio/mpeg',ext:'mp3'};
+  }
+  return null;
+}
+
+async function uploadMedia(supabase, path, buffer, mime, fetchImpl) {
+  if (!/^artists\/[0-9a-f-]{36}\/messages\/[0-9a-f-]{36}\.(jpg|png|webp|ogg|m4a|mp3|aac|amr|wav)$/.test(path)) {
     failure('media_job_invalid');
   }
   let response;
@@ -209,32 +226,70 @@ async function uploadImage(supabase, path, buffer, mime, fetchImpl) {
   if (!response.ok) failure('media_storage_failed');
 }
 
-/** One job: returns { media_path } or { transcript }; throws a coded error. */
-export async function processMediaJob(env, supabase, raw, fetchImpl = fetch) {
+async function readStoredAudio(db, job, path, fetchImpl) {
+  if (!['ogg','m4a','mp3','aac','amr','wav'].some(ext=>path===mediaPath(job,ext))) failure('media_job_invalid');
+  let response;
+  try {
+    response=await fetchImpl(`${db.url}/storage/v1/object/authenticated/${MEDIA_BUCKET}/${path}`,{
+      method:'GET',headers:db.authHeaders,redirect:'manual',
+    });
+  } catch { failure('media_storage_unreachable'); }
+  if (!response.ok) failure('media_storage_failed');
+  const buffer=await readBounded(response);
+  const audio=sniffAudio(buffer,mimeOf(response));
+  if (!audio||path!==mediaPath(job,audio.ext)) failure('media_type_invalid');
+  return buffer;
+}
+
+function stageAudio(db, job, workerId, path=null) {
+  if (!workerId) failure('media_job_invalid');
+  return db.rpc('service_stage_communication_audio',{
+    p_job_id:job.job_id,p_worker_id:workerId,p_media_path:path,
+  });
+}
+
+/** One leased job. Store original audio before inference, and reuse the
+ * durable checkpoint on a transient retry instead of fetching it again. */
+export async function processMediaJob(env, supabase, raw, fetchImpl = fetch, workerId = null) {
   const job = validateJob(raw);
-  const { buffer, mime } = job.channel === 'whatsapp'
-    ? await downloadWhatsapp(env, job, fetchImpl)
-    : await downloadInstagram(job, fetchImpl);
+  const download=()=>job.channel === 'whatsapp'
+    ? downloadWhatsapp(env,job,fetchImpl) : downloadInstagram(job,fetchImpl);
 
   if (job.kind === 'image') {
-    const image = sniffImage(buffer);
+    const {buffer}=await download();
+    const image=sniffImage(buffer);
     if (!image) failure('media_type_invalid');
-    const path = mediaPath(job, image.ext);
-    await uploadImage(supabase, path, buffer, image.mime, fetchImpl);
-    return { media_path: path };
+    const path=mediaPath(job,image.ext);
+    await uploadMedia(supabase,path,buffer,image.mime,fetchImpl);
+    return {media_path:path};
   }
 
-  if (mime && !AUDIO_MIME.has(mime)) failure('media_type_invalid');
+  let stage=await stageAudio(supabase,job,workerId);
+  let buffer;
+  if (stage?.media_path) {
+    if (typeof stage.transcript==='string' && stage.transcript.trim()) return {transcript:stage.transcript};
+    buffer=await readStoredAudio(supabase,job,stage.media_path,fetchImpl);
+  } else {
+    const media=await download();
+    if (media.mime && media.mime!=='application/octet-stream' && !AUDIO_MIME.has(media.mime)) failure('media_type_invalid');
+    const audio=sniffAudio(media.buffer,media.mime);
+    if (!audio) failure('media_type_invalid');
+    buffer=media.buffer;
+    const path=mediaPath(job,audio.ext);
+    await uploadMedia(supabase,path,buffer,audio.mime,fetchImpl);
+    stage=await stageAudio(supabase,job,workerId,path);
+    if (stage?.media_path!==path) failure('media_storage_failed');
+    if (typeof stage.transcript==='string' && stage.transcript.trim()) return {transcript:stage.transcript};
+  }
+
   if (!env?.AI || typeof env.AI.run !== 'function') failure('media_ai_missing');
   let result;
   try {
-    result = await env.AI.run(MODEL, { audio: bufferToBase64(buffer), task: 'transcribe' });
-  } catch {
-    failure('media_inference_failed');
-  }
-  const transcript = typeof result?.text === 'string' ? result.text.trim() : '';
-  if (!transcript || transcript.length > 4096) failure('media_transcript_invalid');
-  return { transcript };
+    result=await env.AI.run(MODEL,{audio:bufferToBase64(buffer),task:'transcribe'});
+  } catch { failure('media_inference_failed'); }
+  const transcript=typeof result?.text==='string'?result.text.trim():'';
+  if (!transcript||transcript.length>4096) failure('media_transcript_invalid');
+  return {transcript};
 }
 
 export async function drainCommunicationMedia(env, {
@@ -257,7 +312,7 @@ export async function drainCommunicationMedia(env, {
     let result = null;
     let errorCode = null;
     try {
-      result = await processMediaJob(env, db, raw, fetchImpl);
+      result = await processMediaJob(env, db, raw, fetchImpl, workerId);
     } catch (error) {
       errorCode = safeCode(error);
     }
