@@ -453,18 +453,21 @@ export async function getReelInsights({ mediaId, accountId, accessToken }, fetch
 
   const insights = await graphGet(`/${mediaId}/insights`, { ...read, metric: REEL_METRICS.join(',') });
   if (!Array.isArray(insights.data)) throw new InstagramError('instagram_response_invalid');
+  const seen = new Set();
   const data = insights.data.filter((entry) => REEL_METRICS.includes(entry?.name)).map((entry) => {
     const value = entry.values?.[0]?.value;
     if (
       entry.period !== 'lifetime'
-      || !String(entry.id ?? '').startsWith(`${mediaId}/insights/`)
+      || entry.id !== `${mediaId}/insights/${entry.name}/lifetime`
+      || seen.has(entry.name)
       || (value !== undefined && !Number.isFinite(value))
     ) {
       throw new InstagramError('instagram_response_invalid');
     }
+    seen.add(entry.name);
     // An absent value stays absent: unknown is not zero.
     return {
-      id: `${mediaId}/insights/${entry.name}/lifetime`,
+      id: entry.id,
       name: entry.name,
       period: 'lifetime',
       values: value === undefined ? [] : [{ value }],

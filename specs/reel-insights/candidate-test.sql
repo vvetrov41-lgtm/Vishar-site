@@ -85,10 +85,12 @@ begin
   assert not exists (select 1 from public.service_claim_reel_insights(5)), 'a live lease is not claimed twice';
 
   -- An abandoned lease is retried with a new token and the old token stops working.
+  -- It is dead as soon as it expires, before anyone claims the slot again.
   first_claim := v_claim;
-  update crm_private.reel_insight_readings set claimed_at = now() - interval '5 minutes' where claim_token = v_claim;
-  select c.claim_token into strict v_claim from public.service_claim_reel_insights(5) c;
   good := pg_temp.bundle('18000000000000001', va, day_at);
+  update crm_private.reel_insight_readings set claimed_at = now() - interval '5 minutes' where claim_token = v_claim;
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', first_claim, 'v25.0', good), 'expired');
+  select c.claim_token into strict v_claim from public.service_claim_reel_insights(5) c;
   perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', first_claim, 'v25.0', good), 'replaced');
 
   -- Only the exact bundle of this Reel, by its own account, is accepted.
@@ -112,6 +114,16 @@ begin
     (pg_temp.bundle('18000000000000001', va, day_at, now() - interval '2 hours'), 'own window'),
     (pg_temp.bundle('18000000000000001', va, day_at, now() + interval '3 hours'), 'own window')
   ) as b(bad, reason);
+
+  -- A live claim is refused once the account is disabled, replaced or its artist is inactive.
+  update public.artist_integrations set is_enabled = false where artist_id = v;
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0', good), 'no longer');
+  update public.artist_integrations set is_enabled = true, configuration = '{"instagram_user_id": "17841400000000003"}' where artist_id = v;
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0', good), 'no longer');
+  update public.artist_integrations set configuration = jsonb_build_object('instagram_user_id', va) where artist_id = v;
+  update crm_private.artist_state set is_active = false where artist_id = v;
+  perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0', good), 'no longer');
+  update crm_private.artist_state set is_active = true where artist_id = v;
 
   -- Record once; the same answer repeats safely, a different one never overwrites.
   assert public.service_record_reel_insights(v_claim, 'v25.0', good);
@@ -156,9 +168,13 @@ begin
     pg_temp.bundle('18000000000000004', va, day_at - interval '3 hours')), 'own window');
 
   -- Deleting is limited to the artist's own Reel and ends its live claim.
+  -- A disabled connection shows nothing, but its own records can still be deleted.
+  update public.artist_integrations set is_enabled = false where artist_id = v;
+  assert not exists (select 1 from public.service_list_reel_insights(v)), 'disabled connection';
   assert not public.service_delete_reel_post(k, '18000000000000004');
   assert public.service_delete_reel_post(v, '18000000000000004');
   assert not public.service_delete_reel_post(v, '18000000000000004');
+  update public.artist_integrations set is_enabled = true where artist_id = v;
   perform pg_temp.refused(format('select public.service_record_reel_insights(%L, %L, %L)', v_claim, 'v25.0', good), 'replaced');
 
   -- Retention: hidden at once, removed by the next claim, not registered again.

@@ -18,14 +18,15 @@ All are `service_role` only and check `crm_private.is_service_backend()`.
 | `service_delete_reel_post(artist, media)` | Removes one Reel and its readings. |
 | `service_claim_reel_insights(limit)` | Removes what is past retention, leases open slots and returns `claim_token`, artist, account, media and age. |
 | `service_record_reel_insights(claim_token, graph_version, bundle)` | Stores the reading of a live claim. Same bundle again: `false`. |
-| `service_list_reel_insights(artist)` | Every slot of the newest 300 Reels of the artist's current account, with status, provenance and the stored bundle, which Reels Lab `import` accepts as is. |
+| `service_list_reel_insights(artist)` | Every slot of the newest 300 Reels of the artist's current, enabled account, with status, provenance and the stored bundle, which Reels Lab `import` accepts as is. |
 
 ## Rules
 
 - **Isolation.** The account is fixed at registration. After a reconnect to a
   different account the post is no longer claimed. A Reel belongs to one artist.
 - **One reading per Reel and age.** It is never overwritten.
-- **Claims.** A lease lasts 4 minutes, so the next five-minute tick retries an
+- **Claims.** Recording needs an unexpired lease and the same account still
+  connected, enabled and active. A lease lasts 4 minutes, so the next five-minute tick retries an
   unfinished one with a new token; the old token stops working. Slots with fewer
   attempts go first.
 - **No backfill.** Meta returns only lifetime totals, so a slot is open from its
@@ -34,7 +35,8 @@ All are `service_role` only and check `crm_private.is_service_backend()`.
 - **Retention.** 90 days after publication. Older rows are not listed, and the
   next claim deletes them. Nothing is deleted while the schedule is off.
 - **Deletion.** Deleting an artist deletes their Reels and readings; these tables
-  never block it. Disconnecting Instagram keeps them until retention.
+  never block it. Disconnecting Instagram hides them until the same account is
+  reconnected; they can still be deleted, and retention still applies.
 - **Provenance.** Reels Lab variant and render hash, account, Graph version, time
   of the read, and the exact bundle.
 - **No secrets.** A bundle with any key outside the contract is refused, so a

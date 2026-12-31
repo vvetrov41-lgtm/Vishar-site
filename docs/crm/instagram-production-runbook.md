@@ -285,7 +285,8 @@ only in the draft, so today it answers 404, or 503 if the flags were turned on.
 An unknown field is refused, so a caption, client detail or token is not
 accepted. To send `graduated_at` later, repeat the original receipt with it.
 Errors: 400 `invalid_reel_receipt`, 409 `reel_receipt_conflict` (delete, then
-send the corrected one), 409 `instagram_reconnect_required`, 503
+send the corrected one), 409 `instagram_reconnect_required` (disconnected; only
+`DELETE` still works), 503
 `reel_insights_unavailable`.
 
 ### 2.7 Each artist connects their own account

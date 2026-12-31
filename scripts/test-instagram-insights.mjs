@@ -166,6 +166,18 @@ const generic = { data: [{ name: 'views', period: 'lifetime', values: [{ value: 
 reply = { insights: [200, generic] };
 assert.deepEqual(await call(VLADIMIR), { status: 422, body: { error: 'instagram_reel_unverified' } });
 
+// Regression: the metric id must be exact, and a known metric may appear only once.
+const entries = (...ids) => ({ data: ids.map(([name, id]) => ({ name, period: 'lifetime', values: [{ value: 1 }], id: `${VLADIMIR.reel}/insights/${id}` })) });
+for (const malformed of [
+  entries(['reels_skip_rate', 'views/lifetime']),
+  entries(['reels_skip_rate', 'reels_skip_rate/day']),
+  entries(['reels_skip_rate', 'reels_skip_rate/lifetime'], ['views', 'views/lifetime'], ['views', 'views/lifetime']),
+]) {
+  reply = { insights: [200, malformed] };
+  assert.deepEqual(await call(VLADIMIR), { status: 502, body: { error: 'instagram_response_invalid' } });
+}
+reply = { insights: [200, generic] };
+
 // Schedule: off without both flags, bound to the claimed account, unproven posts never recorded.
 const slot = (artist, age_hours, account = artist.account) => ({
   claim_token: `claim-${artist.slug}`, artist_id: artist.id, integration_key: `${artist.slug}-instagram`,
@@ -217,7 +229,7 @@ const receiptDb = {
     if (name === 'service_authorize_instagram_connection') {
       const artist = ARTISTS.find(({ id }) => id === args.p_artist_id);
       if (!managed.includes(artist.id)) throw Object.assign(new Error('denied'), { pgcode: '42501' });
-      return [{ artist_id: artist.id, integration_key: `${artist.slug}-instagram` }];
+      return [{ artist_id: artist.id, integration_key: `${artist.slug}-instagram`, is_enabled: enabled }];
     }
     if (failure) throw Object.assign(new Error('private database text'), { pgcode: failure });
     return name === 'service_list_reel_insights' ? stored : true;
@@ -254,6 +266,14 @@ assert.deepEqual(await reels('GET', { artist_id: VLADIMIR.id }), [200, { reading
 assert.deepEqual(calls[1], ['service_list_reel_insights', { p_artist_id: VLADIMIR.id }]);
 assert.deepEqual(await reels('DELETE', { artist_id: VLADIMIR.id, media_id: VLADIMIR.reel }), [200, { deleted: true }]);
 assert.deepEqual(calls[1], ['service_delete_reel_post', own]);
+// Disconnected: nothing is read or added, but own records can still be deleted.
+enabled = false;
+for (const [method, input] of [['GET', { artist_id: VLADIMIR.id }], ['POST', receipt]]) {
+  assert.deepEqual(await reels(method, input), [409, { error: 'instagram_reconnect_required' }]);
+  assert.equal(calls.length, 1);
+}
+assert.deepEqual(await reels('DELETE', { artist_id: VLADIMIR.id, media_id: VLADIMIR.reel }), [200, { deleted: true }]);
+enabled = true;
 // Refused before the database is asked anything.
 for (const bad of [{ client_name: 'x' }, { caption: 'x' }, { access_token: 'x' }, { media_id: 1 }, { published_at: '2026-12-30T10:00:00' }, { placement: 'story' }, { variant_id: 'short' }, { placement: 'regular', graduated_at: '2026-12-31T10:00:00Z' }]) {
   assert.deepEqual(await reels('POST', { ...receipt, ...bad }), [400, { error: 'invalid_reel_receipt' }]);

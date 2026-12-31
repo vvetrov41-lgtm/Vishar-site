@@ -323,7 +323,25 @@ begin
     if v_reading.bundle = p_bundle and v_reading.graph_version = p_graph_version then return false; end if;
     raise exception 'this reading is already recorded' using errcode = '23505';
   end if;
+  -- An expired lease is dead even if nobody has claimed the slot again.
+  if v_reading.claimed_at < now() - interval '4 minutes' then
+    raise exception 'this claim has expired' using errcode = '55000';
+  end if;
   select * into strict v_post from crm_private.reel_insight_posts p where p.media_id = v_reading.media_id;
+  -- The connection may have changed since the claim.
+  if not exists (
+    select 1
+    from public.artist_integrations i
+    join crm_private.artist_state s on s.artist_id = i.artist_id and s.is_active
+    where i.artist_id = v_post.artist_id
+      and i.integration_type = 'instagram'::public.artist_integration_type
+      and i.provider = 'instagram_login'
+      and i.integration_key = v_post.integration_key
+      and i.is_enabled
+      and i.configuration ->> 'instagram_user_id' = v_post.instagram_user_id
+  ) then
+    raise exception 'this Reel no longer has its connected account' using errcode = '55000';
+  end if;
 
   -- Exact shape. `is distinct from` also refuses missing and null parts.
   if (select array_agg(k order by k) from jsonb_object_keys(
@@ -410,7 +428,7 @@ $$;
 -- `audience` is derived on read, so a graduation recorded later reclassifies
 -- the readings taken after it: 'non_followers' for a trial before graduation,
 -- 'mixed_after_graduation' for lifetime totals that include followers.
--- Only Reels of the artist's current account are listed: the newest 300, which
+-- Only Reels of the artist's current, enabled account are listed: the newest 300, which
 -- keeps three rows per Reel under the API's 1000-row limit.
 create function public.service_list_reel_insights(p_artist_id uuid)
 returns table (
@@ -462,6 +480,7 @@ begin
      and i.integration_type = 'instagram'::public.artist_integration_type
      and i.provider = 'instagram_login'
      and i.integration_key = o.integration_key
+     and i.is_enabled
      and i.configuration ->> 'instagram_user_id' = o.instagram_user_id
     where o.artist_id = p_artist_id
       and o.published_at >= now() - crm_private.reel_insight_retention()

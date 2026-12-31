@@ -863,10 +863,15 @@ async function reelReceipts(request, url, env, db) {
   if (method === 'POST' && !validReceipt(input)) return json(400, { error: 'invalid_reel_receipt' });
   if (method === 'DELETE' && !INSTAGRAM_USER_ID.test(input.media_id || '')) return json(400, { error: 'invalid_media_id' });
 
+  let authorised;
   try {
-    await authorizeConnection(db, session, artistId);
+    authorised = await authorizeConnection(db, session, artistId);
   } catch (error) {
     return authorizationFailure(error);
+  }
+  // Deleting own records stays possible after a disconnect.
+  if (method !== 'DELETE' && authorised.is_enabled !== true) {
+    return json(409, { error: 'instagram_reconnect_required' });
   }
 
   const reel = { p_artist_id: artistId, p_media_id: input.media_id };
