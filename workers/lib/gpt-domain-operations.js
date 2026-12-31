@@ -409,7 +409,7 @@ export const DOMAIN_OPERATIONS = Object.freeze([
       requestId,
       p.req(p.enum('purpose', 'p_purpose', ['deposit', 'session_balance'])),
       p.req(p.num('amount', 'p_amount', 0.01, 100000)),
-      p.enum('method', 'p_method', ['cash', 'studio_direct', 'bank_transfer', 'card', 'other'], { default: 'other' }),
+      p.enum('method', 'p_method', ['cash', 'studio_direct', 'bank_transfer', 'card', 'other'], { default: 'other', materializeDefault: true }),
       p.dateTime('occurred_at', 'p_occurred_at'),
     ],
     summary: 'Confirm money already received for a tattoo session',
@@ -1258,6 +1258,9 @@ export function routeForDomainOperation(request, url, body) {
         }
         if (!present || value[param.name] === null) {
           if (param.required) fail('required_field', param.name);
+          // Only explicitly opted-in defaults fill required RPC arguments.
+          // Other optional fields still use their existing SQL defaults.
+          if (param.materializeDefault) payload[param.arg] = parseValue(param, param.default, false);
           continue;
         }
         payload[param.arg] = parseValue(param, value[param.name], false);
