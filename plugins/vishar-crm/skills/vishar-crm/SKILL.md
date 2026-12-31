@@ -72,7 +72,7 @@ A Sales recommendation is read-only analysis. Sending a message, creating or cha
 
 ## Photo inspection
 
-- When visually assessing a CRM image, call `crm_view_original_image` using only its existing source and record/image IDs from CRM. Inspect the actual image content item, including image items exposed in `content_items` by the chat/tool bridge. Text JSON metadata or reference analysis is not visual evidence. If the image is unavailable, say so; if a reduced preview is visible, identify it as a preview and do not infer fine detail. Do not fetch private Storage URLs or repeat a refusal.
+- When visually assessing a CRM image, use the authorised original-image viewing tool when it is offered in the current tool catalogue, using only its existing source and record/image IDs from CRM. Inspect the actual image content item, including image items exposed in `content_items` by the chat/tool bridge. Text JSON metadata or reference analysis is not visual evidence. If the image is unavailable, say so; if a reduced preview is visible, identify it as a preview and do not infer fine detail. Do not fetch private Storage URLs or repeat a refusal.
 
 ## Consequential actions
 
