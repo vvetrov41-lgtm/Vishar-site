@@ -1,16 +1,17 @@
 // Shadow-only Clef 2 observation beside the current client-state writer.
 //
-// Off unless CLEF_REPLY_SHADOW is exactly 'shadow' or 'pilot'. 'shadow' also
+// Off unless CLEF_REPLY_SHADOW is exactly 'shadow', 'pilot', or 'paid_v41'. 'shadow' also
 // needs a proven reading of the shared account's Neuron usage, which does not
 // exist yet (clef-account-usage.js), so it makes no call. 'pilot' needs no
 // reading: the owner's separate, finite database admission caps it instead.
+// paid_v41 uses a distinct fixed finite admission; it does not reset the old pilot.
 // Either way the database reserves the event first. One call, no retry, no
 // fallback.
 // It returns nothing to the caller and never throws: the job's own result cannot
 // depend on it.
 
 import {
-  CLEF_ENQUIRY_CONTRACT, CLEF_REPLY_MODEL, clefReplyEnquiryPlan, selectClefReplyEnquiryShadow,
+  CLEF_ENQUIRY_CONTRACT, CLEF_REPLY_MODEL, clefReplyEnquiryPlan, selectClefReplyEnquiryShadow, pendingStudioFollowup,
 } from './clef-reply-state-candidate.js';
 import { explicitClientContactBoundary } from '../crm-agent.js';
 import { accountNeuronReader, hasNeuronHeadroom } from './clef-account-usage.js';
@@ -44,16 +45,18 @@ const validReservation = (claim) => claim?.status === 'reserved'
 export async function runClefReplyShadow(env, job, supabase, facts,
   { readNeuronHeadroom = accountNeuronReader(env), timeoutMs = TIMEOUT_MS, now = Date.now } = {}) {
   const pilot = env?.CLEF_REPLY_SHADOW === 'pilot';
-  if ((!pilot && env?.CLEF_REPLY_SHADOW !== 'shadow') || typeof env?.AI?.run !== 'function') return;
+  const paidV41 = env?.CLEF_REPLY_SHADOW === 'paid_v41';
+  if ((!pilot && !paidV41 && env?.CLEF_REPLY_SHADOW !== 'shadow') || typeof env?.AI?.run !== 'function') return;
   try {
     // Before the reservation, so a refusal spends neither the event nor the cap.
-    if (!pilot) {
+    if (!pilot && !paidV41) {
       if (typeof readNeuronHeadroom !== 'function') return;
       if (!hasNeuronHeadroom(await readNeuronHeadroom(), MAX_CALL_NEURONS, now())) return;
     }
     // Measured from before the request, so it cannot outlast the database's own.
     const asked = now();
-    const reserve = pilot ? 'service_reserve_clef_reply_shadow_residual' : 'service_reserve_clef_reply_shadow';
+    const reserve = paidV41 ? 'service_reserve_clef_reply_shadow_paid_v41'
+      : pilot ? 'service_reserve_clef_reply_shadow_residual' : 'service_reserve_clef_reply_shadow';
     const claim = await supabase.rpc(reserve, {
       p_job_id: job.job_id, p_lease_token: job.lease_token,
     });
@@ -101,6 +104,7 @@ export async function runClefReplyShadow(env, job, supabase, facts,
     const { shadow } = selectClefReplyEnquiryShadow({
       ...admitted, text: claim.turns.at(-1).text, confirmedBooking: claim.has_confirmed_booking,
       contextComplete, candidateResult,
+      studioFollowupPending: claim.has_open_follow_up || pendingStudioFollowup(request.state.turns),
       clientInitiates: explicitClientContactBoundary(
         [{ source: 'communication', direction: 'inbound', text: claim.turns.at(-1).text }]) === 'client_initiates',
       openObligation: claim.has_upcoming_booking || claim.has_confirmed_booking || claim.has_pending_booking

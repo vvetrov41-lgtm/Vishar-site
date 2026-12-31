@@ -4,7 +4,7 @@ select no_plan();
 select ok(not has_table_privilege('authenticated','crm_private.mcp_image_preview_switch_receipt','SELECT') and not has_table_privilege('service_role','crm_private.mcp_image_preview_switch_receipt','INSERT'),'private direct roles denied');
 select ok(not has_function_privilege('authenticated','public.service_store_image_preview_switch_receipt(text,text,text)','EXECUTE'),'browser cannot mint receipt');
 create temporary table receipt_fixtures(name text primary key,kind text,raw text);
-insert into receipt_fixtures values ('good-on','on',$receipt${"annotations":{"workers/message":"MCP photo owner scope on bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb marker cccccccccccccccccccccccccccccccccccccccc","workers/tag":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","workers/triggered_by":"version_upload"},"approvalMarker":"cccccccccccccccccccccccccccccccccccccccc","approvalSource":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","deployment":"00000000-0000-4000-8000-000000000005","payloadSha":"76d22d36ef9a7ed8a0256ca6682931d09b2221f95f85ab9eff19def43b245a62","priorOnReceipt":null,"sourceDeployment":"b2284e01-f53e-44aa-afb0-951d38d7016b","sourceVersion":"1b056d96-1645-47a1-b75f-618f061b5562","token":"{\"v\":1,\"issuedMs\":1800000000000,\"expiresMs\":1800000600000,\"subjects\":[\"d01ebf84ea7d619a720b5cffe0c0f67a8ffb4dff90193d91c4c2d809027a8191\"]}","tuple":{"actor_profile_id":"00000000-0000-4000-8000-000000000001","expiresMs":1800000600000,"image_id":"00000000-0000-4000-8000-000000000003","issuedMs":1800000000000,"oauth_client_id":"synthetic-client","parent_id":"00000000-0000-4000-8000-000000000002","source":"message","target_mode":"owner_selected_existing","target_receipt":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_id":"00000000-0000-4000-8000-000000000001"},"version":"00000000-0000-4000-8000-000000000004"}$receipt$);
+insert into receipt_fixtures values ('good-on','on',$receipt${"annotations":{"workers/message":"MCP photo owner scope on bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb marker cccccccccccccccccccccccccccccccccccccccc","workers/tag":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","workers/triggered_by":"version_upload"},"approvalMarker":"cccccccccccccccccccccccccccccccccccccccc","approvalSource":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","deployment":"00000000-0000-4000-8000-000000000005","payloadSha":"76d22d36ef9a7ed8a0256ca6682931d09b2221f95f85ab9eff19def43b245a62","priorOnReceipt":null,"sourceDeployment":"ac41de31-2761-4a32-8900-ac65937766ba","sourceVersion":"1b056d96-1645-47a1-b75f-618f061b5562","token":"{\"v\":1,\"issuedMs\":1800000000000,\"expiresMs\":1800000600000,\"subjects\":[\"d01ebf84ea7d619a720b5cffe0c0f67a8ffb4dff90193d91c4c2d809027a8191\"]}","tuple":{"actor_profile_id":"00000000-0000-4000-8000-000000000001","expiresMs":1800000600000,"image_id":"00000000-0000-4000-8000-000000000003","issuedMs":1800000000000,"oauth_client_id":"synthetic-client","parent_id":"00000000-0000-4000-8000-000000000002","source":"message","target_mode":"owner_selected_existing","target_receipt":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","user_id":"00000000-0000-4000-8000-000000000001"},"version":"00000000-0000-4000-8000-000000000004"}$receipt$);
 -- Canonical inputs for negatives, each with its own exact raw digest.
 insert into receipt_fixtures
 select 'duplicate','on',replace(raw,'{"annotations":','{"version":"00000000-0000-4000-8000-000000000006","annotations":') from receipt_fixtures where name='good-on';
@@ -33,8 +33,13 @@ select 'terminal-off','off',crm_private.image_switch_receipt_canonical(jsonb_bui
  'payloadSha',encode(extensions.digest(convert_to(crm_private.image_switch_receipt_canonical(prior),'UTF8'),'sha256'),'hex'),
  'token',r->'token','tuple',null,'priorOnReceipt',prior,'sourceVersion',r->'version','sourceDeployment',r->'deployment'))
 from (select raw::jsonb r,raw::jsonb-array['tuple','priorOnReceipt','sourceVersion','sourceDeployment'] prior from receipt_fixtures where name='good-on') x;
+insert into receipt_fixtures
+ select 'historic-on','on',replace(raw,'ac41de31-2761-4a32-8900-ac65937766ba','b2284e01-f53e-44aa-afb0-951d38d7016b')
+ from receipt_fixtures where name='good-on';
 alter table receipt_fixtures add column private_digest text;
 update receipt_fixtures set private_digest=encode(extensions.digest(convert_to(raw,'UTF8'),'sha256'),'hex');
+insert into crm_private.mcp_image_preview_switch_receipt(generation,kind,private_digest,record_text)
+ select 1,kind,private_digest,raw from receipt_fixtures where name='historic-on';
 grant select on receipt_fixtures to service_role;
 create function pg_temp.persist(n text) returns jsonb language sql as $$
  select public.service_store_image_preview_switch_receipt(kind,private_digest,raw) from receipt_fixtures where name=n
@@ -48,6 +53,8 @@ select throws_ok($$select pg_temp.persist('extra-annotation')$$,'22023','receipt
 select throws_ok($$select pg_temp.persist('wrong-token')$$,'55000','ON receipt phase refused','noncanonical token rejected');
 select throws_ok($$select pg_temp.persist('wrong-mode')$$,'55000','ON receipt phase refused','unapproved target mode rejected');
 select throws_ok($$select pg_temp.persist('wrong-actor')$$,'55000','ON receipt phase refused','wrong actor mapping refused');
+select is(public.service_image_preview_switch_custody_state()->>'on','false','old ON is not new generation authority');
+select is(public.service_read_image_preview_switch_receipt('on',(select private_digest from receipt_fixtures where name='historic-on')),(select raw from receipt_fixtures where name='historic-on'),'old receipt remains readable by exact digest');
 select is(pg_temp.persist('good-on')->>'persisted','true','exact canonical JS receipt persisted');
 select is(public.service_read_image_preview_switch_receipt('on',(select private_digest from receipt_fixtures where name='good-on')),(select raw from receipt_fixtures where name='good-on'),'exact canonical readback');
 select throws_ok($$select pg_temp.persist('wrong-rollback')$$,'55000','rollback receipt phase refused','wrong dormant rollback version refused');

@@ -334,6 +334,32 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Owner-approved finite Clef shadow, installed dormant. Existing applied
+  // migration prefix and exact one SQL file are verified; no second pending file.
+  const photoRetryVersion='20261231002600';
+  if(local.includes(photoRetryVersion)&&!remote.includes(photoRetryVersion)){
+    if(rows.length!==492||local.length!==492||remote.length!==491
+      || local.at(-1)!==photoRetryVersion||remote.at(-1)!=='20261231001500'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<491?local[i]:''))
+      || sha256(remote.join(','))!=='6a77b2965fb03a98ac8b23848b39fcf2e8ea4f19ea2e1bce38c4dc34f0e69fa2'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231002600_photo_preview_retry.sql',import.meta.url)))!=='2ebf8cabc83d913d950896dd7bc5c35ccea608659e99781c458521311f4cfe62')
+      throw new Error('Photo retry release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [photoRetryVersion];
+  }
+  const clefPaidVersion='20261231001500';
+  if(local.includes(clefPaidVersion)&&!remote.includes(clefPaidVersion)){
+    if(rows.length!==491||local.length!==491||remote.length!==490
+      || local.at(-1)!==clefPaidVersion||remote.at(-1)!=='20261229090000'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<490?local[i]:''))
+      || sha256(remote.join(','))!=='687b258eaf4bb787304415fd68e3a84b66331d30643712f6235ac7e74abb9c3e'
+      || sha256(readFileSync(new URL('../supabase/migrations/20261231001500_clef_paid_v41_shadow.sql',import.meta.url)))!=='0b830679b33376d32a6f2c44b1a9c6731314f5320a2ebe44571d0b1200169582')
+      throw new Error('Clef paid shadow release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [clefPaidVersion];
+  }
   const [first, second] = MANUAL_CONFIRMATION_PAIR.map(row => row[0]);
   if (local.includes(CAPTION_VERSION) && !remote.includes(CAPTION_VERSION)) {
     return verifyCaptionRelease(rows, local, remote, history);

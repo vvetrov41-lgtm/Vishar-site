@@ -21,9 +21,10 @@ const WORKFLOW='.github/workflows/private-photo-scope-switch.yml';
 const DB='https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const DB_QUERY='https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query';
 const PINS_PATH='specs/photo-canary/ACTUAL-DORMANT-PINS.json';
+const CURRENT_LEDGER={"ledger_count":492,"ledger_head":"20261231002600","ledger_sha256":"57ec26d498569cda09c5c0bf39a45143a70dfa3878bb7d5260ad1d585d8d61b1"};
 const DB_PIN_PATH='specs/photo-canary/RECEIPT-DB-APPLY-PIN.json';
 const CATALOGUE_SOURCE='7408c9c01a64cd23b7b6c8675f9ff853dd093e8a';
-const PIN_HASH='091ad4ab1cab5ce869875b9e96c83dfe1f161a240215689ebafc6c9f75d19632';
+const PIN_HASH='79dc6a69571f4e0e432a1ef3672f08d11deb247d631d76428e7ef74406336882';
 const UUID=/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const SHA=/^[a-f0-9]{64}$/, GIT=/^[a-f0-9]{40}$/, RUN=/^[1-9][0-9]{0,19}$/;
 const stable=x=>Array.isArray(x)?x.map(stable):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,stable(x[k])])):x;
@@ -38,6 +39,7 @@ const photoFunctions=[
  'crm_private.image_switch_annotations','crm_private.image_switch_validate_on_tuple',
  'public.service_store_image_preview_switch_receipt','public.service_read_image_preview_switch_receipt',
  'public.service_image_preview_switch_custody_state','public.service_admit_image_preview_canary_exact',
+ 'public.gpt_consume_image_preview_permit','public.service_admit_image_preview_canary','public.service_stop_image_preview_canary',
 ];
 const rpcNames=new Set([
  'service_read_image_preview_canary','service_store_image_preview_switch_receipt',
@@ -120,9 +122,10 @@ export function receiptManifestProofSql(manifest){
  need(rows.length===photoFunctions.length&&photoFunctions.every(n=>rows.filter(l=>l.startsWith(n+'(')).length===1),'receipt_manifest_incomplete');
  const values=rows.map(line=>{const [signature,hash]=line.split('\t');need(signature&&SHA.test(hash),'receipt_manifest_shape');return '('+quote(signature)+','+quote(hash)+')'}).join(',');
  return String.raw`select
- (select count(*)=9 and coalesce(bool_and(x.hash=encode(sha256(convert_to(pg_get_functiondef(p.oid)||E'\n-- owner: '||pg_get_userbyid(p.proowner)||E'\n-- acl: '||coalesce(p.proacl::text,''),'UTF8')),'hex')),false)
+ (select count(*)=12 and coalesce(bool_and(x.hash=encode(sha256(convert_to(pg_get_functiondef(p.oid)||E'\n-- owner: '||pg_get_userbyid(p.proowner)||E'\n-- acl: '||coalesce(p.proacl::text,''),'UTF8')),'hex')),false)
  from (values ${values}) x(signature,hash) join pg_proc p on p.pronamespace::regnamespace::text||'.'||p.proname||'('||pg_get_function_identity_arguments(p.oid)||')'=x.signature) as functions_exact,
  (select c.relrowsecurity and c.relowner='postgres'::regrole
+ and exists(select 1 from pg_constraint k where k.conrelid=c.oid and k.contype='p' and pg_get_constraintdef(k.oid)='PRIMARY KEY (generation, kind)')
  and not exists(select 1 from unnest(array['anon','authenticated','service_role','authenticator']) r
  where has_table_privilege(r,c.oid,'select,insert,update,delete,truncate,references,trigger')
  or has_any_column_privilege(r,c.oid,'select,insert,update,references'))
@@ -136,7 +139,7 @@ function github(path){
  try{return JSON.parse(execFileSync('gh',['api',path],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:20000,maxBuffer:8*1024*1024}))}
  catch{throw Error('github_readback_unknown')}
 }
-const managementLabels=new Set(['ledger','receipt_manifest','closed_readiness','target_metadata']);
+const managementLabels=new Set(['ledger','receipt_manifest','closed_readiness','target_metadata','rolled_back_receipt']);
 const sqlErrorCategories=[
  ['42501','permission_denied'],
  ['25006','read_only'],
@@ -215,10 +218,23 @@ async function main(){
  const verifiedMigrationGate=async()=>{
   verifyDbReceipt(pin,github(ROOT+'actions/runs/'+pin.run),github(ROOT+'actions/runs/'+pin.run+'/jobs?per_page=100'),e.GITHUB_REPOSITORY_OWNER);
   need(['ahead','identical'].includes(github(ROOT+'compare/'+pin.source+'...'+e.APPROVED_SHA).status),'receipt_db_source_not_ancestor');
-  const rows=await management('ledger',LOGICAL_LEDGER_QUERY);need(rows.length===1&&digest(rows[0])===digest(pin.ledger),'receipt_db_ledger_drift');
+  const rows=await management('ledger',LOGICAL_LEDGER_QUERY);
+  need(rows.length===1&&digest(rows[0])===digest(CURRENT_LEDGER),'receipt_db_ledger_drift');
   const meta=await management('receipt_manifest',receiptManifestProofSql(readFileSync('supabase/function-manifest.tsv','utf8')));
   need(meta.length===1&&meta[0].functions_exact===true&&meta[0].table_exact===true,'receipt_acl_manifest_drift');
   return true;
+ };
+ const verifyRolledBackReceipt=async prior=>{
+  if(prior.id!=='57ac49d0-6067-4aec-a73c-e3214b398f38'||prior.scopeDigest!=='794ff0ef6ee0758e4678ce9c9fc748766871b2a909854f433872241322092673')return false;
+  const r=await management('rolled_back_receipt',String.raw`select
+    (select count(*)=1 and coalesce(bool_and(record_text::jsonb->>'version'='57ac49d0-6067-4aec-a73c-e3214b398f38'
+      and encode(sha256(convert_to((record_text::jsonb->'token')::text,'UTF8')),'hex')='794ff0ef6ee0758e4678ce9c9fc748766871b2a909854f433872241322092673'
+      and (record_text::jsonb->'tuple'->>'expiresMs')::bigint<extract(epoch from clock_timestamp())*1000),false)
+     from crm_private.mcp_image_preview_switch_receipt where generation=1 and kind='on')
+    and not exists(select 1 from crm_private.mcp_image_preview_switch_receipt where generation=2) as proved`);
+  const active=await cf.snapshot(),rollback=await cf.deployment(pins.dormantDeployment);
+  return r.length===1&&r[0].proved===true&&active.traffic.version===pins.dormantVersion&&active.traffic.deployment===pins.dormantDeployment
+    &&rollback.id===pins.dormantDeployment&&rollback.strategy==='percentage'&&rollback.versions?.length===1&&rollback.versions[0].version_id===pins.dormantVersion&&rollback.versions[0].percentage===100;
  };
  const verifyClosedZeroPermits=async()=>{const r=await management('closed_readiness',readinessSql('photo-canary-dormant'));return r.length===1&&r[0].available===true;};
  const verifyStopped=async()=>assertState(await rpc('service_read_image_preview_canary',{})).state==='STOPPED';
@@ -259,14 +275,12 @@ async function main(){
   baselineVersion:op==='on'?pins.dormantVersion:value.version,baselineDeployment:op==='on'?pins.dormantDeployment:value.deployment,
   payloadSha:digest(value),message:'MCP photo owner scope '+op+' '+e.APPROVED_SHA+' marker '+e.GITHUB_SHA,firstAttempt:true,ownerVerified:true};
  const port={...cf,verifyAuthority:async()=>await protectedOwnerLock()&&await verifiedMigrationGate(),verifyClosedZeroPermits,verifyStopped,
-  verifyEligibleOwnerTarget,verifyOnReceipt,verifyPublicCatalogue,
+  verifyEligibleOwnerTarget,verifyOnReceipt,verifyPublicCatalogue,verifyRolledBackReceipt,
   persistOwnReceipt:async x=>{const r=await custody.persistOwnReceipt(x);ownCustodyConfirmed=true;return r}};
  try{
-  // The 30 December failed upload is known and inactive. The retry must
-  // never promote it. Exact scope fingerprint is non-secret and no client IDs
-  // or pixels are persisted here. No new DB migration is needed.
-  const previousInert=op==='on'?{id:'cb252a1c-1699-4a9f-a5b1-0e730f07beb3',annotations:{'workers/tag':'b6ee932e091ad05938e4b59e7eb6ba9556285f2b','workers/message':'MCP photo owner scope on b6ee932e091ad05938e4b59e7eb6ba9556285f2b marker 13c5245556020dd32d60535c2aa8e593df503919','workers/triggered_by':'create_version_api'},scopeDigest:'52dd27625bfd7de3a40d78271d50d82b7431a2f04778fa24b521e9218e7eddc5'}:undefined;
-  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port,previousInert});
+  // The former ON was actually promoted then rolled back, not an inert upload.
+  const previousRolledBack=op==='on'?{id:'57ac49d0-6067-4aec-a73c-e3214b398f38',annotations:{'workers/tag':'59c65ce662d6b815cda2e89cb33b28dd92867b67','workers/message':'MCP photo owner scope on 59c65ce662d6b815cda2e89cb33b28dd92867b67 marker 3c9d64f0e7598bd13bb5097b7d1ccff140d62a18','workers/triggered_by':'version_upload'},scopeDigest:'794ff0ef6ee0758e4678ce9c9fc748766871b2a909854f433872241322092673'}:undefined;
+  const result=await runScopeSwitch({operation:op,pins,approval,tuple:op==='on'?value:undefined,receipt:op==='off'?value:undefined,port,previousRolledBack});
   need(ownCustodyConfirmed,'receipt_custody_unproved');
   // No token, tuple, private digest, client/file IDs or target content in public output.
   console.log('PHOTO_SCOPE_RESULT '+JSON.stringify({operation:op,version:result.version,deployment:result.deployment,custody:'confirmed',catalogue:224}));
