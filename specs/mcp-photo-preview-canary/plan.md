@@ -85,7 +85,7 @@ Only for `crm_view_original_image`, only when the switch is exactly `"true"` and
 4. Call the consume RPC once. An explicit `true` continues. An explicit `false` is today's `image_too_large`. Anything else (timeout, lost connection, error, non-boolean body) is `UNKNOWN`, its own error `canary_unknown` with `stop: unconfirmed`; see below.
 5. Download, check the header dimensions, make the preview, re-resolve, then release the lease after serialising.
 
-A permitted call returns a text item saying it is a reduced preview, then the JPEG. The original Storage object is never written. Nothing logs bytes, IDs or tokens.
+A permitted call returns the JPEG first, then a text item identifying the reduced preview. The original Storage object is never written. Nothing logs bytes, IDs or tokens.
 
 The lease limits one large decode per isolate. The database cannot see it, and it is not a global concurrency limit. The global bound is the permits: one active slot at a time and at most two claims ever. A claimed decode may still be running when the next slot is admitted, so admission waits for the readback in step 6.
 

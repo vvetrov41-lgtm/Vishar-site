@@ -95,7 +95,13 @@ jobs:
             node scripts/verify-mcp-photo-dormant-bundle.mjs "$RUNNER_TEMP/mcp-dormant-previous" "$RUNNER_TEMP/mcp-previous"
           elif [ "$CATALOGUE_DELTA" = 'photo-canary-owner-scope-dormant' ]; then
             node --test scripts/test-mcp-image-canary.mjs scripts/test-mcp-photo-owner-scope-annotations.mjs
-            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$PWD" "$RUNNER_TEMP/mcp-owner-scope-stage"
+            # #1816 changes the current response item order, not the previously
+            # released owner-scope overlay. Keep the old exact-byte proof on its
+            # last green canonical tree; the current source is exercised above
+            # and by the MCP migration/domain validation workflows.
+            git merge-base --is-ancestor 6a3cf80d270d4ff86793f5366b1571ff86c3a87d HEAD
+            git worktree add --detach "$RUNNER_TEMP/mcp-owner-scope-reviewed" 6a3cf80d270d4ff86793f5366b1571ff86c3a87d
+            node scripts/verify-mcp-photo-canary-owner-scope-bundle.mjs "$RUNNER_TEMP/mcp-previous" "$RUNNER_TEMP/mcp-owner-scope-reviewed" "$RUNNER_TEMP/mcp-owner-scope-stage"
             # Historical #1779 canary and #1776 preview proofs retain original
             # exact predecessor/candidate trees rather than accepting new bytes.
             git worktree add --detach "$RUNNER_TEMP/mcp-canary-previous" 8f579c2f86fdaf38025d110c0c132d0759e601eb

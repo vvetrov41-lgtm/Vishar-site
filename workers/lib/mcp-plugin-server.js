@@ -338,7 +338,7 @@ export const PRIVATE_IMAGE_TOOL = Object.freeze({
 // Offered in place of the original-only tool when previews are switched on.
 export const PRIVATE_IMAGE_PREVIEW_TOOL = Object.freeze({
   ...PRIVATE_IMAGE_TOOL,
-  description: 'View one authorized image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns a text item saying what you received, then the image. representation "original" is the stored file; "preview" is a smaller JPEG copy made because the original exceeds the transport limit, so say you saw a reduced preview and do not judge fine detail from it. Set representation to "original" to refuse previews. If an image is unavailable, too large or cannot be previewed, explain that you could not view it. Does not support Gmail attachments or external URLs.',
+  description: 'View one authorized image from a CRM enquiry, project, or stored WhatsApp/Instagram message. Use the parent enquiry/project/conversation ID and its existing image or message ID; never infer these IDs. Returns the image first, followed by text metadata describing its representation. Inspect the actual image item (including any image in content_items); text metadata alone is not visual evidence. representation "original" is the stored file; "preview" is a smaller JPEG copy made because the original exceeds the transport limit, so say you saw a reduced preview and do not judge fine detail from it. Set representation to "original" to refuse previews. If an image is unavailable, too large or cannot be previewed, explain that you could not view it. Does not support Gmail attachments or external URLs.',
   inputSchema: {
     ...PRIVATE_IMAGE_TOOL.inputSchema,
     properties: {
@@ -392,7 +392,7 @@ function privateImageTool(env, imagePreviewer) {
   return privateImagePreviewer(env, imagePreviewer) ? PRIVATE_IMAGE_PREVIEW_TOOL : PRIVATE_IMAGE_TOOL;
 }
 
-const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Never claim you saw an image if this tool refuses or the image is absent. Do not fetch a private Storage URL or a third-party attachment URL. During a general review or summary of an enquiry, project or conversation, you may make one image metadata follow-up for the record already in view, even if the user did not ask about photos: crm_list_enquiry_files or crm_list_project_files for that record, or crm_list_conversation_images for that conversation. This is an exception to the notes on crm_list_enquiry_files, crm_get_enquiry_full and crm_get_consultation_context. Make it only when needed, do not repeat it or list several sources for the same review, and never infer IDs. Do not present details from reference analyses or other AI summaries as something you saw.';
+const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Inspect the actual image item, including an image item in content_items when present. Text metadata or an AI description alone is not visual evidence; if this tool refuses or no image item is visually available, never claim you saw it. A reduced preview is not proof of fine detail. Do not fetch a private Storage URL or a third-party attachment URL. During a general review or summary of an enquiry, project or conversation, you may make one image metadata follow-up for the record already in view, even if the user did not ask about photos: crm_list_enquiry_files or crm_list_project_files for that record, or crm_list_conversation_images for that conversation. This is an exception to the notes on crm_list_enquiry_files, crm_get_enquiry_full and crm_get_consultation_context. Make it only when needed, do not repeat it or list several sources for the same review, and never infer IDs. Do not present details from reference analyses or other AI summaries as something you saw.';
 
 function discoverResult(env) {
   return {
@@ -561,12 +561,13 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           lease,
           canary,
         }, fetchImpl);
-        // With previews on, every success says which representation it carries.
+        // Keep the image first, as in the working original-only response.
+        // Preserve representation metadata after the image; metadata is not proof of visual access.
         const content = !previewer
-          ? (result.representation ? [{ type: 'text', text: JSON.stringify(result.representation) }, result.image] : [result])
+          ? (result.representation ? [result.image, { type: 'text', text: JSON.stringify(result.representation) }] : [result])
           : args.representation === 'original'
-            ? [{ type: 'text', text: JSON.stringify({ representation: 'original' }) }, result]
-            : [{ type: 'text', text: JSON.stringify(result.representation) }, result.image];
+            ? [result, { type: 'text', text: JSON.stringify({ representation: 'original' }) }]
+            : [result.image, { type: 'text', text: JSON.stringify(result.representation) }];
         return rpcResult(body.id, {
           resultType: 'complete',
           content,
