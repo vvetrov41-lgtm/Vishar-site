@@ -488,7 +488,7 @@ export function createCommunicationsApi(client: CrmClient) {
         p_payment_request_id: paymentRequestId,
         p_note: note ?? null,
       });
-      if (result.error) throw new ApiError('Could not link that deposit.', result.error);
+      if (result.error) throw new ApiError(apiMessage('Could not link that deposit.'), result.error);
       return result.data;
     },
 
@@ -497,7 +497,7 @@ export function createCommunicationsApi(client: CrmClient) {
         p_proof_id: proofId,
         p_note: note ?? null,
       });
-      if (result.error) throw new ApiError('Could not unlink that transfer proof.', result.error);
+      if (result.error) throw new ApiError(apiMessage('Could not unlink that transfer proof.'), result.error);
       return result.data;
     },
 
@@ -506,7 +506,7 @@ export function createCommunicationsApi(client: CrmClient) {
         p_proof_id: proofId,
         p_note: note ?? null,
       });
-      if (result.error) throw new ApiError('Could not reject that transfer proof.', result.error);
+      if (result.error) throw new ApiError(apiMessage('Could not reject that transfer proof.'), result.error);
       return result.data;
     },
 
