@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   beginTelegramLink: vi.fn(),
   disconnectTelegramDestination: vi.fn(),
   listNotifications: vi.fn(),
+  watchWebPushSession: vi.fn(() => () => {}),
+  getWebPushStatus: vi.fn(),
   markNotificationRead: vi.fn(),
   snoozeFollowUp: vi.fn(),
 }));
@@ -80,6 +82,7 @@ beforeEach(() => {
   mocks.setTelegramNotificationsEnabled.mockResolvedValue(true);
   mocks.disconnectTelegramDestination.mockResolvedValue(true);
   mocks.listNotifications.mockResolvedValue([]);
+  mocks.getWebPushStatus.mockResolvedValue(null);
   mocks.markNotificationRead.mockResolvedValue(true);
   mocks.snoozeFollowUp.mockResolvedValue(true);
 });

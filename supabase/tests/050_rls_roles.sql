@@ -916,6 +916,15 @@ insert into expected_function_acl values
   ('public.service_reserve_clef_reply_shadow_residual(uuid,uuid)', false, false, true),
   ('public.service_reserve_clef_reply_shadow_paid_v41(uuid,uuid)', false, false, true),
   ('public.service_record_clef_reply_shadow(uuid,uuid,uuid,text,text,text,text,text,text)', false, false, true),
+  -- Dormant owner-device Web Push pilot, backend only.
+  ('public.service_web_push_context(uuid,uuid,text)', false, false, true),
+  ('public.service_web_push_device_status(uuid,uuid,uuid,text)', false, false, true),
+  ('public.service_web_push_purge()', false, false, true),
+  ('public.service_web_push_register(uuid,uuid,uuid,text,text,text,uuid)', false, false, true),
+  ('public.service_web_push_reserve()', false, false, true),
+  ('public.service_web_push_revoke(uuid,uuid,uuid,text,uuid,uuid,text)', false, false, true),
+  ('public.service_web_push_spend(uuid,uuid,uuid,uuid,uuid,uuid)', false, false, true),
+  ('public.service_web_push_terminal(uuid,uuid,uuid,uuid,uuid,uuid,text)', false, false, true),
   ('public.service_contract_rule_summary(integer)', false, false, true),
   -- Today pulse (20260924050000). CRM read under the caller's capabilities;
   -- Telegram read for the backend only.

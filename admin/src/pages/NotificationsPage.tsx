@@ -11,7 +11,8 @@ import { EmptyState, ErrorState, LoadingState, Section } from '../components/Sta
 import { useLanguage } from '../lib/i18n';
 import { snoozeUntil, type CrmNotification } from '../lib/platform-api';
 import { Link } from '../lib/router';
-import { useApi } from '../lib/session';
+import { useApi, useSession } from '../lib/session';
+import { PersonalWebPushNotifications } from '../lib/web-push/PersonalWebPushNotifications';
 
 type SnoozeChoice = '15m' | '1h' | 'tomorrow';
 
@@ -23,6 +24,7 @@ const SNOOZE_LABELS: Record<SnoozeChoice, { en: string; ru: string }> = {
 
 export function NotificationsPage() {
   const api = useApi();
+  const { profile } = useSession();
   const { t } = useLanguage();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
@@ -81,6 +83,7 @@ export function NotificationsPage() {
   return (
     <div className="stack">
       <PersonalTelegramNotifications />
+      {profile && <PersonalWebPushNotifications key={profile.id} profileId={profile.id} api={api} />}
       {actionError ? <ErrorState message={actionError} /> : null}
 
       {state.loading ? <LoadingState /> : null}
