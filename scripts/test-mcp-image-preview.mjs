@@ -135,16 +135,17 @@ test('the tool previews only when switched on and only for the unchanged authori
 
   const result = await view(env(), bytes);
   assert.equal(result.isError, false);
-  assert.deepEqual(result.content.map(c => c.type), ['text', 'image']);
-  const meta = JSON.parse(result.content[0].text);
+  assert.deepEqual(result.content.map(c => c.type), ['image', 'text']);
+  assert.equal(result.content[0].mimeType, 'image/jpeg');
+  const meta = JSON.parse(result.content[1].text);
   assert.equal(meta.representation, 'preview');
   assert.deepEqual(meta.source, { mime_type: 'image/png', byte_size: bytes.length, width: 1400, height: 1000 });
-  assert.ok(!/artists|messages\/|https:/.test(result.content[0].text), 'no path or URL');
+  assert.ok(!/artists|messages\/|https:/.test(result.content[1].text), 'no path or URL');
   assert.ok(JSON.stringify(result).length <= PREVIEW_LIMITS.resultBytes);
 
   const original = await view(env(), small);
-  assert.equal(JSON.parse(original.content[0].text).representation, 'original');
-  assert.equal(original.content[1].data, small.toString('base64'));
+  assert.equal(JSON.parse(original.content[1].text).representation, 'original');
+  assert.equal(original.content[0].data, small.toString('base64'));
 
   assert.equal(error(await view(env(), bytes, { representation: 'original' })), 'image_too_large');
   const off = env({ MCP_PRIVATE_IMAGE_PREVIEW_ENABLED: 'false' });

@@ -125,8 +125,9 @@ test('the switch changes no discovery answer and is off unless exactly "true"', 
   }
   const fake = supabase(() => Response.json(true));
   const out = await ask(ON, 'tools/call', args, fake, TOKEN);
-  assert.equal(JSON.parse(out.content[0].text).representation, 'preview');
-  assert.equal(out.content[1].type, 'image');
+  assert.equal(out.content[0].type, 'image');
+  assert.equal(out.content[0].mimeType, 'image/jpeg');
+  assert.equal(JSON.parse(out.content[1].text).representation, 'preview');
   assert.deepEqual(fake.seen, { consume: 1, download: 1 });
 });
 

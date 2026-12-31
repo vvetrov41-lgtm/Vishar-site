@@ -70,6 +70,10 @@ A Sales recommendation is read-only analysis. Sending a message, creating or cha
 - For an exact user-authorized tattoo booking with a known client, slot, project/enquiry linkage and agreed price, prefer `crm_schedule_appointment_with_price` over creating an appointment and setting the price separately. For an exact project session use `crm_schedule_project_session`. The proposed/confirmed write checks the slot under the artist schedule lock. If refused, report the actual conflict; do not silently choose another slot. Do not use a replay to edit the price. Reconcile ambiguous writes before retry.
 - Reuse authoritative returned IDs and booking status instead of re-reading them. A confirmed booking does not prove confirmation delivery. Read `crm_get_session_booking_card_status` when actual delivery evidence is needed. Do not poll automatically or send a duplicate manual confirmation because a booking succeeded; retain exact-message approval.
 
+## Photo inspection
+
+- When visually assessing a CRM image, call `crm_view_original_image` using only its existing source and record/image IDs from CRM. Inspect the actual image content item, including image items exposed in `content_items` by the chat/tool bridge. Text JSON metadata or reference analysis is not visual evidence. If the image is unavailable, say so; if a reduced preview is visible, identify it as a preview and do not infer fine detail. Do not fetch private Storage URLs or repeat a refusal.
+
 ## Consequential actions
 
 - Respect each tool's annotations and the confirmation/review behavior provided by ChatGPT.
