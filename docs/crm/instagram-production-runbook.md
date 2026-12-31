@@ -230,27 +230,50 @@ instagram_business_manage_messages
 reach, shares, saves and skip rate of one Reel owned by the connected account.
 It uses the operator authorization of `/v1/connections/status` (a CRM session
 whose profile may manage that artist's integrations) and never returns or
-refreshes a token. `INSTAGRAM_INSIGHTS_ENABLED` turns on both the route and the
-extra OAuth scope; while it is `"false"` the route answers 404 and the consent
-screen is unchanged.
+refreshes a token. `INSTAGRAM_INSIGHTS_ENABLED` turns on the route; while
+it is `"false"` the route answers 404.
+
+Messaging does not depend on the insights permission. An ordinary connection
+always requests the same two scopes. The insights scope is requested only when
+the flag is on and `POST /v1/connections/start` carries `"insights": true`,
+which the CRM does not send yet. An ordinary reconnect afterwards replaces the
+token and drops insights, not messaging.
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
 | 401 / 403 | `session_required` / `not_permitted` | CRM session missing, expired or without this right |
 | 404 | `not_found` / `instagram_reel_not_found` | flag off / not a video of this account |
+| 422 | `instagram_reel_unverified` | an own video without the Reels-only metric; not proven to be a Reel |
 | 409 | `instagram_insights_permission_missing` | the artist has not granted insights |
 | 409 | `instagram_reconnect_required` | no usable token for the bound account |
 | 429 | `rate_limited` / `instagram_rate_limited` | this Worker's limit / Meta's limit |
 
 To activate, in this order and each with separate owner approval:
 
-1. Make `instagram_business_manage_insights` available to the Meta app. Without
-   it, adding the scope could break the consent screen for messaging too.
+1. Make `instagram_business_manage_insights` available to the Meta app.
 2. Pass `ENABLE_INSTAGRAM_INSIGHTS` in the deploy workflow and release.
-3. Each artist reconnects as in 2.7. An existing token does not gain the scope.
+3. Add the explicit insights choice to the CRM connect button, then each artist
+   reconnects with it. An existing token does not gain the scope.
 
-There is no unattended caller: a CRM session is short-lived, and no machine
-credential for this route exists.
+#### Scheduled readings (source only, off)
+
+The shared scheduler already calls `/internal/instagram/maintain` over
+`INSTAGRAM_SERVICE`. After all messaging work, that call also runs
+`runInsightsSchedule`, which reads each post once at 24, 72 and 168 hours
+(from the exact age, with retries for 2 hours, at most 5 readings per tick).
+No new cron, binding, key or route is involved.
+
+It needs `INSTAGRAM_INSIGHTS_ENABLED` and `INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED`,
+and two backend RPCs that **do not exist yet**. Until a migration adds them and
+they join the Worker's allow-list, the schedule stops before reading anything.
+
+| RPC | Contract |
+| --- | --- |
+| `service_list_due_reel_insights()` | rows `artist_id`, `media_id`, `published_at`, `captured_hours int[]` for approved posts up to 170 hours old; the account binding is not taken from here |
+| `service_record_reel_insights(p_artist_id, p_media_id, p_age_hours, p_bundle)` | stores one bundle; idempotent per artist, media and age; ages 24, 72, 168 only; service role only |
+
+Posts would be registered from Reels Lab publication receipts, and Reels Lab
+would read the stored bundles back into its `import`. Both transfers are open.
 
 ### 2.7 Each artist connects their own account
 

@@ -3,6 +3,7 @@
 // Every credential, account and media id is synthetic. Nothing contacts Meta or Supabase.
 import assert from 'node:assert/strict';
 import worker from '../workers/instagram-production-entry.js';
+import { __testing } from '../workers/instagram-production.js';
 import { INSTAGRAM_SCOPES, sealToken } from '../workers/lib/instagram.js';
 
 const VLADIMIR = { id: 'a1111111-1111-4111-8111-111111111111', slug: 'vladimir', account: '17841400000000001', reel: '18000000000000001' };
@@ -81,11 +82,11 @@ async function call(artist, { mediaId = artist.reel, flag = 'true', session = SE
   assert.ok(!text.includes(TOKEN) && !text.includes('provider text'), 'no token or provider text leaves the Worker');
   return { status: response.status, body: response.status === 405 ? null : JSON.parse(text) };
 }
-async function scopes(flag) {
+async function scopes(flag, insights) {
   const response = await worker.fetch(new Request('https://instagram.vishartattoo.com/v1/connections/start', {
     method: 'POST',
     headers: { authorization: `Bearer ${SESSION}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ artist_id: VLADIMIR.id }),
+    body: JSON.stringify({ artist_id: VLADIMIR.id, insights }),
   }), { ...env, ...(flag ? { INSTAGRAM_INSIGHTS_ENABLED: flag } : {}) }, {});
   return new URL((await response.json()).authorize_url).searchParams.get('scope').split(',');
 }
@@ -95,8 +96,11 @@ console.warn = () => {};
 for (const artist of ARTISTS) await seal(artist);
 
 // Off: nothing is authorized or read, and the consent screen is unchanged.
-for (const flag of [undefined, 'false']) assert.deepEqual(await scopes(flag), [...INSTAGRAM_SCOPES]);
-assert.deepEqual(await scopes('true'), [...INSTAGRAM_SCOPES, 'instagram_business_manage_insights']);
+// With the flag on, an ordinary messaging connection still asks for nothing new.
+for (const [flag, insights] of [[undefined, true], ['false', true], ['true', undefined], ['true', 'true']]) {
+  assert.deepEqual(await scopes(flag, insights), [...INSTAGRAM_SCOPES]);
+}
+assert.deepEqual(await scopes('true', true), [...INSTAGRAM_SCOPES, 'instagram_business_manage_insights']);
 writes.length = 0;
 assert.equal((await call(VLADIMIR, { flag: 'false' })).status, 404);
 assert.deepEqual([rpcs, graph], [[], []]);
@@ -156,6 +160,54 @@ for (const [status, code, expected, error] of [
   // Even a revoked token leaves the connection alone.
   assert.deepEqual(rpcs, ['service_authorize_instagram_connection']);
 }
+
+// Regression: an owned generic VIDEO with ordinary metrics is not proven to be a Reel.
+const generic = { data: [{ name: 'views', period: 'lifetime', values: [{ value: 900 }], id: `${VLADIMIR.reel}/insights/views/lifetime` }] };
+reply = { insights: [200, generic] };
+assert.deepEqual(await call(VLADIMIR), { status: 422, body: { error: 'instagram_reel_unverified' } });
+
+// Schedule: off without both flags, exact ages, artist-bound, unproven posts never saved.
+const now = Date.parse('2026-12-31T12:00:00Z');
+const post = (artist, hours, captured_hours = []) => ({
+  artist_id: artist.id, media_id: artist.reel, published_at: new Date(now - hours * day / 24).toISOString(), captured_hours,
+});
+let posts = [];
+let saved = [];
+const db = { rpc: async (name, args) => {
+  if (name === 'service_list_due_reel_insights') return posts;
+  if (name === 'service_list_instagram_maintenance_targets') {
+    return ARTISTS.map((artist) => ({ artist_id: artist.id, integration_key: `${artist.slug}-instagram`, instagram_user_id: artist.account }));
+  }
+  assert.equal(name, 'service_record_reel_insights');
+  saved.push([args.p_artist_id, args.p_media_id, args.p_age_hours, args.p_bundle.media.owner.id]);
+  return null;
+} };
+const both = { INSTAGRAM_INSIGHTS_ENABLED: 'true', INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED: 'true' };
+const tick = (flags = both) => {
+  graph = [];
+  saved = [];
+  return __testing.runInsightsSchedule({ ...env, ...flags }, db, globalThis.fetch, now);
+};
+const log = console.log;
+console.log = () => {};
+posts = [post(VLADIMIR, 24.1), post(KRISTINA, 169)];
+for (const flag of Object.keys(both)) assert.equal(await tick({ ...both, [flag]: 'false' }), null);
+assert.deepEqual([graph, saved], [[], []]);
+posts = [post(VLADIMIR, 24.1)];
+assert.deepEqual(await tick(), { due: 1, saved: 0, empty: 0, failed: 1, codes: ['instagram_reel_unverified'] });
+assert.deepEqual(saved, [], 'a generic VIDEO is never stored');
+reply = {};
+posts = [post(VLADIMIR, 24.1), post(KRISTINA, 169)];
+assert.equal((await tick()).saved, 2);
+assert.deepEqual(saved, [
+  [VLADIMIR.id, VLADIMIR.reel, 24, VLADIMIR.account],
+  [KRISTINA.id, KRISTINA.reel, 168, KRISTINA.account],
+]);
+posts = [post(VLADIMIR, 23.9), post(VLADIMIR, 50), post(VLADIMIR, 74.1), post(KRISTINA, 72.5, [24, 72])];
+assert.equal((await tick()).due, 0, 'too early, between ages, too late, already read');
+// The real client refuses the RPCs until their migration and allow-list entry exist.
+assert.equal(await __testing.runInsightsSchedule({ ...env, ...both }, null, globalThis.fetch, now), null);
+console.log = log;
 assert.deepEqual(writes, [], 'the token vault is never written');
 console.warn = warn;
 console.log('instagram reel insights: ok');

@@ -46,7 +46,8 @@ export const INSTAGRAM_SCOPES = Object.freeze([
   'instagram_business_manage_messages',
 ]);
 
-// Requested in addition only when INSTAGRAM_INSIGHTS_ENABLED is "true".
+// Never part of an ordinary connection: requested only when the operator asks
+// for insights and INSTAGRAM_INSIGHTS_ENABLED is "true".
 export const INSTAGRAM_INSIGHTS_SCOPE = 'instagram_business_manage_insights';
 // The Reels Lab contract. A closed list: a caller can never name a metric.
 const REEL_METRICS = Object.freeze(['views', 'reach', 'shares', 'saved', 'reels_skip_rate']);
@@ -431,7 +432,9 @@ async function insightsFailure(response) {
  * Two fixed reads. Ownership is proven from the first before insights are
  * requested. `media_product_type` does not exist for Instagram Login, so a
  * Reel is recognised as a VIDEO for which Meta serves `reels_skip_rate`, a
- * Reels-only metric. Only contract fields are copied out.
+ * Reels-only metric. The metric may come without a value (unknown), but a
+ * response that omits it proves nothing and is refused as unverified. Only
+ * contract fields are copied out.
  */
 export async function getReelInsights({ mediaId, accountId, accessToken }, fetchImpl = fetch) {
   if (!INSTAGRAM_USER_ID.test(mediaId ?? '') || !INSTAGRAM_USER_ID.test(accountId ?? '')) {
@@ -467,6 +470,9 @@ export async function getReelInsights({ mediaId, accountId, accessToken }, fetch
       values: value === undefined ? [] : [{ value }],
     };
   });
+  if (!data.some((entry) => entry.name === 'reels_skip_rate')) {
+    throw new InstagramError('instagram_reel_unverified');
+  }
   return {
     captured_at: new Date().toISOString(),
     media: { id: mediaId, owner: { id: accountId }, timestamp: media.timestamp },

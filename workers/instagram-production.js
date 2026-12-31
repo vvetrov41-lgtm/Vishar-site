@@ -62,6 +62,7 @@ import {
 } from './lib/instagram-webhook.js';
 import { drainCommunicationOutbox, randomWorkerId } from './lib/communications-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
+import { runReelInsightsSchedule } from './lib/instagram-insights-schedule.js';
 import {providerAccountFingerprint} from './lib/provider-account.js';
 import {isInstagramMediaUrl} from './lib/communication-media.js';
 
@@ -298,7 +299,9 @@ async function startConnection(request, url, env, db) {
     created_at: Date.now(),
   }), { expirationTtl: STATE_TTL_SECONDS });
 
-  const scopes = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true'
+  // An ordinary connection never asks for insights, so messaging does not
+  // depend on that permission existing on the Meta app.
+  const scopes = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true' && body.insights === true
     ? [...INSTAGRAM_SCOPES, INSTAGRAM_INSIGHTS_SCOPE]
     : INSTAGRAM_SCOPES;
   return json(200, {
@@ -501,18 +504,44 @@ async function connectionStatus(request, url, env, db) {
 
 const INSIGHTS_FAILURE_STATUS = Object.freeze({
   instagram_reel_not_found: 404,
+  instagram_reel_unverified: 422,
   instagram_insights_permission_missing: 409,
   instagram_reconnect_required: 409,
   instagram_rate_limited: 429,
 });
 
 /**
+ * Reads one Reel with the vault token of a database-resolved binding. The
+ * token is only read: insights never refresh, disable or delete a connection,
+ * so they cannot affect messaging.
+ */
+async function readBoundReel(env, binding, mediaId, fetchImpl) {
+  let stored = null;
+  try {
+    stored = await loadToken(env, binding.artist_id);
+  } catch {
+    stored = null;
+  }
+  if (
+    !stored
+    || stored.integration_key !== binding.integration_key
+    || stored.instagram_user_id !== binding.instagram_user_id
+    || stored.expires_at <= Date.now()
+  ) {
+    throw new InstagramError('instagram_reconnect_required');
+  }
+  return getReelInsights({
+    mediaId,
+    accountId: binding.instagram_user_id,
+    accessToken: stored.access_token,
+  }, fetchImpl);
+}
+
+/**
  * Insights of one published Reel, for the artist the CRM session may manage.
  *
  * Same authorization as the other operator routes. The account comes from the
- * database, the token from this Worker's vault, and both must agree. The token
- * is only read: this route never refreshes, disables or deletes a connection,
- * so it cannot affect messaging.
+ * database, the token from this Worker's vault, and both must agree.
  */
 async function reelInsights(request, url, env, db, fetchImpl) {
   if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
@@ -536,27 +565,10 @@ async function reelInsights(request, url, env, db, fetchImpl) {
     return authorizationFailure(error);
   }
 
-  let stored = null;
-  try {
-    if (authorised.is_enabled === true) stored = await loadToken(env, artistId);
-  } catch {
-    stored = null;
-  }
-  if (
-    !stored
-    || stored.integration_key !== authorised.integration_key
-    || stored.instagram_user_id !== authorised.instagram_user_id
-    || stored.expires_at <= Date.now()
-  ) {
-    return json(409, { error: 'instagram_reconnect_required' });
-  }
+  if (authorised.is_enabled !== true) return json(409, { error: 'instagram_reconnect_required' });
 
   try {
-    return json(200, await getReelInsights({
-      mediaId,
-      accountId: authorised.instagram_user_id,
-      accessToken: stored.access_token,
-    }, fetchImpl));
+    return json(200, await readBoundReel(env, authorised, mediaId, fetchImpl));
   } catch (error) {
     const code = safeFailureCode(error);
     console.warn(JSON.stringify({ event: 'instagram_reel_insights_failed', code }));
@@ -789,6 +801,43 @@ export async function runInstagramMaintenance(env, fetchImpl = fetch, now = Date
   return summary;
 }
 
+/**
+ * Same-age Reel readings on the shared scheduler's maintenance call.
+ *
+ * Needs both flags. The two RPCs below are a contract only: they have no
+ * migration yet and are deliberately absent from the Supabase allow-list, so
+ * with the flags on this still stops at the first call and reads nothing.
+ */
+async function runInsightsSchedule(env, db = null, fetchImpl = fetch, now = Date.now()) {
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') return null;
+  try {
+    const store = db ?? createInstagramSupabase(env, fetchImpl);
+    // A stalled provider read must not hold up the scheduler tick.
+    const bounded = (target, init) => fetchImpl(target, { ...init, signal: AbortSignal.timeout(10_000) });
+    let bindings = null;
+    const summary = await runReelInsightsSchedule({
+      listPosts: () => store.rpc('service_list_due_reel_insights', {}),
+      read: async (reading) => {
+        bindings ??= await store.rpc('service_list_instagram_maintenance_targets', {});
+        const binding = (Array.isArray(bindings) ? bindings : []).find((row) => row?.artist_id === reading.artist_id);
+        if (!binding) throw new InstagramError('instagram_reconnect_required');
+        return readBoundReel(env, binding, reading.media_id, bounded);
+      },
+      save: ({ artist_id, media_id, age_hours, bundle }) => store.rpc('service_record_reel_insights', {
+        p_artist_id: artist_id,
+        p_media_id: media_id,
+        p_age_hours: age_hours,
+        p_bundle: bundle,
+      }),
+    }, now);
+    if (summary.due > 0) console.log('instagram reel insights schedule', JSON.stringify(summary));
+    return summary;
+  } catch (error) {
+    console.warn('instagram reel insights schedule failed', JSON.stringify({ code: safeFailureCode(error) }));
+    return null;
+  }
+}
+
 async function internalMaintenance(request, url, env) {
   if (url.hostname !== INTERNAL_MAINTENANCE_HOST || url.pathname !== INTERNAL_MAINTENANCE_PATH) {
     return null;
@@ -805,6 +854,8 @@ async function internalMaintenance(request, url, env) {
   // so the outbound drain and participant enrichment ride the same call when
   // they are switched on. Their failures never hide the maintenance result.
   await runScheduled(env);
+  // Last, and never throws: messaging work above is already finished.
+  await runInsightsSchedule(env);
   return json(200, summary);
 }
 
@@ -1109,6 +1160,7 @@ export const __testing = Object.freeze({
   oauthCallback,
   connectionStatus,
   reelInsights,
+  runInsightsSchedule,
   disconnect,
   instagramDeliver,
   instagramPrepare,
