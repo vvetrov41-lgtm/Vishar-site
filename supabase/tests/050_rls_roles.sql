@@ -653,6 +653,7 @@ insert into expected_function_acl values
   ('public.run_retention_dry_run()', false, true, false),
   ('public.list_accessible_artists()', false, true, false),
   ('public.list_unmatched_potential_enquiries(uuid,uuid[])', false, true, false),
+  ('public.read_next_action_queue(uuid,text,uuid,integer)', false, true, false),
   ('public.list_booking_sources(uuid)', false, true, false),
   ('public.create_booking_source(uuid,text,text,text,text,boolean)', false, true, false),
   ('public.update_booking_source(uuid,text,text,boolean)', false, true, false),

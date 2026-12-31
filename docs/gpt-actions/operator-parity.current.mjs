@@ -53,6 +53,7 @@ export const PARITY_METADATA = Object.freeze({
   // is listed with the reason so the drift test can prove nothing is silently
   // skipped.
   nonOperatorUiRpcs: Object.freeze({
+    read_next_action_queue: 'Read for the default-off CRM next-action screen. The additive migration defines the read-only browser RPC; no assistant operation exposes it; revisit parity before the screen is turned on.',
     issue_meta_booking_diagnostic: 'Ephemeral credential for the owner-controlled Meta Test Events browser handoff, not a normal CRM operator action. Never expose the run token to an assistant tool.',
     get_meta_booking_diagnostic: 'Status read in the same isolated, default-off diagnostic UI; provider receipt and browser deduplication are deliberately distinct. Revisit parity after the test-session workflow is reviewed.',
     cancel_meta_booking_diagnostic: 'Cancels the same ephemeral diagnostic browser handoff; never cancels normal CRM bookings or provider messages. Revisit parity after the test-session workflow is reviewed.',
