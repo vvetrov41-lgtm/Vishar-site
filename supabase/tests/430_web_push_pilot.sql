@@ -26,22 +26,43 @@ insert into auth.refresh_tokens(token,user_id,revoked,session_id,created_at,upda
  ('push-fixture-other','f4300000-0000-4000-8000-000000000002',false,'f4300000-0000-4000-8000-000000000021',now(),now());
 insert into crm_private.web_push_pilot(profile_id,artist_id,enabled,until_at,key_version,max_day)
 values ('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010',true,clock_timestamp()+interval '1 hour','f4300000-0000-4000-8000-000000000030',1);
+-- Real owner profiles keep their normal notification preferences enabled.
+insert into public.notification_preferences(profile_id,channel,is_enabled)
+values ('f4300000-0000-4000-8000-000000000001','telegram',true),
+ ('f4300000-0000-4000-8000-000000000001','email',true);
+insert into crm_private.telegram_destinations(id,destination_kind,profile_id,chat_id,chat_type,safe_label,connected_by_profile_id,connected_at)
+values ('f4300000-0000-4000-8000-000000000050','profile','f4300000-0000-4000-8000-000000000001','700430','private','Web Push test Telegram destination','f4300000-0000-4000-8000-000000000001',now()-interval '1 minute');
 create temporary table push_receipts(name text primary key, receipt jsonb);
 grant all on push_receipts to service_role;
 select set_config('request.jwt.claims','{"role":"service_role"}',true);
 set local role service_role;
 select ok(public.service_web_push_context('f4300000-0000-4000-8000-000000000002','f4300000-0000-4000-8000-000000000021','aal1') is null,'foreign unadmitted actor refused');
 select ok(public.service_web_push_context('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000021','aal1') is null,'owner with foreign session refused');
-select is(public.service_web_push_context('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000020','aal1')->>'eligible','true','owner exact current context');
+select is(public.service_web_push_context('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000020','aal1')->>'eligible','true','owner exact current context with Telegram and email enabled');
 insert into push_receipts values ('device',public.service_web_push_register('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','f4300000-0000-4000-8000-000000000020','aal1',repeat('a',64),repeat('x',100),'f4300000-0000-4000-8000-000000000030'));
-select is((select receipt->>'sessionId' from push_receipts where name='device'),'f4300000-0000-4000-8000-000000000020','register receipt exact session');
+select is((select receipt->>'sessionId' from push_receipts where name='device'),'f4300000-0000-4000-8000-000000000020','register receipt exact session with Telegram and email enabled');
 select ok(public.service_web_push_register('f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','f4300000-0000-4000-8000-000000000020','aal1',repeat('b',64),repeat('x',100),'f4300000-0000-4000-8000-000000000030') is null,'one device bound in pilot');
 select ok(public.service_web_push_reserve() is null,'no admitted event no claim');
 reset role;
 insert into public.notifications(id,recipient_profile_id,artist_id,notification_type,title,status,dedupe_key,created_at,scheduled_at)
-values ('f4300000-0000-4000-8000-000000000040','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','system.web_push_test','Synthetic Push','pending','push-fixture:exact',clock_timestamp(),clock_timestamp()),
- ('f4300000-0000-4000-8000-000000000041','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','system.web_push_test','Other synthetic','pending','push-fixture:other',clock_timestamp(),clock_timestamp());
+values ('f4300000-0000-4000-8000-000000000040','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','system.web_push_test','Synthetic Push','pending','push-fixture:exact',clock_timestamp(),now()),
+ ('f4300000-0000-4000-8000-000000000041','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','system.web_push_test','Other synthetic','pending','push-fixture:other',clock_timestamp(),now());
 update crm_private.web_push_pilot set test_notification_id='f4300000-0000-4000-8000-000000000040' where profile_id='f4300000-0000-4000-8000-000000000001';
+-- The original Telegram claim accepts ordinary pending notifications. The
+-- Web Push synthetic type is deliberately not a Telegram delivery, including
+-- an already-existing delivery row that might precede this migration.
+insert into public.notifications(id,recipient_profile_id,artist_id,notification_type,title,status,dedupe_key,created_at,scheduled_at)
+values ('f4300000-0000-4000-8000-000000000042','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000010','appointment.client_response','Ordinary synthetic notification','pending','push-fixture:normal',clock_timestamp(),now());
+insert into crm_private.telegram_notification_deliveries(notification_id,profile_id,destination_id)
+values ('f4300000-0000-4000-8000-000000000041','f4300000-0000-4000-8000-000000000001','f4300000-0000-4000-8000-000000000050');
+set local role service_role;
+create temporary table push_telegram_claims as select * from public.service_claim_telegram_notifications('push-fixture-worker',20,120);
+select is((select count(*)::int from push_telegram_claims where notification_id in ('f4300000-0000-4000-8000-000000000040','f4300000-0000-4000-8000-000000000041')),0,'no exact or other Web Push test can be leased by Telegram');
+select is((select count(*)::int from push_telegram_claims where notification_id='f4300000-0000-4000-8000-000000000042'),1,'ordinary Telegram notification still claimed');
+reset role;
+select is((select count(*)::int from crm_private.telegram_notification_deliveries where notification_id='f4300000-0000-4000-8000-000000000040'),0,'no Telegram delivery is enqueued for a Web Push test');
+select is((select count(*)::int from public.notification_preferences where profile_id='f4300000-0000-4000-8000-000000000001' and channel in ('telegram','email') and is_enabled),2,'normal existing preferences remain enabled');
+
 set local role service_role;
 insert into push_receipts values ('lease',public.service_web_push_reserve());
 select is((select receipt->>'notificationId' from push_receipts where name='lease'),'f4300000-0000-4000-8000-000000000040','only exact admitted event');

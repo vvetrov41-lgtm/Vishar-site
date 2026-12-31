@@ -16,3 +16,6 @@ Actual capability: Mac Docker CLI present but daemon socket permission denied. N
 
 ## 31 December candidate
 The source-only candidate 20261231110500 adds the exact reviewed proposal and nine new manifest signatures. Local PostgreSQL applied the unchanged SQL body and passed its 38 pgTAP assertions. No production migration, device, secret, activation or provider send has taken place. The slot follows the separately prepared Next Action migration and must be reconciled with the actual canonical manifest before merge. Standard CI must verify the mounted source and real two-connection reservation.
+
+### Owner pilot coexistence (additive migration)
+The existing owner-only, exact synthetic event may be registered and sent while personal Telegram/email preferences stay enabled. The Telegram claim excludes the exact `system.web_push_test` type from both new enqueue and leasing; ordinary notifications retain existing delivery behavior. No general Web Push notification mode is added. No email path consumes this test type.
