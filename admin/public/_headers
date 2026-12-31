@@ -8,3 +8,9 @@
 
 /integrations/whatsapp*
   ! Cross-Origin-Opener-Policy
+
+/crm-web-push-worker.js
+  Cache-Control: no-store
+  Service-Worker-Allowed: /
+/crm.webmanifest
+  Cache-Control: no-cache

@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 }));
 const language = vi.hoisted(() => ({ current: 'en' as 'en' | 'ru' }));
 
-vi.mock('../lib/session', () => ({ useApi: () => mocks }));
+vi.mock('../lib/session', () => ({ useApi: () => mocks, useSession: () => ({ profile: null }) }));
 vi.mock('../components/PersonalTelegramNotifications', () => ({
   PersonalTelegramNotifications: () => null,
 }));

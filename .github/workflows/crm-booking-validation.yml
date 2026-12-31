@@ -51,6 +51,15 @@ jobs:
       - name: Test Worker modules
         run: npm run test:worker
 
+      - name: Test Web Push owner-device pilot
+        run: |
+          node scripts/test-crm-web-push-integration-boundaries.mjs
+          node scripts/test-crm-web-push-integration.mjs
+          node scripts/test-crm-web-push-mounted.mjs
+          node scripts/test-crm-web-push-pending-session.mjs
+          node scripts/test-crm-web-push-receipts.mjs
+          node scripts/test-crm-web-push-source.mjs
+          node scripts/test-crm-web-push-stale-intent.mjs
       - name: Test bounded enquiry AI safety
         run: npm run test:enquiry-ai
 
@@ -527,6 +536,14 @@ jobs:
           PGPASSWORD: postgres
           DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
         run: timeout 120 bash scripts/test-clef-reserve-concurrency.sh
+
+      - name: Exercise Web Push reservation across two sessions
+        shell: bash
+        env:
+          WEB_PUSH_DISPOSABLE: "1"
+          PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres@127.0.0.1:54322/postgres
+        run: timeout 120 bash specs/web-push/ci/test-concurrency.sh
 
       - name: Stop local Supabase stack
         if: always()

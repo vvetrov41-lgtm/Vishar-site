@@ -243,7 +243,10 @@ select is(
   (select count(*)::int from pg_proc p
    join pg_namespace n on n.oid = p.pronamespace
    where n.nspname in ('public', 'crm_private')
-     and p.proname ~ '(purge|prune|apply_retention|delete_old)'),
+     and p.proname ~ '(purge|prune|apply_retention|delete_old)'
+     -- This exact pilot helper only nulls expired encrypted device subscriptions;
+     -- it never deletes a client, enquiry, session or retention-hold record.
+     and p.oid <> 'public.service_web_push_purge()'::regprocedure),
   0,
   'no retention deletion job exists yet, so nothing can run against client data'
 );

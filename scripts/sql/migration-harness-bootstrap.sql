@@ -62,6 +62,22 @@ create table if not exists auth.mfa_factors (
   updated_at    timestamptz not null default now()
 );
 
+-- Empty managed Auth relations required to compile the Web Push session
+-- predicate during staged migration replay. Never used as an authorization
+-- test; actual session and refresh-token behavior is covered by Supabase pgTAP.
+create table if not exists auth.sessions (
+  id             uuid primary key default gen_random_uuid(),
+  user_id        uuid not null,
+  oauth_client_id uuid,
+  not_after      timestamptz
+);
+
+create table if not exists auth.refresh_tokens (
+  session_id uuid,
+  user_id    text,
+  revoked    boolean
+);
+
 create table if not exists storage.buckets (
   id                 text primary key,
   name               text not null,

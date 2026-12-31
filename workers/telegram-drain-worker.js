@@ -1,3 +1,4 @@
+import { scheduledWebPush } from './routes/crm-web-push.mjs';
 import {
   drainPersonalTelegramNotifications,
   drainTelegramOutbox,
@@ -363,6 +364,7 @@ export default {
   scheduled(_controller, env, ctx) {
     const tasks = [];
 
+    if (env.CRM_WEB_PUSH_DRAIN_ENABLED === 'true') tasks.push(scheduledWebPush(env));
     if (env.TELEGRAM_DRAIN_ENABLED === 'true') tasks.push(runScheduledDrain(env));
     else console.log('telegram outbox drain disabled');
 
