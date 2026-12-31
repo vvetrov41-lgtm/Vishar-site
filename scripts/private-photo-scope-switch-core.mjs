@@ -124,7 +124,7 @@ function checkApproval(approval,op,pins,tokenHash){
  req(pinUUID(approval.baselineVersion)&&pinUUID(approval.baselineDeployment),'approval_baseline_missing');
  if(op==='on')req(approval.baselineVersion===pins.dormantVersion&&approval.baselineDeployment===pins.dormantDeployment,'approval_baseline_drift');
 }
-export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port,previousInert,clock=Date.now}){
+export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port,previousInert,previousRolledBack,clock=Date.now}){
  verifyPins(pins);req(operation==='on'||operation==='off','operation_invalid');
  // Protected outer adapter MUST verify canonical ref, immutable owner marker,
  // normal CI and one-run lock itself: booleans here are not user authorization.
@@ -162,7 +162,17 @@ export async function runScopeSwitch({operation,pins,approval,tuple,receipt,port
  // Recover only the positively identified, never-promoted earlier upload.
  // It is not approved for traffic. All module/config/other bindings and
  // the active dormant deployment still have to match the original pins.
- if(previousInert!==undefined&&operation==='on'){
+ if(previousRolledBack!==undefined&&operation==='on'){
+  req(previousInert===undefined&&keys(previousRolledBack,['id','annotations','scopeDigest'])&&pinUUID(previousRolledBack.id)&&SHA.test(previousRolledBack.scopeDigest),'rolled_back_shape');
+  req(typeof port.verifyRolledBackReceipt==='function'&&await port.verifyRolledBackReceipt(previousRolledBack)===true,'rolled_back_receipt_unproved');
+  const prior=await port.version(previousRolledBack.id), priorToken=prior.bindings?.find(b=>b.name===SCOPE)?.text;
+  req(typeof priorToken==='string'&&digest(priorToken)===previousRolledBack.scopeDigest,'rolled_back_scope_conflict');
+  let parsed;try{parsed=JSON.parse(priorToken)}catch{fail('rolled_back_scope_invalid')}
+  req(Number.isSafeInteger(parsed.expiresMs)&&parsed.expiresMs<=clock(),'rolled_back_scope_not_expired');
+  const priorBindings=transition(off,priorToken);
+  verifyVersion(prior,previousRolledBack.id,pins,priorBindings,previousRolledBack.annotations);
+  await checkSource(previousRolledBack.id,priorBindings,previousRolledBack.annotations);
+ }else if(previousInert!==undefined&&operation==='on'){
   req(keys(previousInert,['id','annotations','scopeDigest'])&&pinUUID(previousInert.id)&&SHA.test(previousInert.scopeDigest),'prior_inert_shape');
   const prior=await port.version(previousInert.id);
   const priorToken=prior.bindings?.find(b=>b.name===SCOPE)?.text;
