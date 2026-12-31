@@ -23,11 +23,25 @@ const git=(root,args)=>execFileSync('git',['-C',root,...args],{encoding:'utf8'})
 const blob=(root,file)=>git(root,['hash-object','--no-filters',file]);
 export function assertExactScriptOnlyPackage(prev,candidate){
   assert.equal(blob(prev,'package.json'),PACKAGE_BEFORE);
-  assert.equal(blob(candidate,'package.json'),PACKAGE_AFTER);
   assert.equal(blob(prev,'package-lock.json'),LOCK);
-  assert.equal(blob(candidate,'package-lock.json'),LOCK);
+  const packageSha=blob(candidate,'package.json'),lockSha=blob(candidate,'package-lock.json');
+  let historicalAfter;
+  if(packageSha===PACKAGE_AFTER&&lockSha===LOCK){
+    historicalAfter=readFileSync(join(candidate,'package.json'),'utf8');
+  }else{
+    // The canonical branch subsequently synced and patched a disclosed ws
+    // advisory. Its exact reviewed package/lock are NOT deployed by this
+    // historical overlay, which still pins the predecessor package and lock.
+    // Prove the original exact script-only package at the live catalogue SHA.
+    assert.equal(packageSha,'7d5e06de88f3b06de5c83b03390fdef2b3a9c641');
+    assert.equal(lockSha,'3da11ad46e36735dbcfae865d2b593e8c43c7579');
+    const historical='7408c9c01a64cd23b7b6c8675f9ff853dd093e8a';
+    assert.equal(git(candidate,['rev-parse',historical+':package.json']),PACKAGE_AFTER);
+    assert.equal(git(candidate,['rev-parse',historical+':package-lock.json']),LOCK);
+    historicalAfter=execFileSync('git',['-C',candidate,'show',historical+':package.json'],{encoding:'utf8'});
+  }
   const before=JSON.parse(readFileSync(join(prev,'package.json'),'utf8'));
-  const after=JSON.parse(readFileSync(join(candidate,'package.json'),'utf8'));
+  const after=JSON.parse(historicalAfter);
   assert.notEqual(before.scripts['test:worker'],after.scripts['test:worker']);
   delete before.scripts['test:worker'];delete after.scripts['test:worker'];
   assert.deepEqual(after,before,'only exact reviewed test:worker change is permitted');
