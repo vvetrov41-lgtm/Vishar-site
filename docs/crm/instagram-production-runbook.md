@@ -259,21 +259,15 @@ To activate, in this order and each with separate owner approval:
 
 The shared scheduler already calls `/internal/instagram/maintain` over
 `INSTAGRAM_SERVICE`. After all messaging work, that call also runs
-`runInsightsSchedule`, which reads each post once at 24, 72 and 168 hours
-(from the exact age, with retries for 2 hours, at most 5 readings per tick).
-No new cron, binding, key or route is involved.
+`runInsightsSchedule`, which claims and reads at most 5 slots per tick. A slot is
+one Reel at 24, 72 or 168 hours, open from the exact age for 2 hours. No new
+cron, binding, key or route is involved.
 
 It needs `INSTAGRAM_INSIGHTS_ENABLED` and `INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED`,
-and two backend RPCs that **do not exist yet**. Until a migration adds them and
-they join the Worker's allow-list, the schedule stops before reading anything.
-
-| RPC | Contract |
-| --- | --- |
-| `service_list_due_reel_insights()` | rows `artist_id`, `media_id`, `published_at`, `captured_hours int[]` for approved posts up to 170 hours old; the account binding is not taken from here |
-| `service_record_reel_insights(p_artist_id, p_media_id, p_age_hours, p_bundle)` | stores one bundle; idempotent per artist, media and age; ages 24, 72, 168 only; service role only |
-
-Posts would be registered from Reels Lab publication receipts, and Reels Lab
-would read the stored bundles back into its `import`. Both transfers are open.
+and RPCs that exist only as a draft in `specs/reel-insights`. Until they are
+released as a migration and `service_claim_reel_insights` and
+`service_record_reel_insights` join the Worker's allow-list, the schedule stops
+before reading anything.
 
 ### 2.7 Each artist connects their own account
 

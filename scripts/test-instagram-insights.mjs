@@ -166,47 +166,44 @@ const generic = { data: [{ name: 'views', period: 'lifetime', values: [{ value: 
 reply = { insights: [200, generic] };
 assert.deepEqual(await call(VLADIMIR), { status: 422, body: { error: 'instagram_reel_unverified' } });
 
-// Schedule: off without both flags, exact ages, artist-bound, unproven posts never saved.
-const now = Date.parse('2026-12-31T12:00:00Z');
-const post = (artist, hours, captured_hours = []) => ({
-  artist_id: artist.id, media_id: artist.reel, published_at: new Date(now - hours * day / 24).toISOString(), captured_hours,
+// Schedule: off without both flags, bound to the claimed account, unproven posts never recorded.
+const slot = (artist, age_hours, account = artist.account) => ({
+  claim_token: `claim-${artist.slug}`, artist_id: artist.id, integration_key: `${artist.slug}-instagram`,
+  instagram_user_id: account, media_id: artist.reel, age_hours,
 });
-let posts = [];
-let saved = [];
+let slots = [];
+let recorded = [];
 const db = { rpc: async (name, args) => {
-  if (name === 'service_list_due_reel_insights') return posts;
-  if (name === 'service_list_instagram_maintenance_targets') {
-    return ARTISTS.map((artist) => ({ artist_id: artist.id, integration_key: `${artist.slug}-instagram`, instagram_user_id: artist.account }));
+  if (name === 'service_claim_reel_insights') {
+    assert.deepEqual(args, { p_limit: 5 });
+    return slots;
   }
   assert.equal(name, 'service_record_reel_insights');
-  saved.push([args.p_artist_id, args.p_media_id, args.p_age_hours, args.p_bundle.media.owner.id]);
-  return null;
+  recorded.push([args.p_claim_token, args.p_graph_version, args.p_bundle.media.owner.id]);
+  return true;
 } };
 const both = { INSTAGRAM_INSIGHTS_ENABLED: 'true', INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED: 'true' };
 const tick = (flags = both) => {
   graph = [];
-  saved = [];
-  return __testing.runInsightsSchedule({ ...env, ...flags }, db, globalThis.fetch, now);
+  recorded = [];
+  return __testing.runInsightsSchedule({ ...env, ...flags }, db);
 };
 const log = console.log;
 console.log = () => {};
-posts = [post(VLADIMIR, 24.1), post(KRISTINA, 169)];
+slots = [slot(VLADIMIR, 24)];
 for (const flag of Object.keys(both)) assert.equal(await tick({ ...both, [flag]: 'false' }), null);
-assert.deepEqual([graph, saved], [[], []]);
-posts = [post(VLADIMIR, 24.1)];
-assert.deepEqual(await tick(), { due: 1, saved: 0, empty: 0, failed: 1, codes: ['instagram_reel_unverified'] });
-assert.deepEqual(saved, [], 'a generic VIDEO is never stored');
+assert.deepEqual([graph, recorded], [[], []]);
+assert.deepEqual(await tick(), { claimed: 1, recorded: 0, empty: 0, failed: 1, codes: ['instagram_reel_unverified'] });
+assert.deepEqual(recorded, [], 'a generic VIDEO is never recorded');
 reply = {};
-posts = [post(VLADIMIR, 24.1), post(KRISTINA, 169)];
-assert.equal((await tick()).saved, 2);
-assert.deepEqual(saved, [
-  [VLADIMIR.id, VLADIMIR.reel, 24, VLADIMIR.account],
-  [KRISTINA.id, KRISTINA.reel, 168, KRISTINA.account],
-]);
-posts = [post(VLADIMIR, 23.9), post(VLADIMIR, 50), post(VLADIMIR, 74.1), post(KRISTINA, 72.5, [24, 72])];
-assert.equal((await tick()).due, 0, 'too early, between ages, too late, already read');
+slots = [slot(VLADIMIR, 24), slot(KRISTINA, 168)];
+assert.equal((await tick()).recorded, 2);
+assert.deepEqual(recorded, [['claim-vladimir', 'v25.0', VLADIMIR.account], ['claim-kristina', 'v25.0', KRISTINA.account]]);
+slots = [slot(VLADIMIR, 24, KRISTINA.account)];
+assert.deepEqual((await tick()).codes, ['instagram_reconnect_required']);
+assert.deepEqual([graph, recorded], [[], []], 'the vault token must belong to the claimed account');
 // The real client refuses the RPCs until their migration and allow-list entry exist.
-assert.equal(await __testing.runInsightsSchedule({ ...env, ...both }, null, globalThis.fetch, now), null);
+assert.equal(await __testing.runInsightsSchedule({ ...env, ...both }), null);
 console.log = log;
 assert.deepEqual(writes, [], 'the token vault is never written');
 console.warn = warn;

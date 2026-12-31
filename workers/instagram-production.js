@@ -33,6 +33,7 @@
 // Nothing here logs a token, a participant identifier or message content.
 
 import {
+  INSTAGRAM_GRAPH_VERSION,
   INSTAGRAM_INSIGHTS_SCOPE,
   INSTAGRAM_SCOPES,
   InstagramError,
@@ -62,7 +63,7 @@ import {
 } from './lib/instagram-webhook.js';
 import { drainCommunicationOutbox, randomWorkerId } from './lib/communications-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
-import { runReelInsightsSchedule } from './lib/instagram-insights-schedule.js';
+import { READINGS_PER_TICK, runReelInsightsSchedule } from './lib/instagram-insights-schedule.js';
 import {providerAccountFingerprint} from './lib/provider-account.js';
 import {isInstagramMediaUrl} from './lib/communication-media.js';
 
@@ -804,33 +805,28 @@ export async function runInstagramMaintenance(env, fetchImpl = fetch, now = Date
 /**
  * Same-age Reel readings on the shared scheduler's maintenance call.
  *
- * Needs both flags. The two RPCs below are a contract only: they have no
- * migration yet and are deliberately absent from the Supabase allow-list, so
- * with the flags on this still stops at the first call and reads nothing.
+ * Needs both flags. The two RPCs exist only as a draft (specs/reel-insights),
+ * and are deliberately absent from the Supabase allow-list, so with the flags
+ * on this still stops at the first call and reads nothing.
  */
-async function runInsightsSchedule(env, db = null, fetchImpl = fetch, now = Date.now()) {
+async function runInsightsSchedule(env, db = null, fetchImpl = fetch) {
   if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') return null;
   try {
     const store = db ?? createInstagramSupabase(env, fetchImpl);
     // A stalled provider read must not hold up the scheduler tick.
     const bounded = (target, init) => fetchImpl(target, { ...init, signal: AbortSignal.timeout(10_000) });
-    let bindings = null;
     const summary = await runReelInsightsSchedule({
-      listPosts: () => store.rpc('service_list_due_reel_insights', {}),
-      read: async (reading) => {
-        bindings ??= await store.rpc('service_list_instagram_maintenance_targets', {});
-        const binding = (Array.isArray(bindings) ? bindings : []).find((row) => row?.artist_id === reading.artist_id);
-        if (!binding) throw new InstagramError('instagram_reconnect_required');
-        return readBoundReel(env, binding, reading.media_id, bounded);
-      },
-      save: ({ artist_id, media_id, age_hours, bundle }) => store.rpc('service_record_reel_insights', {
-        p_artist_id: artist_id,
-        p_media_id: media_id,
-        p_age_hours: age_hours,
+      claim: () => store.rpc('service_claim_reel_insights', { p_limit: READINGS_PER_TICK }),
+      // The slot carries the binding fixed when the Reel was registered; the
+      // vault token must still belong to that same account.
+      read: (slot) => readBoundReel(env, slot, slot.media_id, bounded),
+      record: (slot, bundle) => store.rpc('service_record_reel_insights', {
+        p_claim_token: slot.claim_token,
+        p_graph_version: INSTAGRAM_GRAPH_VERSION,
         p_bundle: bundle,
       }),
-    }, now);
-    if (summary.due > 0) console.log('instagram reel insights schedule', JSON.stringify(summary));
+    });
+    if (summary.claimed > 0) console.log('instagram reel insights schedule', JSON.stringify(summary));
     return summary;
   } catch (error) {
     console.warn('instagram reel insights schedule failed', JSON.stringify({ code: safeFailureCode(error) }));
