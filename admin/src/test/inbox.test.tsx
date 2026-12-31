@@ -131,6 +131,26 @@ describe('inbox list', () => {
     expect(screen.queryByRole('button', { name: /^New senders/ })).not.toBeInTheDocument();
   });
 
+  it('labels only a server-proven first contact as a potential enquiry, and counts it nowhere', async () => {
+    const answers = [
+      { data: [{ conversation_id: CONVERSATION_ID, reason: 'first_contact_greeting' }], error: null },
+      { data: [{ conversation_id: CONVERSATION_ID, reason: 'something_else' }], error: null },
+      { data: null, error: { code: 'PGRST202', message: 'no such function' } },
+    ];
+    for (const [index, answer] of answers.entries()) {
+      const { rpcCalls, unmount } = renderWithSession(<App />, {
+        role: 'booking_manager', path: '/inbox?view=unmatched',
+        rpcHandlers: { list_unmatched_potential_enquiries: () => answer },
+      });
+      expect(await screen.findByText('Do you do cover ups?')).toBeInTheDocument();
+      expect(screen.queryAllByText('Potential enquiry')).toHaveLength(index === 0 ? 1 : 0);
+      const asked = rpcCalls.filter((call) => call.name === 'list_unmatched_potential_enquiries');
+      expect(asked[0]?.args?.p_conversation_ids).toEqual([CONVERSATION_ID]);
+      unmount();
+      sessionStorage.clear();
+    }
+  });
+
   it('says the new-sender queue is unavailable when its read fails, never that it is empty', async () => {
     renderWithSession(<App />, {
       role: 'booking_manager',

@@ -84,6 +84,7 @@ const COPY = {
     needsReply: 'Needs reply',
     unread: 'Unread',
     newSenders: 'New senders',
+    potentialEnquiry: 'Potential enquiry',
     drafts: 'Drafts',
     loading: 'Loading conversations…',
     empty: 'No conversations yet',
@@ -130,6 +131,7 @@ const COPY = {
     needsReply: 'Ждут ответа',
     unread: 'Непрочитанные',
     newSenders: 'Новые отправители',
+    potentialEnquiry: 'Потенциальная заявка',
     drafts: 'Черновики',
     loading: 'Загружаем диалоги…',
     empty: 'Диалогов пока нет',
@@ -312,6 +314,14 @@ export function InboxList() {
       untrusted_content: true,
     }, entry.artist_id));
 
+    // Asked per artist, only for Instagram unknown senders. Never fails the list.
+    const byArtist = new Map<string, string[]>();
+    for (const row of unknownRows) {
+      if (row.channel === 'instagram') byArtist.set(row.artist_id, [...(byArtist.get(row.artist_id) ?? []), row.id]);
+    }
+    const potential = new Set((await Promise.all([...byArtist].map(([artistId, ids]) =>
+      api.listPotentialEnquiries(artistId, ids).catch(() => new Set<string>())))).flatMap((ids) => [...ids]));
+
     const clientIds = [...new Set([
       ...threads.map((thread) => thread.client_id),
       ...discovered.map((item) => item.client_id),
@@ -353,9 +363,10 @@ export function InboxList() {
       pages,
       hasMore: conversationResult.more,
       items,
-      unknown: unknownRows.map((conversation) => conversationItem(
-        conversation, participantLabel(conversation, copy.unknownSender),
-      )),
+      unknown: unknownRows.map((conversation) => ({
+        ...conversationItem(conversation, participantLabel(conversation, copy.unknownSender)),
+        potential_enquiry: potential.has(conversation.id),
+      })),
       unknownRows,
       unknownFailed,
       emailFailed,
@@ -752,6 +763,7 @@ function InboxRow({
             {preview}
           </span>
           {flag ? <span className={`msg-flag ${flag.tone}`}>{flag.label}</span> : null}
+          {item.potential_enquiry ? <span className="msg-flag warn">{copy.potentialEnquiry}</span> : null}
           {conversation?.state === 'archived' ? <span className="msg-flag muted">{copy.archived}</span> : null}
           {/* In words: a hollow ring next to a filled dot had to be learned. */}
           {waiting && !flag ? (
