@@ -531,6 +531,24 @@ export function deferredTodayMigration(source) {
       && local.slice(0,remote.length).every((v,i) => v === remote[i])) {
     return '20261127200100_lead_magnet_reporting.sql';
   }
+  // #1830 was approved before #1831 landed. Keep canonical-head enforcement:
+  // defer only the exact later dormant transfer-prep file on the runner.
+  const prep='20261231170000_transfer_proof_activation_prep.sql';
+  const pushPair=['20261231140000','20261231160000'];
+  const prepVersion=prep.split('_',1)[0];
+  if(local.at(-1)===prepVersion && [497,498].includes(remote.length)) {
+    const prefix=remote.length===497
+      ? ['20261231134353','993a258b02967b8b7dc43648d2f7ea99da53c8b29be5fdd66d565dce19a4783f']
+      : [pushPair[0],'a1750086d5b8c4185065a0c5b494be180987dce6894f3529d3933849ecdde988'];
+    if(rows.length!==500 || local.length!==500 || remote.at(-1)!==prefix[0]
+      || local.slice(-3).join(',')!==[...pushPair,prepVersion].join(',')
+      || local.some((v,i)=>i && v<=local[i-1])
+      || rows.some((r,i)=>r[1]!==local[i] || r[2]!==(i<remote.length?local[i]:''))
+      || sha256(remote.join(','))!==prefix[1]
+      || sha256(readFileSync(new URL('../supabase/migrations/'+prep,import.meta.url)))!=='b2bc701a32579f0b534879de597f66c039058b9b827767cb10f92e5c2854264f')
+      throw new Error('Regular owner Web Push staging history or exact later SQL mismatch');
+    return prep;
+  }
   // Other states must pass the strict one-pending gate or exact pinned #1629 pair.
   verifyTodayReleaseLineage(source);
   return null;
