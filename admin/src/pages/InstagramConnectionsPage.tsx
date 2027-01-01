@@ -9,7 +9,7 @@
 // connector, which asks the database whether this operator may connect this
 // artist and derives the routing selector server-side.
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { formatDateTime } from '../lib/format';
@@ -17,6 +17,7 @@ import { useLanguage } from '../lib/i18n';
 import { canShowArtistIntegration } from '../lib/integration-visibility';
 import { useSession } from '../lib/session';
 import type { Artist } from '../lib/types';
+import { isReelMediaId, REEL_INSIGHT_METRICS, type ReelInsightsSnapshot } from '../lib/instagram-connections-api';
 import type {
   InstagramConnectionStatus,
   InstagramIntegrationMetadata,
@@ -39,6 +40,12 @@ const COPY = {
     insightsGranted: 'Reels insights permission received',
     insightsHint: 'Optional: sign in with this same Instagram account to allow read-only Reel statistics. This does not publish anything.',
     insightsUnavailable: 'Reels insights consent is not available yet.',
+    reelMediaId: 'Reel media ID',
+    readReelInsights: 'Check one published Reel',
+    reelLifetime: 'Lifetime statistics',
+    reelUnknown: 'Not available',
+    reelError: 'Reel statistics could not be read.',
+    reelLabels: { views: 'Views', reach: 'Reach', shares: 'Shares', saved: 'Saves', reels_skip_rate: 'Skip rate' },
     disconnect: 'Disconnect',
     connected: 'Connected',
     notConnected: 'Not connected',
@@ -66,6 +73,12 @@ const COPY = {
     insightsGranted: 'Разрешение на статистику Reels получено',
     insightsHint: 'Необязательно: войдите в тот же аккаунт Instagram, чтобы разрешить чтение статистики Reels. Ничего не публикуется.',
     insightsUnavailable: 'Разрешение на статистику Reels пока недоступно.',
+    reelMediaId: 'ID опубликованного Reel',
+    readReelInsights: 'Проверить один Reel',
+    reelLifetime: 'Статистика за всё время',
+    reelUnknown: 'Нет данных',
+    reelError: 'Не удалось прочитать статистику Reel.',
+    reelLabels: { views: 'Просмотры', reach: 'Охват', shares: 'Поделились', saved: 'Сохранения', reels_skip_rate: 'Доля пропусков' },
     disconnect: 'Отключить',
     connected: 'Подключено',
     notConnected: 'Не подключено',
@@ -83,6 +96,62 @@ interface ConnectionsData {
   artists: Artist[];
   integrations: InstagramIntegrationMetadata[];
   statuses: Record<string, InstagramConnectionStatus | null>;
+}
+
+export function ReelInsightsCheck({ read, language, disabled }: {
+  read: (mediaId: string) => Promise<ReelInsightsSnapshot>;
+  language: keyof typeof COPY;
+  disabled: boolean;
+}) {
+  const copy = COPY[language];
+  const [mediaId, setMediaId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<ReelInsightsSnapshot | null>(null);
+  const [failed, setFailed] = useState(false);
+  const inFlight = useRef(false);
+
+  async function check() {
+    if (disabled || inFlight.current || !isReelMediaId(mediaId)) return;
+    inFlight.current = true;
+    setBusy(true);
+    setResult(null);
+    setFailed(false);
+    try {
+      setResult(await read(mediaId));
+    } catch {
+      setFailed(true);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div>
+      <label>
+        {copy.reelMediaId}
+        <input type="text" inputMode="numeric" maxLength={40} value={mediaId}
+          disabled={busy || disabled}
+          onChange={(event) => { setMediaId(event.target.value); setResult(null); setFailed(false); }} />
+      </label>
+      <button type="button" disabled={disabled || busy || !isReelMediaId(mediaId)}
+        onClick={() => { void check(); }}>
+        {busy ? copy.checking : copy.readReelInsights}
+      </button>
+      {failed ? <p className="notice warn" role="alert">{copy.reelError}</p> : null}
+      {result ? (
+        <div role="status">
+          <p>{copy.reelLifetime} · {formatDateTime(result.capturedAt, language)}</p>
+          <dl>{REEL_INSIGHT_METRICS.map((name) => (
+            <div key={name}>
+              <dt>{copy.reelLabels[name]}</dt>
+              <dd>{result.metrics[name] === null ? copy.reelUnknown : result.metrics[name]}</dd>
+            </div>
+          ))}</dl>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function InstagramConnectionsPage() {
@@ -224,6 +293,15 @@ export function InstagramConnectionsPage() {
                     </button>
                   ) : null}
                 </div>
+                {configured && api && connected && !needsReconnect && status?.artist_id === artist.id
+                  && status.is_enabled === true && status.insights_granted === true ? (
+                  <ReelInsightsCheck
+                    key={`${profile?.id}:${artist.id}:${integration?.updated_at}:${status.token_expires_at}`}
+                    language={language}
+                    disabled={busyArtistId !== null}
+                    read={(mediaId) => api.readInstagramReelInsights(artist.id, mediaId)}
+                  />
+                ) : null}
               </div>
             );
           })}
