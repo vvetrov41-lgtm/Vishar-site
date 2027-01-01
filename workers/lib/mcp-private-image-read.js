@@ -113,7 +113,9 @@ export async function readPrivateMcpImage({
     const oversized = locator.byte_size > maxBytes;
     if (oversized && storedDerivative && source === 'enquiry' && !previewer && !canary && maxBytes === STORED_ORIGINAL_CAP && lease) {
       lease.acquire();
-      return await readStoredEnquiryDerivative({supabaseUrl,headers,args:JSON.parse(args),original:locator,resolveOriginal:resolve,fetchImpl});
+      // Same result shape as the small-original read: the image and nothing else.
+      const {image} = await readStoredEnquiryDerivative({supabaseUrl,headers,args:JSON.parse(args),original:locator,resolveOriginal:resolve,fetchImpl});
+      return {image};
     }
     // The canary only ever applies where today's answer is a refusal, and only
     // under the caller's lease and with a complete object identity.
