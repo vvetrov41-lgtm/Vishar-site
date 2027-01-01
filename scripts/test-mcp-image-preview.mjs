@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import sharp from 'sharp';
 import jpegDecoderFactory from '@jsquash/jpeg/codec/dec/mozjpeg_dec.js';
@@ -210,4 +211,27 @@ test('one large image per isolate: the second is refused before any download', a
   assert.equal(code(await run(large, { storage: async () => { throw new DOMException('cancelled', 'AbortError'); } }).result), 'image_unavailable');
   assert.equal(code(await run(large.subarray(0, large.length - 20)).result), 'preview_unavailable');
   assert.equal(code(await run(large).result), 'ok');
+});
+
+test('a stored JPEG copy leaves the tool in the same result shape as a small original', async () => {
+  const small = await flat(40, 20, { r: 1, g: 2, b: 3 }).jpeg().toBuffer();
+  const copy = await flat(64, 32, { r: 4, g: 5, b: 6 }).jpeg().toBuffer();
+  const digest = createHash('sha256').update(copy).digest('hex');
+  const locator = byteSize => ({ bucket: 'crm-files', path: `clients/${USER}/enquiries/${PARENT}/references/${IMAGE}.jpg`,
+    mime_type: 'image/jpeg', byte_size: byteSize, object_id: PARENT, updated_at: '2026-12-12T10:00:00Z', version: '1' });
+  const derivative = { algorithm: 'jpeg-wasm-v1', bucket: 'crm-files', mime_type: 'image/jpeg', byte_size: copy.length,
+    path: `mcp-enquiry-previews/${IMAGE}/${PARENT}/jpeg-wasm-v1/${digest}.jpg`, object_id: USER,
+    updated_at: '2026-12-12T10:00:00Z', sha256: digest };
+  const view = (byteSize, body) => rpc(env({ MCP_PRIVATE_IMAGE_PREVIEW_ENABLED: 'false', MCP_PRIVATE_STORED_DERIVATIVE_ENABLED: 'true' }),
+    'tools/call', { name: 'crm_view_original_image', arguments: { source: 'enquiry', parent_id: PARENT, image_id: IMAGE } }, async url => {
+      if (url.endsWith('/auth/v1/user')) return Response.json({ id: USER });
+      if (url.endsWith('/rpc/gpt_resolve_private_image')) return Response.json(locator(byteSize));
+      if (url.endsWith('/rpc/gpt_resolve_stored_enquiry_derivative')) return Response.json(derivative);
+      return new Response(body, { headers: { 'content-type': 'image/jpeg' } });
+    });
+  const original = await view(small.length, small);
+  const stored = await view(1_400_000, copy);
+  const image = bytes => ({ type: 'image', mimeType: 'image/jpeg', data: bytes.toString('base64') });
+  assert.deepEqual(original.content, [image(small)]);
+  assert.deepEqual(stored, { ...original, content: [image(copy)] });
 });
