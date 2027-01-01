@@ -379,7 +379,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-export function disconnectConfirmationPage(displayName, actionUrl, crmReturnUrl, token) {
+export function disconnectConfirmationPage(displayName, actionUrl, crmReturnUrl, token, fenced=false) {
   const artistName = String(displayName || '').replace(/[\u0000-\u001f\u007f]/g, '').trim();
   if (!artistName || artistName.length > 120) {
     throw new OAuthSecurityError('artist_route_unconfigured', 404);
@@ -398,7 +398,7 @@ export function disconnectConfirmationPage(displayName, actionUrl, crmReturnUrl,
 </head>
 <body>
 <h1>Disconnect ${escapeHtml(artistName)}’s Google Calendar?</h1>
-<p>This removes the encrypted local connection and attempts to revoke the Google grant. Existing CRM appointments remain unchanged.</p>
+<p>${fenced?'This disables Calendar and Contacts sync in CRM. Google access is not revoked automatically; existing CRM appointments remain unchanged.':'This removes the encrypted local connection and attempts to revoke the Google grant. Existing CRM appointments remain unchanged.'}</p>
 <form method="post" action="${escapeHtml(actionUrl)}">
 <input type="hidden" name="confirm" value="disconnect">
 <input type="hidden" name="disconnect_token" value="${escapeHtml(token)}">
