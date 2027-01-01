@@ -27,12 +27,12 @@ async function main(){
     &&e.GITHUB_ACTOR===e.GITHUB_REPOSITORY_OWNER&&e.GITHUB_TRIGGERING_ACTOR===e.GITHUB_REPOSITORY_OWNER
     &&RUN.test(e.GITHUB_RUN_ID||'')&&e.GITHUB_JOB==='operate'&&e.GITHUB_WORKFLOW_REF===REPO+'/'+WORKFLOW+'@refs/heads/'+e.GITHUB_REF_NAME
     &&e.EVENT_CREATED==='false'&&e.EVENT_FORCED==='false'&&e.DEPLOY_ENABLED==='true'
-    &&e.GITHUB_REF_NAME==='release/private-crm-stored-photo-one-operator'
+    &&e.GITHUB_REF_NAME==='release/private-crm-rc1835-stored-photo-one-operator'
     &&SHA.test(e.APPROVED_SHA||'')&&SHA.test(e.GITHUB_SHA||'')&&e.APPROVED_SHA!==e.GITHUB_SHA,'owner operation refused');
   // The protected existing workflow must also verify marker parent/tree,
   // canonical exact SHA, normal CI, actual migrated 503, and environment gate.
   const hash=createHash('sha256').update(raw).digest('hex');
-  need(e.PHOTO_STORED_APPROVAL==='STORED_PHOTO_ONE source='+e.APPROVED_SHA+' marker='+e.GITHUB_SHA+' payload='+hash+' run='+e.GITHUB_RUN_ID,
+  need(e.PHOTO_STORED_APPROVAL==='STORED_PHOTO_ONE source='+e.APPROVED_SHA+' marker='+e.GITHUB_SHA+' payload='+hash,
     'exact protected approval absent');
   need(e.SUPABASE_URL===DB&&/^sb_secret_[A-Za-z0-9_-]+$/.test(e.SUPABASE_SECRET_KEY||''),'backend target refused');
   let p;try{p=JSON.parse(raw);}catch{throw new Error('payload refused');}
@@ -49,8 +49,19 @@ async function main(){
     const r=await fetch('https://api.github.com/repos/'+REPO+'/'+path,{headers:{Authorization:'Bearer '+e.GH_TOKEN,Accept:'application/vnd.github+json'},redirect:'error',signal:AbortSignal.timeout(15000)});
     need(r.ok,'run metadata refused');return r.json();
   }
-  const run=await github('actions/runs/'+e.GITHUB_RUN_ID);
-  need(String(run.id)===e.GITHUB_RUN_ID&&run.head_sha===e.GITHUB_SHA&&run.head_branch===e.GITHUB_REF_NAME&&run.path===WORKFLOW&&run.event==='push'&&run.run_attempt===1&&run.status==='in_progress'&&run.actor?.login===e.GITHUB_REPOSITORY_OWNER&&run.triggering_actor?.login===e.GITHUB_REPOSITORY_OWNER,'actual owner run refused');
+  const exactRun=run=>String(run?.id)===e.GITHUB_RUN_ID&&run.head_sha===e.GITHUB_SHA&&run.head_branch===e.GITHUB_REF_NAME&&run.path===WORKFLOW&&run.event==='push'&&run.run_attempt===1&&run.status==='in_progress'&&run.actor?.login===e.GITHUB_REPOSITORY_OWNER&&run.triggering_actor?.login===e.GITHUB_REPOSITORY_OWNER;
+  async function soleOwnerRun(){
+    // Preapproved immutable marker, NOT a run ID that is unknown until push.
+    // Include every conclusion (even canceled/failed) to detect reuse.
+    const q=new URLSearchParams({head_sha:e.GITHUB_SHA,branch:e.GITHUB_REF_NAME,event:'push',per_page:'100'});
+    const history=await github('actions/workflows/private-stored-photo-one-operator.yml/runs?'+q);
+    need(history.total_count===1&&Array.isArray(history.workflow_runs)&&history.workflow_runs.length===1&&exactRun(history.workflow_runs[0]),'marker run is not unique');
+    need(exactRun(await github('actions/runs/'+e.GITHUB_RUN_ID)),'actual owner run refused');
+    const [release,canonical]=await Promise.all([github('git/ref/heads/'+e.GITHUB_REF_NAME),github('git/ref/heads/agent/platform-telegram-self-service')]);
+    need(release.object?.sha===e.GITHUB_SHA&&canonical.object?.sha===e.APPROVED_SHA,'owner marker or canonical moved');
+    return true;
+  }
+  await soleOwnerRun();
   const receipt=JSON.stringify({schema:1,kind:'vishar-stored-photo-consumed',run_id:e.GITHUB_RUN_ID,attempt:1,source:e.APPROVED_SHA,marker:e.GITHUB_SHA,payload_sha256:hash});
   const name='stored-photo-consumed-'+e.GITHUB_RUN_ID;
   const artifacts=await github('actions/runs/'+e.GITHUB_RUN_ID+'/artifacts?name='+name+'&per_page=100');
@@ -100,7 +111,8 @@ async function main(){
   let produced=null,originalGets=0;
   const guardedFetch=async (url,options)=>{
     if(options?.method==='GET'){
-      need(++originalGets===1&&url===DB+'/storage/v1/object/authenticated/crm-files/'+before.path.split('/').map(encodeURIComponent).join('/'),'source GET not exact');
+      need(++originalGets===1&&url===DB+'/storage/v1/object/authenticated/crm-files/'+before.path.split('/').map(encodeURIComponent).join('/')&&Date.parse(p.expires_at)>Date.now(),'source GET not exact');
+      await soleOwnerRun();
     }
     return fetch(url,options);
   };

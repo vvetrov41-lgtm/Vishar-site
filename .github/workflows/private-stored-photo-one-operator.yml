@@ -2,7 +2,7 @@ name: Private stored photo one owner operator
 on:
   push:
     branches:
-      - 'release/private-crm-stored-photo-one-operator'
+      - 'release/private-crm-rc1835-stored-photo-one-operator'
 permissions:
   contents: read
   actions: read
@@ -31,7 +31,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == vvetrov41-lgtm/Vishar-site && "$GITHUB_REF_NAME" == release/private-crm-stored-photo-one-operator ]]
+          [[ "$GITHUB_REPOSITORY" == vvetrov41-lgtm/Vishar-site && "$GITHUB_REF_NAME" == release/private-crm-rc1835-stored-photo-one-operator ]]
           [[ "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_RUN_ATTEMPT" == 1 && "$EVENT_CREATED" == false && "$EVENT_FORCED" == false && "$DEPLOY_ENABLED" == true ]]
           [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != "$APPROVED_SHA" && "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
           [[ "$(git rev-list --parents -n 1 "$GITHUB_SHA")" == "$GITHUB_SHA $APPROVED_SHA" && "$(git rev-parse "$GITHUB_SHA^{tree}")" == "$(git rev-parse "$APPROVED_SHA^{tree}")" ]]
@@ -43,7 +43,7 @@ jobs:
           echo '5aa223dc40b20414b4e7e580a3a3173f97ad4d97a1afa908bec4f1e143719710  package-lock.json' | sha256sum -c --status
           echo 'da9275523c75fd87f0a67a4b4fe3168c28e349683037c462d4f7f79bc3a9f97f  supabase/function-manifest.tsv' | sha256sum -c --status
           echo '5f116dfea3f4bf1a76340b8ed86a442c3337dffc55ef97ff0d7a0625fb289361  supabase/migrations/20270101163300_stored_enquiry_image_derivatives.sql' | sha256sum -c --status
-          echo 'cbf937d27a38df2d7987804f879304baf23305f77d4bdaf02a6511101ee72c07  scripts/private-stored-photo-one-operator.mjs' | sha256sum -c --status
+          echo 'a71f9ac8ba4cec2908c51d0e3a0dc2381f5e01abc19c51030b7dc1dbf5d66acf  scripts/private-stored-photo-one-operator.mjs' | sha256sum -c --status
           gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&event=push&per_page=100" --jq '.workflow_runs[]|{name,head_sha,head_branch,status,conclusion}' | jq -s . > "$RUNNER_TEMP/stored-photo-ci.json"
           for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation' 'Vishar skills integrity'; do
             jq -e --arg name "$workflow" --arg sha "$APPROVED_SHA" '[.[]|select(.name==$name and .head_sha==$sha and .head_branch=="agent/platform-telegram-self-service")] | length>0 and all(.status=="completed" and .conclusion=="success")' "$RUNNER_TEMP/stored-photo-ci.json" >/dev/null
