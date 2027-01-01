@@ -12,6 +12,7 @@
 
 import { createSupabaseClient } from './supabase.js';
 import { createStorageClient } from './storage.js';
+import { storeLeasedEnquiryDerivative, cleanupStoredEnquiryDerivative } from './mcp-stored-image.js';
 import { isDailyQuotaFailure, runModelTask } from './ai/router.js';
 import { MAX_IMAGE_BYTES } from './ai/tasks.js';
 import {
@@ -451,11 +452,19 @@ async function processReferenceImageJob(env, job, supabase, runTask, deps) {
     routed, outcome, errorCode, imageCount: routed ? 1 : 0,
   });
 
+  let derivativePrepared = null;
+  if (env?.CRM_STORED_ENQUIRY_DERIVATIVE_ENABLED === 'true' && deps.storedImagePreviewer) {
+    try { derivativePrepared = await supabase.rpc('service_prepare_enquiry_derivative', {p_job_id:job.job_id,p_lease_token:job.lease_token}); } catch { /* original vision job unchanged */ }
+  }
   const image = await loadPrivateImage(env, storagePath, { ...deps, supabase });
   if (image.error) {
     return { outcome: 'failed', errorCode: image.error, aiRun: telemetry(null, 'failed', image.error) };
   }
 
+  if (derivativePrepared?.path === storagePath) {
+    try { await storeLeasedEnquiryDerivative({db:supabase,job,mimeType,sourceBase64:image.dataBase64,previewer:deps.storedImagePreviewer,prepared:derivativePrepared}); }
+    catch { /* original vision job unchanged; private reservation remains fenced */ }
+  }
   const model = await runTask(
     env,
     VISION_TASK,
@@ -559,6 +568,14 @@ export async function drainCrmAgent(env, { limit = 2, ...deps } = {}) {
       const outcome = await processCrmAgentJob(env, job, { ...deps, supabase, quotaExhausted });
       if (outcome?.errorCode === QUOTA_EXHAUSTED) quotaExhausted = true;
       outcomes.push(outcome);
+    }
+    // Existing drain: at most one stale/orphan copy, no new queue or provider.
+    // Separate OFF switch; an uncertain claimed cleanup is never replayed.
+    if (env?.CRM_STORED_ENQUIRY_DERIVATIVE_CLEANUP_ENABLED === 'true') {
+      try {
+        const c=await supabase.rpc('service_pick_enquiry_derivative_cleanup',{});
+        if (c?.path && c?.sha256) await cleanupStoredEnquiryDerivative({db:supabase,path:c.path,digest:c.sha256,fetchImpl:deps.fetchImpl??fetch});
+      } catch { /* independent exact cleanup; never masks existing job outcomes */ }
     }
     return { processed: outcomes.length, outcomes };
   } catch {

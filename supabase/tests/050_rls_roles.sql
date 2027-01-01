@@ -1041,6 +1041,23 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Stored enquiry JPEG, exact actor read and backend-only derivative custody.
+  ('public.service_prepare_enquiry_derivative(uuid,uuid)', false, false, true),
+  ('crm_private.reserve_enquiry_derivative(jsonb,jsonb,text,integer)', false, false, false),
+  ('crm_private.finalize_enquiry_derivative(jsonb,jsonb,text,integer)', false, false, false),
+  ('public.service_prepare_completed_enquiry_derivative(uuid,uuid,uuid,text)', false, false, true),
+  ('public.service_reserve_enquiry_derivative(uuid,uuid,jsonb,text,integer)', false, false, true),
+  ('public.service_reserve_completed_enquiry_derivative(uuid,uuid,uuid,text,jsonb,text,integer)', false, false, true),
+  ('public.service_finalize_enquiry_derivative(uuid,uuid,jsonb,text,integer)', false, false, true),
+  ('public.service_finalize_completed_enquiry_derivative(uuid,uuid,uuid,text,jsonb,text,integer)', false, false, true),
+  -- 045 hides all gpt_* authenticated grants until 1835 restores the migrated surface.
+  ('public.gpt_resolve_stored_enquiry_derivative(text,uuid,uuid)', false, false, false),
+  ('crm_private.stored_enquiry_derivative_readable(text)', false, true, false),
+  ('public.service_claim_enquiry_derivative_cleanup(text,text)', false, false, true),
+  ('public.service_confirm_enquiry_derivative_cleanup(text,text)', false, false, true),
+  ('public.service_pick_enquiry_derivative_cleanup()', false, false, true),
+  ('public.service_verify_enquiry_derivative_cleanup(text,text,uuid,timestamp with time zone)', false, false, true),
+
   -- Reel insights: the Instagram connector service only.
   ('public.service_register_reel_post(uuid,text,timestamp with time zone,text,text,text)', false, false, true),
   ('public.service_record_reel_graduation(uuid,text,timestamp with time zone)', false, false, true),

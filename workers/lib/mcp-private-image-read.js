@@ -1,5 +1,6 @@
 // Unmounted read adapter. The resolver and Storage must both use the
 // current actor's own JWT; the connector must never supply a Storage path.
+import { readStoredEnquiryDerivative, STORED_ORIGINAL_CAP } from './mcp-stored-image.js';
 import { readImageBytes, McpImageContentError } from './mcp-image-content.js';
 import { base64, displayedSize, parseImageHeader, McpPreviewError } from './mcp-image-preview.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -88,7 +89,7 @@ function checkedLocator(value, source, parentId, imageId) {
 }
 
 export async function readPrivateMcpImage({
-  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null, canary = null
+  supabaseUrl, publishableKey, accessToken, source, parentId, imageId, maxBytes, previewer = null, lease = null, canary = null, storedDerivative = false
 }, fetchImpl = fetch) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(supabaseUrl || '') ||
       typeof publishableKey !== 'string' || !publishableKey || publishableKey.startsWith('sb_secret_') ||
@@ -110,6 +111,10 @@ export async function readPrivateMcpImage({
   try {
     const locator = await resolve();
     const oversized = locator.byte_size > maxBytes;
+    if (oversized && storedDerivative && source === 'enquiry' && !previewer && !canary && maxBytes === STORED_ORIGINAL_CAP && lease) {
+      lease.acquire();
+      return await readStoredEnquiryDerivative({supabaseUrl,headers,args:JSON.parse(args),original:locator,resolveOriginal:resolve,fetchImpl});
+    }
     // The canary only ever applies where today's answer is a refusal, and only
     // under the caller's lease and with a complete object identity.
     const permitted = oversized && !previewer && canary?.stillAllowed?.() === true && lease &&
