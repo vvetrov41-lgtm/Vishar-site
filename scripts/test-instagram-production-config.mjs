@@ -267,5 +267,42 @@ await asyncTest('operator responses get CRM CORS while Meta routes do not', asyn
   assert.equal(webhook.headers.get('access-control-allow-origin'), null);
 });
 
+await asyncTest('protected internal CRM origin can preflight and reaches existing auth; all other origins remain refused', async () => {
+  const origin = 'https://app.vishartattoo.com';
+  const env = {
+    VISHAR_ENVIRONMENT: 'production',
+    SUPABASE_URL: 'https://vfjexhfdbrjmuxfdvbdx.supabase.co',
+    SUPABASE_SECRET_KEY: ['sb', 'secret', 'synthetic_value_for_tests'].join('_'),
+    SUPABASE_PUBLISHABLE_KEY: ['sb', 'publishable', 'synthetic_value_for_tests'].join('_'),
+    INSTAGRAM_APP_ID: '123456789012345', INSTAGRAM_APP_SECRET: 'synthetic-instagram-app-secret',
+    INSTAGRAM_TOKEN_ENCRYPTION_KEY: 'A'.repeat(43), INSTAGRAM_WEBHOOK_VERIFY_TOKEN: 'synthetic-instagram-verify-token',
+    INSTAGRAM_OAUTH_ENABLED: 'true', INSTAGRAM_INSIGHTS_ENABLED: 'true',
+    INSTAGRAM_OAUTH_STATE: {}, INSTAGRAM_OAUTH_TOKENS: {},
+  };
+  for (const [route, method] of [['status','GET'],['start','POST'],['disconnect','POST']]) {
+    const url = 'https://instagram.vishartattoo.com/v1/connections/' + route;
+    const preflight = await instagramEntry.fetch(new Request(url, { method: 'OPTIONS', headers: {
+      origin, 'access-control-request-method':method, 'access-control-request-headers':'authorization, content-type',
+    }}),env,{});
+    assert.equal(preflight.status,204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'),origin);
+    const unauth = await instagramEntry.fetch(new Request(url,{ method, headers:{origin} }),env,{});
+    assert.equal(unauth.status,401);
+    assert.deepEqual(await unauth.json(),{error:'session_required'});
+    assert.equal(unauth.headers.get('access-control-allow-origin'),origin);
+  }
+  for(const bad of ['https://app.vishartattoo.com.evil.example','http://app.vishartattoo.com','null']){
+    const denied=await instagramEntry.fetch(new Request('https://instagram.vishartattoo.com/v1/connections/start',{
+      method:'OPTIONS',headers:{origin:bad,'access-control-request-method':'POST','access-control-request-headers':'authorization'},
+    }),env,{});
+    assert.equal(denied.status,403);
+    assert.equal(denied.headers.get('access-control-allow-origin'),null);
+  }
+  const badHeader=await instagramEntry.fetch(new Request('https://instagram.vishartattoo.com/v1/connections/start',{
+    method:'OPTIONS',headers:{origin,'access-control-request-method':'POST','access-control-request-headers':'authorization, x-custom'},
+  }),env,{});
+  assert.equal(badHeader.status,403);
+});
+
 console.log(`instagram production config: ${passes} passed, ${failures} failed`);
 if (failures > 0) process.exit(1);
