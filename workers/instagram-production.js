@@ -837,7 +837,7 @@ function reelStoreFailure(error) {
  * Same authorization as the other operator routes. It never contacts Meta or
  * opens the token vault, and a receipt has no field for a caption or client.
  * It shares the schedule's flags, because it has nothing to serve without it,
- * and its RPCs are likewise absent from the Supabase allow-list for now.
+ * with the connector's exact service-only RPC admission.
  */
 async function reelReceipts(request, url, env, db) {
   if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
@@ -902,9 +902,8 @@ async function reelReceipts(request, url, env, db) {
 /**
  * Same-age Reel readings on the shared scheduler's maintenance call.
  *
- * Needs both flags. The two RPCs exist only as a draft (specs/reel-insights),
- * and are deliberately absent from the Supabase allow-list, so with the flags
- * on this still stops at the first call and reads nothing.
+ * Needs both flags. The service-only RPCs are mounted in the canonical migration;
+ * no provider authorization or collection is enabled by this source change.
  */
 async function runInsightsSchedule(env, db = null, fetchImpl = fetch) {
   if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') return null;

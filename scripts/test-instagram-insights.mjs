@@ -53,6 +53,8 @@ globalThis.fetch = async (input, init = {}) => {
   if (url.pathname === '/auth/v1/user') return respond(200, { id: 'c1111111-1111-4111-8111-111111111111' });
   if (url.pathname.startsWith('/rest/v1/rpc/')) {
     rpcs.push(url.pathname.slice(13));
+    if (rpcs.at(-1) === 'service_claim_reel_insights') return respond(200, []);
+    if (rpcs.at(-1) === 'service_list_reel_insights') return respond(200, stored);
     const artist = ARTISTS.find(({ id }) => id === JSON.parse(init.body).p_artist_id);
     if (!managed.includes(artist.id)) return respond(403, { code: '42501' });
     return respond(200, [{ artist_id: artist.id, artist_slug: artist.slug, integration_key: `${artist.slug}-instagram`, instagram_user_id: artist.account, is_enabled: enabled }]);
@@ -214,8 +216,11 @@ assert.deepEqual(recorded, [['claim-vladimir', 'v25.0', VLADIMIR.account], ['cla
 slots = [slot(VLADIMIR, 24, KRISTINA.account)];
 assert.deepEqual((await tick()).codes, ['instagram_reconnect_required']);
 assert.deepEqual([graph, recorded], [[], []], 'the vault token must belong to the claimed account');
-// The real client refuses the RPCs until their migration and allow-list entry exist.
-assert.equal(await __testing.runInsightsSchedule({ ...env, ...both }), null);
+// The real client can claim an empty queue only through the reviewed RPC.
+rpcs = [];
+assert.deepEqual(await __testing.runInsightsSchedule({ ...env, ...both }), { claimed: 0, recorded: 0, empty: 0, failed: 0, codes: [] });
+assert.deepEqual(rpcs, ['service_claim_reel_insights']);
+assert.deepEqual(graph, []);
 console.log = log;
 
 // Receipts and stored readings: off without both flags, artist-bound, no vault, no Meta.
@@ -291,13 +296,13 @@ for (const [pgcode, status, error] of [['23505', 409, 'reel_receipt_conflict'], 
   failure = pgcode;
   assert.deepEqual(await reels('POST', receipt), [status, { error }]);
 }
-// Through the deployed entry point: even with both flags on, the real client refuses the RPC for now.
+// Through the actual entry point with synthetic authorized data, use the exact mounted list RPC.
 rpcs = [];
-const inert = await worker.fetch(new Request(`https://instagram.vishartattoo.com/v1/insights/reels?artist_id=${VLADIMIR.id}`, {
+const mounted = await worker.fetch(new Request(`https://instagram.vishartattoo.com/v1/insights/reels?artist_id=${VLADIMIR.id}`, {
   headers: { authorization: `Bearer ${SESSION}` },
 }), { ...env, ...both }, {});
-assert.deepEqual([inert.status, await inert.json()], [503, { error: 'reel_insights_unavailable' }]);
-assert.deepEqual(rpcs, ['service_authorize_instagram_connection']);
+assert.deepEqual([mounted.status, await mounted.json()], [200, { readings: stored }]);
+assert.deepEqual(rpcs, ['service_authorize_instagram_connection', 'service_list_reel_insights']);
 assert.deepEqual(writes, [], 'the token vault is never written');
 console.warn = warn;
 console.log('instagram reel insights: ok');

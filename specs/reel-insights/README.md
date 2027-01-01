@@ -1,7 +1,8 @@
-# Reel insights: draft database contract
+# Reel insights: mounted dormant database contract
 
-`candidate.sql` is a draft. It is not in `supabase/migrations`, reserves no
-migration number and changes no release manifest. Nothing here is deployed.
+`candidate.sql` retains the reviewed design. The same SQL is mounted in migration
+`20270101143822_reel_insights_schedule.sql`; the production scheduler remains off.
+Actual provider scope and release require verification.
 
 It stores the published Reels of each artist and one reading per Reel at 24, 72
 and 168 hours, for the scheduled path in the Instagram Worker
@@ -60,11 +61,7 @@ It applies all tracked migrations, the draft and its test to a throwaway local
 PostgreSQL 16 cluster. Two concurrent sessions and hosted PostgreSQL 17 are not
 covered.
 
-## Before this becomes a migration
+## Release status
 
-1. Agree a version after transfer proof (`20261231140000`), which took 498.
-2. Move the SQL under a fresh version, convert the test to pgTAP, and update the
-   function and release manifests.
-3. Add the claim and record functions to the Worker's allow-list and its test.
-   Add the register, graduation, delete and list functions for the route
-   `/v1/insights/reels`, which is already in the Worker and off.
+Mounted migration 501 and the connector-specific allow-list, with both flags off.
+Do not enable until production admission and Meta insights scope are established.

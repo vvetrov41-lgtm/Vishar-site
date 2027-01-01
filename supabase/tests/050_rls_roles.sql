@@ -1041,6 +1041,14 @@ insert into expected_function_acl values
   ('public.service_claim_meta_booking_diagnostic_delivery(uuid)', false, false, true),
   ('public.service_ack_meta_booking_diagnostic_delivery(uuid,uuid,boolean,boolean,text)', false, false, true),
 
+  -- Reel insights: the Instagram connector service only.
+  ('public.service_register_reel_post(uuid,text,timestamp with time zone,text,text,text)', false, false, true),
+  ('public.service_record_reel_graduation(uuid,text,timestamp with time zone)', false, false, true),
+  ('public.service_delete_reel_post(uuid,text)', false, false, true),
+  ('public.service_claim_reel_insights(integer)', false, false, true),
+  ('public.service_record_reel_insights(uuid,text,jsonb)', false, false, true),
+  ('public.service_list_reel_insights(uuid)', false, false, true),
+
   -- Transfer proof classification is backend only; manual assignment requires finance permission.
   ('public.service_record_transfer_proof_classification(uuid,text,numeric,text,date,text,text)', false, false, true),
   ('public.service_enqueue_transfer_proof_job(uuid,timestamp with time zone)', false, false, true),

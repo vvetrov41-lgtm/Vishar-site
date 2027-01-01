@@ -24,6 +24,8 @@ for file in "$ROOT"/supabase/migrations/*.sql; do
   sql < "$file" >/dev/null 2>"$WORK/error" || { echo "FAILED $(basename "$file")" >&2; tail -5 "$WORK/error" >&2; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l)"
-sql < "$ROOT/specs/reel-insights/candidate.sql"
+if [ ! -f "$ROOT/supabase/migrations/20270101143822_reel_insights_schedule.sql" ]; then
+  sql < "$ROOT/specs/reel-insights/candidate.sql"
+fi
 sql < "$ROOT/specs/reel-insights/candidate-test.sql"
 echo 'reel insights candidate: ok'
