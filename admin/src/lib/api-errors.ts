@@ -344,6 +344,8 @@ export const API_MESSAGES = {
   'The booking source was not created.': 'Источник записи не создан.',
   'The CRM is not configured.': 'CRM не настроена.',
   'Reels insights consent is not available for this Instagram connection.': 'Разрешение на статистику Reels пока недоступно для этого подключения Instagram.',
+  'The Instagram connector returned invalid Reel statistics.': 'Коннектор Instagram вернул некорректную статистику Reel.',
+  'Enter a numeric Reel media ID.': 'Введите числовой ID Reel.',
   'The Instagram connector is not configured in this build.': 'Коннектор Instagram не настроен в этой сборке.',
   'The lifecycle execution was not retried.': 'Запуск автоматизации не повторён.',
   'The lifecycle rule timing was not changed.': 'Время срабатывания правила не изменено.',

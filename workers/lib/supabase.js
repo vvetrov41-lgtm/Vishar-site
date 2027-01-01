@@ -127,6 +127,7 @@ export const CRM_AGENT_RPCS = new Set([
   'service_complete_client_ai_state_job',
   'service_complete_reference_image_job',
   'service_prepare_enquiry_derivative',
+  'service_prepare_new_enquiry_derivative',
   'service_reserve_enquiry_derivative',
   'service_finalize_enquiry_derivative',
   'service_prepare_completed_enquiry_derivative',
