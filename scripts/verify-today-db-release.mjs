@@ -334,6 +334,19 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Bounded Web Push content: exact 501 -> 502 suffix only; never combine pending 501.
+  const webPushContentVersion='20270101145600';
+  if(local.includes(webPushContentVersion)&&!remote.includes(webPushContentVersion)){
+    if(rows.length!==502||local.length!==502||remote.length!==501
+      || local.at(-1)!==webPushContentVersion||remote.at(-1)!=='20270101143822'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<501?local[i]:''))
+      || sha256(remote.join(','))!=='a36fc0debf41a04b3897ea2a4c64cbac55ee5f01f26ae778ec20c41694f0e504'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101145600_web_push_content.sql',import.meta.url)))!=='8b81344854394893fd8edeb68d7e1509a54f50d0ef101c6ae99017c486875542')
+      throw new Error('Web Push content release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [webPushContentVersion];
+  }
   // Reel insights storage (dormant): exact 500 -> 501 suffix only.
   const reelInsightsVersion='20270101143822';
   if(local.includes(reelInsightsVersion)&&!remote.includes(reelInsightsVersion)){

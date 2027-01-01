@@ -1278,7 +1278,7 @@ public.service_web_push_purge()	4c0f51847be7ce474935b2ea6b37a6a10f53560dc158a27c
 public.service_web_push_register(p_profile uuid, p_artist uuid, p_session uuid, p_aal text, p_endpoint_sha text, p_cipher text, p_key_version uuid)	bf00e51037a93153c9abfb38b6f3b7f8ace55a67529f8163a0e31118d3fb99ca
 public.service_web_push_reserve()	c595d30ed72305c285817a1c53ebdf619b9bdd0070ae7fb7129989b4e9c78bc7
 public.service_web_push_revoke(p_profile uuid, p_artist uuid, p_session uuid, p_aal text, p_device uuid, p_version uuid, p_endpoint_sha text)	75b6944bbbf5e800470dc28a967fadc12b04435e663fe888fe6b3800c2eb7e16
-public.service_web_push_spend(p_lease uuid, p_device uuid, p_version uuid, p_profile uuid, p_artist uuid, p_notification uuid)	c19bc55403eaf823108cdb05cb7265cef66cedd31c46944deae02b7e9b26f2ad
+public.service_web_push_spend(p_lease uuid, p_device uuid, p_version uuid, p_profile uuid, p_artist uuid, p_notification uuid)	f53250409571c6ea37d504f4d1c02d414d69b3c967f87b3ad9013344247a9539
 public.service_web_push_terminal(p_lease uuid, p_device uuid, p_version uuid, p_profile uuid, p_artist uuid, p_notification uuid, p_state text)	d51d625e77675ade6f2e4e1af4d4764baf4e3592a1828e0280a54f93fd4dfa5f
 public.session_is_calendar_eligible(p_status session_status)	23554ed9a2c3a5c8ed2c86b577fdf00294a502bdb999cf00a1fcee78f102879a
 public.set_appointment_price(p_appointment_id uuid, p_price numeric)	d3b73e5c8a9b051b445ce2248f45f5150c15f4c3b1cbc655bc35f5d0077b6838
