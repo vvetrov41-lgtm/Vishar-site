@@ -1046,6 +1046,7 @@ insert into expected_function_acl values
 
   -- Stored enquiry JPEG, exact actor read and backend-only derivative custody.
   ('public.service_prepare_enquiry_derivative(uuid,uuid)', false, false, true),
+  ('public.service_prepare_new_enquiry_derivative(uuid,uuid,timestamptz)', false, false, true),
   ('crm_private.reserve_enquiry_derivative(jsonb,jsonb,text,integer)', false, false, false),
   ('crm_private.finalize_enquiry_derivative(jsonb,jsonb,text,integer)', false, false, false),
   ('public.service_prepare_completed_enquiry_derivative(uuid,uuid,uuid,text)', false, false, true),

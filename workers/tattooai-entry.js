@@ -11,7 +11,7 @@
 import tattooai from './tattooai.js';
 import { dispatchLeadMagnet, isLeadMagnetRoute } from './lib/lead-magnets/routes.mjs';
 import { drainEnquiryAi } from './lib/enquiry-ai.js';
-import { convergeClientAiBriefs, drainCrmAgent, recordAttentionShadow, runRetentionDryRun } from './lib/crm-agent.js';
+import { convergeClientAiBriefs, drainCrmAgent, recordAttentionShadow, runRetentionDryRun, storedDerivativeCutoff } from './lib/crm-agent.js';
 import {
   RequestError,
   getCorsHeaders,
@@ -229,7 +229,7 @@ async function handleInternalCrmAgentDrain(request, env) {
   if (request.method !== 'POST') return new Response('Not found', { status: 404 });
 
   let storedImagePreviewer = null;
-  if (env?.CRM_STORED_ENQUIRY_DERIVATIVE_ENABLED === 'true') {
+  if (storedDerivativeCutoff(env)) {
     try {
       const [{createImagePreviewer},{imageCodecs}] = await Promise.all([
         import('./lib/mcp-image-preview.js'),import('./lib/mcp-image-codecs.js')]);
