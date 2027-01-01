@@ -12,7 +12,7 @@
 
 import { createSupabaseClient } from './supabase.js';
 import { createStorageClient } from './storage.js';
-import { storeLeasedEnquiryDerivative, cleanupStoredEnquiryDerivative } from './mcp-stored-image.js';
+import { storeLeasedEnquiryDerivative, cleanupStoredEnquiryDerivative, STORED_ORIGINAL_CAP } from './mcp-stored-image.js';
 import { isDailyQuotaFailure, runModelTask } from './ai/router.js';
 import { MAX_IMAGE_BYTES } from './ai/tasks.js';
 import {
@@ -47,6 +47,20 @@ const SIGNED_URL_SECONDS = 60;
 
 export const enabled = (env) => env?.CRM_AGENT_ENABLED === 'true';
 export const visionEnabled = (env) => env?.CRM_AGENT_VISION_ENABLED === 'true';
+
+// New-photo generation is OFF until an explicit UTC activation cutoff and
+// the existing independent physical-cleanup path are both admitted. The floor
+// is this source candidate's creation boundary, not an activation timestamp.
+const STORED_INCOMING_FLOOR = Date.parse('2027-01-01T20:06:00.000Z');
+export function storedDerivativeCutoff(env, now = Date.now()) {
+  const value = env?.CRM_STORED_ENQUIRY_DERIVATIVE_RECEIVED_AFTER;
+  if (env?.VISHAR_ENVIRONMENT !== 'production' || env?.CRM_STORED_ENQUIRY_DERIVATIVE_ENABLED !== 'true'
+      || env?.CRM_STORED_ENQUIRY_DERIVATIVE_CLEANUP_ENABLED !== 'true'
+      || typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return null;
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) && Number.isFinite(now) && stamp >= STORED_INCOMING_FLOOR && stamp <= now
+      && new Date(stamp).toISOString() === value ? value : null;
+}
 
 const clamp = (value, max) => (typeof value === 'string' ? value.slice(0, max) : undefined);
 
@@ -453,8 +467,16 @@ async function processReferenceImageJob(env, job, supabase, runTask, deps) {
   });
 
   let derivativePrepared = null;
-  if (env?.CRM_STORED_ENQUIRY_DERIVATIVE_ENABLED === 'true' && deps.storedImagePreviewer) {
-    try { derivativePrepared = await supabase.rpc('service_prepare_enquiry_derivative', {p_job_id:job.job_id,p_lease_token:job.lease_token}); } catch { /* original vision job unchanged */ }
+  const receivedAfter = storedDerivativeCutoff(env);
+  const inputBytes = job?.input?.byte_size;
+  if (receivedAfter && typeof deps.storedImagePreviewer === 'function' && Number.isSafeInteger(inputBytes)
+      && inputBytes > STORED_ORIGINAL_CAP && inputBytes <= 4 * 1024 * 1024) {
+    // The backend checks first manifest receipt/upload and absence of *any*
+    // exact registry identity before codec work. Never fall back to the old
+    // unrestricted prepare or requeue an existing vision job.
+    try { derivativePrepared = await supabase.rpc('service_prepare_new_enquiry_derivative', {
+      p_job_id:job.job_id,p_lease_token:job.lease_token,p_received_after:receivedAfter,
+    }); } catch { /* original vision job unchanged */ }
   }
   const image = await loadPrivateImage(env, storagePath, { ...deps, supabase });
   if (image.error) {
@@ -462,7 +484,7 @@ async function processReferenceImageJob(env, job, supabase, runTask, deps) {
   }
 
   if (derivativePrepared?.path === storagePath) {
-    try { await storeLeasedEnquiryDerivative({db:supabase,job,mimeType,sourceBase64:image.dataBase64,previewer:deps.storedImagePreviewer,prepared:derivativePrepared}); }
+    try { await storeLeasedEnquiryDerivative({db:supabase,job,mimeType,sourceBase64:image.dataBase64,previewer:deps.storedImagePreviewer,prepared:derivativePrepared,fetchImpl:deps.fetchImpl??fetch}); }
     catch { /* original vision job unchanged; private reservation remains fenced */ }
   }
   const model = await runTask(
