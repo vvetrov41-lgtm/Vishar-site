@@ -141,12 +141,28 @@ await test('the kill switch hides the route', async () => {
   assert.equal(response.status, 404);
 });
 
-await test('CORS is granted to the CRM origin only', async () => {
-  const ok = await handleEnquiryTranslationRequest(request('OPTIONS'), env, { supabase: fakeDb(claimed) });
-  assert.equal(ok.status, 204);
-  assert.equal(ok.headers.get('Access-Control-Allow-Origin'), 'https://crm.vishartattoo.com');
-  const other = await handleEnquiryTranslationRequest(request('OPTIONS', 'https://vishartattoo.com'), env, { supabase: fakeDb(claimed) });
-  assert.equal(other.headers.get('Access-Control-Allow-Origin'), null);
+await test('exact dual CRM CORS on preflight and simple POST, without provider call or other origin exposure', async () => {
+  const db = fakeDb({status:'not_claimed'});
+  for (const origin of ['https://crm.vishartattoo.com','https://app.vishartattoo.com']) {
+    const ok = await handleEnquiryTranslationRequest(request('OPTIONS', origin), env, {supabase:db});
+    assert.equal(ok.status,204);
+    assert.equal(ok.headers.get('Access-Control-Allow-Origin'),origin);
+    assert.equal(ok.headers.get('Vary'),'Origin');
+    const post=await handleEnquiryTranslationRequest(request('POST',origin),env,{supabase:db,runTask:()=>{throw Error('provider must not run');}});
+    assert.equal(post.status,200);
+    assert.equal(post.headers.get('Access-Control-Allow-Origin'),origin);
+    assert.deepEqual(await post.json(),{ok:true,status:'not_claimed'});
+  }
+  for (const origin of ['https://vishartattoo.com','https://app.vishartattoo.com.evil.example','http://app.vishartattoo.com','null']) {
+    const other=await handleEnquiryTranslationRequest(request('OPTIONS',origin),env,{supabase:db});
+    assert.equal(other.headers.get('Access-Control-Allow-Origin'),null);
+  }
+  // A simple no-credential POST was always independently claim-gated, not
+  // CORS-authenticated. No semantics change for non-admitted origins.
+  const otherPost=await handleEnquiryTranslationRequest(request('POST','https://example.test'),env,{supabase:db,runTask:()=>{throw Error('provider must not run');}});
+  assert.equal(otherPost.status,200);
+  assert.equal(otherPost.headers.get('Access-Control-Allow-Origin'),null);
+  assert.equal(db.calls.length,3);
 });
 
 await test('an unclaimable job answers not_claimed without calling a model', async () => {

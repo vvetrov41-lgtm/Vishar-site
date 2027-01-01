@@ -94,4 +94,29 @@ const failingEnv={...emailEnv,GMAIL_SERVICE:{drainApprovedEmailOutbox:async()=>{
 wakeAfterApprovedEmail(approvalRoute,approved,failingEnv,emailCtx);
 await emailWaits[1]; // Failure is caught; never rerun approval or send directly.
 assert.equal(emailDrains,1);
+// Exact internal browser surface: successful write hint, authenticated ingress,
+// preflight and same-origin reflection. No provider/real RPC in this fixture.
+const {createBookingWakeFetch}=await import('../admin/src/lib/booking-wake-fetch.ts');
+const {CRM_ORIGINS}=await import('../workers/lib/crm-origins.js');
+const internal='https://app.vishartattoo.com';
+for(const origin of CRM_ORIGINS){
+ const attempts=[];
+ const browserFetch=async(url,init)=>{attempts.push([url,init]);return Response.json({ok:true});};
+ const write=db+'/rest/v1/rpc/schedule_appointment';
+ await createBookingWakeFetch(db,origin,browserFetch)(write,{method:'POST',headers:{authorization:'Bearer a.b.c'}});
+ assert.equal(attempts.length,2);assert.equal(attempts[1][0],wakeUrl);
+ const options=await receiveWake(new Request(wakeUrl,{method:'OPTIONS',headers:{origin,'access-control-request-method':'POST','access-control-request-headers':'authorization'}}),env,now,upstream);
+ assert.equal(options.status,204);assert.equal(options.headers.get('access-control-allow-origin'),origin);
+ const response=await receiveWake(request('a.b.c',origin),env,now,upstream);
+ assert.equal(response.status,202);assert.equal(response.headers.get('access-control-allow-origin'),origin);
+ assert.equal((await receiveWake(request('bad',origin),env,now,upstream)).status,401);
+}
+for(const origin of ['https://app.vishartattoo.com.evil.example','http://app.vishartattoo.com','null']){
+ let count=0;const candidate=async()=>{count++;return Response.json({ok:true});};
+ await createBookingWakeFetch(db,origin,candidate)(db+'/rest/v1/rpc/schedule_appointment',{method:'POST',headers:{authorization:'Bearer a.b.c'}});
+ assert.equal(count,1);
+ const denied=await receiveWake(request('a.b.c',origin),env,now,upstream);
+ assert.equal(denied.status,403);assert.equal(denied.headers.get('access-control-allow-origin'),null);
+}
+assert.equal((await receiveWake(new Request(wakeUrl,{method:'OPTIONS',headers:{origin:internal,'access-control-request-method':'GET'}}),env,now,upstream)).status,403);
 console.log('outbox wake boundary tests passed');

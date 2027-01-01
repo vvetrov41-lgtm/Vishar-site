@@ -11,6 +11,7 @@
 // a notification or an alert.
 
 import { createSupabaseClient } from '../lib/supabase.js';
+import { CRM_ORIGINS } from '../lib/crm-origins.js';
 import { runModelTask } from '../lib/ai/router.js';
 import { buildAiRunRecord, recordAiRun } from '../lib/ai/telemetry.js';
 import {
@@ -35,8 +36,8 @@ export function isEnquiryTranslationPath(request) {
 function corsHeaders(request) {
   const origin = request.headers.get('Origin') || '';
   return {
-    ...(origin === CRM_ORIGIN ? {
-      'Access-Control-Allow-Origin': CRM_ORIGIN,
+    ...(CRM_ORIGINS.has(origin) ? {
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Methods': 'POST, OPTIONS',
       'Access-Control-Allow-Headers': 'Content-Type',
       'Access-Control-Max-Age': '600',

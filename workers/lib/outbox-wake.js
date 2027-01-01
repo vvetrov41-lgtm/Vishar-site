@@ -1,15 +1,15 @@
 // Wake hints are not jobs. Database leases, version and send-intent guards own
 // all effects. The public ingress takes the caller's existing CRM bearer and
 // obtains bounded, artist-scoped hints from a read-only RPC; no DB webhooks.
+import { CRM_ORIGINS } from './crm-origins.js';
 const HOST = 'outbox-wake.vishartattoo.com';
 const PATH = '/internal/outbox/wake';
-const CRM_ORIGIN = 'https://crm.vishartattoo.com';
 const DB_ORIGIN = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const LANES = new Set(['calendar','whatsapp','email','instagram']);
 const MAX_HINTS = 32;
 const BEARER = /^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 function enabled(env) { return env.VISHAR_ENVIRONMENT === 'production' && env.OUTBOX_WAKE_ENABLED === 'true'; }
-const json = (status,body,origin) => Response.json(body,{status,headers:{'cache-control':'no-store',...(origin===CRM_ORIGIN?{'access-control-allow-origin':CRM_ORIGIN,'vary':'Origin'}:{})}});
+const json = (status,body,origin) => Response.json(body,{status,headers:{'cache-control':'no-store',...(CRM_ORIGINS.has(origin)?{'access-control-allow-origin':origin,'vary':'Origin'}:{})}});
 export function parseWake(value,now=Date.now()){
   if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='due_ms,lane'
     ||!LANES.has(value.lane)||!Number.isSafeInteger(value.due_ms)||value.due_ms<now-600000||value.due_ms>now+300000)return null;
@@ -39,10 +39,10 @@ export async function receiveWake(request,env,now=Date.now(),fetchImpl=fetch){
   const url=new URL(request.url);
   const origin=request.headers.get('origin');
   if(url.protocol!=='https:'||url.hostname!==HOST||url.pathname!==PATH||url.search||url.hash||!enabled(env))return json(404,{ok:false},origin);
-  if(origin&&origin!==CRM_ORIGIN)return json(403,{ok:false});
+  if(origin&&!CRM_ORIGINS.has(origin))return json(403,{ok:false});
   if(request.method==='OPTIONS'){
-    if(origin!==CRM_ORIGIN||request.headers.get('access-control-request-method')!=='POST')return json(403,{ok:false},origin);
-    return new Response(null,{status:204,headers:{'access-control-allow-origin':CRM_ORIGIN,'access-control-allow-methods':'POST','access-control-allow-headers':'authorization','access-control-max-age':'600','vary':'Origin','cache-control':'no-store'}});
+    if(!CRM_ORIGINS.has(origin)||request.headers.get('access-control-request-method')!=='POST')return json(403,{ok:false},origin);
+    return new Response(null,{status:204,headers:{'access-control-allow-origin':origin,'access-control-allow-methods':'POST','access-control-allow-headers':'authorization','access-control-max-age':'600','vary':'Origin','cache-control':'no-store'}});
   }
   if(request.method!=='POST')return json(400,{ok:false},origin);
   const authorization=request.headers.get('authorization')||'';
