@@ -1,0 +1,112 @@
+name: Private stored photo one owner operator
+on:
+  push:
+    branches:
+      - 'release/private-crm-stored-photo-one-operator'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: vishar-crm-production-schema-worker-write
+  cancel-in-progress: false
+jobs:
+  operate:
+    if: github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.event.created == false && github.event.forced == false && github.event.before != '0000000000000000000000000000000000000000' && github.run_attempt == 1
+    environment: crm-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      APPROVED_SHA: ${{ github.event.before }}
+      EVENT_CREATED: ${{ github.event.created }}
+      EVENT_FORCED: ${{ github.event.forced }}
+      DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DEPLOY_ENABLED }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APPROVED_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify exact owner marker, canonical source and normal CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == vvetrov41-lgtm/Vishar-site && "$GITHUB_REF_NAME" == release/private-crm-stored-photo-one-operator ]]
+          [[ "$GITHUB_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_TRIGGERING_ACTOR" == "$GITHUB_REPOSITORY_OWNER" && "$GITHUB_RUN_ATTEMPT" == 1 && "$EVENT_CREATED" == false && "$EVENT_FORCED" == false && "$DEPLOY_ENABLED" == true ]]
+          [[ "$APPROVED_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" != "$APPROVED_SHA" && "$(git rev-parse HEAD)" == "$APPROVED_SHA" ]]
+          [[ "$(git rev-list --parents -n 1 "$GITHUB_SHA")" == "$GITHUB_SHA $APPROVED_SHA" && "$(git rev-parse "$GITHUB_SHA^{tree}")" == "$(git rev-parse "$APPROVED_SHA^{tree}")" ]]
+          [[ -z "$(git status --short)" ]]
+          [[ "$(git ls-remote origin "refs/heads/$GITHUB_REF_NAME" | awk 'NR==1{print $1}')" == "$GITHUB_SHA" ]]
+          [[ "$(git ls-remote origin refs/heads/agent/platform-telegram-self-service | awk 'NR==1{print $1}')" == "$APPROVED_SHA" ]]
+          git merge-base --is-ancestor 34e22abe9a550ce9a3eca0154d50881e3a2cbc4c "$APPROVED_SHA"
+          git diff --quiet 34e22abe9a550ce9a3eca0154d50881e3a2cbc4c "$APPROVED_SHA" -- package.json package-lock.json workers/lib/mcp-stored-image.js workers/lib/mcp-image-content.js workers/lib/mcp-image-preview.js workers/lib/supabase.js supabase/migrations supabase/function-manifest.tsv scripts/function-manifest.sql
+          echo '5aa223dc40b20414b4e7e580a3a3173f97ad4d97a1afa908bec4f1e143719710  package-lock.json' | sha256sum -c --status
+          echo 'da9275523c75fd87f0a67a4b4fe3168c28e349683037c462d4f7f79bc3a9f97f  supabase/function-manifest.tsv' | sha256sum -c --status
+          echo '5f116dfea3f4bf1a76340b8ed86a442c3337dffc55ef97ff0d7a0625fb289361  supabase/migrations/20270101163300_stored_enquiry_image_derivatives.sql' | sha256sum -c --status
+          echo 'cbf937d27a38df2d7987804f879304baf23305f77d4bdaf02a6511101ee72c07  scripts/private-stored-photo-one-operator.mjs' | sha256sum -c --status
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$APPROVED_SHA&event=push&per_page=100" --jq '.workflow_runs[]|{name,head_sha,head_branch,status,conclusion}' | jq -s . > "$RUNNER_TEMP/stored-photo-ci.json"
+          for workflow in 'Static Validation' 'CRM and booking validation' 'Gmail production validation' 'Vishar skills integrity'; do
+            jq -e --arg name "$workflow" --arg sha "$APPROVED_SHA" '[.[]|select(.name==$name and .head_sha==$sha and .head_branch=="agent/platform-telegram-self-service")] | length>0 and all(.status=="completed" and .conclusion=="success")' "$RUNNER_TEMP/stored-photo-ci.json" >/dev/null
+          done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install exact lockfile dependencies without lifecycle scripts
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Verify actual DB503 full ledger, manifest and dormant custody
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          const need=x=>{if(!x)throw Error('exact DB503 prerequisite unconfirmed');};
+          const token=process.env.SUPABASE_ACCESS_TOKEN;need(token);
+          async function query(query){
+            const r=await fetch('https://api.supabase.com/v1/projects/vfjexhfdbrjmuxfdvbdx/database/query',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({query,read_only:true}),redirect:'error',signal:AbortSignal.timeout(30000)});
+            need(r.ok);const rows=await r.json();need(Array.isArray(rows)&&rows.length===1);return rows[0];
+          }
+          const ledger=await query("select count(*)::int as n,max(version) as head,encode(sha256(convert_to(string_agg(version,',' order by version),'UTF8')),'hex') as digest from supabase_migrations.schema_migrations");
+          need(ledger.n===503&&ledger.head==='20270101163300'&&ledger.digest==='2ece5a2d60037af0a8649e71918b254e47acd8122a93dae13b21fc48d4483c3a');
+          const source=readFileSync('scripts/function-manifest.sql','utf8').trim().replace(/;$/,'');
+          const result=await query(`select count(*)::int as n,encode(sha256(convert_to(string_agg(line,E'\\n' order by split_part(line,E'\\t',1) collate "C")||E'\\n','UTF8')),'hex') as digest from (${source}) f(line)`);
+          need(result.n===1353&&result.digest==='da9275523c75fd87f0a67a4b4fe3168c28e349683037c462d4f7f79bc3a9f97f');
+          const guards=await query(`select (select count(*)=1 and bool_and(state in ('CLOSED','STOPPED')) from crm_private.mcp_image_preview_canary_gate) as canary_dormant,
+            (select count(*)=1 and bool_and(c.relrowsecurity and c.relowner='postgres'::regrole)
+             from pg_class c where c.oid=to_regclass('crm_private.enquiry_image_derivatives') and not exists(select 1 from pg_roles r where r.rolname in ('anon','authenticated','service_role','authenticator') and (has_table_privilege(r.oid,c.oid,'select,insert,update,delete,truncate,references,trigger') or has_any_column_privilege(r.oid,c.oid,'select,insert,update,references')))) as registry_private,
+            (select count(*)=1 from pg_policy p where p.polrelid='storage.objects'::regclass and p.polname='crm_stored_enquiry_derivative_read' and p.polcmd='r' and p.polroles=array['authenticated'::regrole::oid] and p.polwithcheck is null and pg_get_expr(p.polqual,p.polrelid)='((bucket_id = ''crm-files''::text) AND crm_private.stored_enquiry_derivative_readable(name))') as read_policy_exact`);
+          need(guards.canary_dormant===true&&guards.registry_private===true&&guards.read_policy_exact===true);
+          console.log('Exact DB503 and dormant custody prerequisite verified.');
+          JS
+      - name: Prepare exact one-use consume receipt
+        env:
+          PHOTO_STORED_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_APPROVAL }}
+          PHOTO_STORED_PAYLOAD: ${{ secrets.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_PAYLOAD }}
+          SUPABASE_URL: https://vfjexhfdbrjmuxfdvbdx.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.CRM_PRODUCTION_SUPABASE_SECRET_KEY }}
+        run: node scripts/private-stored-photo-one-operator.mjs prepare-consume
+      - uses: actions/upload-artifact@v4
+        id: consume
+        with:
+          name: stored-photo-consumed-${{ github.run_id }}
+          path: ${{ runner.temp }}/stored-photo-consumed.json
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 90
+      - uses: actions/download-artifact@v4
+        with:
+          name: stored-photo-consumed-${{ github.run_id }}
+          path: ${{ runner.temp }}/stored-photo-consumed-readback
+      - name: Execute one exact completed photo after durable consume readback
+        env:
+          PHOTO_STORED_APPROVAL: ${{ vars.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_APPROVAL }}
+          PHOTO_STORED_PAYLOAD: ${{ secrets.CRM_PRODUCTION_PHOTO_CANARY_OPERATOR_PAYLOAD }}
+          SUPABASE_URL: https://vfjexhfdbrjmuxfdvbdx.supabase.co
+          SUPABASE_SECRET_KEY: ${{ secrets.CRM_PRODUCTION_SUPABASE_SECRET_KEY }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.CRM_PRODUCTION_SUPABASE_ACCESS_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CONSUMED_ARTIFACT_ID: ${{ steps.consume.outputs.artifact-id }}
+          CONSUMED_ARTIFACT_DIGEST: ${{ steps.consume.outputs.artifact-digest }}
+        run: node scripts/private-stored-photo-one-operator.mjs execute-once
