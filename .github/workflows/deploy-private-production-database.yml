@@ -904,6 +904,12 @@ jobs:
           set -euo pipefail
           supabase migration list > "$RUNNER_TEMP/today-full-migrations.txt"
           node scripts/stage-today-db-release.mjs --stage "$RUNNER_TEMP/today-full-migrations.txt" "$RUNNER_TEMP/today-deferred"
+          if [ -f "$RUNNER_TEMP/today-deferred/20261231170000_transfer_proof_activation_prep.sql" ]; then
+            # Exact reviewed 499 manifest; no grant or schema for deferred 500.
+            git show 56735844819a28de59f18dad4593536a901dc967:supabase/function-manifest.tsv > "$RUNNER_TEMP/web-push-499-manifest.tsv"
+            printf '%s  %s\n' '08a5b8ad742cec6443c6100376cd531292b9b622cf238db0c3d6c4716601a640' "$RUNNER_TEMP/web-push-499-manifest.tsv" | sha256sum --check
+            echo 'WEB_PUSH_499_ONLY=true' >> "$GITHUB_ENV"
+          fi
 
 
       - name: Verify Today production lineage and approved pending migrations
@@ -1529,6 +1535,8 @@ jobs:
           elif [ "$IMAGE_SNAPSHOT_ONLY" = "true" ]; then
             node scripts/stage-private-image-snapshot.mjs --verify-manifest "$RUNNER_TEMP/image-snapshot"
             node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/image-snapshot/expected-manifest.tsv"
+          elif [ "${WEB_PUSH_499_ONLY:-}" = 'true' ]; then
+            node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/web-push-499-manifest.tsv"
           elif [ "${LEAD_MAGNET_FOUNDATION_ONLY:-}" = 'true' ]; then
             node scripts/check-function-manifest.mjs --production "$RUNNER_TEMP/lead-magnet-foundation-manifest.tsv"
           else

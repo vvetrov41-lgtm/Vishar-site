@@ -12,6 +12,7 @@ const DEFERRABLE = [
   '20261113120000_whatsapp_reminder_24h_clean_v5.sql',
   '20261116170000_healing_check_whatsapp_candidate.sql',
   '20261127200100_lead_magnet_reporting.sql',
+  '20261231170000_transfer_proof_activation_prep.sql',
 ];
 const mode = process.argv[2];
 const targetDir = resolve(mode === '--stage' ? process.argv[4] ?? '' : process.argv[3] ?? '');
@@ -51,7 +52,7 @@ if (mode === '--stage') {
     }
     // Some listed future migrations do not exist on older release snapshots.
     // For the new lead-magnet file, require restoration only if it is in HEAD.
-    if (file === '20261127200100_lead_magnet_reporting.sql' && !existsSync(source)) {
+    if (['20261127200100_lead_magnet_reporting.sql','20261231170000_transfer_proof_activation_prep.sql'].includes(file) && !existsSync(source)) {
       try { committedBytes(file); } catch { continue; }
     }
     if (!existsSync(source)) throw new Error('Canonical migration missing after restore');

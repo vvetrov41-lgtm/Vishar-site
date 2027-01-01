@@ -1504,3 +1504,16 @@ for (const invalid of [
  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20261231170001']),pinned),/history or exact SQL mismatch/);
  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.slice(1),[pending]),pinned),/history or exact SQL mismatch/);
 }
+
+// A newer canonical source includes 500, but the pending approved release is 498/499.
+{
+ const pair=['20261231140000','20261231160000'], prep='20261231170000';
+ const files=readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pair[0]);
+ const applied=[...new Set([...files,CAPTION_HISTORY.version])].sort();
+ const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+ assert.equal(deferredTodayMigration(ledger(applied,[...pair,prep])),prep+'_transfer_proof_activation_prep.sql');
+ assert.equal(deferredTodayMigration(ledger([...applied,pair[0]],[pair[1],prep])),prep+'_transfer_proof_activation_prep.sql');
+ assert.throws(()=>deferredTodayMigration(ledger(applied.slice(1),[...pair,prep])));
+ assert.throws(()=>deferredTodayMigration(ledger(applied,[pair[1],prep])));
+ assert.throws(()=>deferredTodayMigration(ledger(applied,[...pair,prep,'20261231170001'])));
+}
