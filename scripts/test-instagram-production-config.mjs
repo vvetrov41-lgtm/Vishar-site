@@ -304,5 +304,39 @@ await asyncTest('protected internal CRM origin can preflight and reaches existin
   assert.equal(badHeader.status,403);
 });
 
+await asyncTest('one Reel browser request preflights exact CRM origins and retains existing auth', async () => {
+  const env = {
+    VISHAR_ENVIRONMENT: 'production',
+    SUPABASE_URL: 'https://vfjexhfdbrjmuxfdvbdx.supabase.co',
+    SUPABASE_SECRET_KEY: ['sb','secret','synthetic_value_for_tests'].join('_'),
+    SUPABASE_PUBLISHABLE_KEY: ['sb','publishable','synthetic_value_for_tests'].join('_'),
+    INSTAGRAM_APP_ID: '123456789012345', INSTAGRAM_APP_SECRET: 'synthetic-instagram-app-secret',
+    INSTAGRAM_TOKEN_ENCRYPTION_KEY: 'A'.repeat(43), INSTAGRAM_WEBHOOK_VERIFY_TOKEN: 'synthetic-instagram-verify-token',
+    INSTAGRAM_OAUTH_ENABLED: 'true', INSTAGRAM_INSIGHTS_ENABLED: 'true',
+    INSTAGRAM_OAUTH_STATE: {}, INSTAGRAM_OAUTH_TOKENS: {},
+  };
+  const url = 'https://instagram.vishartattoo.com/v1/insights/reel?artist_id=a1111111-1111-4111-8111-111111111111&media_id=18000000000000000';
+  const before = (origin, method='GET', headers='authorization') => instagramEntry.fetch(new Request(url, {
+    method:'OPTIONS',headers:{origin,'access-control-request-method':method,'access-control-request-headers':headers},
+  }),env,{});
+  for(const origin of ['https://crm.vishartattoo.com','https://app.vishartattoo.com']){
+    const response=await before(origin);
+    assert.equal(response.status,204);
+    assert.equal(response.headers.get('access-control-allow-origin'),origin);
+    assert.equal(response.headers.get('access-control-allow-methods'),'GET, OPTIONS');
+    const unauth=await instagramEntry.fetch(new Request(url,{method:'GET',headers:{origin}}),env,{});
+    assert.equal(unauth.status,401);
+    assert.equal(unauth.headers.get('access-control-allow-origin'),origin);
+    assert.deepEqual(await unauth.json(),{error:'session_required'});
+  }
+  for(const origin of ['https://app.vishartattoo.com.evil.example','http://crm.vishartattoo.com','null']){
+    const denied=await before(origin);
+    assert.equal(denied.status,403);
+    assert.equal(denied.headers.get('access-control-allow-origin'),null);
+  }
+  assert.equal((await before('https://crm.vishartattoo.com','POST')).status,403);
+  assert.equal((await before('https://app.vishartattoo.com','GET','authorization, x-extra')).status,403);
+});
+
 console.log(`instagram production config: ${passes} passed, ${failures} failed`);
 if (failures > 0) process.exit(1);
