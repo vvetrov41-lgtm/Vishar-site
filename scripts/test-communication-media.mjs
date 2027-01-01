@@ -152,10 +152,10 @@ assert.deepEqual(await processMediaJob(env, supabase, igJob, igFetch),
   { media_path: `artists/${ARTIST}/messages/${MESSAGE}.png` });
 
 const evilRedirect = async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/x.png' } });
-await assert.rejects(processMediaJob(env, supabase, igJob, evilRedirect), (error) => error.code === 'media_redirect_host_refused',
-  'a redirect off the Meta CDN is refused');
+await assert.rejects(processMediaJob(env, supabase, igJob, evilRedirect), (error) => error.code === 'media_redirect_host_refused' && error.diagnostic.host_class === 'other' && error.diagnostic.hop === 1 && error.diagnostic.status === 302,
+  'a redirect off the Meta CDN is refused without logging the URL');
 const expired = async () => new Response('gone', { status: 403 });
-await assert.rejects(processMediaJob(env, supabase, igJob, expired), (error) => error.code === 'media_source_expired');
+await assert.rejects(processMediaJob(env, supabase, igJob, expired), (error) => error.code === 'media_source_expired' && error.diagnostic.status === 403 && error.diagnostic.host_class === 'fbsbx.com');
 
 const audioPath=mediaPath(igJob,'m4a');
 let storedPath=null, storedTranscript=null, upstreamCalls=0, writes=0, storedReads=0;
@@ -230,7 +230,13 @@ const db = {
     throw new Error('unexpected rpc');
   },
 };
-const outcome = await drainCommunicationMedia(env, { supabase: db, fetchImpl: waFetch, workerId: 'media-unit-test' });
+const mediaWarnings=[];
+const savedWarn=console.warn;
+console.warn=(...args)=>mediaWarnings.push(args.join(' '));
+let outcome;
+try { outcome = await drainCommunicationMedia(env, { supabase: db, fetchImpl: waFetch, workerId: 'media-unit-test' }); }
+finally { console.warn=savedWarn; }
+assert.deepEqual(mediaWarnings,['instagram media download outcome {"kind":"image","code":"media_job_invalid"}']);
 assert.deepEqual(outcome, { skipped: false, claimed: 2, stored: 1, transcribed: 0, failed: 1, unrecorded: 0 });
 assert.deepEqual(records[1].args, {
   p_job_id: JOB, p_worker_id: 'media-unit-test',

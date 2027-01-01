@@ -33,15 +33,16 @@ const FINAL_CODES = new Set([
 ]);
 
 export class CommunicationMediaError extends Error {
-  constructor(code) {
+  constructor(code, diagnostic = null) {
     super('Communication media failed');
     this.name = 'CommunicationMediaError';
     this.code = code;
+    this.diagnostic = diagnostic;
   }
 }
 
-function failure(code) {
-  throw new CommunicationMediaError(code);
+function failure(code, diagnostic = null) {
+  throw new CommunicationMediaError(code, diagnostic);
 }
 
 function safeCode(error) {
@@ -162,10 +163,26 @@ async function downloadWhatsapp(env, job, fetchImpl) {
   return { buffer: await readBounded(media), mime };
 }
 
+// Only fixed domain families, never a hostname, URL, query or identifier.
+// This distinguishes a Meta login/redirect from a CDN or unknown destination
+// without storing the provider's signed URL in logs.
+function instagramHostClass(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return 'invalid_origin';
+    const h = u.hostname;
+    for (const domain of ['fbsbx.com', 'fbcdn.net', 'cdninstagram.com', 'facebook.com', 'instagram.com']) {
+      if (h === domain || h.endsWith('.' + domain)) return domain;
+    }
+    return 'other';
+  } catch { return 'invalid_origin'; }
+}
+
 async function downloadInstagram(job, fetchImpl) {
   let url = job.media_url;
+  let redirectStatus = null;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!isInstagramMediaUrl(url)) failure('media_redirect_host_refused');
+    if (!isInstagramMediaUrl(url)) failure('media_redirect_host_refused', { host_class: instagramHostClass(url), hop, ...(redirectStatus === null ? {} : { status: redirectStatus }) });
     let response;
     try {
       response = await fetchImpl(url, { method: 'GET', redirect: 'manual' });
@@ -173,15 +190,16 @@ async function downloadInstagram(job, fetchImpl) {
       failure('media_download_unreachable');
     }
     if (response.status >= 300 && response.status < 400) {
+      redirectStatus = response.status;
       const next = response.headers.get('location');
-      if (!next) failure('media_download_failed');
-      try { url = new URL(next, url).href; } catch { failure('media_source_invalid'); }
+      if (!next) failure('media_download_failed', { status: response.status, host_class: instagramHostClass(url), hop });
+      try { url = new URL(next, url).href; } catch { failure('media_source_invalid', { status: response.status, hop }); }
       continue;
     }
     if (response.status === 403 || response.status === 404 || response.status === 410) {
-      failure('media_source_expired');
+      failure('media_source_expired', { status: response.status, host_class: instagramHostClass(url), hop });
     }
-    if (!response.ok) failure('media_download_failed');
+    if (!response.ok) failure('media_download_failed', { status: response.status, host_class: instagramHostClass(url), hop });
     return { buffer: await readBounded(response), mime: mimeOf(response) };
   }
   failure('media_redirect_limit');
@@ -317,6 +335,14 @@ export async function drainCommunicationMedia(env, {
       result = await processMediaJob(env, db, raw, fetchImpl, workerId);
     } catch (error) {
       errorCode = safeCode(error);
+      // Preserve the actual first failure before the recovery RPC replaces the
+      // queue's error_code. Never emit source links, identities, or body text.
+      if (raw?.channel === 'instagram' && (raw.kind === 'audio' || raw.kind === 'image')) {
+        const diagnostic = error instanceof CommunicationMediaError ? error.diagnostic : null;
+        console.warn('instagram media download outcome', JSON.stringify({
+          kind: raw.kind, code: errorCode, ...(diagnostic || {}),
+        }));
+      }
     }
     try {
       await db.rpc('service_complete_communication_media', {
