@@ -1,5 +1,9 @@
 name: Deploy private production CRM
 
+# One exact SHA, both hosts: builds the public (crm) and operator (app) CRM
+# together, then deploys the operator one first. It changes no Access
+# application, DNS record, domain or Supabase Auth setting.
+
 on:
   push:
     branches:
@@ -37,14 +41,8 @@ jobs:
     environment: crm-production
     env:
       PRODUCT_BRANCH: agent/platform-telegram-self-service
-      # This workflow deploys `crm.vishartattoo.com`, which is the PUBLIC CRM:
-      # where an artist signs up and works. The operator environment moved to
-      # `app.vishartattoo.com` and is deployed by the host split gate's
-      # `deploy-internal` stage, which is re-runnable for ordinary operator
-      # deploys too.
-      #
-      # Saying `public` explicitly rather than relying on the fail-closed
-      # default keeps the intent legible next to the assertion below.
+      # These four are the public defaults for tests and `admin/dist`.
+      # scripts/build-crm-pair.mjs sets them per surface for both builds.
       VITE_CRM_SURFACE: public
       VITE_MARKETING_GEO_ENABLED: "false"
       VITE_CRM_NEXT_ACTION_QUEUE_ENABLED: "false"
@@ -70,6 +68,9 @@ jobs:
       VITE_POSTHOG_HOST: eu.i.posthog.com
       CRM_PAGES_PROJECT: ${{ vars.CRM_PRODUCTION_PAGES_PROJECT }}
       CRM_ORIGIN: ${{ vars.CRM_PRODUCTION_ORIGIN }}
+      INTERNAL_PAGES_PROJECT: vishar-crm-internal
+      # Read-only GEO admission for the operator build only.
+      GEO_READ_ADMISSION: ${{ vars.CRM_PRODUCTION_MARKETING_GEO_READ_ENABLED || 'false' }}
 
     steps:
       - name: Verify exact release branch and explicit production gate
@@ -264,12 +265,19 @@ jobs:
           node ../scripts/audit-root-dependencies.mjs --self-test
           node ../scripts/audit-root-dependencies.mjs --audit-level=moderate
 
-      - name: Test, typecheck and build only the private CRM
+      - name: Test and typecheck the CRM
         working-directory: admin
         run: |
           npm test
           npm run typecheck
-          npm run build
+
+      - name: Build and verify both CRM surfaces from this SHA
+        run: |
+          set -euo pipefail
+          node scripts/build-crm-pair.mjs
+          test -f admin/dist/_headers
+          test -f admin/dist-internal/_headers
+          test -f admin/functions/api/whatsapp/embedded-signup/provision.js
 
       - name: Verify exact private CRM artifact
         shell: bash
@@ -314,6 +322,20 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/verify-crm-pages-production.mjs
 
+      - name: Preflight operator domain, Access policies and unauthenticated gate (read only)
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-host-split.mjs deploy-internal
+
+      - name: Record the rollback deployments
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/record-crm-rollback-targets.mjs
+
       - name: Recheck automatic CRM-only source immediately before mutation
         if: github.event_name == 'push'
         shell: bash
@@ -324,7 +346,7 @@ jobs:
           [ "$canonical_sha" = "$GITHUB_SHA" ]
           [ "$operator_sha" = "$GITHUB_SHA" ]
 
-      - name: Configure production Supabase Auth URLs
+      - name: Verify production Supabase Auth URLs (read only)
         if: ${{ github.event_name == 'push' || inputs.deploy }}
         shell: bash
         env:
@@ -354,49 +376,27 @@ jobs:
             -H 'Accept: application/json' \
             "$api")"
 
-          payload="$(CURRENT_AUTH_CONFIG="$current" node <<'NODE'
-          const current = JSON.parse(process.env.CURRENT_AUTH_CONFIG || '{}');
-          const crmOrigin = 'https://crm.vishartattoo.com';
-          const required = [crmOrigin, `${crmOrigin}/`, `${crmOrigin}/**`];
-          const existing = String(current.uri_allow_list || '')
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-          const uri_allow_list = Array.from(new Set([...existing, ...required])).join(',');
-          process.stdout.write(JSON.stringify({
-            site_url: crmOrigin,
-            uri_allow_list,
-          }));
-          NODE
-          )"
+          AUTH_CURRENT="$current" node scripts/check-crm-auth-redirects.mjs
 
-          curl -fsS -X PATCH "$api" \
-            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
-            -H 'Content-Type: application/json' \
-            -H 'Accept: application/json' \
-            --data "$payload" >/dev/null
+      - name: Deploy the operator build with its Functions
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        working-directory: admin
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: >-
+          ../node_modules/.bin/wrangler pages deploy dist-internal
+          --project-name "$INTERNAL_PAGES_PROJECT"
+          --branch production
+          --commit-hash "$GITHUB_SHA"
+          --commit-dirty=false
 
-          after="$(curl -fsS \
-            -H "Authorization: Bearer ${SUPABASE_ACCESS_TOKEN}" \
-            -H 'Accept: application/json' \
-            "$api")"
-
-          AUTH_AFTER="$after" node <<'NODE'
-          const after = JSON.parse(process.env.AUTH_AFTER || '{}');
-          const crmOrigin = 'https://crm.vishartattoo.com';
-          if (after.site_url !== crmOrigin) {
-            throw new Error('Production Auth site_url did not update to the private CRM origin');
-          }
-          const allow = String(after.uri_allow_list || '')
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-          for (const expected of [crmOrigin, `${crmOrigin}/`, `${crmOrigin}/**`]) {
-            if (!allow.includes(expected)) {
-              throw new Error(`Production Auth redirect allow-list is missing ${expected}`);
-            }
-          }
-          NODE
+      - name: Read back the operator deployment and its Access gate
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-host-split.mjs deploy-internal-readback
 
       - name: Deploy CRM Pages project with its Functions
         if: ${{ github.event_name == 'push' || inputs.deploy }}
@@ -413,27 +413,17 @@ jobs:
 
       - name: Read back exact CRM Pages deployment
         if: ${{ github.event_name == 'push' || inputs.deploy }}
-        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          deployments="$(curl -fsS \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-            -H 'Accept: application/json' \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CRM_PAGES_PROJECT}/deployments")"
-          DEPLOYMENTS="$deployments" node <<'NODE'
-          const body = JSON.parse(process.env.DEPLOYMENTS || '{}');
-          if (body.success !== true || !Array.isArray(body.result)) {
-            throw new Error('Cloudflare Pages deployment readback failed');
-          }
-          const matching = body.result.find((entry) => (
-            entry?.environment === 'production'
-            && entry?.deployment_trigger?.metadata?.commit_hash === process.env.GITHUB_SHA
-          ));
-          if (!matching) throw new Error('Exact production Pages commit was not found in deployment readback');
-          NODE
+        run: node scripts/crm-pages-serving.mjs "$CRM_PAGES_PROJECT"
+
+      - name: Confirm both hosts currently serve this SHA
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-pages-serving.mjs
 
       - name: Re-verify production Pages target and Access boundary
         if: ${{ github.event_name == 'push' || inputs.deploy }}
@@ -473,6 +463,13 @@ jobs:
               ;;
           esac
 
+      - name: Report what each host serves after an incomplete release
+        if: ${{ (failure() || cancelled()) && (github.event_name == 'push' || inputs.deploy) }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-pages-serving.mjs --report
+
       - name: Production boundary summary
         if: always()
         shell: bash
@@ -487,12 +484,12 @@ jobs:
             echo "- Event: \`$GITHUB_EVENT_NAME\`"
             echo "- Deploy requested: \`$DEPLOY_REQUESTED\`"
             echo '- Automatic path: exact canonical SHA + exact-head CI + immutable isolated release ref'
-            echo '- Source build scope: `admin/` only'
-            echo '- Upload scope: `admin/dist` plus `admin/functions` discovered from the Pages project root'
-            echo '- Production Auth site URL target: `https://crm.vishartattoo.com`'
+            echo '- Source build scope: `admin/` only, public and operator builds from this one SHA'
+            echo '- Upload scope: `admin/dist-internal` then `admin/dist`, each with `admin/functions`'
+            echo '- Access, DNS, domains and Supabase Auth settings: read and checked, never changed'
             echo '- Calendar connector in this build: `https://calendar.vishartattoo.com`'
             echo '- Monzo connector in this build: `https://monzo.vishartattoo.com` (owner-only launcher; no token, account id or webhook key reaches the browser)'
             echo '- WhatsApp onboarding: owner-only Meta Embedded Signup for exact Vladimir/Kristina routes; credentials go only to encrypted Worker bindings'
-            echo '- Post-deploy acceptance: exact Pages commit readback + Pages/Access recheck + public HTTP on crm and Access still gating app'
+            echo '- Post-deploy acceptance: current deployment of both Pages projects on this SHA + Pages/Access recheck + public HTTP on crm and Access still gating app'
             echo '- Supabase migration / public site / booking Worker / shared scheduler deploy commands: none'
           } >> "$GITHUB_STEP_SUMMARY"

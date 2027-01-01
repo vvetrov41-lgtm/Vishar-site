@@ -5,6 +5,8 @@
 // Worker calls Supabase Auth with its server-only secret, and the same owner
 // JWT atomically finalises the inactive profile plus artist memberships.
 
+import { CRM_ORIGINS } from './lib/crm-origins.js';
+
 const INVITE_PATH = '/v1/staff/invite';
 // The tenant-scoped door. A separate path rather than a flag inside the owner
 // handler, so the two authorization stories stay visibly separate in the code
@@ -94,6 +96,16 @@ function jwtRole(value) {
   } catch {
     return null;
   }
+}
+
+/**
+ * The configured CRM origin, plus the protected operator host when that origin
+ * is the production CRM: /users exists only there. The invite redirect stays
+ * pinned to the configured origin, and authorization is unchanged.
+ */
+function isCrmOrigin(origin, configured) {
+  if (origin === configured) return true;
+  return CRM_ORIGINS.has(configured) && CRM_ORIGINS.has(origin);
 }
 
 function readConfig(env) {
@@ -545,7 +557,7 @@ export async function handleTeamAdminRequest(request, env, { fetcher = fetch } =
   }
 
   const requestOrigin = request.headers.get('origin') || '';
-  const originAllowed = requestOrigin === config.crmOrigin;
+  const originAllowed = isCrmOrigin(requestOrigin, config.crmOrigin);
   const url = new URL(request.url);
 
   const isOwnerPath = url.pathname === INVITE_PATH;

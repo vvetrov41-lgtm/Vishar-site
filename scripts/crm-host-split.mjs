@@ -14,6 +14,9 @@
 // Nothing here prints an Access `aud`, a policy id belonging to another
 // application, a token, or any Pages binding value.
 
+import { waitForServing } from './crm-pages-serving.mjs';
+import { assertAccessBoundary } from './verify-crm-pages-production.mjs';
+
 const API = 'https://api.cloudflare.com/client/v4';
 
 const ACCOUNT_ID = process.env.CLOUDFLARE_ACCOUNT_ID || '';
@@ -325,18 +328,13 @@ async function beforeDeployInternal(zone) {
       throw new Error(`${hostname} has no Access application; refusing to deploy the operator build`);
     }
   }
-  if (!(await pagesProject(INTERNAL_PROJECT))) throw new Error(`Pages project ${INTERNAL_PROJECT} does not exist yet`);
-  console.log(`Every operator hostname is protected and ${INTERNAL_PROJECT} exists.`);
+  await verifyInternal(zone);
+  console.log(`Operator host is gated and belongs to ${INTERNAL_PROJECT}. Safe to upload.`);
 }
 
 async function assertDeployed(project) {
-  const deployments = list(await api(`/accounts/${ACCOUNT_ID}/pages/projects/${project}/deployments`));
-  const match = deployments.find((entry) => (
-    entry?.environment === 'production'
-    && entry?.deployment_trigger?.metadata?.commit_hash === COMMIT
-  ));
-  if (!match) throw new Error(`exact production commit ${COMMIT.slice(0, 8)} not found in ${project} deployments`);
-  console.log(`${project} is serving ${COMMIT.slice(0, 8)}.`);
+  const [state] = await waitForServing([project], COMMIT);
+  console.log(`${project} is serving ${COMMIT.slice(0, 8)} (deployment ${state.id}).`);
 }
 
 async function afterDeployInternal(zone) {
@@ -358,19 +356,46 @@ async function afterDeployInternal(zone) {
   }
 }
 
+/** The custom domain must belong to the operator project and nothing else. */
+async function assertOperatorProject() {
+  const project = await pagesProject(INTERNAL_PROJECT);
+  if (!project) throw new Error(`Pages project ${INTERNAL_PROJECT} does not exist`);
+  if (project.subdomain !== INTERNAL_SUBDOMAIN || project.production_branch !== 'production'
+    || project.source != null) {
+    throw new Error(`${INTERNAL_PROJECT} identity mismatch`);
+  }
+  const domains = [...(project.domains ?? [])].sort();
+  if (JSON.stringify(domains) !== JSON.stringify([INTERNAL_HOST, INTERNAL_SUBDOMAIN].sort())) {
+    throw new Error(`${INTERNAL_PROJECT} domain set mismatch: ${domains.join(', ')}`);
+  }
+}
+
+/** An Access application protects nothing if a policy lets anybody past. */
+function opensAccess(policy) {
+  return policy.decision === 'bypass'
+    || (policy.include ?? []).some((rule) => rule.everyone) && !(policy.require ?? []).length;
+}
+
 async function verifyInternal(zone) {
+  await assertOperatorProject();
+  const apps = await accessApps(zone);
   for (const hostname of INTERNAL_HOSTNAMES) {
     const guard = await findApp(zone, hostname);
     if (!guard) throw new Error(`${hostname} has no Access application`);
-    const policies = await policiesFor(guard.scope, guard.app.id);
-    if (!policies.some((policy) => policy.decision === 'allow')) {
-      throw new Error(`${hostname} has no allow policy`);
+    // Path-scoped applications under the same host can open part of it.
+    const scoped = apps.filter((entry) => String(entry.app?.domain || '').startsWith(`${hostname}/`));
+    for (const { scope, app } of [guard, ...scoped]) {
+      const policies = await policiesFor(scope, app.id);
+      if (policies.some(opensAccess)) throw new Error(`${app.domain} has a policy that opens it`);
+      if (app === guard.app && !policies.some((policy) => policy.decision === 'allow')) {
+        throw new Error(`${hostname} has no allow policy`);
+      }
     }
-    console.log(`${hostname}: ${policies.length} Access policy(ies).`);
+    console.log(`${hostname}: Access policy verified.`);
   }
   for (const hostname of [INTERNAL_HOST, INTERNAL_SUBDOMAIN]) {
-    const probe = await httpStatus(`https://${hostname}/`);
-    if (!isAccessGated(probe)) throw new Error(`${hostname} is not Access-gated (${probe.status})`);
+    const url = `https://${hostname}/`;
+    assertAccessBoundary(url, await fetch(url, { headers: { Accept: 'text/html' }, redirect: 'manual' }));
   }
   const deployments = list(await api(`/accounts/${ACCOUNT_ID}/pages/projects/${INTERNAL_PROJECT}/deployments`));
   if (deployments.length === 0) throw new Error(`${INTERNAL_PROJECT} has no deployment`);

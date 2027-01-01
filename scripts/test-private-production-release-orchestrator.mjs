@@ -230,7 +230,7 @@ expectIncludes(crmOnly, "[ \"$CRM_ORIGIN\" != 'https://crm.vishartattoo.com' ]",
 expectIncludes(crmOnly, 'node scripts/verify-crm-pages-production.mjs', 'CRM-only Pages and Access preflight');
 expectIncludes(crmOnly, 'Deploy CRM Pages project with its Functions', 'CRM-only mutation');
 expectIncludes(crmOnly, 'Read back exact CRM Pages deployment', 'CRM-only exact deployment readback');
-expectIncludes(crmOnly, 'deployment_trigger?.metadata?.commit_hash === process.env.GITHUB_SHA', 'CRM-only exact SHA readback');
+expectIncludes(crmOnly, 'node scripts/crm-pages-serving.mjs "$CRM_PAGES_PROJECT"', 'CRM-only exact SHA readback');
 expectIncludes(crmOnly, 'Re-verify production Pages target and Access boundary', 'CRM-only post-deploy control-plane readback');
 // crm.vishartattoo.com is the public CRM now, so its HTTP acceptance changed
 // direction: the host must serve rather than redirect. The operator assertion
@@ -246,10 +246,21 @@ expectIncludes(crmOnly, 'expected an Access redirect.', 'CRM-only operator host 
 // check, not the input that produced it.
 expectIncludes(crmOnly, 'VITE_CRM_SURFACE: public', 'CRM-only public surface');
 expectIncludes(crmOnly, 'The public CRM build carries the internal surface. Refusing.', 'CRM-only surface refusal');
-expectOrder(crmOnly, '- name: Preflight exact production Pages target and Access boundary', '- name: Configure production Supabase Auth URLs', 'CRM-only pre-mutation control-plane check');
-expectOrder(crmOnly, '- name: Recheck automatic CRM-only source immediately before mutation', '- name: Configure production Supabase Auth URLs', 'CRM-only immutable source recheck');
+expectOrder(crmOnly, '- name: Preflight exact production Pages target and Access boundary', '- name: Verify production Supabase Auth URLs (read only)', 'CRM-only pre-mutation control-plane check');
+expectOrder(crmOnly, '- name: Recheck automatic CRM-only source immediately before mutation', '- name: Verify production Supabase Auth URLs (read only)', 'CRM-only immutable source recheck');
 expectOrder(crmOnly, '- name: Deploy CRM Pages project with its Functions', '- name: Read back exact CRM Pages deployment', 'CRM-only Pages readback');
 expectExcludes(crmOnly, 'supabase db push', 'CRM-only database mutation boundary');
+
+// Both hosts ship from one SHA, operator first, and the release changes no
+// Auth or Access setting. One-host stages stay manual, so a push cannot drift
+// the two CRMs apart again.
+expectIncludes(crmOnly, 'node scripts/build-crm-pair.mjs', 'CRM paired build');
+expectOrder(crmOnly, 'wrangler pages deploy dist-internal', '- name: Deploy CRM Pages project with its Functions', 'CRM paired deploy order');
+expectIncludes(crmOnly, 'node scripts/crm-host-split.mjs deploy-internal-readback', 'CRM paired operator readback');
+expectExcludes(crmOnly, '-X PATCH', 'CRM release Auth mutation boundary');
+for (const stage of ['deploy-internal', 'open-public']) {
+  expectExcludes(read('.github/workflows/crm-host-split-operator.yml'), `- 'release/private-crm-rc*-inventory-host-split-${stage}-*'`, 'One-host CRM push release');
+}
 expectExcludes(crmOnly, 'wrangler deploy --config', 'CRM-only Worker mutation boundary');
 expectExcludes(crmOnly, 'wrangler secret put', 'CRM-only secret mutation boundary');
 expectExcludes(crmOnly, 'wrangler secret bulk', 'CRM-only secret mutation boundary');

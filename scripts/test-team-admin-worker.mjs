@@ -163,6 +163,26 @@ function jsonResponse(body, status = 200) {
 }
 
 {
+  // /users exists only on the operator host, so production admits both CRM
+  // hosts and nothing else. A non-production origin admits only itself.
+  const production = {
+    ...env,
+    CRM_ALLOWED_ORIGIN: 'https://crm.vishartattoo.com',
+    CRM_INVITE_REDIRECT_URL: 'https://crm.vishartattoo.com/?staff_invite=1',
+  };
+  const preflight = (origin, config) => handleTeamAdminRequest(
+    request(payload, { origin, method: 'OPTIONS' }), config, { fetcher: async () => assert.fail('no fetch') },
+  );
+  for (const origin of ['https://crm.vishartattoo.com', 'https://app.vishartattoo.com']) {
+    const response = await preflight(origin, production);
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  }
+  assert.equal((await preflight('https://app.vishartattoo.com.evil.test', production)).status, 403);
+  assert.equal((await preflight('https://app.vishartattoo.com', env)).status, 403);
+}
+
+{
   let called = false;
   const response = await handleTeamAdminRequest(request(payload, {
     origin: 'https://attacker.example.test',
