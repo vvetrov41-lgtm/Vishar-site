@@ -1,4 +1,5 @@
--- Future disposable PG17.6 fixture ONLY, after incoming-only.sql is mounted.
+-- Disposable PG17.6 fixture; synthetic only.
+
 -- No actual Storage bytes, real records/provider or production calls. All rows
 -- synthetic and rolled back. No Storage DELETE or managed guard workaround.
 begin;

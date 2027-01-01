@@ -43,14 +43,12 @@ pending/retried jobs and unnecessary repeated encoding of settled rows.
   permission, endpoint, credential, provider, paid request or new schedule.
 
 ## Exact remaining release gates
-1. Draft SQL `incoming-only.sql` only: one new service-role-only RPC, no old
-   function/table changes. When isolated next migration slot free, mount a new
-   migration, regenerate exact function manifest (+1) and ACL inventory, run one
-   real disposable SQL/ACL fixture: new timestamps eligible; old created or
+1. Mounted SQL `20270101212135_incoming_only_enquiry_derivatives.sql`: one new service-role-only RPC, no old
+   function/table changes. Exact canonical 504 source mounted in next unique slot; regenerated function
+   manifest (+1) and ACL inventory. One real disposable SQL/ACL fixture passed: new timestamps eligible; old created or
    uploaded timestamp denied even on newly leased retry; missing/future cutoff,
    wrong lease/role/artist/stale original, all existing exact registry states
-   denied. Existing original identity and completed helper unchanged. Do not
-   collide with #1840/#1842; no migration mounted/applied here.
+   denied. Existing original identity and completed helper unchanged. No production migration applied here.
 2. Confirm actual existing TattooAI runtime exact active bytes and flags;
    build narrow projection of this hook + previously reviewed 503 dependency
    closure. Preserve all existing unrelated bindings and provider configuration.
@@ -81,19 +79,18 @@ PASS: old/missing cutoff, cleanup disabled, cap and old reference deny; one fres
 eligible case stores once; exact registry repeat avoids second codec/upload;
 seven ordinary synthetic vision invocations unchanged; no actual provider.
 Mocked codec/DB here; previous actual local codec and disposable 503 fixture
-proved core behavior, don't repeat. SQL draft still requires actual isolated
-new contract fixture when mounted. No production changes.
+proved core behavior, don't repeat. SQL contract fixture passed locally after adding only missing hosted Storage
+version to the disposable shim; no production schema touched. No production changes.
 
-## Narrow fixture-preparation correction (not mounted)
+## Narrow fixture and job-binding correction
 Review of existing 503 prepare showed it checks file→enquiry artist/client and
 lease, but not job.enquiry_id or job.workspace_id directly. The new wrapper
 reconfirms exact job→file/enquiry, type/status/lease and live client_ai_scope
 workspace; no deployed function or runtime JS changed in this correction.
-`incoming-only-fixture.sql` is the one future PG17.6/pgTAP scenario, 20 assertions:
+`437_incoming_enquiry_image_derivatives.sql` is the one PG17.6/pgTAP scenario, 20/20 assertions passed:
 actual service-role ACL/positive identity; anonymous/authenticated denial;
 null/backdated/future/infinite cutoff; either original receipt timestamp before
 cutoff; wrong job/lease/artist/client/enquiry/workspace, expired lease; restored
 identity; all four prior registry states denied; stale version cannot reserve.
 Synthetic isolated workspace/artist/client/job/storage metadata only, transaction
-rollback, no Storage DELETE, original bytes or provider. Fixture not executed
-until 504 canonical and 505 slot approved. Existing JS fixture unchanged.
+rollback, no Storage DELETE, original bytes or provider. Fixture executed only after canonical 504 source and 505 slot approval. Existing JS fixture unchanged.

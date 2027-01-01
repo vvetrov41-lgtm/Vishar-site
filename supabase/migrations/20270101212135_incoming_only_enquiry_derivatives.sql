@@ -1,5 +1,6 @@
--- DRAFT ONLY: new service-only automatic admission after existing 503.
--- No migration timestamp, manifest entry, production change or data backfill.
+-- Incoming-only service admission for stored enquiry JPEGs.
+-- No data backfill or changes to existing reservation/finalize.
+
 -- Return the same original identity as existing lease-bound prepare; the
 -- current reserve/finalize RPCs remain unchanged and recheck this identity.
 create function public.service_prepare_new_enquiry_derivative(
