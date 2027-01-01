@@ -241,8 +241,8 @@ select is((select string_agg(t ->> 'text', ' | ') || ' / ' || (c ->> 'context_co
     from claim, jsonb_array_elements(c -> 'turns') t group by c),
   'Turn 10 | Turn 11 | Turn 13 | Turn 30 / false', 'the reservation reads the same bounded window');
 select is((select (c - 'turns' - 'message_id' - 'dispatch_within_ms' - 'status' - 'relationship' - 'context_complete') from claim),
-  '{"deposit_outstanding": false, "has_confirmed_booking": false, "has_open_follow_up": false, "has_pending_booking": false, "has_upcoming_booking": false}'::jsonb,
-  'obligations are booleans, with no amounts and no fingerprint');
+  '{"deposit_outstanding": false, "has_confirmed_booking": false, "has_open_follow_up": false, "has_pending_booking": false, "has_upcoming_booking": false, "terminal_booking_closure_proven": false}'::jsonb,
+  'obligations and strict terminal proof are booleans, with no amounts and no fingerprint');
 
 -- A current message with no account on record, despite an open enquiry.
 select public.record_communication_inbound_message('a1111111-1111-4111-8111-111111111111', 'whatsapp',

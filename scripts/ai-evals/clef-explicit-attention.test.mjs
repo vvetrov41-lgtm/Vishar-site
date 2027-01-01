@@ -40,4 +40,18 @@ for(const text of ["I have not made the deposit payment.","I might have paid the
 assert.equal(result('Could you do the 19th of June?',{relationship:'unknown'})[0],'unclear');
 assert.equal(result('Could you do the 19th of June?',{relationship:'new_contact'})[1],'review');
 assert.equal(result('Could you do the 19th of June?',{candidateResult:model(.95,.05,'new_enquiry')})[1],'new_enquiry','never erase a definite new project');
-console.log('PASS explicit attention, deferred payment, incomplete courtesy, adversarial negation, independent writer');
+// New source-only private DB fact; the record RPC rechecks independently.
+const terminal={relationship:'known_client',contextComplete:false,confirmedBooking:true,
+  authoritativeContextIncomplete:true,terminalBookingClosureProven:true,candidateResult:model(.01,.98,'no_new_enquiry')};
+const courtesy='Brilliant! Happy New Year to you too. See you then 👍';
+assert.deepEqual(result(courtesy,terminal),['no_reply_needed','no_new_enquiry','server_rule','server_rule']);
+assert.equal(result(courtesy,{...terminal,terminalBookingClosureProven:undefined})[0],'unclear');
+// Local clipping with a DB-complete claim is not the authoritative exception.
+assert.deepEqual(result(courtesy,{...terminal,authoritativeContextIncomplete:false}),['unclear','review','server_rule','server_rule']);
+assert.equal(result(courtesy,{...terminal,confirmedBooking:false})[0],'unclear');
+assert.equal(result(courtesy,{...terminal,candidateResult:model(.95,.05,'existing_request')})[0],'reply_required');
+assert.equal(result(courtesy,{...terminal,candidateResult:model(.01,.98,'new_enquiry')})[1],'new_enquiry');
+assert.equal(result('Could you do the 19th of June?',terminal)[0],'reply_required');
+assert.equal(result('Is that still okay?',terminal)[0],'unclear');
+assert.equal(result('I was just trying to make sure it healed well.',{...terminal,terminalBookingClosureProven:false})[0],'unclear');
+console.log('PASS explicit attention, incomplete courtesy, exact proven terminal booking, contradictory request and independent writer');

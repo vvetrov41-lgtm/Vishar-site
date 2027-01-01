@@ -2,7 +2,8 @@
 // RPC responses, from the exact production CRM and DB; never delay or retry a
 // mutation because this optional network hint fails.
 const DB = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
-const CRM = 'https://crm.vishartattoo.com';
+// Mirror workers/lib/crm-origins.js: exactly the two production browser surfaces.
+const CRM_ORIGINS = new Set(['https://crm.vishartattoo.com', 'https://app.vishartattoo.com']);
 const WAKE = 'https://outbox-wake.vishartattoo.com/internal/outbox/wake';
 const RPCS = new Set([
   'schedule_appointment','schedule_appointment_with_price','reschedule_appointment',
@@ -12,7 +13,7 @@ const RPCS = new Set([
   'queue_whatsapp_message','queue_communication_message'
 ]);
 export function createBookingWakeFetch(projectOrigin: string, pageOrigin: string, fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)): typeof fetch {
-  if (projectOrigin !== DB || pageOrigin !== CRM) return fetchImpl;
+  if (projectOrigin !== DB || !CRM_ORIGINS.has(pageOrigin)) return fetchImpl;
   return async (input, init) => {
     const response = await fetchImpl(input, init);
     if (!response.ok) return response;
