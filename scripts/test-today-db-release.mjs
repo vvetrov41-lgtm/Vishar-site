@@ -1509,6 +1509,25 @@ for (const invalid of [
  assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20270101212136']),pinned),/history or exact SQL mismatch/);
 }
 
+// Today enquiry reply batch: exact 505 -> 506 only.
+{
+ const pending='20270101234238', predecessor='20270101212135';
+ const files=readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pending);
+ const applied=[...new Set([...files,CAPTION_HISTORY.version])].sort();
+ const standIn=Buffer.from('-- test only; not private production SQL');
+ const pinned={...CAPTION_HISTORY,read:()=>standIn,sha256:createHash('sha256').update(standIn).digest('hex')};
+ const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+ const hash=history=>createHash('sha256').update(history.join(',')).digest('hex');
+ assert.equal(applied.length,505);
+ assert.equal(applied.at(-1),predecessor);
+ assert.equal(hash(applied.slice(0,-1)),'10a86873a877657534c74a1f74f2b0b0065915a130da77767406eb5c1dd07692');
+ assert.equal(hash(applied),'83780abeb779913e5e1e2e886d7be1d31a9e6378e7e9a6bac8e64cef375f98df');
+ assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.slice(0,-1),[predecessor,pending]),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.filter(v=>v!==CAPTION_HISTORY.version),[pending]),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20270101234239']),pinned),/history or exact SQL mismatch/);
+}
+
 // Clef terminal booking: exact 503 -> 504 suffix only, no combined migration.
 {
  const pending='20270101200700', predecessor='20270101163300';
