@@ -50,7 +50,7 @@ export function selectClefReplyShadow({mode='off',incumbentReplyState,admitted=f
 // Additive, unvalidated multi-axis contract. The historical reply-only decoder,
 // questions and benchmark are intentionally unchanged. One future call may
 // supply all six questions; there is no executor or second invocation here.
-export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2026-12-30-v4.1';
+export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2027-01-01-v4.2-attention';
 export const CLEF_ENQUIRY_STATES = Object.freeze([
   'new_enquiry','existing_request','potential_enquiry','no_new_enquiry','review',
 ]);
@@ -135,6 +135,27 @@ export const isActionableRequest = text => typeof text==='string' &&
     return ACTIONABLE.some(pattern => pattern.test(s));
   });
 
+// Narrow positive evidence, not a payment classifier. Only complete clauses
+// in a proven existing-client/enquiry turn are considered. No model threshold
+// or writer change. A payment notice merely needs human acknowledgement or
+// verification; it cannot establish receipt, collect money or close a booking.
+const DATE_ORDINAL = "(?:the )?(?:[1-9]|[12]\\d|3[01])(?:st|nd|rd|th)(?:(?: of)? (?:january|february|march|april|may|june|july|august|september|october|november|december))?";
+const DATE_ASK = new RegExp(`^(?:can|could|would) (?:you|we) (?:please |possibly |just )?(?:do|book|make) ${DATE_ORDINAL}(?: please)?$`,'u');
+const DATE_CHECK = new RegExp(`^(?:(?:i'm |i am )?just (?:double )?checking (?:that )?(?:(?:all|everything) is (?:good|ok|okay)|(?:we are|we're) (?:still )?on)|(?:can|could|would) you (?:please )?confirm (?:that )?(?:we are|we're) still on) for ${DATE_ORDINAL}(?: still)?$`,'u');
+const PAYMENT_NOTICE = /^(?:(?:i have|i've|i) (?:just |already )?(?:made|sent|transferred) (?:the |my )?(?:deposit(?: payment)?|payment|bank transfer)|(?:i have|i've|i) (?:just |already )?paid (?:the |my )?(?:deposit|balance|payment))$/u;
+const PAYMENT_DEFERRED = /^i(?: will|'ll| am going to| can) (?:send|make|pay|transfer) (?:the |my )?(?:deposit(?: payment)?|payment|balance) (?:when i (?:get paid|have the money)|on payday|after payday|once i get paid)$/u;
+function explicitExistingAttention(text,relationship) {
+  if(!['existing_enquiry','known_client'].includes(relationship)||typeof text!=='string')return null;
+  const clauses=normalizeText(text).split(/[.!;…]+/u).map(clause=>clause.trim()
+    .replace(/^(?:good (?:morning|afternoon|evening)|morning)[ ,:-]+/u,'')
+    .replace(OPENERS,'')
+    .replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f ]+$/u,'')
+    .replace(/[?？]+$/u,'').trim());
+  if(clauses.some(s=>DATE_ASK.test(s)||DATE_CHECK.test(s)||PAYMENT_NOTICE.test(s)))return 'reply';
+  if(clauses.some(s=>PAYMENT_DEFERRED.test(s)))return 'deferred_payment';
+  return null;
+}
+
 // The previous studio turn can contain an unrecorded promise to reply.
 // Such a promise can only hold attention open, never close it.
 export function pendingStudioFollowup(turns) {
@@ -205,6 +226,18 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
     if(replyState==='no_reply_needed'){ replyState='unclear'; replyStatus='server_rule'; }
     if(ruled==='existing_request') enquiryStatus='server_rule';
     else if(enquiryState==='no_new_enquiry'||enquiryState==='existing_request'){ enquiryState='review'; enquiryStatus='server_rule'; }
+  }
+  // Positive attention survives incomplete older context, but only when the
+  // exact current event and existing relationship were independently proved.
+  // A deferral is not a completed payment; it keeps review open.
+  const explicit=explicitExistingAttention(text,relationship);
+  if(explicit==='reply'){
+    replyState='reply_required'; replyStatus='server_rule';
+  } else if(explicit==='deferred_payment'&&replyState==='no_reply_needed'){
+    replyState='unclear'; replyStatus='server_rule';
+  }
+  if(explicit!==null&&enquiryState!=='new_enquiry'){
+    enquiryState='existing_request'; enquiryStatus='server_rule';
   }
   return Object.freeze({writerReplyState,shadow:Object.freeze({
     contract:CLEF_ENQUIRY_CONTRACT,model:CLEF_REPLY_MODEL,replyState,replyStatus,enquiryState,enquiryStatus,
