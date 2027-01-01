@@ -50,7 +50,7 @@ export function selectClefReplyShadow({mode='off',incumbentReplyState,admitted=f
 // Additive, unvalidated multi-axis contract. The historical reply-only decoder,
 // questions and benchmark are intentionally unchanged. One future call may
 // supply all six questions; there is no executor or second invocation here.
-export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2027-01-01-v4.2-attention';
+export const CLEF_ENQUIRY_CONTRACT = 'clef-reply-enquiry.2027-01-01-v4.3-terminal';
 export const CLEF_ENQUIRY_STATES = Object.freeze([
   'new_enquiry','existing_request','potential_enquiry','no_new_enquiry','review',
 ]);
@@ -179,7 +179,7 @@ function ruledEnquiry({text,relationship,confirmedBooking,enquiry}) {
 // Combined response projection preserves the exact legacy reply decoder and
 // thresholds even if enquiry fields are malformed/missing. Unknown keys make
 // the new axis invalid, not permission to discard the independent reply.
-export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,contextComplete=true,clientInitiates=false,openObligation=true,studioFollowupPending=false,candidateResult=null}={}) {
+export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,admitted=false,currentExactEvent=false,eventKind,relationship,text,confirmedBooking=false,contextComplete=true,clientInitiates=false,openObligation=true,studioFollowupPending=false,authoritativeContextIncomplete=false,terminalBookingClosureProven=false,candidateResult=null}={}) {
   const writerReplyState=states.has(incumbentReplyState)?incumbentReplyState:'unclear';
   if(mode!=='shadow'||admitted!==true||currentExactEvent!==true)
     return Object.freeze({writerReplyState,shadow:null});
@@ -226,6 +226,18 @@ export function selectClefReplyEnquiryShadow({mode='off',incumbentReplyState,adm
     if(replyState==='no_reply_needed'){ replyState='unclear'; replyStatus='server_rule'; }
     if(ruled==='existing_request') enquiryStatus='server_rule';
     else if(enquiryState==='no_new_enquiry'||enquiryState==='existing_request'){ enquiryState='review'; enquiryStatus='server_rule'; }
+  }
+  // Narrow server proof covers the exact raw terminal pair, not its older
+  // history. The database claim must itself be incomplete; request clipping
+  // alone cannot enter this exception. A contradictory model request is
+  // never overridden. The
+  // record RPC independently rechecks the pair and booking before recording.
+  if(contextComplete!==true&&authoritativeContextIncomplete===true&&terminalBookingClosureProven===true&&relationship==='known_client'
+    &&confirmedBooking===true&&studioFollowupPending!==true&&!isEmojiOnlyText(text)
+    &&typeof text==='string'&&!/[?？]/.test(text)&&!isActionableRequest(text)
+    &&['no_reply_needed','unclear'].includes(reply)&&['no_new_enquiry','review'].includes(enquiry)){
+    replyState='no_reply_needed'; replyStatus='server_rule';
+    enquiryState='no_new_enquiry'; enquiryStatus='server_rule';
   }
   // Positive attention survives incomplete older context, but only when the
   // exact current event and existing relationship were independently proved.

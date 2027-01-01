@@ -916,6 +916,9 @@ insert into expected_function_acl values
   ('public.service_converge_client_ai_briefs(integer)', false, false, true),
   -- Narrow client-state contract (20260924040000).
   ('public.service_record_client_reply_state(uuid,text)', false, false, true),
+  ('crm_private.clef_terminal_pair_proven(uuid,timestamp with time zone,uuid,uuid,uuid,text,text)', false, false, false),
+  ('crm_private.clef_terminal_booking_text_matches(text,text,timestamp with time zone,timestamp with time zone,text)', false, false, false),
+  ('crm_private.clef_terminal_booking_closure_proven(uuid,timestamp with time zone,uuid,uuid,uuid,text,text)', false, false, false),
   ('public.service_reserve_clef_reply_shadow(uuid,uuid)', false, false, true),
   ('public.service_reserve_clef_reply_shadow_residual(uuid,uuid)', false, false, true),
   ('public.service_reserve_clef_reply_shadow_paid_v41(uuid,uuid)', false, false, true),

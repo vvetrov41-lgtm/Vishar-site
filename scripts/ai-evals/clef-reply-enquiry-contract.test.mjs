@@ -115,7 +115,7 @@ const promised=[{speaker:'client',text:'Can we change the design?'},{speaker:'st
 assert.equal(pendingStudioFollowup(promised),true);
 assert.deepEqual(pick('Thanks.','no_new_enquiry',{relationship:'existing_enquiry',studioFollowupPending:true}),['unclear','server_rule','review','server_rule']);
 assert.equal(pendingStudioFollowup([{speaker:'studio',text:'I checked the design, all settled.'},{speaker:'client',text:'Thanks'}]),false);
-assert.equal(clefReplyEnquiryPlan(textGate).contract,'clef-reply-enquiry.2027-01-01-v4.2-attention');
+assert.equal(clefReplyEnquiryPlan(textGate).contract,'clef-reply-enquiry.2027-01-01-v4.3-terminal');
 console.log('PASS v4 promise and existing-enquiry location guards');
 
  // Paid real replay exposed a contradictory closure for an unconfirmed booking.
