@@ -334,6 +334,22 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Today enquiry reply batch: exact 505 -> 506 only.
+  const todayBatchVersion='20270101234238';
+  if(local.includes(todayBatchVersion)&&!remote.includes(todayBatchVersion)){
+    if(rows.length!==506||local.length!==506||remote.length!==505
+      || local.at(-1)!==todayBatchVersion||remote.at(-1)!=='20270101212135'
+      || remote.at(-2)!=='20270101200700'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<505?local[i]:''))
+      || sha256(remote.slice(0,-1).join(','))!=='10a86873a877657534c74a1f74f2b0b0065915a130da77767406eb5c1dd07692'
+      || sha256(remote.join(','))!=='83780abeb779913e5e1e2e886d7be1d31a9e6378e7e9a6bac8e64cef375f98df'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101212135_incoming_only_enquiry_derivatives.sql',import.meta.url)))!=='766e9fd6c3deb826843fdb71e72a5f823a943b30962c07b74f34d5ca1b1caee9'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101234238_today_enquiry_reply_batch.sql',import.meta.url)))!=='d3ba3126e504065ee8bee0451d306d9ed2cb98c74809d9d259d756390df0d7da')
+      throw new Error('Today batch release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [todayBatchVersion];
+  }
   // Incoming-only stored JPEG admission: exact 504 -> 505 only.
   const incomingPhotoVersion='20270101212135';
   if(local.includes(incomingPhotoVersion)&&!remote.includes(incomingPhotoVersion)){

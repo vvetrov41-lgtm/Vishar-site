@@ -318,5 +318,40 @@ select set_config('request.jwt.claims', '', true);
 select ok(pg_temp.replied(1), 'the Gmail lookup answers case 1');
 select ok(pg_temp.replied(5), 'and the recorded sent mail answers case 5');
 
+-- Batch/scalar parity on the same synthetic evidence, no benchmark rerun.
+-- Request duplicates, nonexistent and null ids, time-window edge cases.
+select is((
+  with ids as (
+    select array_agg(e.id order by e.id) as a from public.enquiries e
+    where e.id::text like 'e323%'
+  ), times as (
+    select k.t from (values (null::timestamptz), (now()), (now()-interval '4 days'),
+      (now()-interval '10 days'), (now()-interval '30 days')) k(t)
+  ), scalar as (
+    select t.t, id, st.* from ids cross join times t
+      cross join lateral unnest(ids.a) id
+      cross join lateral crm_private.enquiry_reply_state(id,t.t) st
+  ), batch as (
+    select t.t, st.enquiry_id as id, st.answered, st.first_reply_at,
+      st.first_reply_source, st.attested_at, st.attestation_source
+    from ids cross join times t
+      cross join lateral crm_private.enquiry_reply_states(ids.a||ids.a||
+        array['f0000000-0000-4000-8000-000000000999'::uuid,null::uuid],t.t) st
+  ), delta as (
+    (select * from scalar except all select * from batch)
+    union all (select * from batch except all select * from scalar)
+  )
+  select count(*) from delta
+),0::bigint,'batch equals scalar on existing cases across time cuts, duplicate/null/unknown input');
+select ok(
+   not has_function_privilege('anon','crm_private.enquiry_reply_states(uuid[],timestamptz)','EXECUTE')
+   and not has_function_privilege('authenticated','crm_private.enquiry_reply_states(uuid[],timestamptz)','EXECUTE')
+   and not has_function_privilege('service_role','crm_private.enquiry_reply_states(uuid[],timestamptz)','EXECUTE'),
+   'batch reply evidence has no direct API role execution grant');
+select is((select count(*) from crm_private.enquiry_reply_states('{}'::uuid[])),
+    0::bigint,'batch empty input is empty');
+select is((select count(*) from crm_private.enquiry_reply_states(null::uuid[])),
+    0::bigint,'batch null input is empty');
+
 select * from finish();
 rollback;
