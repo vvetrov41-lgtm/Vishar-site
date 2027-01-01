@@ -83,3 +83,17 @@ seven ordinary synthetic vision invocations unchanged; no actual provider.
 Mocked codec/DB here; previous actual local codec and disposable 503 fixture
 proved core behavior, don't repeat. SQL draft still requires actual isolated
 new contract fixture when mounted. No production changes.
+
+## Narrow fixture-preparation correction (not mounted)
+Review of existing 503 prepare showed it checks file→enquiry artist/client and
+lease, but not job.enquiry_id or job.workspace_id directly. The new wrapper
+reconfirms exact job→file/enquiry, type/status/lease and live client_ai_scope
+workspace; no deployed function or runtime JS changed in this correction.
+`incoming-only-fixture.sql` is the one future PG17.6/pgTAP scenario, 20 assertions:
+actual service-role ACL/positive identity; anonymous/authenticated denial;
+null/backdated/future/infinite cutoff; either original receipt timestamp before
+cutoff; wrong job/lease/artist/client/enquiry/workspace, expired lease; restored
+identity; all four prior registry states denied; stale version cannot reserve.
+Synthetic isolated workspace/artist/client/job/storage metadata only, transaction
+rollback, no Storage DELETE, original bytes or provider. Fixture not executed
+until 504 canonical and 505 slot approved. Existing JS fixture unchanged.
