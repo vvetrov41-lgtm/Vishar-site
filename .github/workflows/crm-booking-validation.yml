@@ -255,6 +255,9 @@ jobs:
           GEO_READ_ADMISSION: "true"
         run: node ../scripts/build-crm-pair.mjs
 
+      - name: Paired release guards (serving SHA, operator Access, Auth redirects)
+        run: node ../scripts/test-crm-release-guards.mjs
+
   admin:
     name: Private CRM
     if: ${{ always() }}

@@ -230,7 +230,7 @@ expectIncludes(crmOnly, "[ \"$CRM_ORIGIN\" != 'https://crm.vishartattoo.com' ]",
 expectIncludes(crmOnly, 'node scripts/verify-crm-pages-production.mjs', 'CRM-only Pages and Access preflight');
 expectIncludes(crmOnly, 'Deploy CRM Pages project with its Functions', 'CRM-only mutation');
 expectIncludes(crmOnly, 'Read back exact CRM Pages deployment', 'CRM-only exact deployment readback');
-expectIncludes(crmOnly, 'deployment_trigger?.metadata?.commit_hash === process.env.GITHUB_SHA', 'CRM-only exact SHA readback');
+expectIncludes(crmOnly, 'node scripts/crm-pages-serving.mjs "$CRM_PAGES_PROJECT"', 'CRM-only exact SHA readback');
 expectIncludes(crmOnly, 'Re-verify production Pages target and Access boundary', 'CRM-only post-deploy control-plane readback');
 // crm.vishartattoo.com is the public CRM now, so its HTTP acceptance changed
 // direction: the host must serve rather than redirect. The operator assertion

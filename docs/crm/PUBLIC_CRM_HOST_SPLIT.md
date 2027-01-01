@@ -246,14 +246,26 @@ run by manual dispatch only.
    exact-head CI.
 2. Push that exact SHA to a new `release/private-crm-rc<N>-backend-auth-crm-only`
    branch.
-3. The run builds both surfaces (`scripts/build-crm-pair.mjs`), checks the Pages
-   projects, Access and Auth URLs read-only, records the rollback deployments,
-   deploys `app`, reads it back, then deploys `crm`.
+3. The run builds both surfaces (`scripts/build-crm-pair.mjs`) and, before any
+   upload, checks read-only: the `app` domain belongs to `vishar-crm-internal`,
+   its Access policies do not open it, a signed-out request is redirected to
+   Access, and Auth can redirect to both `crm` and `app`. Any failure is a HOLD
+   with nothing uploaded. Then it records the rollback deployments, deploys
+   `app`, reads it back, deploys `crm`, and requires both projects' current
+   production deployment to be this SHA with a successful deploy stage.
 4. Sign in on both hosts. `crm` must not offer Users or Next actions.
 
 Nothing in this path changes Access, DNS, domains, Auth settings, the database
-or a Worker. If it stops after `app` was deployed, `crm` still serves its
-previous build: fix the cause and run again.
+or a Worker.
+
+**Partial release**
+
+If the run stops after `app` was uploaded, the hosts are not synchronized, and
+the run summary says so with what each serves. Either roll `app` back to the id
+under "CRM rollback targets", or fix the cause and finish with the same SHA:
+re-run the job, or, if canonical has moved on, dispatch the workflow on the same
+release ref with `deploy=true`. A second attempt records the new `app`
+deployment as current, so take rollback ids from the first attempt.
 
 **Rollback**
 
@@ -261,6 +273,17 @@ Cloudflare dashboard, Workers & Pages, the project, Deployments, the deployment
 id printed under "CRM rollback targets", Rollback to this deployment. Do it for
 `vishar-crm-production` and `vishar-crm-internal` independently. A frontend
 rollback needs no database change.
+
+**Retiring the old marker refs**
+
+Commits from before this change still carry the old workflow, including its
+`deploy-internal` and `open-public` push triggers and one-host manual stages.
+
+1. Let every active CRM release or host-split run finish before merging, and
+   start none from a pre-merge SHA afterwards (no marker push, no dispatch or
+   re-run on an old release branch).
+2. Then release once from the canonical HEAD through the paired path above.
+   From that point it is the only ordinary CRM release.
 
 **Operator host and Workers**
 

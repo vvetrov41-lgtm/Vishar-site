@@ -322,7 +322,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/verify-crm-pages-production.mjs
 
-      - name: Preflight operator Pages project and its Access applications (read only)
+      - name: Preflight operator domain, Access policies and unauthenticated gate (read only)
         if: ${{ github.event_name == 'push' || inputs.deploy }}
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
@@ -376,22 +376,7 @@ jobs:
             -H 'Accept: application/json' \
             "$api")"
 
-          AUTH_CURRENT="$current" node <<'NODE'
-          const current = JSON.parse(process.env.AUTH_CURRENT || '{}');
-          const crmOrigin = 'https://crm.vishartattoo.com';
-          if (current.site_url !== crmOrigin) {
-            throw new Error('Production Auth site_url is not the public CRM origin; this release does not change it');
-          }
-          const allow = String(current.uri_allow_list || '')
-            .split(',')
-            .map((value) => value.trim())
-            .filter(Boolean);
-          for (const expected of [crmOrigin, `${crmOrigin}/`, `${crmOrigin}/**`]) {
-            if (!allow.includes(expected)) {
-              throw new Error(`Production Auth redirect allow-list is missing ${expected}`);
-            }
-          }
-          NODE
+          AUTH_CURRENT="$current" node scripts/check-crm-auth-redirects.mjs
 
       - name: Deploy the operator build with its Functions
         if: ${{ github.event_name == 'push' || inputs.deploy }}
@@ -428,27 +413,17 @@ jobs:
 
       - name: Read back exact CRM Pages deployment
         if: ${{ github.event_name == 'push' || inputs.deploy }}
-        shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          set -euo pipefail
-          deployments="$(curl -fsS \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
-            -H 'Accept: application/json' \
-            "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects/${CRM_PAGES_PROJECT}/deployments")"
-          DEPLOYMENTS="$deployments" node <<'NODE'
-          const body = JSON.parse(process.env.DEPLOYMENTS || '{}');
-          if (body.success !== true || !Array.isArray(body.result)) {
-            throw new Error('Cloudflare Pages deployment readback failed');
-          }
-          const matching = body.result.find((entry) => (
-            entry?.environment === 'production'
-            && entry?.deployment_trigger?.metadata?.commit_hash === process.env.GITHUB_SHA
-          ));
-          if (!matching) throw new Error('Exact production Pages commit was not found in deployment readback');
-          NODE
+        run: node scripts/crm-pages-serving.mjs "$CRM_PAGES_PROJECT"
+
+      - name: Confirm both hosts currently serve this SHA
+        if: ${{ github.event_name == 'push' || inputs.deploy }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-pages-serving.mjs
 
       - name: Re-verify production Pages target and Access boundary
         if: ${{ github.event_name == 'push' || inputs.deploy }}
@@ -488,6 +463,13 @@ jobs:
               ;;
           esac
 
+      - name: Report what each host serves after an incomplete release
+        if: ${{ (failure() || cancelled()) && (github.event_name == 'push' || inputs.deploy) }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CRM_PRODUCTION_CLOUDFLARE_ACCOUNT_ID }}
+        run: node scripts/crm-pages-serving.mjs --report
+
       - name: Production boundary summary
         if: always()
         shell: bash
@@ -508,6 +490,6 @@ jobs:
             echo '- Calendar connector in this build: `https://calendar.vishartattoo.com`'
             echo '- Monzo connector in this build: `https://monzo.vishartattoo.com` (owner-only launcher; no token, account id or webhook key reaches the browser)'
             echo '- WhatsApp onboarding: owner-only Meta Embedded Signup for exact Vladimir/Kristina routes; credentials go only to encrypted Worker bindings'
-            echo '- Post-deploy acceptance: exact Pages commit readback + Pages/Access recheck + public HTTP on crm and Access still gating app'
+            echo '- Post-deploy acceptance: current deployment of both Pages projects on this SHA + Pages/Access recheck + public HTTP on crm and Access still gating app'
             echo '- Supabase migration / public site / booking Worker / shared scheduler deploy commands: none'
           } >> "$GITHUB_STEP_SUMMARY"
