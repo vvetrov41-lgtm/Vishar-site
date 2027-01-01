@@ -51,6 +51,9 @@ import {
   getReelInsights,
   getVoiceAttachment,
   loadToken,
+  loadInsightsToken,
+  messagingAnchor,
+  storeInsightsToken,
   refreshLongLivedToken,
   sendInstagramMessage,
   storeToken,
@@ -210,7 +213,7 @@ async function authorizeConnection(db, token, artistId) {
     error.code = 'instagram_authorization_unavailable';
     throw error;
   }
-  return row;
+  return { ...row, operator_profile_id: actor.id };
 }
 
 function authorizationFailure(error) {
@@ -290,6 +293,27 @@ async function startConnection(request, url, env, db) {
     return authorizationFailure(error);
   }
 
+  // An opt-in is separate from an ordinary login. Never silently downgrade an
+  // explicit insights request, and only upgrade an existing current account.
+  let insightsBinding = null;
+  if (body.insights === true) {
+    if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true')
+      return json(409, { error: 'instagram_insights_consent_unavailable' });
+    try {
+      const messaging = await loadToken(env, artistId);
+      if (authorised.is_enabled !== true || messaging.integration_key !== authorised.integration_key
+          || messaging.instagram_user_id !== authorised.instagram_user_id || messaging.expires_at <= Date.now())
+        return json(409, { error: 'instagram_insights_consent_unavailable' });
+      insightsBinding = {
+        profile_id: authorised.operator_profile_id,
+        account_id: messaging.instagram_user_id,
+        anchor: await messagingAnchor(messaging),
+      };
+    } catch {
+      return json(409, { error: 'instagram_insights_consent_unavailable' });
+    }
+  }
+
   const state = randomB64url(32);
   // The state is the whole CSRF and binding story for Instagram Business
   // Login, which does not document PKCE. It is single use, short lived, and
@@ -301,11 +325,12 @@ async function startConnection(request, url, env, db) {
     artist_slug: authorised.artist_slug,
     integration_key: authorised.integration_key,
     created_at: Date.now(),
+    ...(insightsBinding ? { insights_binding: insightsBinding } : {}),
   }), { expirationTtl: STATE_TTL_SECONDS });
 
   // An ordinary connection never asks for insights, so messaging does not
   // depend on that permission existing on the Meta app.
-  const scopes = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true' && body.insights === true
+  const scopes = insightsBinding
     ? [...INSTAGRAM_SCOPES, INSTAGRAM_INSIGHTS_SCOPE]
     : INSTAGRAM_SCOPES;
   return json(200, {
@@ -382,7 +407,27 @@ async function oauthCallback(request, url, env, db, fetchImpl) {
     return html(400, 'Instagram connection failed', 'The artist binding was invalid.');
   }
 
+  const insights = pending.insights_binding;
+  async function currentInsightsBinding() {
+    if (!insights || env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true'
+        || !UUID.test(insights.profile_id ?? '') || !INSTAGRAM_USER_ID.test(insights.account_id ?? '')
+        || typeof insights.anchor !== 'string' || insights.anchor.length !== 43
+        || !/^[A-Za-z0-9_-]+$/.test(insights.anchor)) return false;
+    const current = firstRow(await db.rpc('service_authorize_instagram_connection', {
+      p_profile_id: insights.profile_id, p_artist_id: pending.artist_id,
+    }));
+    if (current?.artist_id !== pending.artist_id || current.is_enabled !== true
+        || current.integration_key !== pending.integration_key || current.instagram_user_id !== insights.account_id)
+      return false;
+    const messaging = await loadToken(env, pending.artist_id);
+    return messaging.instagram_user_id === insights.account_id
+      && messaging.integration_key === pending.integration_key && messaging.expires_at > Date.now()
+      && await messagingAnchor(messaging) === insights.anchor;
+  }
+
   try {
+    if (insights !== undefined && !(await currentInsightsBinding()))
+      return html(409, 'Reels insights consent unavailable', 'The original CRM connection has changed. Open CRM to review the account.');
     const exchanged = await exchangeAuthorizationCode({
       clientId: env.INSTAGRAM_APP_ID,
       clientSecret: env.INSTAGRAM_APP_SECRET,
@@ -395,6 +440,11 @@ async function oauthCallback(request, url, env, db, fetchImpl) {
       return html(403, 'Instagram permission missing',
         'Instagram did not grant permission to manage messages, so no connection was enabled. '
         + 'Start again and allow message access.');
+    }
+
+    if (insights && (exchanged.permissions.length !== INSTAGRAM_SCOPES.length + 1
+        || ![...INSTAGRAM_SCOPES, INSTAGRAM_INSIGHTS_SCOPE].every(scope => exchanged.permissions.includes(scope)))) {
+      return html(403, 'Reels insights permission missing', 'Instagram did not grant all requested permissions. The existing CRM connection was not changed.');
     }
 
     const longLived = await exchangeLongLivedToken({
@@ -418,12 +468,25 @@ async function oauthCallback(request, url, env, db, fetchImpl) {
     }
 
     const expiresAt = Date.now() + longLived.expiresIn * 1000;
+    if (insights) {
+      if (account.instagramUserId !== insights.account_id || !(await currentInsightsBinding()))
+        return html(403, 'Wrong Instagram account or changed connection', 'Use the unchanged Instagram account already connected to this artist.');
+      // The insights token is separate and never changes the messaging
+      // integration, credential, webhook subscription or refresh behavior.
+      await storeInsightsToken(env, {
+        artist_id: pending.artist_id, integration_key: pending.integration_key,
+        instagram_user_id: account.instagramUserId, access_token: longLived.accessToken,
+        expires_at: expiresAt,
+      }, insights.anchor);
+      return html(200, 'Reels insights permission received', 'Read-only statistics permission was received. No messaging connection was changed.');
+    }
     await storeToken(env, {
       artist_id: pending.artist_id,
       integration_key: pending.integration_key,
       instagram_user_id: account.instagramUserId,
       access_token: longLived.accessToken,
       expires_at: expiresAt,
+      connection_anchor: randomB64url(32),
     });
 
     try {
@@ -487,10 +550,17 @@ async function connectionStatus(request, url, env, db) {
   // learn it any other way. The token itself never crosses this boundary.
   let expiresAt = null;
   let hasToken = false;
+  let insightsAvailable = false;
+  let insightsGranted = false;
   try {
     const stored = await loadToken(env, artistId);
     hasToken = stored.instagram_user_id === authorised.instagram_user_id;
     expiresAt = new Date(stored.expires_at).toISOString();
+    insightsAvailable = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true' && authorised.is_enabled === true
+      && hasToken && stored.integration_key === authorised.integration_key && stored.expires_at > Date.now();
+    if (insightsAvailable) {
+      try { await loadInsightsToken(env, stored); insightsGranted = true; } catch { /* no valid consent */ }
+    }
   } catch {
     hasToken = false;
   }
@@ -503,6 +573,8 @@ async function connectionStatus(request, url, env, db) {
     connected: Boolean(authorised.is_enabled) && hasToken,
     token_expires_at: expiresAt,
     needs_reconnect: Boolean(authorised.is_enabled) && !hasToken,
+    insights_opt_in_available: insightsAvailable,
+    insights_granted: insightsGranted,
   });
 }
 
@@ -534,10 +606,12 @@ async function readBoundReel(env, binding, mediaId, fetchImpl) {
   ) {
     throw new InstagramError('instagram_reconnect_required');
   }
+  let consent;
+  try { consent = await loadInsightsToken(env, stored); } catch { throw new InstagramError('instagram_reconnect_required'); }
   return getReelInsights({
     mediaId,
     accountId: binding.instagram_user_id,
-    accessToken: stored.access_token,
+    accessToken: consent.access_token,
   }, fetchImpl);
 }
 
@@ -641,6 +715,7 @@ export async function usableToken(env, db, artistId, fetchImpl = fetch) {
     });
     const next = {
       ...stored,
+      connection_anchor: await messagingAnchor(stored),
       access_token: renewed.accessToken,
       expires_at: Date.now() + renewed.expiresIn * 1000,
     };

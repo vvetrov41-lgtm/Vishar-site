@@ -19,6 +19,8 @@ export interface InstagramConnectionStatus {
   connected: boolean;
   token_expires_at: string | null;
   needs_reconnect: boolean;
+  insights_opt_in_available?: boolean;
+  insights_granted?: boolean;
 }
 
 export interface InstagramIntegrationMetadata {
@@ -119,6 +121,9 @@ function connectorFailureMessage(status: number, payload: unknown): string {
   if (code === 'session_verification_response_invalid') {
     return 'CRM received an invalid session verification response. Try again shortly.';
   }
+  if (code === 'instagram_insights_consent_unavailable') {
+    return apiMessage('Reels insights consent is not available for this Instagram connection.');
+  }
   if (code === 'authorization_backend_unavailable') {
     return 'CRM could not complete the Instagram permission check. Try again shortly.';
   }
@@ -190,11 +195,19 @@ export function createInstagramConnectionsApi(
      * that URL itself, because doing so would mean the browser choosing the
      * app id, the scopes and the redirect.
      */
-    async startInstagramConnection(artistId: string): Promise<{ authorize_url: string }> {
-      return call('/v1/connections/start', {
+    async startInstagramConnection(artistId: string, insights = false): Promise<{ authorize_url: string }> {
+      const result = await call('/v1/connections/start', {
         method: 'POST',
-        body: JSON.stringify({ artist_id: artistId }),
+        body: JSON.stringify({ artist_id: artistId, ...(insights === true ? { insights: true } : {}) }),
       });
+      if (insights === true) {
+        const scopes = result?.scopes;
+        if (!Array.isArray(scopes) || scopes.length !== 3
+          || !['instagram_business_basic', 'instagram_business_manage_messages', 'instagram_business_manage_insights'].every(scope => scopes.includes(scope))) {
+          throw new ApiError(apiMessage('Reels insights consent is not available for this Instagram connection.'));
+        }
+      }
+      return result;
     },
 
     async disconnectInstagram(artistId: string): Promise<{ connected: boolean }> {

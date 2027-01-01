@@ -343,6 +343,7 @@ export const API_MESSAGES = {
   'The authorization server returned a mismatched request.': 'Сервер авторизации вернул несовпадающий запрос. Доступ не выдан.',
   'The booking source was not created.': 'Источник записи не создан.',
   'The CRM is not configured.': 'CRM не настроена.',
+  'Reels insights consent is not available for this Instagram connection.': 'Разрешение на статистику Reels пока недоступно для этого подключения Instagram.',
   'The Instagram connector is not configured in this build.': 'Коннектор Instagram не настроен в этой сборке.',
   'The lifecycle execution was not retried.': 'Запуск автоматизации не повторён.',
   'The lifecycle rule timing was not changed.': 'Время срабатывания правила не изменено.',

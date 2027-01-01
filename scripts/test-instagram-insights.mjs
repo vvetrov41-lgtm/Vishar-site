@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import worker from '../workers/instagram-production-entry.js';
 import { __testing } from '../workers/instagram-production.js';
-import { INSTAGRAM_SCOPES, sealToken } from '../workers/lib/instagram.js';
+import { INSTAGRAM_SCOPES, messagingAnchor, sealToken } from '../workers/lib/instagram.js';
 
 const VLADIMIR = { id: 'a1111111-1111-4111-8111-111111111111', slug: 'vladimir', account: '17841400000000001', reel: '18000000000000001' };
 const KRISTINA = { id: 'a2222222-2222-4222-8222-222222222222', slug: 'kristina', account: '17841400000000002', reel: '18000000000000002' };
@@ -22,10 +22,16 @@ const kv = (store) => ({
   delete: async (key) => { writes.push(key); store.delete(key); },
 });
 async function seal(artist, overrides = {}) {
-  vault.set(`instagram:token:${artist.id}`, await sealToken({
+  const messaging = {
     v: 1, artist_id: artist.id, integration_key: `${artist.slug}-instagram`, instagram_user_id: artist.account,
     // Inside the refresh window: a read must still not refresh it.
     access_token: `${TOKEN}-${artist.slug}`, expires_at: Date.now() + 2 * day, ...overrides,
+  };
+  const anchor = await messagingAnchor(messaging);
+  vault.set(`instagram:token:${artist.id}`, await sealToken(messaging, KEY));
+  vault.set(`instagram:insights-token:${artist.id}:${anchor}`, await sealToken({
+    ...messaging, connection_anchor: anchor, insights_granted: true,
+    access_token: `synthetic-insights-token-${artist.slug}`,
   }, KEY));
 }
 const env = {
@@ -90,7 +96,9 @@ async function scopes(flag, insights) {
     headers: { authorization: `Bearer ${SESSION}`, 'content-type': 'application/json' },
     body: JSON.stringify({ artist_id: VLADIMIR.id, insights }),
   }), { ...env, ...(flag ? { INSTAGRAM_INSIGHTS_ENABLED: flag } : {}) }, {});
-  return new URL((await response.json()).authorize_url).searchParams.get('scope').split(',');
+  const body = await response.json();
+  if (response.status !== 200) return { status: response.status, body };
+  return { url: new URL(body.authorize_url), scopes: body.scopes };
 }
 
 const warn = console.warn;
@@ -99,10 +107,48 @@ for (const artist of ARTISTS) await seal(artist);
 
 // Off: nothing is authorized or read, and the consent screen is unchanged.
 // With the flag on, an ordinary messaging connection still asks for nothing new.
-for (const [flag, insights] of [[undefined, true], ['false', true], ['true', undefined], ['true', 'true']]) {
-  assert.deepEqual(await scopes(flag, insights), [...INSTAGRAM_SCOPES]);
+for (const flag of [undefined, 'false']) {
+  assert.deepEqual(await scopes(flag, true), {status:409, body:{error:'instagram_insights_consent_unavailable'}});
 }
-assert.deepEqual(await scopes('true', true), [...INSTAGRAM_SCOPES, 'instagram_business_manage_insights']);
+for (const insights of [undefined, 'true', false]) {
+  assert.deepEqual((await scopes('true', insights)).scopes, [...INSTAGRAM_SCOPES]);
+}
+assert.deepEqual((await scopes('true', true)).scopes, [...INSTAGRAM_SCOPES, 'instagram_business_manage_insights']);
+
+// Explicit upgrade uses the real OAuth state and a separate credential;
+// refusal/wrong account cannot mutate messaging, DB integration or webhook.
+const beforeMessaging = vault.get(`instagram:token:${VLADIMIR.id}`);
+const cbDb = {rpc: async (name,args) => {
+  assert.equal(name, 'service_authorize_instagram_connection');
+  assert.deepEqual(args, {p_profile_id:'c1111111-1111-4111-8111-111111111111',p_artist_id:VLADIMIR.id});
+  return [{artist_id:VLADIMIR.id, integration_key:'vladimir-instagram',instagram_user_id:VLADIMIR.account,is_enabled:true}];
+}};
+async function consentCallback(permissions, account){
+  const start = await scopes('true', true);
+  const url = new URL('https://instagram.vishartattoo.com/oauth/instagram/callback?code=synthetic-code');
+  url.searchParams.set('state',start.url.searchParams.get('state'));
+  writes.length=0;
+  const fake=async input=>{
+    const u=new URL(typeof input==='string'?input:input.url);
+    if(u.origin==='https://api.instagram.com')return respond(200,{data:[{access_token:'synthetic-short-lived',user_id:'17841400000000077',permissions}]});
+    if(u.pathname.includes('access_token'))return respond(200,{access_token:'synthetic-consented-insights',expires_in:60*60*24*30});
+    if(u.pathname.endsWith('/me'))return respond(200,{user_id:account,username:'synthetic'});
+    assert.fail('unintended provider call');
+  };
+  const result=await __testing.oauthCallback(new Request(url),url,{...env,INSTAGRAM_INSIGHTS_ENABLED:'true'},cbDb,fake);
+  assert.equal(vault.get(`instagram:token:${VLADIMIR.id}`),beforeMessaging);
+  return result.status;
+}
+assert.equal(await consentCallback(INSTAGRAM_SCOPES.join(','),VLADIMIR.account),403);
+assert.ok(writes.every(k=>k.startsWith('instagram:state:')));
+assert.equal(await consentCallback([...INSTAGRAM_SCOPES,'instagram_business_manage_insights','instagram_business_content_publish'].join(','),VLADIMIR.account),403);
+assert.ok(writes.every(k=>k.startsWith('instagram:state:')));
+assert.equal(await consentCallback([...INSTAGRAM_SCOPES,'instagram_business_manage_insights'].join(','),KRISTINA.account),403);
+assert.ok(writes.every(k=>k.startsWith('instagram:state:')));
+assert.equal(await consentCallback([...INSTAGRAM_SCOPES,'instagram_business_manage_insights'].join(','),VLADIMIR.account),200);
+assert.equal(writes.filter(k=>k.startsWith('instagram:insights-token:')).length,1);
+// Restore synthetic fixture for the existing read-only scenarios below.
+await seal(VLADIMIR);
 writes.length = 0;
 assert.equal((await call(VLADIMIR, { flag: 'false' })).status, 404);
 assert.deepEqual([rpcs, graph], [[], []]);
@@ -121,8 +167,8 @@ for (const artist of ARTISTS) {
     ] },
   });
   assert.deepEqual(graph, [
-    { edge: 'media', token: `Bearer ${TOKEN}-${artist.slug}`, query: '?fields=id%2Cowner%2Ctimestamp%2Cmedia_type' },
-    { edge: 'insights', token: `Bearer ${TOKEN}-${artist.slug}`, query: '?metric=views%2Creach%2Cshares%2Csaved%2Creels_skip_rate' },
+    { edge: 'media', token: `Bearer synthetic-insights-token-${artist.slug}`, query: '?fields=id%2Cowner%2Ctimestamp%2Cmedia_type' },
+    { edge: 'insights', token: `Bearer synthetic-insights-token-${artist.slug}`, query: '?metric=views%2Creach%2Cshares%2Csaved%2Creels_skip_rate' },
   ]);
 }
 
@@ -142,7 +188,12 @@ await refused([409, 'instagram_reconnect_required'], VLADIMIR);
 enabled = true;
 await seal(VLADIMIR, { instagram_user_id: KRISTINA.account });
 await refused([409, 'instagram_reconnect_required'], VLADIMIR);
-await seal(VLADIMIR, { expires_at: Date.now() - 1 });
+vault.set(`instagram:token:${VLADIMIR.id}`, await sealToken({
+  v:1,artist_id:VLADIMIR.id,integration_key:'vladimir-instagram',instagram_user_id:VLADIMIR.account,
+  access_token:'synthetic-new-messaging-token',expires_at:Date.now()+day,connection_anchor:'B'.repeat(43),
+},KEY));
+await refused([409,'instagram_reconnect_required'],VLADIMIR);
+await seal(VLADIMIR,{ expires_at: Date.now() - 1 });
 await refused([409, 'instagram_reconnect_required'], VLADIMIR);
 await seal(VLADIMIR);
 

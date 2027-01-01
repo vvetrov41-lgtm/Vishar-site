@@ -179,9 +179,52 @@ export async function loadToken(env, artistId) {
   return token;
 }
 
+// A stable messaging generation survives ordinary token refresh but not a
+// reconnect. Legacy tokens derive the initial anchor without persisting a new
+// secret. The anchor stays inside the existing encrypted vault / OAuth state.
+export async function messagingAnchor(record) {
+  if (typeof record.connection_anchor === 'string' && record.connection_anchor.length === 43
+      && /^[A-Za-z0-9_-]+$/.test(record.connection_anchor)) return record.connection_anchor;
+  return b64urlEncode(new Uint8Array(await crypto.subtle.digest('SHA-256',
+    encoder.encode(JSON.stringify([record.artist_id, record.integration_key, record.instagram_user_id, record.access_token])))));
+}
+
+function insightsTokenKey(artistId, anchor) {
+  if (!UUID.test(artistId ?? '') || typeof anchor !== 'string' || anchor.length !== 43
+      || !/^[A-Za-z0-9_-]+$/.test(anchor)) throw new InstagramError('instagram_token_key_invalid');
+  return `instagram:insights-token:${artistId}:${anchor}`;
+}
+
+// Separate credential from explicit opt-in. Never replace the messaging token
+// or integration; stale generations are unreachable and expire automatically.
+export async function storeInsightsToken(env, record, anchor) {
+  const sealed = await sealToken({ ...record, v: 1, connection_anchor: anchor, insights_granted: true },
+    env.INSTAGRAM_TOKEN_ENCRYPTION_KEY);
+  await env.INSTAGRAM_OAUTH_TOKENS.put(insightsTokenKey(record.artist_id, anchor), sealed,
+    { expiration: Math.floor(record.expires_at / 1000) });
+}
+
+export async function loadInsightsToken(env, messaging) {
+  const anchor = await messagingAnchor(messaging);
+  const value = await env.INSTAGRAM_OAUTH_TOKENS.get(insightsTokenKey(messaging.artist_id, anchor));
+  const record = await openToken(value, env.INSTAGRAM_TOKEN_ENCRYPTION_KEY);
+  if (record.artist_id !== messaging.artist_id || record.integration_key !== messaging.integration_key
+      || record.instagram_user_id !== messaging.instagram_user_id || record.connection_anchor !== anchor
+      || record.insights_granted !== true || record.expires_at <= Date.now())
+    throw new InstagramError('instagram_reconnect_required');
+  return record;
+}
+
 export async function deleteToken(env, artistId) {
   if (!env?.INSTAGRAM_OAUTH_TOKENS || typeof env.INSTAGRAM_OAUTH_TOKENS.delete !== 'function') return;
+  // Invalidate messaging first as before; remove its optional insight token
+  // best-effort. A failure cannot restore eligibility; its TTL still expires.
+  let anchor = null;
+  try { anchor = await messagingAnchor(await loadToken(env, artistId)); } catch { /* no current generation */ }
   await env.INSTAGRAM_OAUTH_TOKENS.delete(tokenKey(artistId));
+  if (anchor) {
+    try { await env.INSTAGRAM_OAUTH_TOKENS.delete(insightsTokenKey(artistId, anchor)); } catch { /* expired by TTL */ }
+  }
 }
 
 // ---------------------------------------------------------------------------
