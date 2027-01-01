@@ -77,6 +77,7 @@ const PRODUCTION_SUPABASE_ORIGIN = 'https://vfjexhfdbrjmuxfdvbdx.supabase.co';
 const INSTAGRAM_PUBLIC_HOST = 'instagram.vishartattoo.com';
 const REDIRECT_URI = 'https://instagram.vishartattoo.com/oauth/instagram/callback';
 const CRM_ORIGIN = 'https://crm.vishartattoo.com';
+const CRM_INTERNAL_ORIGIN = 'https://app.vishartattoo.com';
 const STATE_PREFIX = 'instagram:state:';
 const STATE_TTL_SECONDS = 600;
 const MAX_BODY_BYTES = 4 * 1024;
@@ -115,7 +116,7 @@ function json(status, body, extraHeaders = {}) {
   });
 }
 
-function html(status, title, message) {
+function html(status, title, message, internal = false) {
   const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[char]));
@@ -125,7 +126,7 @@ function html(status, title, message) {
     + `<style>body{font-family:system-ui,sans-serif;max-width:680px;margin:48px auto;padding:0 20px;line-height:1.55}`
     + `h1{font-size:1.6rem}a{color:inherit}</style></head><body>`
     + `<h1>${escape(title)}</h1><p>${escape(message)}</p>`
-    + `<p><a href="${CRM_ORIGIN}/#/integrations/instagram">Return to Vishar CRM</a></p>`
+    + `<p><a href="${internal === true ? CRM_INTERNAL_ORIGIN : CRM_ORIGIN}/#/integrations/instagram">Return to Vishar CRM</a></p>`
     + `</body></html>`;
   return new Response(body, { status, headers: HTML_HEADERS });
 }
@@ -478,7 +479,7 @@ async function oauthCallback(request, url, env, db, fetchImpl) {
         instagram_user_id: account.instagramUserId, access_token: longLived.accessToken,
         expires_at: expiresAt,
       }, insights.anchor);
-      return html(200, 'Reels insights permission received', 'Read-only statistics permission was received. No messaging connection was changed.');
+      return html(200, 'Reels insights permission received', 'Read-only statistics permission was received. No messaging connection was changed.', true);
     }
     await storeToken(env, {
       artist_id: pending.artist_id,
