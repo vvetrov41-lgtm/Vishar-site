@@ -6,7 +6,8 @@
 // recipient reaches the server.
 
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { ReelInsightsCheck } from '../pages/InstagramConnectionsPage';
 import { App } from '../App';
 import {
   CLIENT_ID,
@@ -482,6 +483,44 @@ describe('Instagram connector configuration', () => {
     expect(JSON.parse(String(init.body))).toEqual({
       artist_id: 'a1111111-1111-4111-8111-111111111111',
     });
+  });
+
+  it('checks one explicitly entered Reel with the CRM session and only displays projected metrics', async () => {
+    const artist = 'a1111111-1111-4111-8111-111111111111';
+    const mediaId = '18000000000000000';
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({
+      captured_at: '2027-01-01T20:00:00Z',
+      media: { id: mediaId, owner: { id: 'synthetic-owner-not-for-display' } },
+      insights: { data: [
+        { id: `${mediaId}/insights/views/lifetime`, name: 'views', period: 'lifetime', values: [{ value: 0 }] },
+        { id: `${mediaId}/insights/reels_skip_rate/lifetime`, name: 'reels_skip_rate', period: 'lifetime', values: [] },
+      ] },
+    })));
+    const client = {
+      auth: { getSession: async () => ({ data: { session: { access_token: 'synthetic-session' } }, error: null }) },
+    } as unknown as CrmClient;
+    const api = createInstagramConnectionsApi(client, {
+      connectorOrigin: 'https://instagram.vishartattoo.com',
+      fetcher: fetcher as unknown as typeof globalThis.fetch,
+    });
+    render(<ReelInsightsCheck read={(id) => api.readInstagramReelInsights(artist, id)} language="en" disabled={false} />);
+    const button = screen.getByRole('button', { name: 'Check one published Reel' });
+    const input = screen.getByRole('textbox', { name: 'Reel media ID' });
+    expect(button).toBeDisabled();
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(api.readInstagramReelInsights(artist, mediaId + '\n')).rejects.toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: mediaId } });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByText('0')).toBeInTheDocument();
+    expect(screen.getAllByText('Not available')).toHaveLength(4);
+    expect(screen.queryByText('synthetic-owner-not-for-display')).not.toBeInTheDocument();
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe(`https://instagram.vishartattoo.com/v1/insights/reel?artist_id=${artist}&media_id=${mediaId}`);
+    expect(init).toMatchObject({ method: 'GET', redirect: 'error', cache: 'no-store', headers: { authorization: 'Bearer synthetic-session' } });
+    expect(init.body).toBeUndefined();
   });
 
   it('refuses to act without a live CRM session', async () => {

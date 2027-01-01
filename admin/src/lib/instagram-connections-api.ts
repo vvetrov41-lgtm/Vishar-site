@@ -23,6 +23,41 @@ export interface InstagramConnectionStatus {
   insights_granted?: boolean;
 }
 
+export const REEL_INSIGHT_METRICS = ['views', 'reach', 'shares', 'saved', 'reels_skip_rate'] as const;
+type ReelInsightMetric = typeof REEL_INSIGHT_METRICS[number];
+
+export interface ReelInsightsSnapshot {
+  capturedAt: string;
+  metrics: Record<ReelInsightMetric, number | null>;
+}
+
+export function isReelMediaId(value: string): boolean {
+  return value.length >= 5 && value.length <= 40 && !/[^0-9]/.test(value);
+}
+
+function projectReelInsights(value: any, mediaId: string): ReelInsightsSnapshot {
+  const invalid = () => new ApiError(apiMessage('The Instagram connector returned invalid Reel statistics.'));
+  if (value?.media?.id !== mediaId || typeof value.captured_at !== 'string'
+    || !Number.isFinite(Date.parse(value.captured_at)) || !Array.isArray(value.insights?.data)
+    || value.insights.data.length > REEL_INSIGHT_METRICS.length) throw invalid();
+  const metrics: Record<ReelInsightMetric, number | null> = {
+    views: null, reach: null, shares: null, saved: null, reels_skip_rate: null,
+  };
+  const seen = new Set<ReelInsightMetric>();
+  for (const entry of value.insights.data) {
+    const name = entry?.name as ReelInsightMetric;
+    if (!REEL_INSIGHT_METRICS.includes(name) || seen.has(name) || entry.period !== 'lifetime'
+      || entry.id !== `${mediaId}/insights/${name}/lifetime` || !Array.isArray(entry.values)
+      || entry.values.length > 1) throw invalid();
+    const metric = entry.values.length === 1 ? entry.values[0]?.value : null;
+    if (entry.values.length === 1 && (typeof metric !== 'number' || !Number.isFinite(metric))) throw invalid();
+    metrics[name] = metric;
+    seen.add(name);
+  }
+  if (!seen.has('reels_skip_rate')) throw invalid();
+  return { capturedAt: value.captured_at, metrics };
+}
+
 export interface InstagramIntegrationMetadata {
   id: string;
   artist_id: string;
@@ -188,6 +223,15 @@ export function createInstagramConnectionsApi(
       return call(`/v1/connections/status?artist_id=${encodeURIComponent(artistId)}`, {
         method: 'GET',
       });
+    },
+
+    async readInstagramReelInsights(artistId: string, mediaId: string): Promise<ReelInsightsSnapshot> {
+      if (!isReelMediaId(mediaId)) throw new ApiError(apiMessage('Enter a numeric Reel media ID.'));
+      const query = new URLSearchParams({ artist_id: artistId, media_id: mediaId });
+      const result = await call(`/v1/insights/reel?${query}`, {
+        method: 'GET', redirect: 'error', cache: 'no-store',
+      });
+      return projectReelInsights(result, mediaId);
     },
 
     /**
