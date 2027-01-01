@@ -104,6 +104,8 @@ export async function runClefReplyShadow(env, job, supabase, facts,
     const { shadow } = selectClefReplyEnquiryShadow({
       ...admitted, text: claim.turns.at(-1).text, confirmedBooking: claim.has_confirmed_booking,
       contextComplete, candidateResult,
+      authoritativeContextIncomplete: claim.context_complete === false,
+      terminalBookingClosureProven: claim.terminal_booking_closure_proven === true,
       studioFollowupPending: claim.has_open_follow_up || pendingStudioFollowup(request.state.turns),
       clientInitiates: explicitClientContactBoundary(
         [{ source: 'communication', direction: 'inbound', text: claim.turns.at(-1).text }]) === 'client_initiates',
