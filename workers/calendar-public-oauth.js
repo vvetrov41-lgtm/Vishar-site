@@ -1,3 +1,4 @@
+import { CRM_ORIGINS } from './lib/crm-origins.js';
 import calendarWorker, { __testing as calendar } from './calendar-oauth.js';
 import {
   OAuthSecurityError,
@@ -56,9 +57,11 @@ function crmOrigin(env) {
 function corsHeaders(request, env) {
   const origin = request.headers.get('Origin') || '';
   const allowed = crmOrigin(env);
-  if (!allowed || origin !== allowed) return null;
+  // The operator host starts the same flow; the return URL stays as configured.
+  const known = origin === allowed || (CRM_ORIGINS.has(allowed) && CRM_ORIGINS.has(origin));
+  if (!allowed || !known) return null;
   return {
-    'Access-Control-Allow-Origin': allowed,
+    'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Authorization, Content-Type',
     'Access-Control-Max-Age': '600',

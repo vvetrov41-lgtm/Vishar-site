@@ -231,3 +231,39 @@ Two things were wrong and both are fixed in `scripts/crm-host-split.mjs`:
 policy source, because `open-public` deletes that application by design. It is
 the repair tool for a name that lost its protection, so it has to work after the
 split, not only before it.
+
+---
+
+## 7. Ordinary releases: both hosts from one SHA
+
+`deploy-private-production-crm.yml` is the only ordinary CRM release. The
+`deploy-internal` and `open-public` stages above are one-host recovery tools and
+run by manual dispatch only.
+
+**Release**
+
+1. Take the canonical HEAD (`agent/platform-telegram-self-service`) with green
+   exact-head CI.
+2. Push that exact SHA to a new `release/private-crm-rc<N>-backend-auth-crm-only`
+   branch.
+3. The run builds both surfaces (`scripts/build-crm-pair.mjs`), checks the Pages
+   projects, Access and Auth URLs read-only, records the rollback deployments,
+   deploys `app`, reads it back, then deploys `crm`.
+4. Sign in on both hosts. `crm` must not offer Users or Next actions.
+
+Nothing in this path changes Access, DNS, domains, Auth settings, the database
+or a Worker. If it stops after `app` was deployed, `crm` still serves its
+previous build: fix the cause and run again.
+
+**Rollback**
+
+Cloudflare dashboard, Workers & Pages, the project, Deployments, the deployment
+id printed under "CRM rollback targets", Rollback to this deployment. Do it for
+`vishar-crm-production` and `vishar-crm-internal` independently. A frontend
+rollback needs no database change.
+
+**Operator host and Workers**
+
+A Worker that a browser calls must admit both origins in
+`workers/lib/crm-origins.js`. The team-admin and Calendar Workers are released
+by their own workflows.

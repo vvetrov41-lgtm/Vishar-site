@@ -764,6 +764,24 @@ await test('production public callback requires current artist capability before
   assert.ok(!f.calls.includes('inspect_google_contacts_oauth_connection'));
 });
 
+await test('production start admits both CRM hosts and nothing else', async () => {
+  const { default: publicWorker } = await import('../workers/calendar-public-oauth.js');
+  const preflight = (origin, returnUrl) => publicWorker.fetch(
+    new Request('https://calendar.vishartattoo.com/oauth/google/start/vladimir', {
+      method: 'OPTIONS', headers: { Origin: origin },
+    }),
+    { CRM_RETURN_URL: returnUrl },
+  );
+  const production = 'https://crm.vishartattoo.com/#/integrations/calendar';
+  for (const origin of ['https://crm.vishartattoo.com', 'https://app.vishartattoo.com']) {
+    const response = await preflight(origin, production);
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), origin);
+  }
+  assert.equal((await preflight('https://evil.vishartattoo.com', production)).status, 403);
+  assert.equal((await preflight('https://app.vishartattoo.com', env.CRM_RETURN_URL)).status, 403);
+});
+
 if (failures) {
   console.error(`\n${failures} OAuth hardening test(s) failed, ${passes} passed.`);
   process.exit(1);

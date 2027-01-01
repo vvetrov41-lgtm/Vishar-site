@@ -4,6 +4,11 @@ name: CRM host split operator
 # `crm.vishartattoo.com` and an operator `app.vishartattoo.com` that keeps the
 # protection `crm` has today.
 #
+# Ordinary CRM releases do NOT go through this file: they use
+# deploy-private-production-crm.yml, which ships both hosts from one SHA.
+# `deploy-internal` and `open-public` ship one host only, so they have no push
+# trigger and stay available for manual recovery.
+#
 # Staged on purpose. Each stage mutates at most one production boundary and
 # reads it back. workflow_dispatch remains the emergency/manual path. The
 # reserved `release/private-crm-rc*-inventory-host-split-<stage>-*` push path is
@@ -20,9 +25,7 @@ on:
       - 'release/private-crm-rc*-inventory-host-split-inspect-access-*'
       - 'release/private-crm-rc*-inventory-host-split-protect-internal-*'
       - 'release/private-crm-rc*-inventory-host-split-create-internal-pages-*'
-      - 'release/private-crm-rc*-inventory-host-split-deploy-internal-*'
       - 'release/private-crm-rc*-inventory-host-split-verify-internal-*'
-      - 'release/private-crm-rc*-inventory-host-split-open-public-*'
       - 'release/private-crm-rc*-inventory-host-split-verify-public-*'
   workflow_dispatch:
     inputs:
