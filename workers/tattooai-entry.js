@@ -228,7 +228,15 @@ async function handleInternalCrmAgentDrain(request, env) {
   if (env?.VISHAR_ENVIRONMENT !== 'production') return new Response('Not found', { status: 404 });
   if (request.method !== 'POST') return new Response('Not found', { status: 404 });
 
-  const result = await drainCrmAgent(env, { limit: 2 });
+  let storedImagePreviewer = null;
+  if (env?.CRM_STORED_ENQUIRY_DERIVATIVE_ENABLED === 'true') {
+    try {
+      const [{createImagePreviewer},{imageCodecs}] = await Promise.all([
+        import('./lib/mcp-image-preview.js'),import('./lib/mcp-image-codecs.js')]);
+      storedImagePreviewer = createImagePreviewer(imageCodecs);
+    } catch { /* no extra model request; original drain unchanged */ }
+  }
+  const result = await drainCrmAgent(env, { limit: 2, storedImagePreviewer });
   // Phase 2 shadow evidence: the database throttles this to one aggregate
   // record per hour. Counts only, fail-open, never affects the drain result.
   await recordAttentionShadow(env);

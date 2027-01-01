@@ -389,7 +389,12 @@ function privateImageCanary(env, imagePreviewer) {
 }
 
 function privateImageTool(env, imagePreviewer) {
-  return privateImagePreviewer(env, imagePreviewer) ? PRIVATE_IMAGE_PREVIEW_TOOL : PRIVATE_IMAGE_TOOL;
+  if (privateImagePreviewer(env, imagePreviewer)) return PRIVATE_IMAGE_PREVIEW_TOOL;
+  if (env?.MCP_PRIVATE_STORED_DERIVATIVE_ENABLED === 'true') return {
+    ...PRIVATE_IMAGE_PREVIEW_TOOL,
+    description: 'View one authorized image. Existing small originals are unchanged. For a large enquiry reference auto mode may return a stored reduced JPEG, never runtime conversion. Unless an original is confirmed, call it a reduced preview; do not claim original quality. Set representation to original to refuse all reduced copies. Inspect the actual single image item, including content_items when present. If unavailable, do not claim visual access.',
+  };
+  return PRIVATE_IMAGE_TOOL;
 }
 
 const PRIVATE_IMAGE_GUIDANCE = 'When the user asks to inspect or assess a CRM photograph, use crm_view_original_image for each relevant available image before drawing visual conclusions. For WhatsApp or Instagram, use crm_list_conversation_images when relevant to find recent image message IDs and availability. Use only IDs returned by CRM tools. A description from the internal vision model is supplementary, not proof that you have seen the original. Inspect the actual image item, including an image item in content_items when present. Text metadata or an AI description alone is not visual evidence; if this tool refuses or no image item is visually available, never claim you saw it. A reduced preview is not proof of fine detail. Do not fetch a private Storage URL or a third-party attachment URL. During a general review or summary of an enquiry, project or conversation, you may make one image metadata follow-up for the record already in view, even if the user did not ask about photos: crm_list_enquiry_files or crm_list_project_files for that record, or crm_list_conversation_images for that conversation. This is an exception to the notes on crm_list_enquiry_files, crm_get_enquiry_full and crm_get_consultation_context. Make it only when needed, do not repeat it or list several sources for the same review, and never infer IDs. Do not present details from reference analyses or other AI summaries as something you saw.';
@@ -547,7 +552,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
         const scope = await photoCanaryScope(env, actor, args);
         const candidate = scope?.stillAllowed() ? privateImageCanary(env, imagePreviewer) : null;
         const canary = candidate ? {...candidate, stillAllowed:scope.stillAllowed} : null;
-        lease = privateImagePreviewer(env, imagePreviewer) || canary ? createImageLease() : null;
+        lease = privateImagePreviewer(env, imagePreviewer) || canary || env?.MCP_PRIVATE_STORED_DERIVATIVE_ENABLED === 'true' ? createImageLease() : null;
         const previewer = privateImagePreviewer(env, imagePreviewer);
         const result = await readPrivateMcpImage({
           supabaseUrl: env.SUPABASE_URL,
@@ -560,6 +565,7 @@ async function dispatch(request, env, body, metrics = null, fetchImpl = fetch, i
           previewer: args.representation === 'original' ? null : previewer,
           lease,
           canary,
+          storedDerivative: env.MCP_PRIVATE_STORED_DERIVATIVE_ENABLED === 'true' && args.representation !== 'original',
         }, fetchImpl);
         // The ordinary chat bridge has failed to render mixed image/text results in
         // both orders. Match the original-only successful wire shape: one image.
