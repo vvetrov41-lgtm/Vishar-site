@@ -34,6 +34,11 @@ const COPY = {
     noArtistsHint: 'You need integration rights on an artist to connect Instagram for them.',
     connect: 'Connect Instagram',
     reconnect: 'Reconnect',
+    insightsConnect: 'Allow Reels insights',
+    insightsReconnect: 'Renew Reels insights permission',
+    insightsGranted: 'Reels insights permission received',
+    insightsHint: 'Optional: sign in with this same Instagram account to allow read-only Reel statistics. This does not publish anything.',
+    insightsUnavailable: 'Reels insights consent is not available yet.',
     disconnect: 'Disconnect',
     connected: 'Connected',
     notConnected: 'Not connected',
@@ -56,6 +61,11 @@ const COPY = {
     noArtistsHint: 'Нужны права на интеграции мастера, чтобы подключить ему Instagram.',
     connect: 'Подключить Instagram',
     reconnect: 'Переподключить',
+    insightsConnect: 'Разрешить статистику Reels',
+    insightsReconnect: 'Обновить разрешение на статистику Reels',
+    insightsGranted: 'Разрешение на статистику Reels получено',
+    insightsHint: 'Необязательно: войдите в тот же аккаунт Instagram, чтобы разрешить чтение статистики Reels. Ничего не публикуется.',
+    insightsUnavailable: 'Разрешение на статистику Reels пока недоступно.',
     disconnect: 'Отключить',
     connected: 'Подключено',
     notConnected: 'Не подключено',
@@ -122,9 +132,9 @@ export function InstagramConnectionsPage() {
     }
   }
 
-  async function connect(artistId: string) {
+  async function connect(artistId: string, insights = false) {
     if (!api) return;
-    const started = await api.startInstagramConnection(artistId);
+    const started = await api.startInstagramConnection(artistId, insights);
     // Meta requires a full page navigation for the authorization screen.
     window.location.assign(started.authorize_url);
   }
@@ -178,6 +188,12 @@ export function InstagramConnectionsPage() {
                   </div>
                 ) : null}
 
+                {connected ? (
+                  <p className="meta">
+                    {status?.insights_granted === true ? copy.insightsGranted
+                      : status?.insights_opt_in_available === true ? copy.insightsHint : copy.insightsUnavailable}
+                  </p>
+                ) : null}
                 <div className="actions">
                   <button
                     type="button"
@@ -187,6 +203,15 @@ export function InstagramConnectionsPage() {
                   >
                     {busy ? copy.checking : connected ? copy.reconnect : copy.connect}
                   </button>
+                  {connected && status?.insights_opt_in_available === true ? (
+                    <button
+                      type="button"
+                      disabled={!configured || busy}
+                      onClick={() => { void run(artist.id, () => connect(artist.id, true)); }}
+                    >
+                      {status?.insights_granted === true ? copy.insightsReconnect : copy.insightsConnect}
+                    </button>
+                  ) : null}
                   {connected ? (
                     <button
                       type="button"

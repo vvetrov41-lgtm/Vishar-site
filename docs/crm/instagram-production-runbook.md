@@ -235,9 +235,25 @@ it is `"false"` the route answers 404.
 
 Messaging does not depend on the insights permission. An ordinary connection
 always requests the same two scopes. The insights scope is requested only when
-the flag is on and `POST /v1/connections/start` carries `"insights": true`,
-which the CRM does not send yet. An ordinary reconnect afterwards replaces the
-token and drops insights, not messaging.
+the flag is on and `POST /v1/connections/start` carries `"insights": true`.
+The CRM shows **Allow Reels insights** only on the artist's existing current
+connection when the authorized status reports this option. Explicit opt-in
+while OFF or the existing account is unavailable returns 409, never silently
+requests messaging only.
+
+The callback requires exactly the three documented scopes, the same current
+artist/account and unchanged messaging connection generation, with the original
+operator's current integration rights checked again. It stores the insights
+credential separately in the existing encrypted vault; it does not replace
+messaging, update the integration or subscribe webhooks. A cancellation or
+refusal leaves the CRM messaging credential untouched. Provider-side token
+behaviour is not presumed; verify normal messaging after real consent.
+Only the separate matching, unexpired insights token can read Reels. An ordinary
+reconnect establishes a new generation, so old insights consent no longer
+authorizes a read; ordinary token refresh preserves the generation. Disconnect
+or token revocation disables access first. Insights credentials expire without a
+new background refresh; the operator can renew the separate permission. The
+status reports stored grant evidence, not a live Meta permission probe.
 
 | Status | `error` | Meaning |
 | --- | --- | --- |
@@ -252,8 +268,12 @@ To activate, in this order and each with separate owner approval:
 
 1. Make `instagram_business_manage_insights` available to the Meta app.
 2. Pass `ENABLE_INSTAGRAM_INSIGHTS` in the deploy workflow and release.
-3. Add the explicit insights choice to the CRM connect button, then each artist
-   reconnects with it. An existing token does not gain the scope.
+3. Release the opt-in UI and Worker together; keep scheduling OFF. CRM →
+   Instagram → the intended artist → Allow Reels insights. The owner signs into
+   the same professional account on Meta and consents; do not disconnect first.
+   Check grant status and one authorized known Reel, then normal messaging.
+   Repeat for a second artist only with their separate consent. Existing
+   messaging tokens do not gain the scope.
 
 #### Scheduled readings (source only, off)
 
@@ -264,17 +284,16 @@ one Reel at 24, 72 or 168 hours, open from the exact age for 2 hours. No new
 cron, binding, key or route is involved.
 
 It needs `INSTAGRAM_INSIGHTS_ENABLED` and `INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED`,
-and RPCs that exist only as a draft in `specs/reel-insights`. Until they are
-released as a migration and `service_claim_reel_insights` and
-`service_record_reel_insights` join the Worker's allow-list, the schedule stops
-before reading anything.
+and the mounted Reel insights migration/connector RPCs. Keep the schedule flag
+OFF until the actual protected schema, exact connector release and intended
+artist consent are independently confirmed.
 
 #### Receipts and stored readings (source only, off)
 
 `/v1/insights/reels` lets Reels Lab hand over what a person already published
 and fetch the readings back. Same operator authorization as above, both flags
-required, no request to Meta and no use of the token vault. Its RPCs are also
-only in the draft, so today it answers 404, or 503 if the flags were turned on.
+required, no request to Meta and no use of the token vault. Its RPCs are mounted in the source; with flags OFF the route answers 404.
+Do not turn flags on until the exact protected schema and connector are released.
 
 | Request | Result |
 | --- | --- |
