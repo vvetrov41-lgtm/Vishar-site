@@ -138,6 +138,7 @@ describe('responsive navigation shell', () => {
 
   it('does not render empty overflow groups for restricted roles', async () => {
     renderWithSession(<App />, { role: 'read_only', path: '/' });
+    await screen.findByRole('heading', { level: 2, name: 'Needs you now' });
     fireEvent.click(await screen.findByRole('button', { name: 'More' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Sections' });
