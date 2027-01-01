@@ -1490,6 +1490,26 @@ for (const invalid of [
  assert.throws(()=>verifyTodayReleaseLineage(ledger([...applied,pair[1]],[pair[0]]),pinned),/history or exact SQL mismatch/);
 }
 
+// Stored enquiry JPEG: exact 502 -> 503 suffix only (one extra private history row).
+{
+ const pending='20270101163300', predecessor='20270101145600';
+ const files=readdirSync('supabase/migrations').filter(f=>f.endsWith('.sql')).map(f=>f.split('_',1)[0]).filter(v=>v<pending);
+ const applied=[...new Set([...files,CAPTION_HISTORY.version])].sort();
+ const standIn=Buffer.from('-- test only; not private production SQL');
+ const pinned={...CAPTION_HISTORY,read:()=>standIn,sha256:createHash('sha256').update(standIn).digest('hex')};
+ const ledger=(history,todo)=>[...history.map(v=>v+' | '+v+' | t'),...todo.map(v=>v+' | | t')].join('\n');
+ const hash=history=>createHash('sha256').update(history.join(',')).digest('hex');
+ assert.equal(applied.length,502);
+ assert.equal(applied.at(-1),predecessor);
+ assert.equal(hash(applied.slice(0,-1)),'a36fc0debf41a04b3897ea2a4c64cbac55ee5f01f26ae778ec20c41694f0e504');
+ assert.equal(hash(applied),'c24643d1bf8d46492945812ccecc84aaf49e8d0878a8e3138130327eb06f9f5f');
+ assert.deepEqual(verifyTodayReleaseLineage(ledger(applied,[pending]),pinned),[pending]);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.slice(0,-1),[predecessor,pending]),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied.filter(v=>v!==CAPTION_HISTORY.version),[pending]),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger([...applied.slice(0,-2),'20270101145599',predecessor],[pending]),pinned),/history or exact SQL mismatch/);
+ assert.throws(()=>verifyTodayReleaseLineage(ledger(applied,[pending,'20270101163301']),pinned),/history or exact SQL mismatch/);
+}
+
 // Web Push content: exact 501 -> 502 suffix only, not a combined pending 501/502.
 {
  const pending='20270101145600';

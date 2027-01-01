@@ -334,6 +334,24 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Stored enquiry JPEG: exact 502 -> 503 suffix only. The full prefix
+  // includes the pinned private historical caption migration and exact Web Push
+  // 502, derived from the already verified 501 prefix (not a guessed count).
+  const storedDerivativeVersion='20270101163300';
+  if(local.includes(storedDerivativeVersion)&&!remote.includes(storedDerivativeVersion)){
+    if(rows.length!==503||local.length!==503||remote.length!==502
+      || local.at(-1)!==storedDerivativeVersion||remote.at(-1)!=='20270101145600'
+      || remote.at(-2)!=='20270101143822'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<502?local[i]:''))
+      || sha256(remote.slice(0,-1).join(','))!=='a36fc0debf41a04b3897ea2a4c64cbac55ee5f01f26ae778ec20c41694f0e504'
+      || sha256(remote.join(','))!=='c24643d1bf8d46492945812ccecc84aaf49e8d0878a8e3138130327eb06f9f5f'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101145600_web_push_content.sql',import.meta.url)))!=='8b81344854394893fd8edeb68d7e1509a54f50d0ef101c6ae99017c486875542'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101163300_stored_enquiry_image_derivatives.sql',import.meta.url)))!=='5f116dfea3f4bf1a76340b8ed86a442c3337dffc55ef97ff0d7a0625fb289361')
+      throw new Error('Stored enquiry JPEG release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [storedDerivativeVersion];
+  }
   // Bounded Web Push content: exact 501 -> 502 suffix only; never combine pending 501.
   const webPushContentVersion='20270101145600';
   if(local.includes(webPushContentVersion)&&!remote.includes(webPushContentVersion)){
