@@ -8,6 +8,8 @@
 import instagramWorker from './instagram-production.js';
 
 const CRM_ORIGIN = 'https://crm.vishartattoo.com';
+const CRM_INTERNAL_ORIGIN = 'https://app.vishartattoo.com';
+const CRM_ORIGINS = new Set([CRM_ORIGIN, CRM_INTERNAL_ORIGIN]);
 const OPERATOR_METHODS = new Map([
   ['/v1/connections/status', 'GET'],
   ['/v1/connections/start', 'POST'],
@@ -31,9 +33,9 @@ function appendVary(headers, value) {
   headers.set('vary', [...values].join(', '));
 }
 
-function corsHeaders(method) {
+function corsHeaders(method, origin) {
   const headers = new Headers({
-    'access-control-allow-origin': CRM_ORIGIN,
+    'access-control-allow-origin': origin,
     'access-control-allow-methods': `${method}, OPTIONS`,
     'access-control-allow-headers': 'authorization, content-type',
     'access-control-max-age': '600',
@@ -55,7 +57,8 @@ function rejectBrowserOrigin() {
 }
 
 function preflight(request, method) {
-  if (request.headers.get('origin') !== CRM_ORIGIN) return rejectBrowserOrigin();
+  const origin = request.headers.get('origin');
+  if (!CRM_ORIGINS.has(origin)) return rejectBrowserOrigin();
   if ((request.headers.get('access-control-request-method') ?? '').toUpperCase() !== method) {
     return rejectBrowserOrigin();
   }
@@ -68,12 +71,12 @@ function preflight(request, method) {
     return rejectBrowserOrigin();
   }
 
-  return new Response(null, { status: 204, headers: corsHeaders(method) });
+  return new Response(null, { status: 204, headers: corsHeaders(method, origin) });
 }
 
-function withCrmCors(response) {
+function withCrmCors(response, origin) {
   const headers = new Headers(response.headers);
-  headers.set('access-control-allow-origin', CRM_ORIGIN);
+  headers.set('access-control-allow-origin', origin);
   appendVary(headers, 'Origin');
   return new Response(response.body, {
     status: response.status,
@@ -91,10 +94,10 @@ export default {
     if (request.method === 'OPTIONS') return preflight(request, method);
 
     const origin = request.headers.get('origin');
-    if (origin && origin !== CRM_ORIGIN) return rejectBrowserOrigin();
+    if (origin && !CRM_ORIGINS.has(origin)) return rejectBrowserOrigin();
 
     const response = await instagramWorker.fetch(request, env, ctx);
-    return origin === CRM_ORIGIN ? withCrmCors(response) : response;
+    return CRM_ORIGINS.has(origin) ? withCrmCors(response, origin) : response;
   },
 
   scheduled(controller, env, ctx) {
@@ -104,6 +107,7 @@ export default {
 
 export const __testing = Object.freeze({
   CRM_ORIGIN,
+  CRM_INTERNAL_ORIGIN,
   OPERATOR_METHODS,
   normalisePath,
   operatorMethod,
