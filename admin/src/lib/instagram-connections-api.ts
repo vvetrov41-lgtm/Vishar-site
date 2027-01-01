@@ -36,7 +36,7 @@ export function isReelMediaId(value: string): boolean {
 }
 
 function projectReelInsights(value: any, mediaId: string): ReelInsightsSnapshot {
-  const invalid = () => new ApiError(apiMessage('The Instagram connector returned invalid Reel statistics.'));
+  const invalid = () => new ApiError('The Instagram connector returned invalid Reel statistics.');
   if (value?.media?.id !== mediaId || typeof value.captured_at !== 'string'
     || !Number.isFinite(Date.parse(value.captured_at)) || !Array.isArray(value.insights?.data)
     || value.insights.data.length > REEL_INSIGHT_METRICS.length) throw invalid();
@@ -226,7 +226,7 @@ export function createInstagramConnectionsApi(
     },
 
     async readInstagramReelInsights(artistId: string, mediaId: string): Promise<ReelInsightsSnapshot> {
-      if (!isReelMediaId(mediaId)) throw new ApiError(apiMessage('Enter a numeric Reel media ID.'));
+      if (!isReelMediaId(mediaId)) throw new ApiError('Enter a numeric Reel media ID.');
       const query = new URLSearchParams({ artist_id: artistId, media_id: mediaId });
       const result = await call(`/v1/insights/reel?${query}`, {
         method: 'GET', redirect: 'error', cache: 'no-store',
