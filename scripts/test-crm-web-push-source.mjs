@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {encryptSingleRecord,prepareNeutralPush,checkedPushEndpoint,b64url,unb64,classifyPushStatus,deliverOneNeutralPush} from '../workers/lib/crm-web-push-transport.mjs';
+import {checkedPushContent} from '../workers/lib/crm-web-push-content.mjs';
 import {enablePushFromGesture,disablePush} from '../admin/src/lib/web-push/device-opt-in.mjs';
 // RFC8291 §5 public test vector, not application secrets.
 const ua=unb64('BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4',65);
@@ -37,7 +38,21 @@ const ctx=vm.createContext({URL,self:{location:{origin:'https://crm.example.test
 vm.runInContext(fs.readFileSync(new URL('../admin/src/lib/web-push/neutral-worker.js',import.meta.url),'utf8'),ctx);
 handlers.push({data:{json:()=>{throw Error('untrusted payload')}},waitUntil:()=>{}});
 assert.equal(shown.body,'There is an update. Open CRM to review it.');
-handlers.notificationclick({notification:{close:()=>{}},waitUntil:()=>{}});assert.equal(opened,'https://crm.example.test/');
+handlers.notificationclick({notification:{close:()=>{}},waitUntil:()=>{}});assert.equal(opened,'https://crm.example.test/#/notifications');
+const content={v:2,kind:'new_enquiry',route:'enquiry',lang:'ru',entity:'e1111111-1111-4111-8111-111111111111'};
+assert.deepEqual(checkedPushContent(content),content);
+handlers.push({data:{json:()=>content},waitUntil:()=>{}});
+assert.equal(shown.title,'Новая заявка');assert.equal(shown.body,'Откройте CRM для подробностей.');
+handlers.notificationclick({notification:{data:shown.data,close:()=>{}},waitUntil:()=>{}});
+assert.equal(opened,'https://crm.example.test/#/enquiries/'+content.entity);
+for(const bad of [{...content,title:'private'},{...content,route:'https://evil.test/'},{...content,entity:'../../evil'},{...content,entity:content.entity+'\n'},{...content,kind:'__proto__'}]){
+  assert.deepEqual(checkedPushContent(bad),{v:1});
+  handlers.push({data:{json:()=>bad},waitUntil:()=>{}});
+  assert.equal(shown.title,'Vishar CRM');
+  handlers.notificationclick({notification:{data:bad,close:()=>{}},waitUntil:()=>{}});
+  assert.equal(opened,'https://crm.example.test/#/notifications');
+}
+assert.equal(fs.readFileSync(new URL('../admin/public/crm-web-push-worker.js',import.meta.url),'utf8'),fs.readFileSync(new URL('../admin/src/lib/web-push/neutral-worker.js',import.meta.url),'utf8'));
 let providerCalls=0,records=[],reserved=0;
 const binding={leaseId:'synthetic-lease',deviceVersion:'v1',deviceId:device.deviceId,actorProfileId:owner.actorProfileId,artistId:owner.artistId,recipientProfileId:owner.actorProfileId,notificationId:'synthetic-notification'};
 const lease={...binding,subscription:{endpoint,keys:{p256dh:b64url(ua),auth:b64url(auth)}}};
@@ -46,4 +61,11 @@ const transport=async()=>{providerCalls++;return {status:410}};
 assert.equal((await deliverOneNeutralPush({enabled:false,authority,transport,privateJwk:jwk,contact:'mailto:synthetic@example.test'})).state,'off');assert.equal(reserved,0);
 assert.equal((await deliverOneNeutralPush({enabled:true,authority:{...authority,authorizeBeforeSend:async()=>({authorized:true,leaseId:'foreign',deviceVersion:'v1'})},transport,privateJwk:jwk,contact:'mailto:synthetic@example.test'})).state,'admission_unknown_no_retry');assert.equal(providerCalls,0);
 assert.equal((await deliverOneNeutralPush({enabled:true,authority,transport,privateJwk:jwk,contact:'mailto:synthetic@example.test'})).state,'endpoint_gone');assert.equal(providerCalls,1);assert.deepEqual(records,[{...binding,state:'endpoint_gone'}]);
+// The final permit, not the lease, is the only source of rich metadata.
+let bodySize=0;
+const capture=async req=>{bodySize=req.body.length;return {status:201}};
+assert.equal((await deliverOneNeutralPush({enabled:true,authority:{...authority,reserveOne:async()=>({...lease,payload:content}),authorizeBeforeSend:async()=>({authorized:true,...binding})},transport:capture,privateJwk:jwk,contact:'mailto:synthetic@example.test'})).state,'accepted_not_delivered');
+assert.equal(bodySize,110);
+assert.equal((await deliverOneNeutralPush({enabled:true,authority:{...authority,authorizeBeforeSend:async()=>({authorized:true,...binding,payload:content})},transport:capture,privateJwk:jwk,contact:'mailto:synthetic@example.test'})).state,'accepted_not_delivered');
+assert.equal(bodySize,102+new TextEncoder().encode(JSON.stringify(content)).length+1);
 console.log('PASS RFC8291 exact vector, RFC8292 signature, endpoint denial, neutral worker, gesture/persistence/revoke boundary; no provider calls');

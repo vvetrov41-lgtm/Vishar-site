@@ -1,5 +1,6 @@
 // Unmounted, pure request preparation. RFC8291/8188 + RFC8292 using WebCrypto.
 // No fetch, secrets, database, logger, scheduler or provider invocation.
+import {checkedPushContent} from './crm-web-push-content.mjs';
 const enc=new TextEncoder();
 const fail=()=>{throw new Error('web_push_invalid');};
 const hosts=new Set(['web.push.apple.com','fcm.googleapis.com','updates.push.services.mozilla.com']);
@@ -90,6 +91,14 @@ export async function deliverOneNeutralPush({enabled,authority,transport,private
     // Positive exact one-use durable permit; unknown cannot reach transport.
     if(permit?.authorized!==true||!matches(permit))
       return {state:'admission_unknown_no_retry'};
+    const content=checkedPushContent(permit.payload);
+    if(content.v===2){
+      // Encrypt only final-spend metadata. No lease or notification raw fields.
+      // Keep the prevalidated endpoint, signature, TTL and existing timeout.
+      const ua=unb64(lease.subscription?.keys?.p256dh,65),auth=unb64(lease.subscription?.keys?.auth,16);
+      const key=await crypto.subtle.generateKey({name:'ECDH',namedCurve:'P-256'},false,['deriveBits']);
+      request.body=await encryptSingleRecord(enc.encode(JSON.stringify(content)),ua,auth,key,crypto.getRandomValues(new Uint8Array(16)));
+    }
     const response=await transport(request);
     state=classifyPushStatus(response?.status);
   }catch{/* no replay */ }
