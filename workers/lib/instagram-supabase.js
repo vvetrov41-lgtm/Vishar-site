@@ -38,6 +38,13 @@ const BACKEND_RPCS = new Set([
   'service_resolve_instagram_booking_card_cancel_payload',
   'service_resolve_instagram_lifecycle_payload',
   'service_apply_instagram_booking_card_action',
+  // Dormant Reel receipts and analytics, within this connector only.
+  'service_register_reel_post',
+  'service_record_reel_graduation',
+  'service_delete_reel_post',
+  'service_claim_reel_insights',
+  'service_record_reel_insights',
+  'service_list_reel_insights',
 ]);
 
 // Retained as an explicit empty surface so tests can prove no browser-scoped RPC

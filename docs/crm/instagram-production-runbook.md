@@ -224,6 +224,71 @@ instagram_business_basic
 instagram_business_manage_messages
 ```
 
+### Reel insights (prepared, off)
+
+`GET /v1/insights/reel?artist_id=<uuid>&media_id=<id>` returns lifetime views,
+reach, shares, saves and skip rate of one Reel owned by the connected account.
+It uses the operator authorization of `/v1/connections/status` (a CRM session
+whose profile may manage that artist's integrations) and never returns or
+refreshes a token. `INSTAGRAM_INSIGHTS_ENABLED` turns on the route; while
+it is `"false"` the route answers 404.
+
+Messaging does not depend on the insights permission. An ordinary connection
+always requests the same two scopes. The insights scope is requested only when
+the flag is on and `POST /v1/connections/start` carries `"insights": true`,
+which the CRM does not send yet. An ordinary reconnect afterwards replaces the
+token and drops insights, not messaging.
+
+| Status | `error` | Meaning |
+| --- | --- | --- |
+| 401 / 403 | `session_required` / `not_permitted` | CRM session missing, expired or without this right |
+| 404 | `not_found` / `instagram_reel_not_found` | flag off / not a video of this account |
+| 422 | `instagram_reel_unverified` | an own video without the Reels-only metric; not proven to be a Reel |
+| 409 | `instagram_insights_permission_missing` | the artist has not granted insights |
+| 409 | `instagram_reconnect_required` | no usable token for the bound account |
+| 429 | `rate_limited` / `instagram_rate_limited` | this Worker's limit / Meta's limit |
+
+To activate, in this order and each with separate owner approval:
+
+1. Make `instagram_business_manage_insights` available to the Meta app.
+2. Pass `ENABLE_INSTAGRAM_INSIGHTS` in the deploy workflow and release.
+3. Add the explicit insights choice to the CRM connect button, then each artist
+   reconnects with it. An existing token does not gain the scope.
+
+#### Scheduled readings (source only, off)
+
+The shared scheduler already calls `/internal/instagram/maintain` over
+`INSTAGRAM_SERVICE`. After all messaging work, that call also runs
+`runInsightsSchedule`, which claims and reads at most 5 slots per tick. A slot is
+one Reel at 24, 72 or 168 hours, open from the exact age for 2 hours. No new
+cron, binding, key or route is involved.
+
+It needs `INSTAGRAM_INSIGHTS_ENABLED` and `INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED`,
+and RPCs that exist only as a draft in `specs/reel-insights`. Until they are
+released as a migration and `service_claim_reel_insights` and
+`service_record_reel_insights` join the Worker's allow-list, the schedule stops
+before reading anything.
+
+#### Receipts and stored readings (source only, off)
+
+`/v1/insights/reels` lets Reels Lab hand over what a person already published
+and fetch the readings back. Same operator authorization as above, both flags
+required, no request to Meta and no use of the token vault. Its RPCs are also
+only in the draft, so today it answers 404, or 503 if the flags were turned on.
+
+| Request | Result |
+| --- | --- |
+| `POST` JSON `artist_id`, `media_id`, `published_at`, `placement`, `variant_id`, `render_sha256`, optional `graduated_at` | `{"added": true}`, or `false` for the same receipt again |
+| `GET ?artist_id=` | `{"readings": [...]}`: three slots per Reel of the current account, newest 300 Reels |
+| `DELETE ?artist_id=&media_id=` | `{"deleted": true}`; removes the receipt and its readings here, not the post |
+
+An unknown field is refused, so a caption, client detail or token is not
+accepted. To send `graduated_at` later, repeat the original receipt with it.
+Errors: 400 `invalid_reel_receipt`, 409 `reel_receipt_conflict` (delete, then
+send the corrected one), 409 `instagram_reconnect_required` (disconnected; only
+`DELETE` still works), 503
+`reel_insights_unavailable`.
+
 ### 2.7 Each artist connects their own account
 
 Once rollout step 5 has enabled onboarding, each artist signs in themselves. Nobody

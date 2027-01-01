@@ -334,6 +334,19 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Reel insights storage (dormant): exact 500 -> 501 suffix only.
+  const reelInsightsVersion='20270101143822';
+  if(local.includes(reelInsightsVersion)&&!remote.includes(reelInsightsVersion)){
+    if(rows.length!==501||local.length!==501||remote.length!==500
+      || local.at(-1)!==reelInsightsVersion||remote.at(-1)!=='20261231170000'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<500?local[i]:''))
+      || sha256(remote.join(','))!=='fe805e14528683e51a7d86ebc933c0d11db304cb42b4cc921bbd3200b041a1c2'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101143822_reel_insights_schedule.sql',import.meta.url)))!=='a0633482439a80fb7e9126499f2bac376ca96ea26793f1e6925ec96b2fa5dd18')
+      throw new Error('Reel insights release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [reelInsightsVersion];
+  }
   // Transfer-proof activation prep (dormant): exact 499 -> 500 suffix only.
   // Does not widen the approved 497 -> 499 Web Push pair.
   const transferProofPrepVersion='20261231170000';

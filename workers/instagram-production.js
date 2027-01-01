@@ -6,6 +6,10 @@
 //   GET  /oauth/instagram/callback   Meta redirect, binds the account
 //   GET  /v1/connections/status      non-secret connection state for the CRM
 //   POST /v1/connections/disconnect  operator disconnect, destroys the token
+//   GET  /v1/insights/reel           insights of one own Reel, off by default
+//   POST|GET|DELETE /v1/insights/reels
+//                                    published Reel receipts and their stored
+//                                    readings, off by default
 //   GET  /webhook                    Meta verification challenge
 //   POST /webhook                    signed Meta notifications
 //   scheduled                        token renewal, outbound drain, enrichment
@@ -32,6 +36,8 @@
 // Nothing here logs a token, a participant identifier or message content.
 
 import {
+  INSTAGRAM_GRAPH_VERSION,
+  INSTAGRAM_INSIGHTS_SCOPE,
   INSTAGRAM_SCOPES,
   InstagramError,
   REFRESH_WHEN_REMAINING_SECONDS,
@@ -42,6 +48,7 @@ import {
   exchangeLongLivedToken,
   getConnectedAccount,
   getParticipantProfile,
+  getReelInsights,
   getVoiceAttachment,
   loadToken,
   refreshLongLivedToken,
@@ -59,6 +66,7 @@ import {
 } from './lib/instagram-webhook.js';
 import { drainCommunicationOutbox, randomWorkerId } from './lib/communications-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
+import { READINGS_PER_TICK, runReelInsightsSchedule } from './lib/instagram-insights-schedule.js';
 import {providerAccountFingerprint} from './lib/provider-account.js';
 import {isInstagramMediaUrl} from './lib/communication-media.js';
 
@@ -295,13 +303,19 @@ async function startConnection(request, url, env, db) {
     created_at: Date.now(),
   }), { expirationTtl: STATE_TTL_SECONDS });
 
+  // An ordinary connection never asks for insights, so messaging does not
+  // depend on that permission existing on the Meta app.
+  const scopes = env?.INSTAGRAM_INSIGHTS_ENABLED === 'true' && body.insights === true
+    ? [...INSTAGRAM_SCOPES, INSTAGRAM_INSIGHTS_SCOPE]
+    : INSTAGRAM_SCOPES;
   return json(200, {
     authorize_url: authorizationUrl({
       clientId: env.INSTAGRAM_APP_ID,
       redirectUri: REDIRECT_URI,
       state,
+      scopes,
     }),
-    scopes: INSTAGRAM_SCOPES,
+    scopes,
     expires_in: STATE_TTL_SECONDS,
   });
 }
@@ -490,6 +504,80 @@ async function connectionStatus(request, url, env, db) {
     token_expires_at: expiresAt,
     needs_reconnect: Boolean(authorised.is_enabled) && !hasToken,
   });
+}
+
+const INSIGHTS_FAILURE_STATUS = Object.freeze({
+  instagram_reel_not_found: 404,
+  instagram_reel_unverified: 422,
+  instagram_insights_permission_missing: 409,
+  instagram_reconnect_required: 409,
+  instagram_rate_limited: 429,
+});
+
+/**
+ * Reads one Reel with the vault token of a database-resolved binding. The
+ * token is only read: insights never refresh, disable or delete a connection,
+ * so they cannot affect messaging.
+ */
+async function readBoundReel(env, binding, mediaId, fetchImpl) {
+  let stored = null;
+  try {
+    stored = await loadToken(env, binding.artist_id);
+  } catch {
+    stored = null;
+  }
+  if (
+    !stored
+    || stored.integration_key !== binding.integration_key
+    || stored.instagram_user_id !== binding.instagram_user_id
+    || stored.expires_at <= Date.now()
+  ) {
+    throw new InstagramError('instagram_reconnect_required');
+  }
+  return getReelInsights({
+    mediaId,
+    accountId: binding.instagram_user_id,
+    accessToken: stored.access_token,
+  }, fetchImpl);
+}
+
+/**
+ * Insights of one published Reel, for the artist the CRM session may manage.
+ *
+ * Same authorization as the other operator routes. The account comes from the
+ * database, the token from this Worker's vault, and both must agree.
+ */
+async function reelInsights(request, url, env, db, fetchImpl) {
+  if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '/v1/insights/reel') return null;
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true') return json(404, { error: 'not_found' });
+  if (request.method !== 'GET') {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET' } });
+  }
+
+  const session = bearer(request);
+  if (!session) return json(401, { error: 'session_required' });
+  const artistId = url.searchParams.get('artist_id') || '';
+  if (!UUID.test(artistId)) return json(400, { error: 'invalid_artist_id' });
+  const mediaId = url.searchParams.get('media_id') || '';
+  if (!INSTAGRAM_USER_ID.test(mediaId)) return json(400, { error: 'invalid_media_id' });
+
+  let authorised;
+  try {
+    authorised = await authorizeConnection(db, session, artistId);
+  } catch (error) {
+    return authorizationFailure(error);
+  }
+
+  if (authorised.is_enabled !== true) return json(409, { error: 'instagram_reconnect_required' });
+
+  try {
+    return json(200, await readBoundReel(env, authorised, mediaId, fetchImpl));
+  } catch (error) {
+    const code = safeFailureCode(error);
+    console.warn(JSON.stringify({ event: 'instagram_reel_insights_failed', code }));
+    return json(INSIGHTS_FAILURE_STATUS[code] ?? 502, { error: code });
+  }
 }
 
 async function disconnect(request, url, env, db) {
@@ -717,6 +805,131 @@ export async function runInstagramMaintenance(env, fetchImpl = fetch, now = Date
   return summary;
 }
 
+const REEL_RECEIPT_FIELDS = new Set([
+  'artist_id', 'media_id', 'published_at', 'placement', 'variant_id', 'render_sha256', 'graduated_at',
+]);
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+const ZONED_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
+const zonedTime = (value) => typeof value === 'string' && ZONED_TIME.test(value) && !Number.isNaN(Date.parse(value));
+
+function validReceipt(body) {
+  return Object.keys(body).every((key) => REEL_RECEIPT_FIELDS.has(key))
+    && typeof body.media_id === 'string' && INSTAGRAM_USER_ID.test(body.media_id)
+    && zonedTime(body.published_at)
+    && ['trial', 'regular'].includes(body.placement)
+    && typeof body.variant_id === 'string' && SHA256_HEX.test(body.variant_id)
+    && typeof body.render_sha256 === 'string' && SHA256_HEX.test(body.render_sha256)
+    && (body.graduated_at === undefined || (body.placement === 'trial' && zonedTime(body.graduated_at)));
+}
+
+function reelStoreFailure(error) {
+  const pgcode = typeof error?.pgcode === 'string' ? error.pgcode : '';
+  if (pgcode === '23505') return json(409, { error: 'reel_receipt_conflict' });
+  if (pgcode === '23503') return json(409, { error: 'instagram_reconnect_required' });
+  if (pgcode.startsWith('22') || pgcode === '23514') return json(400, { error: 'invalid_reel_receipt' });
+  console.warn(JSON.stringify({ event: 'instagram_reel_store_failed', code: safeFailureCode(error) }));
+  return json(503, { error: 'reel_insights_unavailable' });
+}
+
+/**
+ * Receipts of Reels a person already published, and the readings stored for them.
+ *
+ * Same authorization as the other operator routes. It never contacts Meta or
+ * opens the token vault, and a receipt has no field for a caption or client.
+ * It shares the schedule's flags, because it has nothing to serve without it,
+ * with the connector's exact service-only RPC admission.
+ */
+async function reelReceipts(request, url, env, db) {
+  if (url.hostname !== INSTAGRAM_PUBLIC_HOST) return null;
+  if (url.pathname.replace(/\/+$/, '') !== '/v1/insights/reels') return null;
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') {
+    return json(404, { error: 'not_found' });
+  }
+  const { method } = request;
+  if (!['GET', 'POST', 'DELETE'].includes(method)) {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST, DELETE' } });
+  }
+
+  const session = bearer(request);
+  if (!session) return json(401, { error: 'session_required' });
+  let input;
+  try {
+    input = method === 'POST' ? await readJsonBody(request) : Object.fromEntries(url.searchParams);
+  } catch {
+    return json(400, { error: 'invalid_request' });
+  }
+  const artistId = typeof input.artist_id === 'string' ? input.artist_id : '';
+  if (!UUID.test(artistId)) return json(400, { error: 'invalid_artist_id' });
+  if (method === 'POST' && !validReceipt(input)) return json(400, { error: 'invalid_reel_receipt' });
+  if (method === 'DELETE' && !INSTAGRAM_USER_ID.test(input.media_id || '')) return json(400, { error: 'invalid_media_id' });
+
+  let authorised;
+  try {
+    authorised = await authorizeConnection(db, session, artistId);
+  } catch (error) {
+    return authorizationFailure(error);
+  }
+  // Deleting own records stays possible after a disconnect.
+  if (method !== 'DELETE' && authorised.is_enabled !== true) {
+    return json(409, { error: 'instagram_reconnect_required' });
+  }
+
+  const reel = { p_artist_id: artistId, p_media_id: input.media_id };
+  try {
+    if (method === 'GET') {
+      return json(200, { readings: await db.rpc('service_list_reel_insights', { p_artist_id: artistId }) });
+    }
+    if (method === 'DELETE') {
+      return json(200, { deleted: await db.rpc('service_delete_reel_post', reel) === true });
+    }
+    const added = await db.rpc('service_register_reel_post', {
+      ...reel,
+      p_published_at: input.published_at,
+      p_placement: input.placement,
+      p_variant_id: input.variant_id,
+      p_render_sha256: input.render_sha256,
+    });
+    // Both steps are idempotent, so a caller repeats the same request on failure.
+    if (input.graduated_at !== undefined) {
+      await db.rpc('service_record_reel_graduation', { ...reel, p_graduated_at: input.graduated_at });
+    }
+    return json(200, { added: added === true });
+  } catch (error) {
+    return reelStoreFailure(error);
+  }
+}
+
+/**
+ * Same-age Reel readings on the shared scheduler's maintenance call.
+ *
+ * Needs both flags. The service-only RPCs are mounted in the canonical migration;
+ * no provider authorization or collection is enabled by this source change.
+ */
+async function runInsightsSchedule(env, db = null, fetchImpl = fetch) {
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') return null;
+  try {
+    const store = db ?? createInstagramSupabase(env, fetchImpl);
+    // A stalled provider read must not hold up the scheduler tick.
+    const bounded = (target, init) => fetchImpl(target, { ...init, signal: AbortSignal.timeout(10_000) });
+    const summary = await runReelInsightsSchedule({
+      claim: () => store.rpc('service_claim_reel_insights', { p_limit: READINGS_PER_TICK }),
+      // The slot carries the binding fixed when the Reel was registered; the
+      // vault token must still belong to that same account.
+      read: (slot) => readBoundReel(env, slot, slot.media_id, bounded),
+      record: (slot, bundle) => store.rpc('service_record_reel_insights', {
+        p_claim_token: slot.claim_token,
+        p_graph_version: INSTAGRAM_GRAPH_VERSION,
+        p_bundle: bundle,
+      }),
+    });
+    if (summary.claimed > 0) console.log('instagram reel insights schedule', JSON.stringify(summary));
+    return summary;
+  } catch (error) {
+    console.warn('instagram reel insights schedule failed', JSON.stringify({ code: safeFailureCode(error) }));
+    return null;
+  }
+}
+
 async function internalMaintenance(request, url, env) {
   if (url.hostname !== INTERNAL_MAINTENANCE_HOST || url.pathname !== INTERNAL_MAINTENANCE_PATH) {
     return null;
@@ -733,6 +946,8 @@ async function internalMaintenance(request, url, env) {
   // so the outbound drain and participant enrichment ride the same call when
   // they are switched on. Their failures never hide the maintenance result.
   await runScheduled(env);
+  // Last, and never throws: messaging work above is already finished.
+  await runInsightsSchedule(env);
   return json(200, summary);
 }
 
@@ -1013,6 +1228,10 @@ export default {
     if (callback) return callback;
     const status = await connectionStatus(request, url, env, db);
     if (status) return status;
+    const insights = await reelInsights(request, url, env, db, fetch);
+    if (insights) return insights;
+    const receipts = await reelReceipts(request, url, env, db);
+    if (receipts) return receipts;
     const disconnected = await disconnect(request, url, env, db);
     if (disconnected) return disconnected;
 
@@ -1034,6 +1253,9 @@ export const __testing = Object.freeze({
   startConnection,
   oauthCallback,
   connectionStatus,
+  reelInsights,
+  reelReceipts,
+  runInsightsSchedule,
   disconnect,
   instagramDeliver,
   instagramPrepare,
