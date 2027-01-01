@@ -68,7 +68,7 @@ test('actual bounded JPEG store, immutable selection, same actor read and deny s
  };
  const lease=createImageLease(),held=async()=>{try{return await readPrivateMcpImage({...config,lease},fetcher);}finally{lease.release();}};
  const result=await held();
- assert.equal(result.image.type,'image');assert.equal(result.image.data,jpeg.toString('base64'));assert.equal(result.representation.representation,'preview');
+ assert.equal(result.image.type,'image');assert.equal(result.image.data,jpeg.toString('base64'));assert.deepEqual(Object.keys(result),['image']);
  assert.equal(reads,1);
  mode='deny';originalReads=0;await assert.rejects(held(),e=>e.code==='image_unavailable');assert.equal(reads,1);
  mode='stale';originalReads=0;await assert.rejects(held(),e=>e.code==='image_unavailable');
