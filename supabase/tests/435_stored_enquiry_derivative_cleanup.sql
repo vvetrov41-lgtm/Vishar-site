@@ -26,8 +26,11 @@ begin
   assert c->>'status'='claimed' and c->>'object_id'=late::text;
   assert public.service_verify_enquiry_derivative_cleanup(p,digest,late,(c->>'updated_at')::timestamptz);
   assert public.service_claim_enquiry_derivative_cleanup(p,digest)->>'status'='refused';
-  -- Simulate only Storage API metadata removal after digest verification.
-  delete from storage.objects where id=late and name=p;
+  -- Model exact-path absence without deleting a managed Storage row or
+  -- weakening protect_delete(): keep the synthetic row under a fixture-only
+  -- different key. This is not a Storage API deletion test (060 pattern).
+  update storage.objects set name=p||'.fixture-absent-late' where id=late and name=p;
+  assert exists(select 1 from storage.objects where id=late and name=p||'.fixture-absent-late');
   assert public.service_confirm_enquiry_derivative_cleanup(p,digest)->>'status'='cleaned';
   assert public.service_pick_enquiry_derivative_cleanup() is null;
   insert into storage.objects(id,bucket_id,name,metadata,version)
@@ -39,7 +42,8 @@ begin
   assert public.service_pick_enquiry_derivative_cleanup() is null;
   assert public.service_claim_enquiry_derivative_cleanup(p,digest)->>'status'='refused';
   assert public.service_confirm_enquiry_derivative_cleanup(p,digest)->>'status'='refused';
-  delete from storage.objects where id=unknown and name=p;
+  update storage.objects set name=p||'.fixture-absent-unknown' where id=unknown and name=p;
+  assert exists(select 1 from storage.objects where id=unknown and name=p||'.fixture-absent-unknown');
   assert public.service_pick_enquiry_derivative_cleanup()->>'path'=p;
   c:=public.service_claim_enquiry_derivative_cleanup(p,digest);
   assert c->>'status'='claimed' and c->'object_id'='null'::jsonb;

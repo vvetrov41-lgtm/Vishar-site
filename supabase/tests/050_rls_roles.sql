@@ -1050,7 +1050,8 @@ insert into expected_function_acl values
   ('public.service_reserve_completed_enquiry_derivative(uuid,uuid,uuid,text,jsonb,text,integer)', false, false, true),
   ('public.service_finalize_enquiry_derivative(uuid,uuid,jsonb,text,integer)', false, false, true),
   ('public.service_finalize_completed_enquiry_derivative(uuid,uuid,uuid,text,jsonb,text,integer)', false, false, true),
-  ('public.gpt_resolve_stored_enquiry_derivative(text,uuid,uuid)', false, true, false),
+  -- 045 hides all gpt_* authenticated grants until 1835 restores the migrated surface.
+  ('public.gpt_resolve_stored_enquiry_derivative(text,uuid,uuid)', false, false, false),
   ('crm_private.stored_enquiry_derivative_readable(text)', false, true, false),
   ('public.service_claim_enquiry_derivative_cleanup(text,text)', false, false, true),
   ('public.service_confirm_enquiry_derivative_cleanup(text,text)', false, false, true),
