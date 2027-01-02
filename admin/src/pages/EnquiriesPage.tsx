@@ -1,7 +1,7 @@
 import { confirmEnquiryTransition } from '../lib/enquiry-transition-confirm';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useApi, useSession } from '../lib/session';
-import { useAsync } from '../components/AsyncData';
+import { useTodayResource } from '../lib/today-resource';
 import { EmptyState, ErrorState, LoadingState } from '../components/StateViews';
 import { EnquiryBoard } from '../components/EnquiryBoard';
 import { BodyZonePicker } from '../components/BodyZonePicker';
@@ -68,7 +68,7 @@ const EMPTY_MANUAL_FORM: ManualForm = {
 
 export function EnquiriesPage() {
   const api = useApi();
-  const { profile } = useSession();
+  const { profile, accessKey } = useSession();
   const { t, label, language } = useLanguage();
   const copy = MANUAL_COPY[language];
   // Filters live in the address so they survive opening an enquiry and
@@ -91,7 +91,7 @@ export function EnquiriesPage() {
   const [movingEnquiryId, setMovingEnquiryId] = useState<string | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
   const debouncedSearch = useDebouncedValue(search.trim());
-  const { selectedArtistId } = useArtistScope();
+  const { selectedArtistId, loading: scopeLoading, error: scopeError } = useArtistScope();
   const mayCreate = can(profile?.role, 'createEnquiry');
   const mayTransition = can(profile?.role, 'transitionEnquiry');
 
@@ -102,13 +102,19 @@ export function EnquiriesPage() {
   const [manualError, setManualError] = useState<string | null>(null);
   const [manualSuccess, setManualSuccess] = useState<string | null>(null);
 
-  const scopeKey = JSON.stringify([selectedArtistId, view, status, debouncedSearch, mayTransition]);
-  const { data: loaded, loading, error, reload } = useAsync<{
+  const scopeKey = JSON.stringify([profile?.id, accessKey, selectedArtistId, scopeError, view, status, debouncedSearch, mayTransition]);
+  const readyKey = !profile || scopeLoading ? null : scopeKey;
+  // A pending confirmation cannot act on a board left or changed in the meantime.
+  const actionScope = useRef<string | null>(readyKey);
+  const mounted = useRef(false);
+  actionScope.current = readyKey;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  const { data: loaded, loading, error, reload: reloadData, refresh, isCurrentForAction } = useTodayResource<{
     scopeKey: string;
     enquiries: Enquiry[];
     clientNames: Map<string, string>;
     transitions: StatusTransition[];
-  }>(async () => {
+  }>(api, readyKey, 'enquiries-list', async () => {
     const [rows, transitions] = await Promise.all([
       api.listEnquiries({
         status: view === 'list' && status !== 'active' && status !== 'all' ? status : undefined,
@@ -130,9 +136,21 @@ export function EnquiriesPage() {
       clientNames: new Map(clients.map((entry) => [entry.id, entry.full_name])),
       transitions,
     };
-  }, [api, scopeKey]);
+  }, 15_000);
   // Keep prior data for same-scope reloads only; never show stale board actions.
-  const data = loaded?.scopeKey === scopeKey ? loaded : null;
+  const data = readyKey !== null && loaded?.scopeKey === scopeKey ? loaded : null;
+
+  // Retain the previous explicit-reload viewport behavior for board actions;
+  // navigation and background refreshes must not move the user's viewport.
+  function reload() {
+    const scrollY = window.scrollY;
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    void reloadData().then(() => {
+      if (mounted.current && actionScope.current === readyKey) window.requestAnimationFrame(() => {
+        if (mounted.current && actionScope.current === readyKey) window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' });
+      });
+    });
+  }
 
   function changeView(next: 'list' | 'board') {
     setView(next);
@@ -148,7 +166,11 @@ export function EnquiriesPage() {
     if (movingEnquiryId || !mayTransition || !data ||
       !data.enquiries.some((row) => row.id === enquiry.id) ||
       (selectedArtistId && enquiry.artist_id !== selectedArtistId)) return;
+    if (!mounted.current || actionScope.current !== readyKey) return;
+    if (!isCurrentForAction()) { void refresh(); return; }
     if (!(await confirmEnquiryTransition(to, language, data?.clientNames.get(enquiry.client_id)))) return;
+    if (!mounted.current || actionScope.current !== readyKey) return;
+    if (!isCurrentForAction()) { void refresh(); return; }
     setMovingEnquiryId(enquiry.id);
     setMoveError(null);
     try {
@@ -410,7 +432,7 @@ export function EnquiriesPage() {
           enquiries={data.enquiries}
           clientNames={data.clientNames}
           transitions={data.transitions}
-          role={profile?.role}
+          role={isCurrentForAction() ? profile?.role : null}
           movingEnquiryId={movingEnquiryId}
           onMove={moveEnquiry}
         />

@@ -155,6 +155,14 @@ export function useTodayResource<T>(
   }, [api, scope, resource, current]);
   return {
     ...snapshot,
+    /** Opt-in action guard for other routes using this store. A visible cached
+     * snapshot is not authority while a revalidation or a write is unresolved.
+     * Also rejects closures from a retired actor/store or evicted entry. */
+    isCurrentForAction: () => scope !== null && stores.get(api) === store
+      && store.entries.get(key) === current && current.epoch === store.epoch
+      && current.pending === null && current.snapshot.error === null
+      && current.snapshot.data !== null && current.snapshot.data === snapshot.data && current.updatedAt > 0
+      && openedAt - current.updatedAt < freshMs,
     /** Read again now, whatever is known: after a change made on this screen. */
     reload: () => load(true),
     /** Read again only if out of date, sharing a request already on its way. */
