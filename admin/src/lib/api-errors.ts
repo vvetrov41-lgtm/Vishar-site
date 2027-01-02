@@ -352,7 +352,7 @@ export const API_MESSAGES = {
   'This package was changed elsewhere. Reload it and check again.': 'Пакет изменили в другом окне. Обнови его и проверь ещё раз.',
   'This video is already in another state. Reload the package.': 'Видео уже в другом состоянии. Обнови пакет.',
   'This package was not found for the selected artist.': 'У выбранного мастера нет такого пакета.',
-  'The uploaded file differs from the manifest. It was removed.': 'Загруженный файл не совпал с манифестом и удалён.',
+  'The uploaded file differs from the manifest. That attempt was rejected.': 'Загруженный файл не совпал с манифестом. Эта попытка отклонена.',
   'The video file is not uploaded.': 'Видео ещё не загружено.',
   'Private video storage is unavailable right now.': 'Закрытое хранилище видео сейчас недоступно.',
   'Publishing through Instagram is not available for this artist yet.': 'Публикация через Instagram для этого мастера пока недоступна.',
