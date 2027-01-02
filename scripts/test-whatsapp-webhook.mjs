@@ -139,6 +139,7 @@ function fakeSupabase() {
       if (name === 'service_apply_whatsapp_booking_card_action') return { applied: true, replayed: false, action: 'confirm_attendance', outcome: 'attendance_confirmed' };
       if (['service_queue_communication_media'].includes(name)) return { queued: true };
       if (name === 'service_record_whatsapp_media_caption') return { recorded: true, changed: true };
+      if (name === 'service_update_communication_participant') return { changed: true };
       return inboundReceipt();
     },
   };
@@ -277,6 +278,55 @@ await test('a signed Vladimir inbound message is routed only to Vladimir', async
   assert.equal(db.calls[0].args.p_body, 'Hello');
   assert.equal(db.calls[0].args.p_message_type, 'text');
   assert.equal(db.calls[0].args.accountFingerprint, accountHash('whatsapp', V_PHONE));
+});
+
+await test('signed inbound saves the matching WhatsApp profile label without linking', async () => {
+  const db = fakeSupabase();
+  const event = payloadFor({ messages: [inboundText()] });
+  event.entry[0].changes[0].value.contacts = [
+    { wa_id: '447700900002', profile: { name: 'Wrong sender' } },
+    { wa_id: '447700900001', profile: { name: '  Synthetic Sender  ' } },
+  ];
+  const response = await handleWhatsappWebhook(postRequest(event), env(), db);
+  assert.equal(response.status, 200);
+  assert.deepEqual(db.calls[1], {
+    name: 'service_update_communication_participant',
+    args: { p_artist_id: V_ID, p_channel: 'whatsapp',
+      p_external_contact_id: '447700900001', p_username: null,
+      p_display_label: 'Synthetic Sender' },
+  });
+});
+
+await test('mismatching or ambiguous contact profiles cannot label a conversation', async () => {
+  for (const contacts of [
+    [{ wa_id: '447700900002', profile: { name: 'Wrong sender' } }],
+    [{ wa_id: '447700900001', profile: { name: 'One' } },
+      { wa_id: '447700900001', profile: { name: 'Two' } }],
+  ]) {
+    const db = fakeSupabase();
+    const event = payloadFor({ messages: [inboundText()] });
+    event.entry[0].changes[0].value.contacts = contacts;
+    assert.equal((await handleWhatsappWebhook(postRequest(event), env(), db)).status, 200);
+    assert.equal(db.calls.length, 1);
+  }
+});
+
+await test('optional name enrichment failure does not drop inbound media', async () => {
+  const db = fakeSupabase();
+  const underlyingRpc = db.rpc;
+  db.rpc = async (name, args) => {
+    if (name === 'service_update_communication_participant') {
+      db.calls.push({ name, args });
+      throw new Error('synthetic enrichment failure');
+    }
+    return underlyingRpc(name, args);
+  };
+  const message = { ...inboundText(), type: 'image', image: { id: '123456789' } };
+  const event = payloadFor({ messages: [message] });
+  event.entry[0].changes[0].value.contacts = [{ wa_id: message.from, profile: { name: 'Sender' } }];
+  assert.equal((await handleWhatsappWebhook(postRequest(event), env(), db)).status, 200);
+  assert.ok(db.calls.some(c => c.name === 'service_queue_communication_media'));
+  assert.ok(db.calls.some(c => c.name === 'service_update_communication_participant'));
 });
 
 await test('a signed booking-card quick reply is applied through the atomic action RPC', async () => {
