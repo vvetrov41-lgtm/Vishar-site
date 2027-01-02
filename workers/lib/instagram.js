@@ -472,26 +472,51 @@ async function insightsFailure(response) {
 /**
  * Lifetime insights of one published Reel owned by the connected account.
  *
- * Two fixed reads. Ownership is proven from the first before insights are
- * requested. `media_product_type` does not exist for Instagram Login, so a
+ * Two fixed reads for a directly matching professional owner. A present,
+ * different owner ID requires one additional same-token /me identity proof
+ * before insights are requested. `media_product_type` does not exist for Instagram Login, so a
  * Reel is recognised as a VIDEO for which Meta serves `reels_skip_rate`, a
  * Reels-only metric. The metric may come without a value (unknown), but a
  * response that omits it proves nothing and is refused as unverified. Only
  * contract fields are copied out.
  */
 export async function getReelInsights({ mediaId, accountId, accessToken }, fetchImpl = fetch) {
-  if (!INSTAGRAM_USER_ID.test(mediaId ?? '') || !INSTAGRAM_USER_ID.test(accountId ?? '')) {
+  if (typeof mediaId !== 'string' || !INSTAGRAM_USER_ID.test(mediaId)
+      || typeof accountId !== 'string' || !INSTAGRAM_USER_ID.test(accountId)) {
     throw new InstagramError('instagram_insights_request_invalid');
   }
   const read = { accessToken, fetchImpl, failure: insightsFailure };
   const media = await graphGet(`/${mediaId}`, { ...read, fields: 'id,owner,timestamp,media_type' });
-  // Same refusal conditions, with a closed diagnostic for server logs only.
+  // Do not coerce provider IDs: 17-digit numbers can lose precision in JSON.
+  // Keep the closed diagnostic for server logs only.
+  const ownerId = media?.owner?.id;
+  const ownerIdValid = typeof ownerId === 'string' && INSTAGRAM_USER_ID.test(ownerId);
+  const timestampValid = typeof media?.timestamp === 'string' && Number.isFinite(Date.parse(media.timestamp));
   let metadataRefusal = null;
-  if (String(media.id ?? '') !== mediaId) metadataRefusal = 'media_id_missing_or_mismatch';
-  else if (String(media.owner?.id ?? '') !== accountId) {
-    metadataRefusal = media.owner?.id == null || media.owner.id === '' ? 'owner_missing' : 'owner_mismatch';
+  if (typeof media?.id !== 'string' || !INSTAGRAM_USER_ID.test(media.id) || media.id !== mediaId) metadataRefusal = 'media_id_missing_or_mismatch';
+  else if (!ownerIdValid || ownerId !== accountId) {
+    metadataRefusal = ownerId == null || ownerId === '' ? 'owner_missing' : 'owner_mismatch';
   } else if (media.media_type !== 'VIDEO') metadataRefusal = 'media_type_mismatch';
-  else if (!Number.isFinite(Date.parse(media.timestamp))) metadataRefusal = 'timestamp_invalid';
+  else if (!timestampValid) metadataRefusal = 'timestamp_invalid';
+
+  // Instagram Login exposes two identities for the same authenticated user:
+  // /me.id (app-scoped) and /me.user_id (professional account). Never infer
+  // that a different owner is an alias from its shape, username or visibility.
+  // Require the same consent token to attest both exact decimal-string IDs
+  // and still require every media check before any insights request.
+  if (metadataRefusal === 'owner_mismatch'
+      && ownerIdValid && media.media_type === 'VIDEO' && timestampValid) {
+    try {
+      const identity = await graphGet('/me', { ...read, fields: 'id,user_id' });
+      if (typeof identity?.id === 'string' && INSTAGRAM_USER_ID.test(identity.id)
+          && typeof identity.user_id === 'string' && identity.user_id === accountId
+          && identity.id === ownerId) {
+        metadataRefusal = null;
+      }
+    } catch {
+      // No identity proof: preserve the existing refusal, not a fallback or retry.
+    }
+  }
   if (metadataRefusal !== null) {
     const error = new InstagramError('instagram_reel_not_found');
     error.metadataRefusal = metadataRefusal;
