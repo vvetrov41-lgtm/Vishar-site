@@ -472,8 +472,9 @@ async function insightsFailure(response) {
 /**
  * Lifetime insights of one published Reel owned by the connected account.
  *
- * Two fixed reads. Ownership is proven from the first before insights are
- * requested. `media_product_type` does not exist for Instagram Login, so a
+ * Two fixed reads for a directly matching professional owner. A present,
+ * different owner ID requires one additional same-token /me identity proof
+ * before insights are requested. `media_product_type` does not exist for Instagram Login, so a
  * Reel is recognised as a VIDEO for which Meta serves `reels_skip_rate`, a
  * Reels-only metric. The metric may come without a value (unknown), but a
  * response that omits it proves nothing and is refused as unverified. Only
@@ -492,6 +493,26 @@ export async function getReelInsights({ mediaId, accountId, accessToken }, fetch
     metadataRefusal = media.owner?.id == null || media.owner.id === '' ? 'owner_missing' : 'owner_mismatch';
   } else if (media.media_type !== 'VIDEO') metadataRefusal = 'media_type_mismatch';
   else if (!Number.isFinite(Date.parse(media.timestamp))) metadataRefusal = 'timestamp_invalid';
+
+  // Instagram Login exposes two identities for the same authenticated user:
+  // /me.id (app-scoped) and /me.user_id (professional account). Never infer
+  // that a different owner is an alias from its shape, username or visibility.
+  // Require the same consent token to attest both exact decimal-string IDs
+  // and still require every media check before any insights request.
+  if (metadataRefusal === 'owner_mismatch'
+      && typeof media.owner?.id === 'string' && INSTAGRAM_USER_ID.test(media.owner.id)
+      && media.media_type === 'VIDEO' && Number.isFinite(Date.parse(media.timestamp))) {
+    try {
+      const identity = await graphGet('/me', { ...read, fields: 'id,user_id' });
+      if (typeof identity?.id === 'string' && INSTAGRAM_USER_ID.test(identity.id)
+          && typeof identity.user_id === 'string' && identity.user_id === accountId
+          && identity.id === media.owner.id) {
+        metadataRefusal = null;
+      }
+    } catch {
+      // No identity proof: preserve the existing refusal, not a fallback or retry.
+    }
+  }
   if (metadataRefusal !== null) {
     const error = new InstagramError('instagram_reel_not_found');
     error.metadataRefusal = metadataRefusal;

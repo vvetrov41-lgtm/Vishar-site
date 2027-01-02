@@ -69,8 +69,10 @@ globalThis.fetch = async (input, init = {}) => {
   assert.equal(init.method ?? 'GET', 'GET');
   const [, , mediaId, edge] = url.pathname.split('/');
   const owner = ARTISTS.find(({ reel }) => reel === mediaId);
-  graph.push({ edge: edge ?? 'media', token: init.headers.Authorization, query: url.search });
-  if (reply[edge ?? 'media']) return respond(...reply[edge ?? 'media']);
+  const route = mediaId === 'me' ? 'identity' : edge ?? 'media';
+  graph.push({ edge: route, token: init.headers.Authorization, query: url.search });
+  if (reply[route]) return respond(...reply[route]);
+  if (route === 'identity') return respond(200, { id: '17841400000000099', user_id: VLADIMIR.account });
   if (!edge) return respond(200, { id: mediaId, owner: { id: owner.account }, media_type: 'VIDEO', timestamp: '2026-12-30T10:00:00+0000', caption: 'private' });
   return respond(200, { data: [
     { name: 'views', period: 'lifetime', values: [{ value: 900 }], id: `${mediaId}/insights/views/lifetime`, title: 'Views' },
@@ -197,9 +199,9 @@ await seal(VLADIMIR,{ expires_at: Date.now() - 1 });
 await refused([409, 'instagram_reconnect_required'], VLADIMIR);
 await seal(VLADIMIR);
 
-// Another account's Reel: insights are never requested.
+// Another account's Reel: an exact self-identity check cannot authorize it.
 assert.deepEqual(await call(VLADIMIR, { mediaId: KRISTINA.reel }), { status: 404, body: { error: 'instagram_reel_not_found' } });
-assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
+assert.deepEqual(graph.map(({ edge }) => edge), ['media', 'identity']);
 
 // The refusal remains public 404; only a closed, non-provider enum is logged.
 const metadata = { id: VLADIMIR.reel, owner: { id: VLADIMIR.account }, media_type: 'VIDEO', timestamp: '2026-12-30T10:00:00+0000' };
@@ -225,6 +227,35 @@ try {
   console.warn = () => {};
   reply = {};
 }
+
+// A present different owner is accepted only if the same consent token
+// independently attests both its app-scoped alias and exact bound professional ID.
+const alias = '17841400000000099';
+const aliasMedia = { ...metadata, owner: { id: alias } };
+reply = { media: [200, aliasMedia], identity: [200, { id: alias, user_id: VLADIMIR.account }] };
+const mapped = await call(VLADIMIR);
+assert.equal(mapped.status, 200);
+assert.deepEqual(mapped.body.media, { id: VLADIMIR.reel, owner: { id: VLADIMIR.account }, timestamp: metadata.timestamp });
+assert.deepEqual(graph.map(({ edge }) => edge), ['media', 'identity', 'insights']);
+assert.deepEqual(graph[1], { edge: 'identity', token: 'Bearer synthetic-insights-token-vladimir', query: '?fields=id%2Cuser_id' });
+for (const identity of [
+  [200, { id: alias, user_id: KRISTINA.account }],
+  [200, { id: KRISTINA.account, user_id: VLADIMIR.account }],
+  [200, { id: alias, user_id: Number(VLADIMIR.account) }],
+  [200, { id: Number(alias), user_id: VLADIMIR.account }],
+  [200, { id: alias }],
+  [400, { error: { code: 190, message: 'provider text' } }],
+]) {
+  reply = { media: [200, aliasMedia], identity };
+  assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
+  assert.deepEqual(graph.map(({ edge }) => edge), ['media', 'identity']);
+}
+for (const invalid of [{ id: KRISTINA.reel }, { media_type: 'IMAGE' }, { timestamp: 'invalid' }, { owner: undefined }]) {
+  reply = { media: [200, { ...aliasMedia, ...invalid }], identity: [200, { id: alias, user_id: VLADIMIR.account }] };
+  assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
+  assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
+}
+reply = {};
 
 // Meta failures are named by numeric code only.
 for (const [status, code, expected, error] of [
