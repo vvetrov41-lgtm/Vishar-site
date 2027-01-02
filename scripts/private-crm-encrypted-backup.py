@@ -29,6 +29,7 @@ STAGES = {
     # Production after the CLOSED photo canary schema; before Clef reply context.
     "clef_context": (488, "20261228230000", "b9bca673d032781670f7a0e6685d6c12a46b7eb5e1c92dbb170bdaeedd83bcfa"),
     "photo_scope_custody": (489, "20261228240000", "a1530ce4da6a91320d71290583ad819d1cec9fc0f32d248c2c4436e4bc85b0ec"),
+    "reel_manual_observation": (506, "20270101234238", "008fc0fe0fbf5ca1a8a5e1f577a639b5d5a849b202206de2bf3c0acd35accc63"),
 }
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOST = f"db.{PROJECT}.supabase.co"

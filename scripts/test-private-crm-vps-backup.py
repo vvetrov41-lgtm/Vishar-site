@@ -147,4 +147,27 @@ class TransportTest(unittest.TestCase):
                     with self.assertRaises(RuntimeError):run()
                 else:run()
                 self.assertEqual(applied,[migration])
+    def test_reel_manual_stage_exact_dormant_rehearsal(self):
+        stage=restore.STAGES["reel_manual_observation"]
+        capture=load('private-crm-encrypted-backup.py')
+        self.assertEqual(capture.STAGES["reel_manual_observation"],stage)
+        receipt={"stage":"reel_manual_observation","ledger_count":stage[0],"ledger_head":stage[1],"ledger_sha256":stage[2]}
+        self.assertTrue(restore.receipt_matches_stage(receipt,"reel_manual_observation"))
+        self.assertFalse(restore.receipt_matches_stage(receipt,"photo_scope_custody"))
+        self.assertFalse(restore.receipt_matches_stage({**receipt,"ledger_count":505},"reel_manual_observation"))
+        before=b"synthetic prior"; after=b"synthetic post"; migration=b"synthetic migration"
+        for drift in (None,"prior_nonempty","post_nonempty","counts","manifest"):
+            applied=[]
+            def query(sql):
+                if sql==b"manifest": return (b"wrong" if drift=="manifest" else after) if applied else before
+                if sql==restore.REEL_MANUAL_STATE:
+                    return (b"1|0|1" if drift=="post_nonempty" else b"0|0|1") if applied else (b"1|0|0" if drift=="prior_nonempty" else b"0|0|0")
+                if sql==b"integrity": return b"changed" if applied and drift=="counts" else b"same"
+                raise AssertionError("unexpected query")
+            with patch.multiple(restore,REEL_MANUAL_SQL=restore.sha(migration),REEL_MANUAL_PRIOR_MANIFEST=restore.sha(before),REEL_MANUAL_MANIFEST=restore.sha(after)):
+                run=lambda:restore.rehearse_reel_manual_observation(migration,query,applied.append,b"manifest",b"integrity")
+                if drift:
+                    with self.assertRaises(RuntimeError):run()
+                else:run()
+                self.assertEqual(applied,[] if drift=="prior_nonempty" else [migration])
 if __name__=='__main__': unittest.main()

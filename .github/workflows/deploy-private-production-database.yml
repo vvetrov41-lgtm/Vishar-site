@@ -85,6 +85,11 @@ on:
         required: false
         default: false
         type: boolean
+      reel_manual_backup_stage:
+        description: Exact 506 prior ledger for dormant manual Reel 507 backup only
+        required: false
+        default: false
+        type: boolean
       backup_only:
         description: One owner-authorized encrypted VPS backup only (never applies migrations)
         required: false
@@ -131,6 +136,7 @@ jobs:
           DEPLOY_REQUESTED: ${{ github.event_name == 'push' && 'true' || inputs.deploy }}
           APPROVAL_PHRASE: ${{ github.event_name == 'push' && 'DEPLOY_PRIVATE_CRM_DATABASE' || inputs.approval_phrase }}
           DEPLOY_ENABLED: ${{ vars.CRM_PRODUCTION_DB_DEPLOY_ENABLED }}
+          REEL_MANUAL_BACKUP_STAGE: ${{ inputs.reel_manual_backup_stage }}
           IMAGE_SNAPSHOT_ONLY: ${{ inputs.image_snapshot_only }}
           # Unset until the owner decides; set to the one SHA approved to apply.
           IMAGE_APPLY_APPROVED_SHA: ${{ vars.CRM_PRODUCTION_IMAGE_APPLY_APPROVED_SHA }}
@@ -164,6 +170,9 @@ jobs:
         run: |
           set -euo pipefail
           required_phrase='DEPLOY_PRIVATE_CRM_DATABASE'
+          if [ "${REEL_MANUAL_BACKUP_STAGE:-false}" = 'true' ]; then
+            echo 'The Reel manual stage is backup-only; no database mutation route.' >&2; exit 1
+          fi
 
           if [ "${PHOTO_SCOPE_CUSTODY_ONLY:-}" = 'true' ] && { [ "${CLEF_CONTEXT_ONLY:-}" = 'true' ] || [ "${PHOTO_CANARY_ONLY:-}" = 'true' ] || [ "${ARRIVAL_ONLY:-}" = 'true' ] || [ "${DAY30_ONLY:-}" = 'true' ] || [ "${DAY21_ONLY:-}" = 'true' ] || [ "${CLEF_GOALS_PAID_ONLY:-}" = 'true' ] || [ "${CLEF_FINANCE_ONLY:-}" = 'true' ] || [ "${CALENDAR_T09_ONLY:-}" = 'true' ] || [ "${T07_ONLY:-}" = 'true' ] || [ "${GEO_ONLY:-}" = 'true' ] || [ "${ATTENTION_IMAGE_ONLY:-}" = 'true' ] || [ "${CHECKIN_SNAPSHOT_ONLY:-}" = 'true' ] || [ "$IMAGE_SNAPSHOT_ONLY" = 'true' ]; }; then
             echo 'Only one PHOTO_SCOPE_CUSTODY database stage may be selected.' >&2; exit 1
@@ -1595,6 +1604,7 @@ jobs:
           DAY21_ONLY: ${{ inputs.day21_only }}
           CLEF_GOALS_PAID_ONLY: ${{ inputs.clef_goals_paid_only }}
           PHRASE: ${{ inputs.approval_phrase }}
+          REEL_MANUAL_BACKUP_STAGE: ${{ inputs.reel_manual_backup_stage }}
           BACKUP_ONLY: ${{ inputs.backup_only }}
           PROBE_ONLY: ${{ inputs.backup_probe_only }}
         run: |
@@ -1620,6 +1630,7 @@ jobs:
           test "$DAY30_ONLY" = false
           test "$DAY21_ONLY" = false
           test "$CLEF_GOALS_PAID_ONLY" = false
+          [[ "${REEL_MANUAL_BACKUP_STAGE:-false}" = false || ( "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false && "${CLEF_CONTEXT_ONLY:-false}" = false && "${PHOTO_SCOPE_CUSTODY_ONLY:-false}" = false ) ]]
           if [[ "$BACKUP_ONLY" = true && "$PROBE_ONLY" = false ]]; then
             test "$PHRASE" = BACKUP_PRIVATE_CRM_VPS_ONLY
           elif [[ "$BACKUP_ONLY" = false && "$PROBE_ONLY" = true ]]; then
@@ -1690,5 +1701,5 @@ jobs:
           BACKUP_SSH_KNOWN_HOSTS: ${{ secrets.CRM_PRODUCTION_VPS_BACKUP_KNOWN_HOSTS }}
           BACKUP_UPLOAD_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_UPLOAD_KEY_SHA256 }}
           BACKUP_HOST_KEY_SHA256: ${{ secrets.CRM_PRODUCTION_IMAGE_BACKUP_VPS_HOST_KEY_SHA256 }}
-          BACKUP_STAGE: ${{ inputs.photo_scope_custody_only && 'photo_scope_custody' || inputs.clef_context_only && 'clef_context' || '' }}
+          BACKUP_STAGE: ${{ inputs.reel_manual_backup_stage && 'reel_manual_observation' || inputs.photo_scope_custody_only && 'photo_scope_custody' || inputs.clef_context_only && 'clef_context' || '' }}
         run: python3 -B scripts/private-crm-ci-encrypted-backup.py
