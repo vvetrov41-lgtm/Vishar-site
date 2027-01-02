@@ -77,6 +77,7 @@ describe('consultation outcome', () => {
     });
     // Final, so it asks first and sends nothing on the way back out.
     const didNotCome = within(section).getAllByRole('button', { name: /^Client did not come:/ })[1]!;
+    await waitFor(() => expect(didNotCome).toBeEnabled());
     fireEvent.click(didNotCome);
     fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Mark as no-show?' })).getByRole('button', { name: 'Keep booking' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
@@ -89,6 +90,23 @@ describe('consultation outcome', () => {
         args: { p_appointment_id: 'c0000000-0000-4000-8000-000000000001', p_status: 'no_show' },
       });
     });
+  });
+
+  it('does not record a held no-show confirmation after leaving its calendar window', async () => {
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, {
+      role: 'booking_manager', path: '/appointments', rpcCalls,
+      extraSessions: [consultation('c0000000-0000-4000-8000-000000000001', 'confirmed', '2026-09-08T10:00:00Z')],
+    });
+    const noShow = await screen.findByRole('button', { name: /^Client did not come:/ });
+    expect(noShow).toBeEnabled();
+    fireEvent.click(noShow);
+    const dialog = screen.getByRole('alertdialog', { name: 'Mark as no-show?' });
+    fireEvent.click(screen.getAllByRole('link', { name: 'Today' })[0]);
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^Client did not come:/ })).not.toBeInTheDocument());
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark no-show' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+    expect(rpcCalls.some(call => call.name === 'set_appointment_status')).toBe(false);
   });
 
   it('shows a later tattoo booking as a hint only, leaving the answer to the operator', async () => {

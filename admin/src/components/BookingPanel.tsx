@@ -94,6 +94,8 @@ export interface BookingPanelProps {
   projectOptions?: BookingLinkOption[];
   enquiryOptions?: BookingLinkOption[];
   onBooked: (appointmentId: string | null) => void;
+  /** Optional live guard from the page which supplied the booking scope. */
+  canMutate?: () => boolean;
 }
 
 type Stage = 'search' | 'chosen';
@@ -107,6 +109,7 @@ export function BookingPanel({
   projectOptions,
   enquiryOptions,
   onBooked,
+  canMutate,
 }: BookingPanelProps) {
   const api = useApi();
   const { profile, memberships } = useSession();
@@ -362,6 +365,7 @@ export function BookingPanel({
         setError(copy.invalidPrice);
         return;
       }
+      if (canMutate && !canMutate()) return;
       const result = await api.scheduleAppointment({
         artistId,
         clientId,

@@ -18,19 +18,25 @@ export function ConsultationOutcomes({
   artistId,
   mayManage,
   onChanged,
+  authorityReady = true,
+  canMutate,
 }: {
   artistId: string | null;
   mayManage: boolean;
   onChanged?: () => void;
+  authorityReady?: boolean;
+  canMutate?: () => boolean;
 }) {
   // Reset local read/action state on an artist or capability change.
-  return <ConsultationOutcomesContent key={JSON.stringify([artistId, mayManage])} artistId={artistId} mayManage={mayManage} onChanged={onChanged} />;
+  return <ConsultationOutcomesContent key={JSON.stringify([artistId, mayManage])} artistId={artistId} mayManage={mayManage} onChanged={onChanged} authorityReady={authorityReady} canMutate={canMutate} />;
 }
 
-function ConsultationOutcomesContent({ artistId, mayManage, onChanged }: {
+function ConsultationOutcomesContent({ artistId, mayManage, onChanged, authorityReady, canMutate }: {
   artistId: string | null;
   mayManage: boolean;
   onChanged?: () => void;
+  authorityReady: boolean;
+  canMutate?: () => boolean;
 }) {
   const api = useApi();
   const { language } = useLanguage();
@@ -63,7 +69,7 @@ function ConsultationOutcomesContent({ artistId, mayManage, onChanged }: {
   if (rows.length === 0) return null;
 
   async function record(appointment: Appointment, status: 'completed' | 'no_show') {
-    if (!mayManage || busyId || (artistId && appointment.artist_id !== artistId)) return;
+    if (!mayManage || !authorityReady || busyId || (artistId && appointment.artist_id !== artistId) || (canMutate && !canMutate())) return;
     setBusyId(appointment.id);
     setError(null);
     try {
@@ -94,9 +100,9 @@ function ConsultationOutcomesContent({ artistId, mayManage, onChanged }: {
                 <div className="title">{name}</div>
                 {bookedAfter ? <p className="meta">{copy.bookedAfter}</p> : null}
                 <div className="actions">
-                  <button type="button" disabled={busyId !== null} aria-label={`${copy.held}: ${name}`}
+                  <button type="button" disabled={!authorityReady || busyId !== null} aria-label={`${copy.held}: ${name}`}
                     onClick={() => { void record(appointment, 'completed'); }}>{copy.held}</button>
-                  <button type="button" disabled={busyId !== null} aria-label={`${copy.noShow}: ${name}`}
+                  <button type="button" disabled={!authorityReady || busyId !== null} aria-label={`${copy.noShow}: ${name}`}
                     onClick={() => { void confirmCloseBooking('no_show', name, appointment.start_at, language)
                       .then((yes) => { if (yes) void record(appointment, 'no_show'); }); }}>{copy.noShow}</button>
                 </div>

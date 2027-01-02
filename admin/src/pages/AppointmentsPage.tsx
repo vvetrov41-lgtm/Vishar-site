@@ -162,9 +162,15 @@ export function AppointmentsPage() {
   function stillHere() {
     return mounted.current && actionScope.current.key === scope && actionScope.current.epoch === epoch && resource.isCurrentScope();
   }
+  // Children also dispatch writes after their own dialogs/read flows. An
+  // old callback must never become authority again after navigation or refresh.
+  function canMutate() {
+    if (!stillHere() || actionScope.current.claim !== null) return false;
+    if (!resource.isCurrentForAction()) { void resource.refresh(); return false; }
+    return true;
+  }
   function startAction() {
-    if (!stillHere() || actionScope.current.claim !== null) return null;
-    if (!resource.isCurrentForAction()) { void reload(); return null; }
+    if (!canMutate()) return null;
     const claim = Symbol('calendar action');
     actionScope.current.claim = claim;
     return claim;
@@ -381,7 +387,7 @@ export function AppointmentsPage() {
   const bookingSection = mayManage && actionable ? <Section title={copy.findTime} id="new-booking">{!bookingArtistId ? <>
       <p className="meta">{copy.chooseArtistFirst}</p>
       <div className="actions">{artists.map((artist) => <button key={artist.id} type="button" onClick={() => { resumeBooking.current = true; setSelectedArtistId(artist.id); }}>{artist.display_name}</button>)}</div>
-    </> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} onBooked={() => reload()} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
+    </> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} canMutate={canMutate} onBooked={() => { if (stillHere()) void reload(); }} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
   return (
     <>
       {statusError ? <p className="notice warn" role="alert">{statusError}</p> : null}
@@ -391,7 +397,8 @@ export function AppointmentsPage() {
           <button type="button" disabled={loading} onClick={reload}>{copy.retryTimeOff}</button>
         </div>
       ) : null}
-      {actionable ? <ConsultationOutcomes artistId={selectedArtistId ?? null} mayManage={mayManage} onChanged={reload} /> : <div className="notice" role="status">{copy.updating}{!loading ? <button type="button" onClick={reload}>{copy.retryTimeOff}</button> : null}</div>}
+      <ConsultationOutcomes artistId={selectedArtistId ?? null} mayManage={mayManage} authorityReady={actionable} canMutate={canMutate} onChanged={() => { if (stillHere()) void reload(); }} />
+      {!actionable ? <div className="notice" role="status">{copy.updating}{!loading ? <button type="button" onClick={reload}>{copy.retryTimeOff}</button> : null}</div> : null}
       {view === 'month' ? (
         <div className="calendar-layout">
           <section className="card calendar-card">
