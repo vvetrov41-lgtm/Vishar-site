@@ -33,6 +33,23 @@ afterEach(() => {
 });
 
 describe('the schedule as a month calendar', () => {
+  it('starts bounded availability while appointments are pending without publishing an incomplete calendar', async () => {
+    window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    let finish!: () => void;
+    const tableBarrier = { sessions: new Promise<void>(resolve => { finish = resolve; }) };
+    const rpcCalls: { name: string; args: Record<string, unknown> | undefined }[] = [];
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier, rpcCalls });
+    try {
+      await waitFor(() => expect(rpcCalls.some(call => call.name === 'list_artist_availability_blocks')).toBe(true));
+      expect(screen.getByText('Loading appointments…')).toBeInTheDocument();
+      expect(screen.queryByRole('grid', { name: 'September 2026' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+    } finally {
+      await act(async () => finish());
+    }
+    expect(await screen.findByRole('grid', { name: 'September 2026' })).toBeInTheDocument();
+  });
+
   it('hides previous artist appointments and actions while switching artist scope', async () => {
     window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
     const tableBarrier: Record<string, Promise<void>> = {};

@@ -103,30 +103,36 @@ export function AppointmentsPage() {
   ]);
 
   const { data, loading, error, reload } = useAsync<PageData>(async () => {
-    const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
-      api.listAppointments({
-        artistId: selectedArtistId ?? undefined,
-        from: readFrom,
-        to: readTo,
-      }),
-      api.listProjects(undefined, selectedArtistId ?? undefined),
-      api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
-    ]);
-    const appointments = appointmentRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
-    const projects = projectRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
-    const enquiries = enquiryRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
-    const clients = await api.listClientsByIds([
-      ...appointments.map((appointment) => appointment.client_id),
-      ...projects.map((project) => project.client_id),
-      ...enquiries.map((enquiry) => enquiry.client_id),
-    ]);
-    const calendarArtistIds = selectedArtistId
-      ? [selectedArtistId]
-      : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
-    // Keep available calendars readable, but do not confuse an unavailable
-    // time-off read with an authoritative empty list of blocked dates.
-    const timeOffResults = await Promise.all(
-      calendarArtistIds.map(async (id) => {
+    // Availability has no dependency on the appointment/project/client rows.
+    // Start both bounded branches together, but publish the calendar only after
+    // both finish, so an unfinished time-off read is never treated as free time.
+    const records = async () => {
+      const [appointmentRows, projectRows, enquiryRows] = await Promise.all([
+        api.listAppointments({
+          artistId: selectedArtistId ?? undefined,
+          from: readFrom,
+          to: readTo,
+        }),
+        api.listProjects(undefined, selectedArtistId ?? undefined),
+        api.listEnquiries({ artistId: selectedArtistId ?? undefined }),
+      ]);
+      const appointments = appointmentRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+      const projects = projectRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+      const enquiries = enquiryRows.filter(row => !selectedArtistId || row.artist_id === selectedArtistId);
+      const clients = await api.listClientsByIds([
+        ...appointments.map((appointment) => appointment.client_id),
+        ...projects.map((project) => project.client_id),
+        ...enquiries.map((enquiry) => enquiry.client_id),
+      ]);
+      return { appointments, projects, enquiries, clients };
+    };
+    const availability = async () => {
+      const calendarArtistIds = selectedArtistId
+        ? [selectedArtistId]
+        : (await api.listAccessibleArtists()).filter((artist) => artist.is_active).map((artist) => artist.id);
+      // Keep available calendars readable, but do not confuse an unavailable
+      // time-off read with an authoritative empty list of blocked dates.
+      return Promise.all(calendarArtistIds.map(async (id) => {
         try {
           const window = view === 'month'
             ? monthTimeOffReadWindow(monthWindow, artistTimeZones.get(id) || DEFAULT_TIMEZONE, timeZone)
@@ -135,8 +141,9 @@ export function AppointmentsPage() {
             artistId: id, from: new Date(window.start).toISOString(), to: new Date(window.end).toISOString(),
           });
         } catch { return null; }
-      }),
-    );
+      }));
+    };
+    const [{ appointments, projects, enquiries, clients }, timeOffResults] = await Promise.all([records(), availability()]);
     const timeOff = timeOffResults.flatMap(rows => rows ?? []);
     return { artistId: selectedArtistId, windowKey, appointments, projects, enquiries, clients,
       timeOff: timeOff.filter(row => !selectedArtistId || row.artist_id === selectedArtistId),
