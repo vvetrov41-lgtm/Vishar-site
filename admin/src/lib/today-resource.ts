@@ -30,6 +30,7 @@ let stores = new WeakMap<object, Store>();
 // A same-API auth/cache refresh must not conceal an unresolved write. Only
 // the opt-in action guard uses this separate, non-PII invocation counter.
 const pendingWrites = new WeakMap<object, number>();
+const RETIRED_READ = Symbol('retired read');
 const EMPTY: Snapshot<never> = { data: null, error: null, loading: true, updatedAt: 0 };
 export const TODAY_FRESH_MS = 30_000;
 /** Older than this is not worth showing, even for the moment a refresh takes. */
@@ -101,6 +102,9 @@ export function useTodayResource<T>(
   freshMs = TODAY_FRESH_MS,
   /** An answer with gaps is read again on the next occasion, not after freshMs. */
   incomplete: (data: T) => boolean = () => false,
+  /** A page's required idempotent preparation may itself be a tracked write.
+   * Its response must settle before the authoritative read starts. */
+  options?: { beforeRead?: () => Promise<unknown>; revalidateOnOpen?: boolean },
 ) {
   const store = storeFor(api);
   const key = `${owner}:${scope}:${resource}`;
@@ -115,14 +119,16 @@ export function useTodayResource<T>(
   // Expiry is an entry/navigation policy. A mounted page must not erase its
   // content merely because an unrelated React update happens much later.
   const openedAt = useMemo(() => Date.now(), [current]);
+  const openedVersion = useMemo(() => current.pending ? current.version - 1 : current.version, [current]);
+  const isCurrentScope = () => scope !== null && stores.get(api) === store && store.entries.get(key) === current;
   const notify = () => current.listeners.forEach((listener) => listener());
-  const load = (force = false): Promise<void> => {
+  const load = (force = false, revalidate = false): Promise<void> => {
     if (scope === null) return Promise.resolve();
     const written = current.epoch !== store.epoch;
     if (!force) {
-      if (current.pending && !written) return current.pending;
+      if (current.pending && (!written || options?.beforeRead)) return current.pending;
       if (!current.pending && current.failedAt && Date.now() - current.failedAt < FAILURE_PAUSE_MS) return Promise.resolve();
-      if (!current.failedAt && !written && current.updatedAt && Date.now() - current.updatedAt < (current.snapshot.data !== null && incomplete(current.snapshot.data) ? FAILURE_PAUSE_MS : freshMs)) return Promise.resolve();
+      if (!revalidate && !current.failedAt && !written && current.updatedAt && Date.now() - current.updatedAt < (current.snapshot.data !== null && incomplete(current.snapshot.data) ? FAILURE_PAUSE_MS : freshMs)) return Promise.resolve();
     }
     const version = ++current.version;
     current.epoch = store.epoch;
@@ -131,8 +137,19 @@ export function useTodayResource<T>(
     current.snapshot = { ...current.snapshot, loading: true };
     const start = performance.now();
     timing(`${resource}_start`, 0);
-    const pending = Promise.resolve().then(loader).then((data) => {
-      if (version !== current.version) return;
+    const prepare = options?.beforeRead;
+    const execute: () => Promise<T | typeof RETIRED_READ> = prepare ? () => {
+      if (version !== current.version || !isCurrentScope()) return Promise.resolve(RETIRED_READ);
+      return prepare().then<T | typeof RETIRED_READ>(() => {
+        if (version !== current.version || !isCurrentScope()) return RETIRED_READ;
+        // A read started after the preparation has settled covers that write.
+        // A different write during this read still invalidates its result.
+        current.epoch = store.epoch;
+        return loader();
+      });
+    } : loader;
+    const pending = Promise.resolve().then(execute).then((data) => {
+      if (data === RETIRED_READ || version !== current.version) return;
       current.updatedAt = Date.now();
       current.failedAt = 0;
       current.snapshot = { data, error: null, loading: false, updatedAt: current.updatedAt };
@@ -162,7 +179,7 @@ export function useTodayResource<T>(
       current.snapshot = EMPTY; current.updatedAt = 0;
       notify();
     }
-    void load();
+    void load(false, options?.revalidateOnOpen === true);
     // Scope and API identity are the ownership boundary, not the inline loader.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, scope, resource, current]);
@@ -171,8 +188,10 @@ export function useTodayResource<T>(
     /** Opt-in action guard for other routes using this store. A visible cached
      * snapshot is not authority while a revalidation or a write is unresolved.
      * Also rejects closures from a retired actor/store or evicted entry. */
-    isCurrentForAction: () => scope !== null && stores.get(api) === store
-      && store.entries.get(key) === current && current.epoch === store.epoch && (pendingWrites.get(api) ?? 0) === 0
+    isCurrentScope,
+    isCurrentForAction: () => isCurrentScope()
+      && (!options?.revalidateOnOpen || current.version > openedVersion)
+      && current.epoch === store.epoch && (pendingWrites.get(api) ?? 0) === 0
       && current.pending === null && current.snapshot.error === null
       && current.snapshot.data !== null && current.snapshot.data === snapshot.data && current.updatedAt > 0
       && Date.now() - current.updatedAt < freshMs,

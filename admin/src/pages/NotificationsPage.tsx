@@ -4,9 +4,9 @@
 // One profile-scoped Telegram connection delivers both new enquiry alerts and
 // personal CRM notifications. A second artist/group destination is not exposed.
 
-import { useCallback, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { PersonalTelegramNotifications } from '../components/PersonalTelegramNotifications';
-import { useAsync } from '../components/AsyncData';
+import { useTodayResource } from '../lib/today-resource';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
 import { useLanguage } from '../lib/i18n';
 import { snoozeUntil, type CrmNotification } from '../lib/platform-api';
@@ -24,61 +24,90 @@ const SNOOZE_LABELS: Record<SnoozeChoice, { en: string; ru: string }> = {
 
 export function NotificationsPage() {
   const api = useApi();
-  const { profile } = useSession();
+  const { profile, accessKey } = useSession();
   const { t } = useLanguage();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // The list is the newest page; whether anything is unread is asked
-  // separately, so an unread row older than the page still offers mark-all.
-  const state = useAsync(async () => {
-    // Materialise/dismiss only a verified profile OAuth notice before reading
-    // notifications. Failure to inspect OAuth must never hide existing alerts.
-    await Promise.resolve().then(() => api.refreshMyChatgptPluginAuthStatus()).catch(() => null);
+  const scope = profile ? JSON.stringify([profile.id, accessKey]) : null;
+  const actionScope = useRef({ key: scope, epoch: 0, claim: null as symbol | null });
+  if (actionScope.current.key !== scope) {
+    actionScope.current.key = scope;
+    actionScope.current.epoch += 1;
+  }
+  const epoch = actionScope.current.epoch;
+  const mounted = useRef(false);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+
+  // The notice refresh may materialise/dismiss a verified personal notice. It
+  // still runs on each open and explicit reload, before the authoritative three
+  // reads. The last same-scope list alone stays visible behind that work.
+  const state = useTodayResource(api, scope, 'notifications-list', async () => {
     const [items, delivered, pending] = await Promise.all([
       api.listNotifications(),
       api.listNotifications('delivered', 1),
       api.listNotifications('pending', 1),
     ]);
     return { items, anyUnread: delivered.length + pending.length > 0 };
-  }, [api]);
+  }, 15_000, () => false, {
+    beforeRead: () => Promise.resolve().then(() => api.refreshMyChatgptPluginAuthStatus()).catch(() => null),
+    revalidateOnOpen: true,
+  });
 
-  const act = useCallback(
-    async (id: string, run: () => Promise<unknown>) => {
-      setBusyId(id);
-      setActionError(null);
-      try {
-        await run();
-        state.reload();
-      } catch (cause) {
-        setActionError(cause instanceof Error ? cause.message : t('notifications.actionFailed'));
-      } finally {
-        setBusyId(null);
-      }
-    },
-    [state, t],
-  );
+  function stillHere() {
+    return mounted.current && actionScope.current.key === scope && actionScope.current.epoch === epoch && state.isCurrentScope();
+  }
+  function startAction() {
+    if (!stillHere() || actionScope.current.claim !== null) return null;
+    if (!state.isCurrentForAction()) { void state.refresh(); return null; }
+    const claim = Symbol('notification action');
+    actionScope.current.claim = claim;
+    return claim;
+  }
+  function finishAction(claim: symbol) {
+    if (actionScope.current.claim === claim) actionScope.current.claim = null;
+  }
+  async function act(id: string, run: (canContinue: () => boolean) => Promise<unknown>) {
+    const claim = startAction();
+    if (!claim) return;
+    setBusyId(id);
+    setActionError(null);
+    const canContinue = () => stillHere() && actionScope.current.claim === claim;
+    try {
+      await run(canContinue);
+      if (canContinue()) void state.reload();
+    } catch (cause) {
+      if (canContinue()) setActionError(cause instanceof Error ? cause.message : t('notifications.actionFailed'));
+    } finally {
+      finishAction(claim);
+      if (mounted.current) setBusyId(null);
+    }
+  }
 
   // One server-side update covers every unread row the caller can see, not
   // only the ones this page loaded.
-  const markAllRead = useCallback(async () => {
+  async function markAllRead() {
+    const claim = startAction();
+    if (!claim) return;
     setMarkingAll(true);
     setActionError(null);
     try {
       await api.markAllNotificationsRead();
-      state.reload();
+      if (stillHere()) void state.reload();
     } catch (cause) {
-      setActionError(cause instanceof Error ? cause.message : t('notifications.actionFailed'));
+      if (stillHere()) setActionError(cause instanceof Error ? cause.message : t('notifications.actionFailed'));
     } finally {
-      setMarkingAll(false);
+      finishAction(claim);
+      if (mounted.current) setMarkingAll(false);
     }
-  }, [api, state, t]);
+  }
 
   const notifications = state.data?.items ?? [];
   const visible = notifications.filter((item) => item.status !== 'dismissed');
   const unread = visible.filter((item) => item.status !== 'read');
   const read = visible.filter((item) => item.status === 'read');
+  const actionable = state.isCurrentForAction();
 
   return (
     <div className="stack">
@@ -86,34 +115,37 @@ export function NotificationsPage() {
       {profile && <PersonalWebPushNotifications key={profile.id} profileId={profile.id} api={api} />}
       {actionError ? <ErrorState message={actionError} /> : null}
 
-      {state.loading ? <LoadingState /> : null}
+      {state.loading && !state.data ? <LoadingState /> : null}
+      {state.data && !state.error && !actionable ? (
+        <div className="notice" role="status">{t('common.loading')}{!state.loading ? <button type="button" onClick={() => void state.reload()}>{t('common.tryAgain')}</button> : null}</div>
+      ) : null}
       {state.error ? <ErrorState message={state.error} onRetry={state.reload} /> : null}
 
-      {!state.loading && !state.error && visible.length === 0 ? (
+      {actionable && !state.error && visible.length === 0 ? (
         <EmptyState title={t('notifications.emptyTitle')} hint={t('notifications.emptyHint')} />
       ) : null}
 
-      {!state.loading && !state.error && (unread.length > 0 || state.data?.anyUnread) ? (
+      {state.data && !state.error && (unread.length > 0 || state.data.anyUnread) ? (
         <div className="actions">
-          <button type="button" disabled={markingAll || busyId !== null} onClick={markAllRead}>
+          <button type="button" disabled={!actionable || markingAll || busyId !== null} onClick={markAllRead}>
             {t('notifications.markAllRead')}
           </button>
         </div>
       ) : null}
 
-      {!state.loading && !state.error && unread.length > 0 ? (
+      {!state.error && unread.length > 0 ? (
         <Section title={t('notifications.unread', { count: unread.length })}>
           <ul className="card-list">
             {unread.map((item) => (
               <NotificationCard
                 key={item.id}
                 notification={item}
-                busy={markingAll || busyId === item.id}
+                busy={!actionable || markingAll || busyId !== null}
                 onRead={() => act(item.id, () => api.markNotificationRead(item.id))}
-                onSnooze={(choice) => act(item.id, async () => {
+                onSnooze={(choice) => act(item.id, async (canContinue) => {
                   if (item.entity_type !== 'follow_up' || !item.entity_id) return;
                   await api.snoozeFollowUp(item.entity_id, snoozeUntil(choice));
-                  await api.markNotificationRead(item.id);
+                  if (canContinue()) await api.markNotificationRead(item.id);
                 })}
               />
             ))}
@@ -121,7 +153,7 @@ export function NotificationsPage() {
         </Section>
       ) : null}
 
-      {!state.loading && !state.error && read.length > 0 ? (
+      {!state.error && read.length > 0 ? (
         <Section title={t('notifications.read')}>
           <ul className="card-list">
             {read.map((item) => (
