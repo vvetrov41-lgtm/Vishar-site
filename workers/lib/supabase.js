@@ -39,6 +39,8 @@ export const ALLOWED_RPCS = new Set([
   'record_whatsapp_inbound_message',
   // The same ingestion and acknowledgement with the observed provider account.
   'service_record_communication_inbound_with_account',
+  // Signed inbound WhatsApp sender profile; cosmetic label only.
+  'service_update_communication_participant',
   'service_record_communication_echo_with_account',
   'service_record_outbox_result_with_account',
   // A reaction with the message it was put on; same backend-only ingestion.

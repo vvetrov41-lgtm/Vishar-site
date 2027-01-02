@@ -321,6 +321,16 @@ async function recordReaction(supabase, route, event, contactWaId, providerMessa
   return receipt;
 }
 
+// Meta supplies a display name alongside the sender's WhatsApp ID. It is
+// only a cosmetic label, never proof of client identity or a routing input.
+function inboundParticipantLabel(value, contactWaId) {
+  if (!Array.isArray(value?.contacts)) return null;
+  const matches = value.contacts.filter(contact => contact?.wa_id === contactWaId);
+  if (matches.length !== 1 || typeof matches[0]?.profile?.name !== 'string') return null;
+  const label = matches[0].profile.name.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
+  return Array.from(label).slice(0, 160).join('').trim() || null;
+}
+
 async function ingestMessages(value, route, supabase, accounting) {
   const messages = Array.isArray(value?.messages) ? value.messages : [];
   for (const message of messages) {
@@ -481,6 +491,28 @@ async function ingestMessages(value, route, supabase, accounting) {
           p_caption: null,
         });
         if (mediaReceipt?.queued !== true) throw receiptFailure('whatsapp_inbound_media_receipt_invalid');
+      }
+    }
+
+    // Only a newly persisted, signed inbound event may refresh the label.
+    // Historical duplicate deliveries cannot overwrite a more recent name.
+    // Optional enrichment must never prevent delivery or media persistence.
+    if (receipt.changed) {
+      const label = inboundParticipantLabel(value, contactWaId);
+      if (label !== null) {
+        try {
+          const result = await supabase.rpc('service_update_communication_participant', {
+            p_artist_id: route.artistId,
+            p_channel: 'whatsapp',
+            p_external_contact_id: contactWaId,
+            p_username: null,
+            p_display_label: label,
+          });
+          if (result?.changed !== true) throw receiptFailure('whatsapp_participant_label_not_saved');
+        } catch {
+          // No names, phone numbers, payloads or provider errors in logs.
+          console.warn('whatsapp participant label not saved');
+        }
       }
     }
   }
