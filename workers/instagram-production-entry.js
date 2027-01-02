@@ -14,6 +14,7 @@ const OPERATOR_METHODS = new Map([
   ['/v1/connections/status', 'GET'],
   ['/v1/connections/start', 'POST'],
   ['/v1/connections/disconnect', 'POST'],
+  ['/v1/insights/reel', 'GET'],
 ]);
 const ALLOWED_REQUEST_HEADERS = new Set(['authorization', 'content-type']);
 
