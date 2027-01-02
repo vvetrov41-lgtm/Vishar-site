@@ -23,7 +23,7 @@ interface Entry<T> {
   listeners: Set<() => void>; version: number;
 }
 interface Read { value: Promise<unknown>; startedAt: number; epoch: number }
-interface Store { entries: Map<string, Entry<unknown>>; reads: Map<string, Read>; views: Map<string, unknown>; epoch: number }
+interface Store { entries: Map<string, Entry<unknown>>; reads: Map<string, Read>; views: Map<string, unknown>; epoch: number; pendingWrites: number }
 
 let owner: string | null = null;
 let stores = new WeakMap<object, Store>();
@@ -37,7 +37,7 @@ const FAILURE_PAUSE_MS = 5_000;
 function storeFor(api: object): Store {
   let store = stores.get(api);
   if (!store) {
-    store = { entries: new Map(), reads: new Map(), views: new Map(), epoch: 0 };
+    store = { entries: new Map(), reads: new Map(), views: new Map(), epoch: 0, pendingWrites: 0 };
     stores.set(api, store);
   }
   return store;
@@ -74,10 +74,19 @@ export function trackTodayWrites<T extends object>(api: T): T {
   for (const [name, method] of Object.entries(methods)) {
     if (typeof method !== 'function' || READS.test(name)) continue;
     methods[name] = (...args: unknown[]) => {
-      const result: unknown = method.apply(api, args);
-      if (!(result instanceof Promise)) return result;
+      // Only the opt-in action fence reads this counter. Today still retains
+      // its existing display/invalidation semantics when a write settles.
+      const startedUnder = storeFor(api);
+      startedUnder.pendingWrites += 1;
+      let result: unknown;
+      try { result = method.apply(api, args); }
+      catch (cause) { startedUnder.pendingWrites -= 1; throw cause; }
+      if (!(result instanceof Promise)) { startedUnder.pendingWrites -= 1; return result; }
       // A failed write may still have landed, so it counts too.
-      return result.finally(() => invalidateToday(api));
+      return result.finally(() => {
+        startedUnder.pendingWrites -= 1;
+        invalidateToday(api);
+      });
     };
   }
   return api;
@@ -159,10 +168,10 @@ export function useTodayResource<T>(
      * snapshot is not authority while a revalidation or a write is unresolved.
      * Also rejects closures from a retired actor/store or evicted entry. */
     isCurrentForAction: () => scope !== null && stores.get(api) === store
-      && store.entries.get(key) === current && current.epoch === store.epoch
+      && store.entries.get(key) === current && current.epoch === store.epoch && store.pendingWrites === 0
       && current.pending === null && current.snapshot.error === null
       && current.snapshot.data !== null && current.snapshot.data === snapshot.data && current.updatedAt > 0
-      && openedAt - current.updatedAt < freshMs,
+      && Date.now() - current.updatedAt < freshMs,
     /** Read again now, whatever is known: after a change made on this screen. */
     reload: () => load(true),
     /** Read again only if out of date, sharing a request already on its way. */

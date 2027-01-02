@@ -15,7 +15,7 @@ import { useDebouncedValue } from '../lib/use-debounced-value';
 import { RecordRow } from '../components/RecordRow';
 import { EnquiryOwnership } from '../components/EnquiryOwnership';
 import { enquiryHeadline } from '../lib/enquiry-summary';
-import { ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
+import { createEnquiryActionFence, ENQUIRY_BOARD_STATUSES } from '../lib/enquiry-board';
 
 type ListStatusFilter = 'active' | 'all' | EnquiryStatus;
 
@@ -105,9 +105,10 @@ export function EnquiriesPage() {
   const scopeKey = JSON.stringify([profile?.id, accessKey, selectedArtistId, scopeError, view, status, debouncedSearch, mayTransition]);
   const readyKey = !profile || scopeLoading ? null : scopeKey;
   // A pending confirmation cannot act on a board left or changed in the meantime.
-  const actionScope = useRef<string | null>(readyKey);
+  const actionFence = useRef(createEnquiryActionFence()).current;
   const mounted = useRef(false);
-  actionScope.current = readyKey;
+  actionFence.enter(readyKey);
+  const routeEpoch = actionFence.generation();
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const { data: loaded, loading, error, reload: reloadData, refresh, isCurrentForAction } = useTodayResource<{
     scopeKey: string;
@@ -146,8 +147,8 @@ export function EnquiriesPage() {
     const scrollY = window.scrollY;
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     void reloadData().then(() => {
-      if (mounted.current && actionScope.current === readyKey) window.requestAnimationFrame(() => {
-        if (mounted.current && actionScope.current === readyKey) window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' });
+      if (mounted.current && actionFence.matches(readyKey, routeEpoch)) window.requestAnimationFrame(() => {
+        if (mounted.current && actionFence.matches(readyKey, routeEpoch)) window.scrollTo({ top: scrollY, left: 0, behavior: 'auto' });
       });
     });
   }
@@ -166,20 +167,25 @@ export function EnquiriesPage() {
     if (movingEnquiryId || !mayTransition || !data ||
       !data.enquiries.some((row) => row.id === enquiry.id) ||
       (selectedArtistId && enquiry.artist_id !== selectedArtistId)) return;
-    if (!mounted.current || actionScope.current !== readyKey) return;
+    if (!mounted.current || !actionFence.matches(readyKey, routeEpoch)) return;
     if (!isCurrentForAction()) { void refresh(); return; }
-    if (!(await confirmEnquiryTransition(to, language, data?.clientNames.get(enquiry.client_id)))) return;
-    if (!mounted.current || actionScope.current !== readyKey) return;
-    if (!isCurrentForAction()) { void refresh(); return; }
-    setMovingEnquiryId(enquiry.id);
-    setMoveError(null);
+    const claim = actionFence.claim(readyKey);
+    if (!claim) return;
     try {
+      if (!(await confirmEnquiryTransition(to, language, data?.clientNames.get(enquiry.client_id)))) return;
+      if (!mounted.current || !actionFence.current(claim)) return;
+      if (!isCurrentForAction()) { void refresh(); return; }
+      setMovingEnquiryId(enquiry.id);
+      setMoveError(null);
       await api.transitionEnquiry(enquiry.id, to);
-      reload();
+      if (mounted.current && actionFence.current(claim)) reload();
     } catch (cause) {
-      setMoveError(cause instanceof Error ? cause.message : t('enquiries.boardMoveFailed'));
+      if (mounted.current && actionFence.current(claim)) {
+        setMoveError(cause instanceof Error ? cause.message : t('enquiries.boardMoveFailed'));
+      }
     } finally {
-      setMovingEnquiryId(null);
+      actionFence.release(claim);
+      if (mounted.current) setMovingEnquiryId(null);
     }
   }
 
