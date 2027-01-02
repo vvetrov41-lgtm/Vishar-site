@@ -83,6 +83,7 @@ VPS_PROOF_KEYS = ("transfer_nonce","backup_workflow_run_id","receiver_receipt_sh
 STAGES = {
     "clef_context": (488, "20261228230000", "b9bca673d032781670f7a0e6685d6c12a46b7eb5e1c92dbb170bdaeedd83bcfa"),
     "photo_scope_custody": (489, "20261228240000", "a1530ce4da6a91320d71290583ad819d1cec9fc0f32d248c2c4436e4bc85b0ec"),
+    "reel_manual_observation": (506, "20270101234238", "008fc0fe0fbf5ca1a8a5e1f577a639b5d5a849b202206de2bf3c0acd35accc63"),
 }
 HISTORIC = (487, "20261228220000", "73e47c5c20c96cdb3465606806de80ac7b4bbd93c65d7b4d4bd3a86905d6aa0b")
 CLEF_CONTEXT_SQL = "5e4ed6fafdb5ace3744e0fdc5a7a6340f02752c6a8c809cda22cf5094e53266d"
@@ -142,6 +143,26 @@ def rehearse_photo_scope_custody(migration, query, apply_as_owner, state_sql, ma
     need(query(b"select count(*) from crm_private.mcp_image_preview_switch_receipt").strip() == b"0",
          "Receipt table is not empty")
     need(sha(query(manifest_sql)) == PHOTO_SCOPE_CUSTODY_MANIFEST, "Post-migration function manifest differs")
+
+REEL_MANUAL_SQL = "c9ef008f3cfbd29c76f75e535e3e92802c7ffc7dfc2ae62a30c893141e6e5a2e"
+REEL_MANUAL_PRIOR_MANIFEST = "158f9f937e96f9a0da54a1347e6fb80a53aca4b2bf4bd51f005a46d41e4ab247"
+REEL_MANUAL_MANIFEST = "d255bd000c046f988e1cc9930be597f99127ece954c2259f41c360a02c9e2fe0"
+REEL_MANUAL_STATE = b"""SELECT (SELECT count(*) FROM crm_private.reel_insight_posts) || '|' ||
+  (SELECT count(*) FROM crm_private.reel_insight_readings) || '|' ||
+  (SELECT count(*) FROM pg_attribute WHERE attrelid='crm_private.reel_insight_posts'::regclass
+   AND attname='source_kind' AND NOT attisdropped);"""
+
+def rehearse_reel_manual_observation(migration, query, apply_as_owner, manifest_sql, integrity_sql):
+    """Only the isolated owner restore: exact dormant 507, no enrolled Reel or reading."""
+    need(sha(migration) == REEL_MANUAL_SQL, "Unexpected Reel manual observation migration bytes")
+    need(sha(query(manifest_sql)) == REEL_MANUAL_PRIOR_MANIFEST, "Unexpected prior function manifest")
+    need(query(REEL_MANUAL_STATE).strip() == b"0|0|0", "Prior Reel registry/readings or schema changed")
+    before_rows = query(integrity_sql)
+    apply_as_owner(migration)
+    need(query(REEL_MANUAL_STATE).strip() == b"0|0|1", "Dormant Reel schema or empty registry differs")
+    need(query(integrity_sql) == before_rows, "Prior data counts changed")
+    # Full function manifest includes bodies, owner and ACL; no new grant drift.
+    need(sha(query(manifest_sql)) == REEL_MANUAL_MANIFEST, "Post-migration function manifest differs")
 
 def read_canonical(path):
     need(path.is_file() and not path.is_symlink() and path.stat().st_uid==os.getuid()
@@ -509,6 +530,16 @@ def main():
             rehearse_photo_scope_custody(source_bytes("supabase/migrations/20261229090000_mcp_image_preview_switch_receipt.sql"), query,
                 apply_as_owner, source_bytes("scripts/private-photo-scope-custody-state.sql"),
                 source_bytes("scripts/function-manifest.sql"), source_bytes("scripts/private-crm-backup-integrity.sql"))
+        elif args.stage == "reel_manual_observation":
+            RESTORE_PHASE = "reel_manual_observation_rehearsal"
+            verify_memory_runtime(tag)
+            def source_bytes(path):
+                return run(["git", "-C", str(ROOT), "show", args.source_sha + ":" + path], stdout=subprocess.PIPE).stdout
+            def apply_as_owner(sql):
+                run(psql + ["--single-transaction"], input=b"SET ROLE postgres;\n" + sql, stdout=subprocess.DEVNULL)
+            rehearse_reel_manual_observation(source_bytes("supabase/migrations/20270102030000_reel_manual_observations.sql"),
+                query, apply_as_owner, source_bytes("scripts/function-manifest.sql"),
+                source_bytes("scripts/private-crm-backup-integrity.sql"))
         else:
             RESTORE_PHASE = "photo_canary_rehearsal"
             verify_memory_runtime(tag)
@@ -582,7 +613,7 @@ def main():
     proof_file.write_bytes(canonical(proof))
     run(["/usr/bin/ssh-keygen","-Y","sign","-f",str(args.signing_key),"-n",NAMESPACE,str(proof_file)],
         stdout=subprocess.DEVNULL)
-    rehearsal = "Photo scope custody migration" if args.stage == "photo_scope_custody" else "Clef context migration" if args.stage == "clef_context" else "photo canary STOP"
+    rehearsal = "Reel manual observation migration" if args.stage == "reel_manual_observation" else "Photo scope custody migration" if args.stage == "photo_scope_custody" else "Clef context migration" if args.stage == "clef_context" else "photo canary STOP"
     print("Encrypted local restore verified and signed; isolated " + rehearsal + " rehearsal passed. Run: " + receipt["local_run_id"])
 
 if __name__ == "__main__":
