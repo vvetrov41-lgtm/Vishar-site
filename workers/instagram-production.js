@@ -650,7 +650,10 @@ async function reelInsights(request, url, env, db, fetchImpl) {
     return json(200, await readBoundReel(env, authorised, mediaId, fetchImpl));
   } catch (error) {
     const code = safeFailureCode(error);
-    console.warn(JSON.stringify({ event: 'instagram_reel_insights_failed', code }));
+    const metadataRefusal = code === 'instagram_reel_not_found' && error instanceof InstagramError
+      && ['media_id_missing_or_mismatch', 'owner_missing', 'owner_mismatch', 'media_type_mismatch', 'timestamp_invalid'].includes(error.metadataRefusal)
+      ? error.metadataRefusal : null;
+    console.warn(JSON.stringify({ event: 'instagram_reel_insights_failed', code, ...(metadataRefusal === null ? {} : { metadata_refusal: metadataRefusal }) }));
     return json(INSIGHTS_FAILURE_STATUS[code] ?? 502, { error: code });
   }
 }
