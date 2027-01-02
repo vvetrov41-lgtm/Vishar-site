@@ -62,6 +62,24 @@ it('reuses the same list scope on return, never acts on a stale or retired scope
   await waitFor(() => expect(loader).toHaveBeenCalledTimes(5));
   newActor.unmount();
 
+  // USER_UPDATED or another same-API cache clear may happen during a write.
+  // The newly read snapshot must not authorize a second mutation until the
+  // older invocation settles and its final invalidation is refreshed.
+  const writeAcrossClear = deferred<void>();
+  const sameApi = trackTodayWrites({ updateRecord: () => writeAcrossClear.promise });
+  const clearLoader = vi.fn().mockResolvedValue({ rows: ['same API'] });
+  const acrossClear = renderHook(() => useTodayResource(sameApi, 'same actor', 'enquiries-list', clearLoader, 15_000));
+  await waitFor(() => expect(acrossClear.result.current.isCurrentForAction()).toBe(true));
+  const pendingAcrossClear = sameApi.updateRecord();
+  clearTodayCache(); acrossClear.rerender();
+  await waitFor(() => expect(acrossClear.result.current.data).not.toBeNull());
+  expect(acrossClear.result.current.isCurrentForAction()).toBe(false);
+  await act(async () => { writeAcrossClear.resolve(); await pendingAcrossClear; });
+  expect(acrossClear.result.current.isCurrentForAction()).toBe(false);
+  await act(async () => { await acrossClear.result.current.reload(); });
+  expect(acrossClear.result.current.isCurrentForAction()).toBe(true);
+  acrossClear.unmount();
+
   const fence = createEnquiryActionFence();
   fence.enter('artist-a');
   const firstEpoch = fence.generation();

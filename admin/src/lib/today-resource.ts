@@ -23,10 +23,13 @@ interface Entry<T> {
   listeners: Set<() => void>; version: number;
 }
 interface Read { value: Promise<unknown>; startedAt: number; epoch: number }
-interface Store { entries: Map<string, Entry<unknown>>; reads: Map<string, Read>; views: Map<string, unknown>; epoch: number; pendingWrites: number }
+interface Store { entries: Map<string, Entry<unknown>>; reads: Map<string, Read>; views: Map<string, unknown>; epoch: number }
 
 let owner: string | null = null;
 let stores = new WeakMap<object, Store>();
+// A same-API auth/cache refresh must not conceal an unresolved write. Only
+// the opt-in action guard uses this separate, non-PII invocation counter.
+const pendingWrites = new WeakMap<object, number>();
 const EMPTY: Snapshot<never> = { data: null, error: null, loading: true, updatedAt: 0 };
 export const TODAY_FRESH_MS = 30_000;
 /** Older than this is not worth showing, even for the moment a refresh takes. */
@@ -37,7 +40,7 @@ const FAILURE_PAUSE_MS = 5_000;
 function storeFor(api: object): Store {
   let store = stores.get(api);
   if (!store) {
-    store = { entries: new Map(), reads: new Map(), views: new Map(), epoch: 0, pendingWrites: 0 };
+    store = { entries: new Map(), reads: new Map(), views: new Map(), epoch: 0 };
     stores.set(api, store);
   }
   return store;
@@ -76,17 +79,18 @@ export function trackTodayWrites<T extends object>(api: T): T {
     methods[name] = (...args: unknown[]) => {
       // Only the opt-in action fence reads this counter. Today still retains
       // its existing display/invalidation semantics when a write settles.
-      const startedUnder = storeFor(api);
-      startedUnder.pendingWrites += 1;
+      pendingWrites.set(api, (pendingWrites.get(api) ?? 0) + 1);
+      const release = () => {
+        const count = pendingWrites.get(api) ?? 0;
+        if (count <= 1) pendingWrites.delete(api);
+        else pendingWrites.set(api, count - 1);
+      };
       let result: unknown;
       try { result = method.apply(api, args); }
-      catch (cause) { startedUnder.pendingWrites -= 1; throw cause; }
-      if (!(result instanceof Promise)) { startedUnder.pendingWrites -= 1; return result; }
+      catch (cause) { release(); throw cause; }
+      if (!(result instanceof Promise)) { release(); return result; }
       // A failed write may still have landed, so it counts too.
-      return result.finally(() => {
-        startedUnder.pendingWrites -= 1;
-        invalidateToday(api);
-      });
+      return result.finally(() => { release(); invalidateToday(api); });
     };
   }
   return api;
@@ -168,7 +172,7 @@ export function useTodayResource<T>(
      * snapshot is not authority while a revalidation or a write is unresolved.
      * Also rejects closures from a retired actor/store or evicted entry. */
     isCurrentForAction: () => scope !== null && stores.get(api) === store
-      && store.entries.get(key) === current && current.epoch === store.epoch && store.pendingWrites === 0
+      && store.entries.get(key) === current && current.epoch === store.epoch && (pendingWrites.get(api) ?? 0) === 0
       && current.pending === null && current.snapshot.error === null
       && current.snapshot.data !== null && current.snapshot.data === snapshot.data && current.updatedAt > 0
       && Date.now() - current.updatedAt < freshMs,
