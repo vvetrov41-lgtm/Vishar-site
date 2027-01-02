@@ -485,13 +485,17 @@ export async function getReelInsights({ mediaId, accountId, accessToken }, fetch
   }
   const read = { accessToken, fetchImpl, failure: insightsFailure };
   const media = await graphGet(`/${mediaId}`, { ...read, fields: 'id,owner,timestamp,media_type' });
-  if (
-    String(media.id ?? '') !== mediaId
-    || String(media.owner?.id ?? '') !== accountId
-    || media.media_type !== 'VIDEO'
-    || !Number.isFinite(Date.parse(media.timestamp))
-  ) {
-    throw new InstagramError('instagram_reel_not_found');
+  // Same refusal conditions, with a closed diagnostic for server logs only.
+  let metadataRefusal = null;
+  if (String(media.id ?? '') !== mediaId) metadataRefusal = 'media_id_missing_or_mismatch';
+  else if (String(media.owner?.id ?? '') !== accountId) {
+    metadataRefusal = media.owner?.id == null || media.owner.id === '' ? 'owner_missing' : 'owner_mismatch';
+  } else if (media.media_type !== 'VIDEO') metadataRefusal = 'media_type_mismatch';
+  else if (!Number.isFinite(Date.parse(media.timestamp))) metadataRefusal = 'timestamp_invalid';
+  if (metadataRefusal !== null) {
+    const error = new InstagramError('instagram_reel_not_found');
+    error.metadataRefusal = metadataRefusal;
+    throw error;
   }
 
   const insights = await graphGet(`/${mediaId}/insights`, { ...read, metric: REEL_METRICS.join(',') });
