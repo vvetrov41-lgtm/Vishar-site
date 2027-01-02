@@ -250,12 +250,41 @@ for (const identity of [
   assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
   assert.deepEqual(graph.map(({ edge }) => edge), ['media', 'identity']);
 }
-for (const invalid of [{ id: KRISTINA.reel }, { media_type: 'IMAGE' }, { timestamp: 'invalid' }, { owner: undefined }]) {
+for (const invalid of [
+  { id: KRISTINA.reel }, { media_type: 'IMAGE' }, { timestamp: 'invalid' }, { owner: undefined },
+  { id: Number(VLADIMIR.reel) }, { owner: { id: Number(alias) } }, { timestamp: 2026 },
+]) {
   reply = { media: [200, { ...aliasMedia, ...invalid }], identity: [200, { id: alias, user_id: VLADIMIR.account }] };
   assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
   assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
 }
-reply = {};
+// Even a numeric value that would stringify to the exact requested ID is
+// not evidence: exercise the old direct-owner and media match independently.
+const representable = String(Number(VLADIMIR.reel));
+for (const invalid of [
+  { id: Number(representable), owner: { id: VLADIMIR.account } },
+  { id: representable, owner: { id: Number(VLADIMIR.account) } },
+  { id: representable, owner: { id: VLADIMIR.account }, timestamp: 2026 },
+  { id: Number(representable), owner: { id: alias } },
+]) {
+  reply = { media: [200, { ...metadata, ...invalid }], identity: [200, { id: alias, user_id: VLADIMIR.account }] };
+  assert.deepEqual(await call(VLADIMIR, { mediaId: representable }), { status: 404, body: { error: 'instagram_reel_not_found' } });
+  assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
+}
+// Use a bound account that is itself an exactly stringified unsafe Number
+// to prove the direct-owner coercion would have passed the old comparison.
+const originalAccount = VLADIMIR.account;
+try {
+  VLADIMIR.account = String(Number(originalAccount));
+  await seal(VLADIMIR);
+  reply = { media: [200, { ...metadata, owner: { id: Number(VLADIMIR.account) } }] };
+  assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
+  assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
+} finally {
+  VLADIMIR.account = originalAccount;
+  await seal(VLADIMIR);
+  reply = {};
+}
 
 // Meta failures are named by numeric code only.
 for (const [status, code, expected, error] of [
