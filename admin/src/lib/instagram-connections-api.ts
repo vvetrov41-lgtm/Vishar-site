@@ -21,6 +21,7 @@ export interface InstagramConnectionStatus {
   needs_reconnect: boolean;
   insights_opt_in_available?: boolean;
   insights_granted?: boolean;
+  manual_observation_available?: boolean;
 }
 
 export const REEL_INSIGHT_METRICS = ['views', 'reach', 'shares', 'saved', 'reels_skip_rate'] as const;
@@ -56,6 +57,34 @@ function projectReelInsights(value: any, mediaId: string): ReelInsightsSnapshot 
   }
   if (!seen.has('reels_skip_rate')) throw invalid();
   return { capturedAt: value.captured_at, metrics };
+}
+
+export interface ManualReelReading {
+  mediaId: string;
+  publishedAt: string;
+  ageHours: 24 | 72 | 168;
+  status: 'pending' | 'due' | 'missed' | 'captured';
+  snapshot: ReelInsightsSnapshot | null;
+}
+
+function projectManualReelReadings(value: any): ManualReelReading[] {
+  const invalid = () => new ApiError(apiMessage('The Instagram connector returned invalid Reel statistics.'));
+  if (!Array.isArray(value?.readings) || value.readings.length > 900) throw invalid();
+  const seen = new Set<string>();
+  return value.readings.map((row: any) => {
+    if (typeof row?.media_id !== 'string' || !isReelMediaId(row.media_id)
+      || row.source_kind !== 'manual_owned' || row.placement !== 'unknown'
+      || typeof row.published_at !== 'string' || !Number.isFinite(Date.parse(row.published_at))
+      || ![24, 72, 168].includes(row.age_hours)
+      || !['pending', 'due', 'missed', 'captured'].includes(row.status)
+      || seen.has(`${row.media_id}:${row.age_hours}`)
+      || (row.status !== 'captured' && row.bundle !== null)) throw invalid();
+    seen.add(`${row.media_id}:${row.age_hours}`);
+    return {
+      mediaId: row.media_id, publishedAt: row.published_at, ageHours: row.age_hours,
+      status: row.status, snapshot: row.status === 'captured' ? projectReelInsights(row.bundle, row.media_id) : null,
+    };
+  });
 }
 
 export interface InstagramIntegrationMetadata {
@@ -232,6 +261,23 @@ export function createInstagramConnectionsApi(
         method: 'GET', redirect: 'error', cache: 'no-store',
       });
       return projectReelInsights(result, mediaId);
+    },
+
+    async listManualReelObservations(artistId: string): Promise<ManualReelReading[]> {
+      const query = new URLSearchParams({ artist_id: artistId });
+      return projectManualReelReadings(await call(`/v1/insights/reels/manual?${query}`, {
+        method: 'GET', redirect: 'error', cache: 'no-store',
+      }));
+    },
+
+    async registerManualReelObservation(artistId: string, mediaId: string): Promise<{ added: boolean }> {
+      if (!isReelMediaId(mediaId)) throw new ApiError(apiMessage('Enter a numeric Reel media ID.'));
+      const result = await call('/v1/insights/reels/manual', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        body: JSON.stringify({ artist_id: artistId, media_id: mediaId }),
+      });
+      if (typeof result?.added !== 'boolean') throw new ApiError(apiMessage('The Instagram connector returned invalid Reel statistics.'));
+      return { added: result.added };
     },
 
     /**

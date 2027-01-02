@@ -576,6 +576,8 @@ async function connectionStatus(request, url, env, db) {
     needs_reconnect: Boolean(authorised.is_enabled) && !hasToken,
     insights_opt_in_available: insightsAvailable,
     insights_granted: insightsGranted,
+    ...(insightsGranted && env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED === 'true'
+      ? { manual_observation_available: true } : {}),
   });
 }
 
@@ -592,7 +594,7 @@ const INSIGHTS_FAILURE_STATUS = Object.freeze({
  * token is only read: insights never refresh, disable or delete a connection,
  * so they cannot affect messaging.
  */
-async function readBoundReel(env, binding, mediaId, fetchImpl) {
+async function loadBoundInsightsConsent(env, binding) {
   let stored = null;
   try {
     stored = await loadToken(env, binding.artist_id);
@@ -609,6 +611,11 @@ async function readBoundReel(env, binding, mediaId, fetchImpl) {
   }
   let consent;
   try { consent = await loadInsightsToken(env, stored); } catch { throw new InstagramError('instagram_reconnect_required'); }
+  return consent;
+}
+
+async function readBoundReel(env, binding, mediaId, fetchImpl) {
+  const consent = await loadBoundInsightsConsent(env, binding);
   return getReelInsights({
     mediaId,
     accountId: binding.instagram_user_id,
@@ -978,6 +985,84 @@ async function reelReceipts(request, url, env, db) {
   }
 }
 
+/** Explicit manual-owned Reel observation. No experiment receipt is invented. */
+async function manualReelObservations(request, url, env, db, fetchImpl = fetch) {
+  if (url.hostname !== INSTAGRAM_PUBLIC_HOST || url.pathname.replace(/\/+$/, '') !== '/v1/insights/reels/manual') return null;
+  if (env?.INSTAGRAM_INSIGHTS_ENABLED !== 'true' || env?.INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED !== 'true') {
+    return json(404, { error: 'not_found' });
+  }
+  const { method } = request;
+  if (!['GET', 'POST', 'DELETE'].includes(method)) {
+    return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, POST, DELETE' } });
+  }
+  const session = bearer(request);
+  if (!session) return json(401, { error: 'session_required' });
+  let input;
+  try {
+    if (method === 'POST') {
+      if (url.search) return json(400, { error: 'invalid_reel_receipt' });
+      input = await readJsonBody(request);
+    } else {
+      const entries = [...url.searchParams];
+      input = Object.fromEntries(entries);
+      if (Object.keys(input).length !== entries.length) return json(400, { error: 'invalid_reel_receipt' });
+    }
+  } catch { return json(400, { error: 'invalid_reel_receipt' }); }
+  const fields = method === 'GET' ? ['artist_id'] : ['artist_id', 'media_id'];
+  if (Object.keys(input).length !== fields.length || !fields.every(k => Object.hasOwn(input, k))
+      || typeof input.artist_id !== 'string' || !UUID.test(input.artist_id)
+      || (method !== 'GET' && (typeof input.media_id !== 'string' || !INSTAGRAM_USER_ID.test(input.media_id)
+          || /[^0-9]/.test(input.media_id)))) {
+    return json(400, { error: 'invalid_reel_receipt' });
+  }
+  let authorised;
+  try { authorised = await authorizeConnection(db, session, input.artist_id); }
+  catch (error) { return authorizationFailure(error); }
+  if (method !== 'DELETE' && authorised.is_enabled !== true) {
+    return json(409, { error: 'instagram_reconnect_required' });
+  }
+  const scope = { p_profile_id: authorised.operator_profile_id, p_artist_id: input.artist_id };
+  try {
+    if (method === 'GET') {
+      return json(200, { readings: await db.rpc('service_list_manual_reel_observations', scope) });
+    }
+    if (method === 'DELETE') {
+      return json(200, { deleted: await db.rpc('service_delete_manual_reel_observation', {...scope, p_media_id: input.media_id}) === true });
+    }
+    // One read group only, same current separate insights grant. The server's
+    // exact owner proof and publication timestamp, not a browser claim, become
+    // the manual observation receipt. No metrics from this read are stored.
+    let first, bundle;
+    try {
+      first = await loadBoundInsightsConsent(env, authorised);
+      const bounded = (target, init) => fetchImpl(target, { ...init, signal: AbortSignal.timeout(10_000) });
+      bundle = await getReelInsights({ mediaId: input.media_id, accountId: authorised.instagram_user_id,
+        accessToken: first.access_token }, bounded);
+    } catch (error) {
+      const code = safeFailureCode(error);
+      return json(INSIGHTS_FAILURE_STATUS[code] ?? 502, { error: code });
+    }
+    let current;
+    try { current = await authorizeConnection(db, session, input.artist_id); }
+    catch (error) { return authorizationFailure(error); }
+    if (current.is_enabled !== true || current.operator_profile_id !== authorised.operator_profile_id
+        || current.instagram_user_id !== authorised.instagram_user_id || current.integration_key !== authorised.integration_key) {
+      return json(409, { error: 'instagram_reconnect_required' });
+    }
+    let second;
+    try { second = await loadBoundInsightsConsent(env, current); }
+    catch { return json(409, { error: 'instagram_reconnect_required' }); }
+    if (second.connection_anchor !== first.connection_anchor || second.access_token !== first.access_token) {
+      return json(409, { error: 'instagram_reconnect_required' });
+    }
+    const added = await db.rpc('service_register_manual_reel_observation', {
+      ...scope, p_media_id: input.media_id, p_published_at: new Date(bundle.media.timestamp).toISOString(),
+      p_integration_key: current.integration_key, p_instagram_user_id: current.instagram_user_id,
+    });
+    return json(200, { added: added === true });
+  } catch (error) { return reelStoreFailure(error); }
+}
+
 /**
  * Same-age Reel readings on the shared scheduler's maintenance call.
  *
@@ -1311,6 +1396,8 @@ export default {
     if (insights) return insights;
     const receipts = await reelReceipts(request, url, env, db);
     if (receipts) return receipts;
+    const manual = await manualReelObservations(request, url, env, db, fetch);
+    if (manual) return manual;
     const disconnected = await disconnect(request, url, env, db);
     if (disconnected) return disconnected;
 
@@ -1334,6 +1421,7 @@ export const __testing = Object.freeze({
   connectionStatus,
   reelInsights,
   reelReceipts,
+  manualReelObservations,
   runInsightsSchedule,
   disconnect,
   instagramDeliver,
