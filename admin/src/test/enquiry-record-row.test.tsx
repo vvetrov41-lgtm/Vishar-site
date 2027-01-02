@@ -6,6 +6,8 @@ import { ENQUIRY_ID, renderWithSession } from './fixtures';
 describe('shared enquiry list row', () => {
   it('shows the artist separately from staff assignment and keeps one navigation link', async () => {
     renderWithSession(<App />, { role: 'owner', path: '/enquiries?view=list' });
+    // The cached list deliberately waits for confirmed accessible artists.
+    await screen.findByRole('option', { name: 'Vladimir Vishar' });
     const row = await screen.findByRole('link', { name: /Fixture Client/ });
     expect(row).toHaveClass('row', 'crm-record-row');
     expect(row).toHaveAttribute('href', `#/enquiries/${ENQUIRY_ID}`);
