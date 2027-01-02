@@ -47,6 +47,7 @@ import { InboxPage } from './pages/InboxPage';
 import { InvoiceDetailPage } from './pages/InvoiceDetailPage';
 import { InvoicesPage } from './pages/InvoicesPage';
 import { InstagramConnectionsPage } from './pages/InstagramConnectionsPage';
+import { ReelsLabPage } from './pages/ReelsLabPage';
 import { IntegrationsPage } from './pages/IntegrationsPage';
 import { LifecycleAutomationStudioPage } from './pages/LifecycleAutomationStudioPage';
 import { NotificationsPage } from './pages/NotificationsPage';
@@ -318,6 +319,8 @@ function Routes() {
       return <RequireCapability capability="viewNotifications"><NotificationsPage /></RequireCapability>;
     case '/integrations/whatsapp':
       return <RequireCapability capability="manageIntegrations"><WhatsAppConnectionsPage /></RequireCapability>;
+    case '/integrations/instagram/reels':
+      return <RequireCapability capability="manageIntegrations"><ReelsLabPage /></RequireCapability>;
     case '/integrations/instagram':
       return <RequireCapability capability="manageIntegrations"><InstagramConnectionsPage /></RequireCapability>;
     case '/workspaces':

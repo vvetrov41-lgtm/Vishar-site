@@ -10,6 +10,8 @@
 //   POST|GET|DELETE /v1/insights/reels
 //                                    published Reel receipts and their stored
 //                                    readings, off by default
+//   /v1/reels/lab, /v1/reels/audio    packages, review and Trial Reels schedule
+//                                    (lib/reel-lab.js), off by default
 //   GET  /webhook                    Meta verification challenge
 //   POST /webhook                    signed Meta notifications
 //   scheduled                        token renewal, outbound drain, enrichment
@@ -70,6 +72,7 @@ import {
 import { drainCommunicationOutbox, randomWorkerId } from './lib/communications-drain.js';
 import {isWakeRequest,handleDrainWake} from './lib/outbox-wake.js';
 import { READINGS_PER_TICK, runReelInsightsSchedule } from './lib/instagram-insights-schedule.js';
+import { handleReelLab, runReelPublishing } from './lib/reel-lab.js';
 import {providerAccountFingerprint} from './lib/provider-account.js';
 import {isInstagramMediaUrl} from './lib/communication-media.js';
 
@@ -173,13 +176,13 @@ function stateKey(state) {
   return `${STATE_PREFIX}${state}`;
 }
 
-async function readJsonBody(request) {
+async function readJsonBody(request, maxBytes = MAX_BODY_BYTES) {
   const type = (request.headers.get('content-type') || '').toLowerCase();
   if (!type.startsWith('application/json')) throw new Error('unsupported_media_type');
   const declared = Number(request.headers.get('content-length') || '0');
-  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) throw new Error('body_too_large');
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error('body_too_large');
   const text = await request.text();
-  if (new TextEncoder().encode(text).byteLength > MAX_BODY_BYTES) throw new Error('body_too_large');
+  if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error('body_too_large');
   const parsed = JSON.parse(text || '{}');
   if (!parsed || Array.isArray(parsed) || typeof parsed !== 'object') throw new Error('invalid_json');
   return parsed;
@@ -1094,6 +1097,11 @@ async function runInsightsSchedule(env, db = null, fetchImpl = fetch) {
   }
 }
 
+const REEL_LAB_DEPS = Object.freeze({
+  json, html, bearer, readJsonBody, authorizeConnection, authorizationFailure, readBoundReel,
+  randomState: () => randomB64url(32),
+});
+
 async function internalMaintenance(request, url, env) {
   if (url.hostname !== INTERNAL_MAINTENANCE_HOST || url.pathname !== INTERNAL_MAINTENANCE_PATH) {
     return null;
@@ -1112,6 +1120,7 @@ async function internalMaintenance(request, url, env) {
   await runScheduled(env);
   // Last, and never throws: messaging work above is already finished.
   await runInsightsSchedule(env);
+  if (env?.INSTAGRAM_REELS_LAB_ENABLED === 'true') await runReelPublishing(env, createInstagramSupabase(env));
   return json(200, summary);
 }
 
@@ -1398,6 +1407,8 @@ export default {
     if (receipts) return receipts;
     const manual = await manualReelObservations(request, url, env, db, fetch);
     if (manual) return manual;
+    const lab = await handleReelLab(request, url, env, db, REEL_LAB_DEPS, fetch);
+    if (lab) return lab;
     const disconnected = await disconnect(request, url, env, db);
     if (disconnected) return disconnected;
 
@@ -1423,6 +1434,7 @@ export const __testing = Object.freeze({
   reelReceipts,
   manualReelObservations,
   runInsightsSchedule,
+  REEL_LAB_DEPS,
   disconnect,
   instagramDeliver,
   instagramPrepare,

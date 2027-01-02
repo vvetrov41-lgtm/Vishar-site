@@ -41,6 +41,7 @@ const COPY = {
     insightsHint: 'Optional: sign in with this same Instagram account to allow read-only Reel statistics. This does not publish anything.',
     insightsUnavailable: 'Reels insights consent is not available yet.',
     reelMediaId: 'Reel media ID',
+    reelsLab: 'Open Reels Lab',
     readReelInsights: 'Check one published Reel',
     reelLifetime: 'Lifetime statistics',
     reelUnknown: 'Not available',
@@ -83,6 +84,7 @@ const COPY = {
     insightsHint: 'Необязательно: войдите в тот же аккаунт Instagram, чтобы разрешить чтение статистики Reels. Ничего не публикуется.',
     insightsUnavailable: 'Разрешение на статистику Reels пока недоступно.',
     reelMediaId: 'ID опубликованного Reel',
+    reelsLab: 'Открыть Reels Lab',
     readReelInsights: 'Проверить один Reel',
     reelLifetime: 'Статистика за всё время',
     reelUnknown: 'Нет данных',
@@ -306,6 +308,7 @@ export function InstagramConnectionsPage() {
     <Section title={copy.title}>
       <p className="notice">{copy.intro}</p>
       <p className="notice">{copy.reviewNotice}</p>
+      <p><a href="#/integrations/instagram/reels">{copy.reelsLab}</a></p>
       {!configured ? <p className="notice warn" role="status">{copy.notConfigured}</p> : null}
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 

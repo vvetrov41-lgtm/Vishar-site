@@ -38,6 +38,11 @@ INSTAGRAM_INSIGHTS_ENABLED = "false"
 # Same-age Reel readings on the shared maintenance call. No generator or
 # workflow input can turn this on.
 INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED = "false"
+# Reels Lab packages and review, and separately the Facebook consent, audio
+# catalogue and scheduled Trial Reels. No generator or workflow input can turn
+# either on.
+INSTAGRAM_REELS_LAB_ENABLED = "false"
+INSTAGRAM_REELS_PUBLISHING_ENABLED = "false"
 
 # The tracked template is deliberately inert. Every capability is off, and the
 # guarded production deploy workflow is what flips a flag and appends the KV

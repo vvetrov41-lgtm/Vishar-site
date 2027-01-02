@@ -14,6 +14,9 @@ describe('CRM Pages security headers', () => {
     expect(csp).toContain("frame-ancestors 'none';");
     expect(csp).not.toContain('https://*.posthog.com');
   });
+  it('plays private video previews from storage only', () => {
+    expect(headers).toContain("media-src 'self' blob: https://*.supabase.co;");
+  });
   it('allows the production Gmail operator origin in connect-src', () => {
     const csp = headers
       .split('\n')

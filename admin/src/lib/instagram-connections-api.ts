@@ -11,6 +11,7 @@
 // connection state.
 
 import { apiMessage, ApiError, type CrmClient } from './api';
+import type { ReelLabState, ReelTrack } from './reel-lab';
 
 export interface InstagramConnectionStatus {
   artist_id: string;
@@ -165,7 +166,30 @@ function assertMetadata(value: unknown): InstagramIntegrationMetadata[] {
   });
 }
 
-function connectorFailureMessage(status: number, payload: unknown): string {
+const REEL_LAB_FAILURES = {
+  not_found: 'Reels Lab is not switched on in the connector yet.',
+  invalid_reel_request: 'The connector did not accept these values. Nothing was changed.',
+  reel_already_used: 'This variant or Reel is already registered. Nothing was changed.',
+  reel_schedule_too_close: 'Two Reels of this artist are less than three hours apart. Nothing was scheduled.',
+  reel_batch_changed: 'This package was changed elsewhere. Reload it and check again.',
+  reel_state_changed: 'This video is already in another state. Reload the package.',
+  reel_batch_not_found: 'This package was not found for the selected artist.',
+  reel_file_mismatch: 'The uploaded file differs from the manifest. That attempt was rejected.',
+  reel_file_missing: 'The video file is not uploaded.',
+  reel_storage_unavailable: 'Private video storage is unavailable right now.',
+  reel_publishing_unavailable: 'Publishing through Instagram is not available for this artist yet.',
+  reel_publishing_consent_missing: 'This artist has not given the separate publishing permission, or it expired.',
+  reel_publishing_permission_missing: 'Meta did not accept the publishing permission of this artist.',
+  reel_meta_rate_limited: 'Meta limits requests right now. Try again later.',
+  reel_meta_refused: 'Meta refused this request.',
+  reel_meta_unreachable: 'Meta did not answer. Try again later.',
+  instagram_reconnect_required: 'Reconnect Instagram for this artist first.',
+  instagram_insights_permission_missing: 'The separate statistics permission is needed to check this Reel.',
+  instagram_reel_not_found: 'This Reel was not found on the connected account.',
+  instagram_reel_unverified: 'This Reel could not be verified as belonging to the connected account.',
+} as const;
+
+function connectorFailureMessage(status: number, payload: unknown, reelLab = false): string {
   if (status === 401) return 'Your CRM session has expired. Sign in again.';
   if (status === 403) return 'You cannot manage this artist Instagram connection.';
   if (status === 429) return 'Too many attempts. Try again shortly.';
@@ -190,6 +214,9 @@ function connectorFailureMessage(status: number, payload: unknown): string {
   }
   if (code === 'authorization_backend_unavailable') {
     return 'CRM could not complete the Instagram permission check. Try again shortly.';
+  }
+  if (typeof code === 'string' && reelLab && Object.hasOwn(REEL_LAB_FAILURES, code)) {
+    return apiMessage(REEL_LAB_FAILURES[code as keyof typeof REEL_LAB_FAILURES]);
   }
   return 'The Instagram connector is unavailable right now.';
 }
@@ -230,7 +257,7 @@ export function createInstagramConnectionsApi(
     });
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new ApiError(connectorFailureMessage(response.status, payload));
+      throw new ApiError(connectorFailureMessage(response.status, payload, path.startsWith('/v1/reels/')));
     }
     return payload;
   }
@@ -278,6 +305,47 @@ export function createInstagramConnectionsApi(
       });
       if (typeof result?.added !== 'boolean') throw new ApiError(apiMessage('The Instagram connector returned invalid Reel statistics.'));
       return { added: result.added };
+    },
+
+    async readReelsLab(artistId: string): Promise<ReelLabState> {
+      const result = await call(`/v1/reels/lab?${new URLSearchParams({ artist_id: artistId })}`, {
+        method: 'GET', redirect: 'error', cache: 'no-store',
+      });
+      if (!Array.isArray(result?.batches) || typeof result.publishing?.status !== 'string'
+        || !(result.readings === null || Array.isArray(result.readings))) {
+        throw new ApiError(apiMessage('The Instagram connector returned an invalid Reels Lab answer.'));
+      }
+      return result;
+    },
+
+    /** One Reels Lab action; the connector checks the artist, the state and the values. */
+    async reelsLab(artistId: string, action: string, input: Record<string, unknown> = {}): Promise<any> {
+      return call('/v1/reels/lab', {
+        method: 'POST', redirect: 'error', cache: 'no-store',
+        body: JSON.stringify({ ...input, action, artist_id: artistId }),
+      });
+    },
+
+    /** Sends the file straight to private storage; the connector then measures it. */
+    async uploadReel(artistId: string, itemId: string, file: File): Promise<void> {
+      const started = await this.reelsLab(artistId, 'upload', { item_id: itemId });
+      if (started?.uploaded === true) return;
+      const target = new URL(started?.upload_url);
+      if (target.protocol !== 'https:' || !target.hostname.endsWith('.supabase.co')) {
+        throw new ApiError(apiMessage('The Instagram connector returned an invalid Reels Lab answer.'));
+      }
+      const response = await fetcher(target.href, { method: 'PUT', headers: { 'content-type': 'video/mp4' }, body: file });
+      if (!response.ok) throw new ApiError(apiMessage('Private video storage is unavailable right now.'));
+      await this.reelsLab(artistId, 'uploaded', { item_id: itemId, attempt_id: started.attempt_id });
+    },
+
+    /** Metadata only. An empty query is Meta's own trending list. */
+    async searchReelAudio(artistId: string, type: 'music' | 'original_sound', query: string): Promise<ReelTrack[]> {
+      const result = await call(`/v1/reels/audio?${new URLSearchParams({ artist_id: artistId, type, q: query })}`, {
+        method: 'GET', redirect: 'error', cache: 'no-store',
+      });
+      if (!Array.isArray(result?.tracks)) throw new ApiError(apiMessage('The Instagram connector returned an invalid Reels Lab answer.'));
+      return result.tracks;
     },
 
     /**
