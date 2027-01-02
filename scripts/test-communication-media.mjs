@@ -154,6 +154,25 @@ assert.deepEqual(await processMediaJob(env, supabase, igJob, igFetch),
 const evilRedirect = async () => new Response(null, { status: 302, headers: { location: 'https://evil.example/x.png' } });
 await assert.rejects(processMediaJob(env, supabase, igJob, evilRedirect), (error) => error.code === 'media_redirect_host_refused' && error.diagnostic.host_class === 'other' && error.diagnostic.hop === 1 && error.diagnostic.status === 302,
   'a redirect off the Meta CDN is refused without logging the URL');
+let refusedCalls = 0;
+const loginRedirect = async (_url, init) => {
+  refusedCalls += 1;
+  assert.equal(init.redirect, 'manual');
+  assert.equal(init.headers?.Authorization, undefined);
+  return new Response(null, {
+    status: 302, headers: { location: 'https://www.facebook.com/login.php?next=synthetic_signed_locator' },
+  });
+};
+await assert.rejects(__testing.downloadInstagram(igJob, loginRedirect), (error) => {
+  assert.equal(error.code, 'media_redirect_host_refused');
+  assert.deepEqual(error.diagnostic, {
+    host_class: 'facebook.com', hop: 1, status: 302,
+    source_origin_class: 'meta_lookaside', source_path_class: 'ig_messaging_cdn',
+    rejected_origin_class: 'facebook_www', rejected_path_class: 'login',
+  });
+  return true;
+});
+assert.equal(refusedCalls, 1, 'the refused destination must never be fetched');
 const expired = async () => new Response('gone', { status: 403 });
 await assert.rejects(processMediaJob(env, supabase, igJob, expired), (error) => error.code === 'media_source_expired' && error.diagnostic.status === 403 && error.diagnostic.host_class === 'fbsbx.com');
 
