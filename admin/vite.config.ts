@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: { port: 5173 },
   build: { outDir: 'dist', sourcemap: false, rollupOptions: {
-    input: { main: 'index.html', metaReview: 'meta-review-business.html' },
+    input: { main: 'index.html', metaReview: 'meta-review-business.html', metaReviewInstagram: 'meta-review-instagram.html' },
   } },
   test: {
     globals: true,
