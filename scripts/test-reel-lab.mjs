@@ -16,6 +16,7 @@ const artist = { id: 'a1111111-1111-4111-8111-111111111111', slug: 'vladimir', a
 const other = { id: 'a2222222-2222-4222-8222-222222222222', slug: 'kristina', account: '17841400000000002' };
 const PROFILE = 'c1111111-1111-4111-8111-111111111111';
 const ITEM = 'd1111111-1111-4111-8111-111111111111';
+const ATTEMPT = 'f1111111-1111-4111-8111-111111111111';
 const BATCH = 'e1111111-1111-4111-8111-111111111111';
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const kv = (store) => ({ get: async (k) => store.get(k) ?? null, put: async (k, v) => void store.set(k, v), delete: async (k) => void store.delete(k) });
@@ -96,21 +97,26 @@ for (const bad of [pack('kristina', videos), pack('vladimir', videos.slice(1)), 
 }
 
 // Upload: what is stored is measured; a different file is removed, not accepted.
-const path = `artists/${artist.id}/${BATCH}/${ITEM}.mp4`;
-const row = { id: ITEM, path, bytes: 6, render_sha256: sha('file 1'), verified_at: null, has_object: false, audio: null };
+const path = `artists/${artist.id}/${BATCH}/${ITEM}/${ATTEMPT}.mp4`;
+const row = { id: ITEM, path, bytes: 6, render_sha256: sha('file 1'), verified_at: null, has_object: false, audio: null, upload_attempt: ATTEMPT, object_version: 'synthetic-version' };
 rpcs.service_reel_batch_item = () => row;
 routes = [['POST', '/object/upload/sign/', answer({ url: `/object/upload/sign/reel-packages/${path}?token=t` })],
   ['GET', '/object/authenticated/', answer('file 1')], ['DELETE', '/object/reel-packages/', answer({})]];
 const upload = await request('POST', { action: 'upload', item_id: ITEM });
 assert.equal(new URL(upload[1].upload_url).pathname, `/storage/v1/object/upload/sign/reel-packages/${path}`);
-assert.deepEqual(await request('POST', { action: 'uploaded', item_id: ITEM }), [200, { uploaded: true }]);
+assert.deepEqual(await request('POST', { action: 'uploaded', item_id: ITEM, attempt_id: ATTEMPT }), [200, { uploaded: true }]);
 routes[1][2] = answer('file X');
-assert.deepEqual(await request('POST', { action: 'uploaded', item_id: ITEM }), [422, { error: 'reel_file_mismatch' }]);
+assert.deepEqual(await request('POST', { action: 'uploaded', item_id: ITEM, attempt_id: ATTEMPT }), [422, { error: 'reel_file_mismatch' }]);
 assert.equal(named('service_reel_batch_item').at(-1).p_event, 'upload_rejected');
-assert.equal(sent.at(-1).method, 'DELETE');
+assert.equal(named('service_reel_batch_item').at(-1).p_attempt, ATTEMPT);
+assert.equal(named('service_reel_batch_item').at(-1).p_object_version, 'synthetic-version');
+assert.ok(sent.every(({method}) => method !== 'DELETE'));
+assert.equal(upload[1].attempt_id, ATTEMPT);
 
 // Without the separate consent: honest status, no audio, no approval, no request to Meta.
 rpcs.service_list_reel_batches = [];
+rpcs.service_reel_consent_binding = { integration_id: ITEM, integration_updated_at: '2027-01-01T12:00:00Z' };
+rpcs.service_record_reel_consent = true;
 const status = async (env) => (await request('GET', { artist_id: artist.id }, { env }))[1].publishing.status;
 assert.equal(await status(lab), 'off');
 assert.equal(await status({ ...full, FACEBOOK_LOGIN_APP_SECRET: '' }), 'app_not_configured');
@@ -169,7 +175,9 @@ assert.deepEqual(await request('POST', { action: 'approve', batch_id: BATCH, rev
 
 // Publishing. Each run claims one job and returns the recorded events.
 assert.throws(() => trialContainer({ audio: { source: 'manual', title: 'x' } }));
-const job = { claim_token: ITEM, item_id: ITEM, artist_id: artist.id, integration_key: 'vladimir-instagram', instagram_user_id: artist.account,
+const consentIdentity = named('service_approve_reel_batch').at(-1);
+const job = { connection_anchor: consentIdentity.p_connection_anchor, consent_anchor: consentIdentity.p_consent_anchor,
+  cleanup_paths: [path], claim_token: ITEM, item_id: ITEM, artist_id: artist.id, integration_key: 'vladimir-instagram', instagram_user_id: artist.account,
   path, caption: 'Подпись', cover_ms: 10, audio: { source: 'library', audio_id: '587784541076604' }, container_id: '17900000000000001',
   media_id: null, publish_started_at: '2027-01-02T10:00:00Z' };
 const sign = ['POST', '/object/sign/', answer({ signedURL: `/object/sign/reel-packages/${path}?token=t` })];
@@ -222,6 +230,15 @@ assert.deepEqual(await tick('container', [], { who: { artist_id: other.id, integ
 assert.deepEqual(await tick('cancelled', [['DELETE', '/object/reel-packages/', answer({})]], { env: lab }), [['cleaned']]);
 assert.deepEqual(named('service_claim_reel_publications'), [{ p_limit: 3, p_publish: false }]);
 
+// The exact same account can receive a new consent after the status read.
+const beforeGrant = vault.get(`instagram:publishing-token:${artist.id}:${await messagingAnchor(messaging(artist))}`);
+const rotatedStatus = ['GET', 'fields=status_code', async () => {
+  await storePublishingToken(full, messaging(artist), { accessToken: 'synthetic-new-consent-token', expiresAt: Date.now() + 86400_000 });
+  return answer({ status_code: 'FINISHED' })();
+}];
+assert.deepEqual(await tick('container', [rotatedStatus]), [['wait', 'reel_publishing_consent_missing']]);
+assert.equal(publishes(), 0);
+vault.set(`instagram:publishing-token:${artist.id}:${await messagingAnchor(messaging(artist))}`, beforeGrant);
 // Disconnecting removes the consent of that connection.
 await storePublishingToken(full, messaging(artist), { accessToken: 'synthetic-facebook-user-token', expiresAt: Date.now() + 86400_000 });
 const key = `instagram:publishing-token:${artist.id}:${await messagingAnchor(messaging(artist))}`;

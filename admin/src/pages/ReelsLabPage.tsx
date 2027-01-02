@@ -48,7 +48,7 @@ const COPY = {
     problems: { consent: 'publishing permission', unsaved: 'save the changes', upload: 'upload every file', audio: 'choose audio or silence for each video', manual_audio: 'a hand-added track cannot be scheduled', time: 'set each time from 10 minutes to 30 days ahead', gap: 'keep at least 3 hours between videos' },
     notReady: 'Before approval:', reopen: 'Return to editing', cancel: 'Cancel', cancelAll: 'Cancel the rest', keep: 'Keep', confirmCancel: 'Cancel these videos? Published ones stay.',
     linkFound: 'Link the Reel found in the profile', manual: 'Published by hand?', manualSteps: 'Download the video, publish it in Instagram, add the audio there, then enter its numeric media ID.', download: 'Download video', copyCaption: 'Copy caption',
-    mediaId: 'Reel media ID', placement: 'Published as', trial: 'Trial Reel', regular: 'Ordinary Reel', link: 'Link and measure',
+    mediaId: 'Reel media ID', placement: 'Published as', trial: 'Trial Reel', regular: 'Ordinary Reel', link: 'Attest link and measure', attested: 'Operator-attested file identity (not verified by Meta)',
     results: 'Results', noResults: 'No captured readings yet.', hours: 'hours', preliminary: 'preliminary',
     audience: { non_followers: 'non-followers', mixed_after_graduation: 'mixed, after moving to the main feed', regular: 'ordinary Reel' },
     views: 'Views', reach: 'Reach', kept: 'Did not skip', savedRate: 'Saves / reach', sharesRate: 'Shares / reach',
@@ -88,7 +88,7 @@ const COPY = {
     problems: { consent: 'нужно разрешение на публикацию', unsaved: 'сохрани изменения', upload: 'загрузи все файлы', audio: 'выбери аудио или «без звука» для каждого видео', manual_audio: 'трек, который добавляют вручную, нельзя запланировать', time: 'поставь время от 10 минут до 30 дней вперёд', gap: 'оставь между видео минимум 3 часа' },
     notReady: 'До одобрения:', reopen: 'Вернуть к правке', cancel: 'Отменить', cancelAll: 'Отменить остальные', keep: 'Оставить', confirmCancel: 'Отменить эти видео? Опубликованные останутся.',
     linkFound: 'Привязать Reel, найденный в профиле', manual: 'Публикуешь вручную?', manualSteps: 'Скачай видео, опубликуй его в Instagram, там же добавь аудио, затем введи числовой media ID.', download: 'Скачать видео', copyCaption: 'Скопировать описание',
-    mediaId: 'Media ID ролика', placement: 'Как опубликован', trial: 'Trial Reel', regular: 'Обычный Reel', link: 'Привязать и замерять',
+    mediaId: 'Media ID ролика', placement: 'Как опубликован', trial: 'Trial Reel', regular: 'Обычный Reel', link: 'Подтвердить соответствие и замерять', attested: 'Соответствие файла подтверждено оператором, не Meta',
     results: 'Результаты', noResults: 'Готовых замеров пока нет.', hours: 'ч', preliminary: 'предварительно',
     audience: { non_followers: 'неподписчики', mixed_after_graduation: 'смешанная, после переноса в ленту', regular: 'обычный Reel' },
     views: 'Просмотры', reach: 'Охват', kept: 'Не пропустили', savedRate: 'Сохранения / охват', sharesRate: 'Отправки / охват',
@@ -283,6 +283,7 @@ function ItemCard({ api, artist, item, busy, act, copy, canSearch, edit, withdra
       <p className="meta">
         {item.style.replaceAll('_', ' ')}{item.tempo_bpm ? ` · ${item.tempo_bpm} ${copy.bpm}` : ''} · {seconds(item.duration_ms)} {copy.sec}
         {item.media_id ? ` · ${item.media_id} · ${formatDateTime(item.published_at, language)}` : ''}
+        {item.linkage_source === 'operator_attested' ? ` · ${copy.attested}` : ''}
         {item.graduated_at ? ` · ${copy.graduated} ${formatDateTime(item.graduated_at, language)}` : ''}
         {item.error_code ? ` · ${item.error_code}` : ''}
       </p>
@@ -317,6 +318,7 @@ function ItemCard({ api, artist, item, busy, act, copy, canSearch, edit, withdra
             {url ? <a href={`${url}&download=reel-${item.position}.mp4`}>{copy.download}</a> : null}
             <button type="button" onClick={() => { void navigator.clipboard?.writeText(item.caption); }}>{copy.copyCaption}</button>
           </div></> : null}
+          <p className="meta">{copy.attested}</p>
           <label>{copy.mediaId}
             <input inputMode="numeric" value={mediaId} onChange={(event) => setMediaId(event.target.value.trim())} />
           </label>

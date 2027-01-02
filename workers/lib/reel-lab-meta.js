@@ -72,13 +72,15 @@ export async function verifyPublishingGrant(accessToken, accountId, fetchImpl) {
 
 export async function storePublishingToken(env, messaging, grant) {
   const anchor = await messagingAnchor(messaging);
+  const consent_anchor = crypto.randomUUID();
   const sealed = await sealToken({
-    v: 1, artist_id: messaging.artist_id, integration_key: messaging.integration_key,
+    v: 1, consent_anchor, artist_id: messaging.artist_id, integration_key: messaging.integration_key,
     instagram_user_id: messaging.instagram_user_id, connection_anchor: anchor, publishing_granted: true,
     access_token: grant.accessToken, expires_at: grant.expiresAt,
   }, env.INSTAGRAM_TOKEN_ENCRYPTION_KEY);
   await env.INSTAGRAM_OAUTH_TOKENS.put(publishingTokenKey(messaging.artist_id, anchor), sealed,
     { expiration: Math.floor(grant.expiresAt / 1000) });
+  return consent_anchor;
 }
 
 /** Only for the same artist, account and connection generation that consented. */
@@ -87,7 +89,7 @@ export async function loadPublishingToken(env, messaging) {
   const value = await env.INSTAGRAM_OAUTH_TOKENS.get(publishingTokenKey(messaging.artist_id, anchor));
   if (!value) throw new InstagramError('reel_publishing_consent_missing');
   const record = await openToken(value, env.INSTAGRAM_TOKEN_ENCRYPTION_KEY);
-  if (record.publishing_granted !== true || record.artist_id !== messaging.artist_id
+  if (typeof record.consent_anchor !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(record.consent_anchor) || record.publishing_granted !== true || record.artist_id !== messaging.artist_id
       || record.integration_key !== messaging.integration_key || record.connection_anchor !== anchor
       || record.instagram_user_id !== messaging.instagram_user_id || record.expires_at <= Date.now()) {
     throw new InstagramError('reel_publishing_consent_missing');

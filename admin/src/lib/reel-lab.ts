@@ -19,6 +19,7 @@ export interface ReelItem {
   scheduled_at: string | null; state: ReelItemState; uploaded: boolean; has_file: boolean;
   media_id: string | null; published_at: string | null; error_code: string | null;
   placement: 'trial' | 'regular' | null; graduated_at: string | null;
+  linkage_source?: 'provider_publish' | 'operator_attested' | null;
 }
 export interface ReelBatch { id: string; package_id: string; revision: number; created_at: string; items: ReelItem[] }
 

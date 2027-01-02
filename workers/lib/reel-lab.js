@@ -56,14 +56,14 @@ function storage(env, fetchImpl) {
       throw new InstagramError('reel_storage_unavailable');
     }
   };
-  const sign = async (path, body, field) => {
-    const response = await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const sign = async (path, body, field, extraHeaders = {}) => {
+    const response = await call(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...extraHeaders }, body: JSON.stringify(body) });
     const signed = response.ok ? (await response.json().catch(() => null))?.[field] : null;
     if (typeof signed !== 'string' || !signed.startsWith('/object/')) throw new InstagramError('reel_storage_unavailable');
     return `${base}${signed}`;
   };
   return {
-    uploadUrl: (path) => sign(`/object/upload/sign/${BUCKET}/${path}`, {}, 'url'),
+    uploadUrl: (path) => sign(`/object/upload/sign/${BUCKET}/${path}`, {}, 'url', { 'x-upsert': 'false' }),
     readUrl: (path, expiresIn) => sign(`/object/sign/${BUCKET}/${path}`, { expiresIn }, 'signedURL'),
     async remove(path) {
       const response = await call(`/object/${BUCKET}/${path}`, { method: 'DELETE' });
@@ -153,6 +153,20 @@ async function currentConnection(env, binding) {
 }
 
 const publishingToken = async (env, binding) => loadPublishingToken(env, await currentConnection(env, binding));
+// Only an opaque, domain-separated generation digest enters the database.
+const connectionDigest = async (anchor) => hex(await crypto.subtle.digest('SHA-256',
+  new TextEncoder().encode(`reel-publishing-generation:${anchor}`)));
+async function grantIdentity(grant) {
+  return { p_connection_anchor: await connectionDigest(grant.connection_anchor), p_consent_anchor: grant.consent_anchor };
+}
+async function approvedToken(env, job) {
+  const token = await publishingToken(env, job);
+  const identity = await grantIdentity(token);
+  if (identity.p_connection_anchor !== job.connection_anchor || identity.p_consent_anchor !== job.consent_anchor) {
+    throw new InstagramError('reel_publishing_consent_missing');
+  }
+  return { token, identity };
+}
 
 /** What is stored, not a promise that Meta will accept the next request. */
 async function publishingCapability(env, authorised) {
@@ -167,14 +181,17 @@ async function publishingCapability(env, authorised) {
   }
 }
 
-async function startConsent(env, authorised, deps) {
+async function startConsent(env, authorised, deps, db) {
   const app = publishingOn(env) ? publishingApp(env) : null;
   if (!app) throw new InstagramError('reel_publishing_unavailable');
   const connection = await currentConnection(env, authorised);
+  const generation = await db.rpc('service_reel_consent_binding', {
+    p_profile_id: authorised.operator_profile_id, p_artist_id: authorised.artist_id });
+  if (!generation?.integration_id || !generation?.integration_updated_at) throw new InstagramError('instagram_reconnect_required');
   const state = deps.randomState();
   await env.INSTAGRAM_OAUTH_STATE.put(`instagram:publishing-state:${state}`, JSON.stringify({
     artist_id: authorised.artist_id, profile_id: authorised.operator_profile_id,
-    anchor: await messagingAnchor(connection), created_at: Date.now(),
+    anchor: await messagingAnchor(connection), generation, created_at: Date.now(),
   }), { expirationTtl: STATE_TTL_SECONDS });
   return { authorize_url: publishingAuthorizationUrl(app, PUBLISHING_REDIRECT_URI, state) };
 }
@@ -198,6 +215,9 @@ async function consentCallback(request, url, env, db, deps, fetchImpl) {
     const rows = await db.rpc('service_authorize_instagram_connection', { p_profile_id: pending.profile_id, p_artist_id: pending.artist_id });
     const row = Array.isArray(rows) ? rows[0] : rows;
     if (row?.artist_id !== pending.artist_id || row.is_enabled !== true) throw new InstagramError('instagram_reconnect_required');
+    const generation = await db.rpc('service_reel_consent_binding', { p_profile_id: pending.profile_id, p_artist_id: pending.artist_id });
+    if (generation?.integration_id !== pending.generation?.integration_id
+        || generation?.integration_updated_at !== pending.generation?.integration_updated_at) throw new InstagramError('instagram_reconnect_required');
     const connection = await currentConnection(env, row);
     if (await messagingAnchor(connection) !== pending.anchor) throw new InstagramError('instagram_reconnect_required');
     return connection;
@@ -206,7 +226,14 @@ async function consentCallback(request, url, env, db, deps, fetchImpl) {
     await current();
     const grant = await exchangePublishingCode(app, PUBLISHING_REDIRECT_URI, code, fetchImpl);
     await verifyPublishingGrant(grant.accessToken, (await current()).instagram_user_id, fetchImpl);
-    await storePublishingToken(env, await current(), grant);
+    const consentAnchor = await storePublishingToken(env, await current(), grant);
+    await current();
+    if (await db.rpc('service_record_reel_consent', {
+      p_profile_id: pending.profile_id, p_artist_id: pending.artist_id,
+      p_connection_anchor: await connectionDigest(pending.anchor), p_consent_anchor: consentAnchor,
+      p_expires_at: new Date(grant.expiresAt).toISOString(),
+      p_integration_id: pending.generation.integration_id, p_integration_updated_at: pending.generation.integration_updated_at,
+    }) !== true) throw new InstagramError('instagram_reconnect_required');
     return page(200, 'This artist can now use Instagram audio and scheduled Trial Reels. Nothing was published, and messaging was not changed.');
   } catch (error) {
     const reason = /^[a-z][a-z0-9_]{2,63}$/.test(error?.code ?? '') ? error.code : 'reel_lab_unavailable';
@@ -231,22 +258,21 @@ const ACTIONS = {
     const item = { ...scope, p_item_id: body.item_id };
     const before = await db.rpc('service_reel_batch_item', item);
     if (before.verified_at) return { uploaded: true };
-    if (before.has_object) await files.remove(before.path); // an earlier attempt that never verified
-    const { path } = await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_issued' });
-    return { uploaded: false, upload_url: await files.uploadUrl(path) };
+    const issued = await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_issued' });
+    return { uploaded: false, attempt_id: issued.upload_attempt, upload_url: await files.uploadUrl(issued.path) };
   },
 
   async uploaded({ body, scope, db, files }) {
-    if (!UUID.test(body.item_id ?? '')) return null;
-    const item = { ...scope, p_item_id: body.item_id };
-    const stored = await db.rpc('service_reel_batch_item', item);
+    if (!UUID.test(body.item_id ?? '') || !UUID.test(body.attempt_id ?? '')) return null;
+    const item = { ...scope, p_item_id: body.item_id, p_attempt: body.attempt_id };
+    const stored = await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_probe' });
+    if (!stored.object_version || stored.upload_attempt !== body.attempt_id) throw new InstagramError('reel_file_missing');
     const real = await files.measure(stored.path);
     if (real.bytes !== stored.bytes || real.sha256 !== stored.render_sha256) {
-      await files.remove(stored.path);
-      await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_rejected' });
+      await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_rejected', p_object_version: stored.object_version });
       throw new InstagramError('reel_file_mismatch');
     }
-    await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_verified' });
+    await db.rpc('service_reel_batch_item', { ...item, p_event: 'upload_verified', p_object_version: stored.object_version });
     return { uploaded: true };
   },
 
@@ -288,8 +314,11 @@ const ACTIONS = {
 
   async approve({ body, scope, db, env, authorised }) {
     if (!UUID.test(body.batch_id ?? '') || !whole(body.revision, 1, 1e6)) return null;
-    if ((await publishingCapability(env, authorised)).status !== 'consented') throw new InstagramError('reel_publishing_unavailable');
-    return { scheduled: await db.rpc('service_approve_reel_batch', { ...scope, p_batch_id: body.batch_id, p_revision: body.revision }) };
+    if (!publishingOn(env) || !publishingApp(env)) throw new InstagramError('reel_publishing_unavailable');
+    let identity;
+    try { identity = await grantIdentity(await publishingToken(env, authorised)); }
+    catch { throw new InstagramError('reel_publishing_unavailable'); }
+    return { scheduled: await db.rpc('service_approve_reel_batch', { ...scope, ...identity, p_batch_id: body.batch_id, p_revision: body.revision }) };
   },
 
   async withdraw({ body, scope, db }) {
@@ -317,7 +346,7 @@ const ACTIONS = {
       p_artist_id: scope.p_artist_id, p_media_id: body.media_id, p_graduated_at: body.graduated_at }) };
   },
 
-  consent: ({ env, authorised, deps }) => startConsent(env, authorised, deps),
+  consent: ({ env, authorised, deps, db }) => startConsent(env, authorised, deps, db),
 };
 // Closing own records stays possible after a disconnect.
 const WITHOUT_CONNECTION = new Set(['withdraw']);
@@ -382,10 +411,11 @@ export async function handleReelLab(request, url, env, db, deps, fetchImpl = fet
 /** One step of one video. Every outcome is stored before the next step. */
 async function advance(job, { env, files, record, fetchImpl }) {
   if (job.state === 'published' || job.state === 'cancelled') {
-    await files.remove(job.path);
+    if (!Array.isArray(job.cleanup_paths) || job.cleanup_paths.length < 1 || job.cleanup_paths.length > 3) throw new InstagramError('reel_file_missing');
+    for (const path of job.cleanup_paths) await files.remove(path);
     return record('cleaned');
   }
-  const token = await publishingToken(env, job);
+  const { token } = await approvedToken(env, job);
   const meta = { accountId: job.instagram_user_id, accessToken: token.access_token, containerId: job.container_id, mediaId: job.media_id };
   const confirm = async (mediaId) => record('confirmed', await publicationTime({ ...meta, mediaId }, fetchImpl));
 
@@ -408,10 +438,14 @@ async function advance(job, { env, files, record, fetchImpl }) {
   if (status === 'ERROR' || status === 'EXPIRED') return record('failed', 'container_rejected');
   // PUBLISHED without our own publish call is not ours to explain.
   if (status !== 'FINISHED') return record('wait', status === 'PUBLISHED' ? 'container_already_published' : 'container_processing');
-  await record('begin');
+  // A status read may take time. Reload the exact approved messaging and
+  // publishing generations; begin is the final durable consent/lease fence.
+  const fresh = await approvedToken(env, job);
+  await record('begin', null, fresh.identity);
+  const publishMeta = { ...meta, accessToken: fresh.token.access_token };
   let mediaId;
   try {
-    mediaId = await publishContainer(meta, fetchImpl);
+    mediaId = await publishContainer(publishMeta, fetchImpl);
   } catch (error) {
     // Even a clear refusal counts only if the container confirms it.
     const after = error?.definite === true ? await containerStatus(meta, fetchImpl).catch(() => null) : null;
@@ -431,9 +465,9 @@ export async function runReelPublishing(env, db, fetchImpl = fetch) {
     for (const job of Array.isArray(jobs) ? jobs : []) {
       summary.claimed += 1;
       let last = null;
-      const record = async (event, value = null) => {
+      const record = async (event, value = null, identity = {}) => {
         last = event;
-        await db.rpc('service_record_reel_publication', { p_claim_token: job.claim_token, p_event: event, p_value: value });
+        await db.rpc('service_record_reel_publication', { p_claim_token: job.claim_token, p_event: event, p_value: value, ...identity });
       };
       try {
         await advance(job, { env, files, record, fetchImpl });

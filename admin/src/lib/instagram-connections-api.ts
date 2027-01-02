@@ -174,7 +174,7 @@ const REEL_LAB_FAILURES = {
   reel_batch_changed: 'This package was changed elsewhere. Reload it and check again.',
   reel_state_changed: 'This video is already in another state. Reload the package.',
   reel_batch_not_found: 'This package was not found for the selected artist.',
-  reel_file_mismatch: 'The uploaded file differs from the manifest. It was removed.',
+  reel_file_mismatch: 'The uploaded file differs from the manifest. That attempt was rejected.',
   reel_file_missing: 'The video file is not uploaded.',
   reel_storage_unavailable: 'Private video storage is unavailable right now.',
   reel_publishing_unavailable: 'Publishing through Instagram is not available for this artist yet.',
@@ -336,7 +336,7 @@ export function createInstagramConnectionsApi(
       }
       const response = await fetcher(target.href, { method: 'PUT', headers: { 'content-type': 'video/mp4' }, body: file });
       if (!response.ok) throw new ApiError(apiMessage('Private video storage is unavailable right now.'));
-      await this.reelsLab(artistId, 'uploaded', { item_id: itemId });
+      await this.reelsLab(artistId, 'uploaded', { item_id: itemId, attempt_id: started.attempt_id });
     },
 
     /** Metadata only. An empty query is Meta's own trending list. */

@@ -36,7 +36,9 @@ private bucket and nine `service_role` functions. The Reel registry and the
 
 The package stays a draft. The operator downloads the video, publishes it by
 hand and links the numeric media ID. The Worker proves the owner and time with
-the statistics consent that already exists, then the same readings apply.
+the statistics consent that already exists, then the same readings apply. The operator attests that the media is this rendered file; Meta does not prove the file digest. The authenticated importer attests artist ownership (profile metadata is self-declared); the global digest registry prevents another artist claiming that digest, not cryptographic authorship.
+
+Every upload uses one immutable attempt path, with upsert disabled at signed-URL creation. Verification binds the current attempt and Storage object version after measuring bytes; stale attempts cannot delete or verify another path. A maximum of three attempts is retained for terminal cleanup only after the last URL has expired. Approval and claim pin the exact database integration generation and separate publishing grant; re-consent/reconnect requires another review. Final begin rechecks the current grant and integration immediately after the provider status read. It is the irreversible authorization linearization point; an external request cannot be atomically revoked after that point.
 
 ## Not proven yet
 
