@@ -440,5 +440,65 @@ const mounted = await worker.fetch(new Request(`https://instagram.vishartattoo.c
 assert.deepEqual([mounted.status, await mounted.json()], [200, { readings: stored }]);
 assert.deepEqual(rpcs, ['service_authorize_instagram_connection', 'service_list_reel_insights']);
 assert.deepEqual(writes, [], 'the token vault is never written');
+// Manual-owned observation: exact current artist, same-token Reel proof,
+// server timestamp only; no fake variant receipt or stored initial metrics.
+let manualCalls = [];
+const manualDb = {
+  verifyUser: async () => ({ id: 'c1111111-1111-4111-8111-111111111111' }),
+  rpc: async (name, args) => {
+    manualCalls.push([name, args]);
+    if (name === 'service_authorize_instagram_connection') {
+      const artist = ARTISTS.find(({ id }) => id === args.p_artist_id);
+      if (!artist || !managed.includes(artist.id)) throw Object.assign(new Error('denied'), { pgcode: '42501' });
+      return [{ artist_id: artist.id, integration_key: `${artist.slug}-instagram`, instagram_user_id: artist.account, is_enabled: true }];
+    }
+    if (name === 'service_list_manual_reel_observations') return [{ media_id: VLADIMIR.reel, placement: 'unknown' }];
+    return true;
+  },
+};
+async function manual(method, input, { flags = both, fetcher = globalThis.fetch } = {}) {
+  manualCalls = []; graph = [];
+  const url = new URL('https://instagram.vishartattoo.com/v1/insights/reels/manual');
+  if (method !== 'POST') url.search = new URLSearchParams(input);
+  const req = new Request(url, {
+    method, headers: { 'content-type': 'application/json', authorization: `Bearer ${SESSION}` },
+    ...(method === 'POST' ? { body: JSON.stringify(input) } : {}),
+  });
+  const response = await __testing.manualReelObservations(req, url, { ...env, ...flags }, manualDb, fetcher);
+  return [response.status, await response.json()];
+}
+const manualInput = { artist_id: VLADIMIR.id, media_id: VLADIMIR.reel };
+assert.deepEqual(await manual('POST',manualInput,{flags:{...both,INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED:'false'}}),[404,{error:'not_found'}]);
+assert.deepEqual([manualCalls,graph],[[],[]]);
+assert.deepEqual(await manual('POST',{...manualInput,variant_id:'a'.repeat(64)}),[400,{error:'invalid_reel_receipt'}]);
+assert.deepEqual([manualCalls,graph],[[],[]]);
+const published = new Date(Date.now()-3600_000).toISOString();
+reply = { media:[200,{id:VLADIMIR.reel,owner:{id:VLADIMIR.account},media_type:'VIDEO',timestamp:published}] };
+assert.deepEqual(await manual('POST',manualInput),[200,{added:true}]);
+assert.deepEqual(graph.map(x=>x.edge),['media','insights']);
+assert.deepEqual(manualCalls.map(x=>x[0]),['service_authorize_instagram_connection','service_authorize_instagram_connection','service_register_manual_reel_observation']);
+assert.deepEqual(manualCalls[2][1],{
+  p_profile_id:'c1111111-1111-4111-8111-111111111111',p_artist_id:VLADIMIR.id,p_media_id:VLADIMIR.reel,
+  p_published_at:published,p_integration_key:'vladimir-instagram',p_instagram_user_id:VLADIMIR.account,
+});
+assert.deepEqual(await manual('GET',{artist_id:VLADIMIR.id}),[200,{readings:[{media_id:VLADIMIR.reel,placement:'unknown'}]}]);
+assert.deepEqual(graph,[]);
+assert.deepEqual(await manual('DELETE',manualInput),[200,{deleted:true}]);
+assert.deepEqual(graph,[]);
+const baseFetcher=globalThis.fetch;
+const revokeAfterProof=async(input,init)=>{
+  const result=await baseFetcher(input,init);
+  if (new URL(input).pathname.endsWith('/insights')) managed=[];
+  return result;
+};
+assert.deepEqual(await manual('POST',manualInput,{fetcher:revokeAfterProof}),[403,{error:'not_permitted'}]);
+assert.equal(manualCalls.some(x=>x[0]==='service_register_manual_reel_observation'),false);
+managed=ARTISTS.map(x=>x.id);
+reply={media:[200,{id:VLADIMIR.reel,owner:{id:KRISTINA.account},media_type:'VIDEO',timestamp:published}]};
+assert.deepEqual(await manual('POST',manualInput),[404,{error:'instagram_reel_not_found'}]);
+assert.deepEqual(graph.map(x=>x.edge),['media','identity']);
+assert.equal(manualCalls.some(x=>x[0]==='service_register_manual_reel_observation'),false);
+reply={};
+assert.deepEqual(writes,[]);
 console.warn = warn;
 console.log('instagram reel insights: ok');

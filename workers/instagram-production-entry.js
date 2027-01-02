@@ -15,6 +15,7 @@ const OPERATOR_METHODS = new Map([
   ['/v1/connections/start', 'POST'],
   ['/v1/connections/disconnect', 'POST'],
   ['/v1/insights/reel', 'GET'],
+  ['/v1/insights/reels/manual', ['GET', 'POST', 'DELETE']],
 ]);
 const ALLOWED_REQUEST_HEADERS = new Set(['authorization', 'content-type']);
 
@@ -60,7 +61,8 @@ function rejectBrowserOrigin() {
 function preflight(request, method) {
   const origin = request.headers.get('origin');
   if (!CRM_ORIGINS.has(origin)) return rejectBrowserOrigin();
-  if ((request.headers.get('access-control-request-method') ?? '').toUpperCase() !== method) {
+  const requestedMethod = (request.headers.get('access-control-request-method') ?? '').toUpperCase();
+  if (!(Array.isArray(method) ? method.includes(requestedMethod) : requestedMethod === method)) {
     return rejectBrowserOrigin();
   }
 
@@ -72,7 +74,7 @@ function preflight(request, method) {
     return rejectBrowserOrigin();
   }
 
-  return new Response(null, { status: 204, headers: corsHeaders(method, origin) });
+  return new Response(null, { status: 204, headers: corsHeaders(requestedMethod, origin) });
 }
 
 function withCrmCors(response, origin) {

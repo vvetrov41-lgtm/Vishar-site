@@ -308,6 +308,43 @@ send the corrected one), 409 `instagram_reconnect_required` (disconnected; only
 `DELETE` still works), 503
 `reel_insights_unavailable`.
 
+#### Manually published owned Reel observations (dormant)
+
+An outside-CRM publication is not a Reels Lab variant. The manual observation
+route `/v1/insights/reels/manual` requires the same signed operator, exact
+artist, current separate insights grant, and both existing flags. It accepts a
+single known media ID, never a claimed publication time, placement, variant or
+render hash. The protected CRM Instagram card offers explicit registration
+only after a successful one-Reel check and when the schedule flag/consent are
+available. A separate explicit read button displays only the current artist’s
+manual observations from the signed GET projection, with actual capture status
+and metrics only on captured rows. Unknown placement remains explicit; this
+is not the experiment list. No auto-enumeration, auto-registration or provider publishing.
+
+For registration the Worker uses the current bound insights token to prove
+the exact owned Reel (same-token alias check if applicable), then rechecks the
+operator/profile, account and current consent before the service-only write.
+The server-derived publication timestamp, not the browser, is stored. Initial
+read metrics are not stored as a same-age measurement. Manual registration is
+prospective before the first 24-hour window, exact identical receipts
+idempotent and conflicting variant receipts refused. An unknown write result
+is not automatically retried. Existing queue/leases, later 24/72/168-hour
+capture windows, account checks and 90-day retention apply unchanged.
+
+Manual rows have explicit `source_kind=manual_owned`, `placement=unknown`,
+null variant/render hashes and no trial graduation. Existing experiment
+registration/listing/deletion and local experiment collector remain separate.
+GET/DELETE on the same manual path return the current artist's manual
+observations/delete a manual receipt only, with no Meta read or publication
+change. Manual deletion works after disconnect under the existing operator
+rights. No new cron, key, permission or bulk backlog. The SQL/ACL changes are
+mounted as dormant migration `20270102030000_reel_manual_observations.sql`
+with the original source and fixture retained in `specs/reel-manual-observation/`.
+Apply only after the exact protected 506 → 507 release gate; collector and
+registration remain disabled until a separate authorized scheduler activation.
+Do not enable the existing collector for this scope without the owner's
+separate exact protected approval and actual before/after registry readback.
+
 ### 2.7 Each artist connects their own account
 
 Once rollout step 5 has enabled onboarding, each artist signs in themselves. Nobody
