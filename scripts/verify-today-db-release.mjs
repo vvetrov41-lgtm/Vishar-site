@@ -334,6 +334,22 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Fixed paid Clef continuation: exact 507 -> 508 only, no admission change.
+  const clefContinuationVersion='20270102195000';
+  if(local.includes(clefContinuationVersion)&&!remote.includes(clefContinuationVersion)){
+    if(rows.length!==508||local.length!==508||remote.length!==507
+      || local.at(-1)!==clefContinuationVersion||remote.at(-1)!=='20270102030000'
+      || remote.at(-2)!=='20270101234238'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<507?local[i]:''))
+      || sha256(remote.slice(0,-1).join(','))!=='008fc0fe0fbf5ca1a8a5e1f577a639b5d5a849b202206de2bf3c0acd35accc63'
+      || sha256(remote.join(','))!=='fe2a3045ad41be53c76fbeb4baa4703107a389e55040af1314e3d7e503175dbc'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270102030000_reel_manual_observations.sql',import.meta.url)))!=='c9ef008f3cfbd29c76f75e535e3e92802c7ffc7dfc2ae62a30c893141e6e5a2e'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270102195000_clef_paid_v43_continuation.sql',import.meta.url)))!=='56e64181c68b3a840d7c465d13130037ba1426d7a82553ed837c4a0bf53a8416')
+      throw new Error('Clef continuation release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [clefContinuationVersion];
+  }
   // Manual-owned Reel observations: exactly the next dormant 506 -> 507.
   const manualReelVersion='20270102030000';
   if(local.includes(manualReelVersion)&&!remote.includes(manualReelVersion)){
