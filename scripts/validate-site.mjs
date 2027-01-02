@@ -1454,6 +1454,16 @@ async function checkRawHtmlSharedContent(htmlFiles) {
     if (UNLISTED_STANDALONE_PAGES.has(fileRel)) continue; // Direct-link-only appointment page.
     const contents = await readFile(file, 'utf8');
     if (fileRel === 'cover-up-guide/index.html' && (!contents.includes('id="guide-form"') || !contents.includes('data-guide-nav-only="true"'))) fail('Public guide form or navigation-only boundary missing.');
+    if (fileRel === 'cover-up-guide/index.html') {
+      const jsonLd = contents.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g) || [];
+      try {
+        const entities = jsonLd.flatMap((block) => JSON.parse(block.replace(/^<script[^>]*>|<\/script>$/g, ''))['@graph'] || []);
+        const url = 'https://vishartattoo.com/cover-up-guide/';
+        const page = entities.find((e) => e['@id'] === `${url}#webpage`);
+        const guide = entities.find((e) => e['@id'] === `${url}#guide`);
+        if (jsonLd.length !== 1 || entities.length !== 2 || page?.['@type'] !== 'WebPage' || page.url !== url || page.mainEntity?.['@id'] !== `${url}#guide` || guide?.['@type'] !== 'CreativeWork' || guide.author?.['@id'] !== 'https://vishartattoo.com/#person' || guide.mainEntityOfPage?.['@id'] !== `${url}#webpage` || guide.name !== 'The Art of Tattoo Cover-Ups') fail('Cover-up guide structured data must identify the real guide and its canonical author.');
+      } catch (error) { fail(`Cover-up guide structured data is not valid JSON: ${error.message}`); }
+    }
 
     if (!/<nav\b[^>]*aria-label="Main"/i.test(contents)) {
       fail(`${fileRel} has no <nav aria-label="Main"> in its raw HTML.`);

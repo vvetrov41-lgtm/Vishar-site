@@ -27,6 +27,10 @@ async function checkViewport(width,height,mobile=false){
     const decline=page.getByRole('button',{name:'Decline',exact:true});
     if(await decline.count())await decline.click();
     assert.equal(await page.locator('#site-footer').count(),0,'Aftercare should not have global footer');
+    const healedLink=page.locator('main #touchup a[href="/healed-tattoos/"]');
+    assert.equal(await healedLink.count(),1,'One contextual healed comparison link in aftercare');
+    assert(await healedLink.isVisible(),'Healed comparison link is visible');
+    assert.equal(await healedLink.innerText(),'Compare 25 fresh and healed tattoos side by side.');
     await page.locator('label[for="vv-route-film"]').click();
     assert(await page.locator('#film').isVisible(),'Film selected');
     assert(!(await page.locator('#nofilm').isVisible()),'Other route hidden');
