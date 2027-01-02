@@ -33,6 +33,32 @@ afterEach(() => {
 });
 
 describe('the schedule as a month calendar', () => {
+  it('shows known same-window bookings on warm return, but no stale actions or free days', async () => {
+    window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
+    const tableBarrier: Record<string, Promise<void>> = {};
+    renderWithSession(<App />, { role: 'booking_manager', path: '/appointments', tableBarrier });
+    expect(await screen.findByRole('button', { name: /^Confirm:/ })).toBeEnabled();
+    fireEvent.click(screen.getAllByRole('link', { name: 'Today' })[0]);
+    await waitFor(() => expect(screen.queryByRole('grid', { name: 'September 2026' })).not.toBeInTheDocument());
+    let finish!: () => void;
+    tableBarrier.sessions = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      fireEvent.click(screen.getAllByRole('link', { name: 'Calendar' })[0]);
+      const grid = await screen.findByRole('grid', { name: 'September 2026' });
+      expect(screen.getByRole('link', { name: /Client: Fixture Client/ })).toBeInTheDocument();
+      expect(screen.getByText(/Previously shown appointments are not confirmation of availability/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /^Confirm:/ })).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'New booking' })).toBeDisabled();
+      fireEvent.click(within(grid).getByRole('gridcell', { name: 'Wed 2 Sept' }));
+      expect(screen.queryByText('Nothing booked')).not.toBeInTheDocument();
+    } finally {
+      delete tableBarrier.sessions;
+      await act(async () => finish());
+    }
+    expect(await screen.findByText('Nothing booked')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New booking' })).toBeEnabled();
+  });
+
   it('starts bounded availability while appointments are pending without publishing an incomplete calendar', async () => {
     window.localStorage.removeItem(ARTIST_SCOPE_STORAGE_KEY);
     let finish!: () => void;
