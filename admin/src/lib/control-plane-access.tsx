@@ -24,7 +24,7 @@
 // database remains the authority, and every screen behind this gate re-asks.
 
 import {
-  createContext, useContext, useEffect, useMemo, useState,
+  createContext, useCallback, useContext, useEffect, useMemo, useState,
   type ReactNode,
 } from 'react';
 import type { ControlPlaneAccess } from './control-plane-api';
@@ -32,7 +32,12 @@ import { useSession } from './session';
 
 interface ControlPlaneAccessValue {
   access: ControlPlaneAccess | null;
+  /** True until the server has answered, from the first render on: "not asked
+   *  yet" must never read as "no". */
   loading: boolean;
+  /** The question went unanswered. Not a refusal, and it grants nothing. */
+  failed: boolean;
+  retry: () => void;
   /** True once the server has answered that this profile either belongs to an
    *  organization or is allowed to found one. Never inferred from a role. */
   canOpenControlPlane: boolean;
@@ -40,37 +45,45 @@ interface ControlPlaneAccessValue {
 
 const ControlPlaneAccessContext = createContext<ControlPlaneAccessValue | null>(null);
 
+type Answer = { access: ControlPlaneAccess | null; failed: boolean };
+
 export function ControlPlaneAccessProvider({ children }: { children: ReactNode }) {
   const { state, api } = useSession();
-  const [access, setAccess] = useState<ControlPlaneAccess | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [answer, setAnswer] = useState<Answer | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const asking = state === 'active' && api !== null;
 
   useEffect(() => {
     let cancelled = false;
-    if (state !== 'active' || !api) {
-      setAccess(null);
-      setLoading(false);
-      return () => { cancelled = true; };
-    }
-    setLoading(true);
+    setAnswer(null);
+    if (state !== 'active' || !api) return () => { cancelled = true; };
     void api.controlPlaneAccess()
-      .then((result) => { if (!cancelled) setAccess(result); })
-      // A failure here hides the control plane rather than guessing at it.
-      // Fail closed: the screens behind it would refuse anyway.
-      .catch(() => { if (!cancelled) setAccess(null); })
-      .finally(() => { if (!cancelled) setLoading(false); });
+      .then((access) => { if (!cancelled) setAnswer({ access, failed: false }); })
+      // Fail closed: nothing is offered without an answer.
+      .catch(() => { if (!cancelled) setAnswer({ access: null, failed: true }); });
     return () => { cancelled = true; };
-  }, [state, api]);
+  }, [state, api, attempt]);
+
+  const retry = useCallback(() => {
+    setAnswer(null);
+    setAttempt((value) => value + 1);
+  }, []);
+
+  const access = asking ? answer?.access ?? null : null;
+  const loading = asking && answer === null;
+  const failed = asking && answer?.failed === true;
 
   const value = useMemo<ControlPlaneAccessValue>(() => ({
     access,
     loading,
+    failed,
+    retry,
     // Founding the first organization is a valid control-plane entry point.
     // In that state workspace_count is necessarily zero, so gating only on
     // membership would hide the very screen that performs the bootstrap.
     canOpenControlPlane: (access?.workspace_count ?? 0) > 0
       || access?.can_found_workspace === true,
-  }), [access, loading]);
+  }), [access, loading, failed, retry]);
 
   return (
     <ControlPlaneAccessContext.Provider value={value}>
