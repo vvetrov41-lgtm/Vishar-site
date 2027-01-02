@@ -189,11 +189,14 @@ export async function messagingAnchor(record) {
     encoder.encode(JSON.stringify([record.artist_id, record.integration_key, record.instagram_user_id, record.access_token])))));
 }
 
-function insightsTokenKey(artistId, anchor) {
+function consentTokenKey(kind, artistId, anchor) {
   if (!UUID.test(artistId ?? '') || typeof anchor !== 'string' || anchor.length !== 43
       || !/^[A-Za-z0-9_-]+$/.test(anchor)) throw new InstagramError('instagram_token_key_invalid');
-  return `instagram:insights-token:${artistId}:${anchor}`;
+  return `instagram:${kind}-token:${artistId}:${anchor}`;
 }
+const insightsTokenKey = (artistId, anchor) => consentTokenKey('insights', artistId, anchor);
+// The Facebook Login credential of Reels Lab publishing (reel-lab-meta.js).
+export const publishingTokenKey = (artistId, anchor) => consentTokenKey('publishing', artistId, anchor);
 
 // Separate credential from explicit opt-in. Never replace the messaging token
 // or integration; stale generations are unreachable and expire automatically.
@@ -223,7 +226,9 @@ export async function deleteToken(env, artistId) {
   try { anchor = await messagingAnchor(await loadToken(env, artistId)); } catch { /* no current generation */ }
   await env.INSTAGRAM_OAUTH_TOKENS.delete(tokenKey(artistId));
   if (anchor) {
-    try { await env.INSTAGRAM_OAUTH_TOKENS.delete(insightsTokenKey(artistId, anchor)); } catch { /* expired by TTL */ }
+    for (const key of [insightsTokenKey(artistId, anchor), publishingTokenKey(artistId, anchor)]) {
+      try { await env.INSTAGRAM_OAUTH_TOKENS.delete(key); } catch { /* expired by TTL */ }
+    }
   }
 }
 

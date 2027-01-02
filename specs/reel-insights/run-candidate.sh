@@ -19,13 +19,16 @@ alter table auth.sessions add column if not exists oauth_client_id uuid,
   add column if not exists not_after timestamptz;
 alter table auth.refresh_tokens add column if not exists session_id uuid,
   add column if not exists revoked boolean;
+alter table storage.objects add column if not exists updated_at timestamptz default now();
 SQL
 for file in "$ROOT"/supabase/migrations/*.sql; do
   sql < "$file" >/dev/null 2>"$WORK/error" || { echo "FAILED $(basename "$file")" >&2; tail -5 "$WORK/error" >&2; exit 1; }
 done
 echo "migrations applied: $(ls "$ROOT"/supabase/migrations/*.sql | wc -l)"
-if [ ! -f "$ROOT/supabase/migrations/20270101143822_reel_insights_schedule.sql" ]; then
-  sql < "$ROOT/specs/reel-insights/candidate.sql"
+# Draft to check: reel-insights (already mounted) or another specs directory.
+NAME="${1:-reel-insights}"
+if [ "$NAME" != reel-insights ]; then
+  sql < "$ROOT/specs/$NAME/candidate.sql"
 fi
-sql < "$ROOT/specs/reel-insights/candidate-test.sql"
-echo 'reel insights candidate: ok'
+sql < "$ROOT/specs/$NAME/candidate-test.sql"
+echo "$NAME candidate: ok"

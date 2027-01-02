@@ -124,6 +124,8 @@ test('every capability ships off', () => {
     'INSTAGRAM_ENRICHMENT_ENABLED',
     'INSTAGRAM_INSIGHTS_ENABLED',
     'INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED',
+    'INSTAGRAM_REELS_LAB_ENABLED',
+    'INSTAGRAM_REELS_PUBLISHING_ENABLED',
   ]) {
     assert.match(config, new RegExp(`^${flag} = "false"$`, 'm'), flag);
   }

@@ -306,6 +306,7 @@ export function InstagramConnectionsPage() {
     <Section title={copy.title}>
       <p className="notice">{copy.intro}</p>
       <p className="notice">{copy.reviewNotice}</p>
+      <p><a href="#/integrations/instagram/reels">Reels Lab</a></p>
       {!configured ? <p className="notice warn" role="status">{copy.notConfigured}</p> : null}
       {actionError ? <p className="notice warn" role="alert">{actionError}</p> : null}
 
