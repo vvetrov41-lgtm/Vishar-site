@@ -183,6 +183,9 @@ export function AppointmentsPage() {
 
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [clientId, setClientId] = useState('');
+  // Keep only an already-open same-scope booking panel mounted so its
+  // receipt survives the authoritative refresh, never a previous actor/window.
+  const activeBookingScope = useRef<string | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [changingAppointmentId, setChangingAppointmentId] = useState<string | null>(null);
   const [optimisticMove, setOptimisticMove] = useState<OptimisticMove | null>(null);
@@ -215,7 +218,6 @@ export function AppointmentsPage() {
   // Only the same-window month may show known occupancy while revalidating.
   // Week/day availability remains cold until the new authoritative read.
   if (data.artistId !== selectedArtistId || data.windowKey !== windowKey) return <LoadingState label={copy.loading} />;
-  if (!actionable && view !== 'month' && changingAppointmentId === null) return loading ? <LoadingState label={copy.loading} /> : <div className="notice" role="status">{copy.updating}<button type="button" onClick={reload}>{copy.retryTimeOff}</button></div>;
 
   const nowDate = new Date();
   const month = buildMonthCalendar({ month: visibleMonth, now: nowDate, appointments: visibleAppointments, timeOff: data.timeOff, artistTimeZones, timeZone });
@@ -229,6 +231,9 @@ export function AppointmentsPage() {
     : defaultSelectedDay;
   const selectedCalendarDay = month.days.find((day) => day.date === effectiveSelectedDay) ?? null;
   const bookingArtistId = selectedArtistId ?? (artists.length === 1 ? artists[0].id : null);
+  const bookingScope = JSON.stringify([scope, epoch, bookingArtistId, clientId]);
+  if (actionable) activeBookingScope.current = bookingArtistId && clientId ? bookingScope : null;
+  const keepBookingPanel = activeBookingScope.current === bookingScope;
 
   const week = buildWeekCalendar({
     anchor,
@@ -247,7 +252,7 @@ export function AppointmentsPage() {
     setChangingAppointmentId(appointmentId);
     setStatusError(null);
     try { await api.setAppointmentStatus(appointmentId, status); if (stillHere()) void reload(); }
-    catch (cause) { setStatusError(cause instanceof Error ? cause.message : copy.statusFailed); }
+    catch (cause) { if (stillHere()) { setStatusError(cause instanceof Error ? cause.message : copy.statusFailed); void reload(); } }
     finally { finishAction(claim); if (mounted.current) setChangingAppointmentId(null); }
   }
 
@@ -257,7 +262,7 @@ export function AppointmentsPage() {
     setChangingAppointmentId(appointmentId);
     setStatusError(null);
     try { await api.rescheduleAppointment({ appointmentId, startAt: nextStartAt, endAt: nextEndAt }); if (stillHere()) void reload(); }
-    catch (cause) { setStatusError(cause instanceof Error ? cause.message : copy.rescheduleFailed); throw cause; }
+    catch (cause) { if (stillHere()) { setStatusError(cause instanceof Error ? cause.message : copy.rescheduleFailed); void reload(); } throw cause; }
     finally { finishAction(claim); if (mounted.current) setChangingAppointmentId(null); }
   }
 
@@ -313,11 +318,16 @@ export function AppointmentsPage() {
       if (stillHere()) void reload();
     } catch (cause) {
       setOptimisticMove(null);
-      setStatusError(
-        cause instanceof Error
-          ? cause.message
-          : (kind === 'resize' ? copy.resizeFailed : copy.rescheduleFailed)
-      );
+      if (stillHere()) {
+        setStatusError(
+          cause instanceof Error
+            ? cause.message
+            : (kind === 'resize' ? copy.resizeFailed : copy.rescheduleFailed)
+        );
+        // A refused write still invalidates the cache. Keep its error visible
+        // and read the server's actual unchanged (or uncertain) window again.
+        void reload();
+      }
     } finally {
       finishAction(claim);
       if (mounted.current) setChangingAppointmentId(null);
@@ -384,10 +394,10 @@ export function AppointmentsPage() {
           {newBooking}
         </div>
   );
-  const bookingSection = mayManage && actionable ? <Section title={copy.findTime} id="new-booking">{!bookingArtistId ? <>
+  const bookingSection = mayManage && (actionable || keepBookingPanel) ? <Section title={copy.findTime} id="new-booking">{!bookingArtistId ? <>
       <p className="meta">{copy.chooseArtistFirst}</p>
       <div className="actions">{artists.map((artist) => <button key={artist.id} type="button" onClick={() => { resumeBooking.current = true; setSelectedArtistId(artist.id); }}>{artist.display_name}</button>)}</div>
-    </> : clientId ? <BookingPanel artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} canMutate={canMutate} onBooked={() => { if (stillHere()) void reload(); }} /> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
+    </> : clientId ? <fieldset disabled={!actionable} style={{ border: 0, margin: 0, padding: 0, minWidth: 0 }}><BookingPanel key={bookingScope} artistId={bookingArtistId} clientId={clientId} clientName={clientName(data.clients, clientId) ?? copy.thisClient} projectOptions={data.projects.filter((project) => project.client_id === clientId).map((project) => ({ id: project.id, label: project.title, enquiryId: project.enquiry_id }))} enquiryOptions={data.enquiries.filter((enquiry) => enquiry.client_id === clientId).map((enquiry) => ({ id: enquiry.id, label: enquiry.reference_number }))} canMutate={canMutate} onBooked={() => { if (stillHere()) void reload(); }} /></fieldset> : <div className="client-picker-field"><span className="client-picker-heading">{copy.whoFor}</span><ClientPicker value={clientId} language={language} inputId="smart-booking-client-search" onChange={setClientId} /></div>}</Section> : null;
   return (
     <>
       {statusError ? <p className="notice warn" role="alert">{statusError}</p> : null}
@@ -425,7 +435,7 @@ export function AppointmentsPage() {
         <section className="card calendar-card">
             <h2 className="visually-hidden">{copy.title}</h2>
           {controls}
-          <WeekCalendarView
+          {actionable || changingAppointmentId !== null ? <WeekCalendarView
             calendar={week}
             language={language}
             clients={data.clients}
@@ -440,7 +450,7 @@ export function AppointmentsPage() {
             onNext={() => moveGrid(1)}
             onToday={showToday}
             heading={weekHeading(week, language)}
-          />
+          /> : loading ? <LoadingState label={copy.loading} /> : null}
           <p className="calendar-zone">{copy.timeZoneNote.replace('{zone}', timeZone)}</p>
         </section>
         {bookingSection}
