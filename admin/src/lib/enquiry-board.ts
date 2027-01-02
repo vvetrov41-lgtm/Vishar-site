@@ -79,3 +79,24 @@ export function boardMoveTargets(
     .map((transition) => transition.to_status)
     .filter((status) => status !== 'deposit_paid' && boardColumnForStatus(status) !== null);
 }
+
+/** A synchronous, mount-local claim. A→B→A still retires the earlier epoch;
+ * a second click cannot open a competing confirmation or start another write. */
+export function createEnquiryActionFence() {
+  let scope: string | null = null;
+  let epoch = 0;
+  let active: { epoch: number } | null = null;
+  return {
+    enter(next: string | null) { if (scope !== next) { scope = next; epoch += 1; } },
+    generation: () => epoch,
+    matches: (expected: string | null, generation: number) => scope === expected && epoch === generation,
+    claim(expected: string | null) {
+      if (expected === null || scope !== expected || active !== null) return null;
+      const token = { epoch };
+      active = token;
+      return token;
+    },
+    current: (token: { epoch: number }) => active === token && scope !== null && token.epoch === epoch,
+    release(token: { epoch: number }) { if (active === token) active = null; },
+  };
+}

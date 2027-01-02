@@ -27,6 +27,9 @@ interface Store { entries: Map<string, Entry<unknown>>; reads: Map<string, Read>
 
 let owner: string | null = null;
 let stores = new WeakMap<object, Store>();
+// A same-API auth/cache refresh must not conceal an unresolved write. Only
+// the opt-in action guard uses this separate, non-PII invocation counter.
+const pendingWrites = new WeakMap<object, number>();
 const EMPTY: Snapshot<never> = { data: null, error: null, loading: true, updatedAt: 0 };
 export const TODAY_FRESH_MS = 30_000;
 /** Older than this is not worth showing, even for the moment a refresh takes. */
@@ -74,10 +77,20 @@ export function trackTodayWrites<T extends object>(api: T): T {
   for (const [name, method] of Object.entries(methods)) {
     if (typeof method !== 'function' || READS.test(name)) continue;
     methods[name] = (...args: unknown[]) => {
-      const result: unknown = method.apply(api, args);
-      if (!(result instanceof Promise)) return result;
+      // Only the opt-in action fence reads this counter. Today still retains
+      // its existing display/invalidation semantics when a write settles.
+      pendingWrites.set(api, (pendingWrites.get(api) ?? 0) + 1);
+      const release = () => {
+        const count = pendingWrites.get(api) ?? 0;
+        if (count <= 1) pendingWrites.delete(api);
+        else pendingWrites.set(api, count - 1);
+      };
+      let result: unknown;
+      try { result = method.apply(api, args); }
+      catch (cause) { release(); throw cause; }
+      if (!(result instanceof Promise)) { release(); return result; }
       // A failed write may still have landed, so it counts too.
-      return result.finally(() => invalidateToday(api));
+      return result.finally(() => { release(); invalidateToday(api); });
     };
   }
   return api;
@@ -155,6 +168,14 @@ export function useTodayResource<T>(
   }, [api, scope, resource, current]);
   return {
     ...snapshot,
+    /** Opt-in action guard for other routes using this store. A visible cached
+     * snapshot is not authority while a revalidation or a write is unresolved.
+     * Also rejects closures from a retired actor/store or evicted entry. */
+    isCurrentForAction: () => scope !== null && stores.get(api) === store
+      && store.entries.get(key) === current && current.epoch === store.epoch && (pendingWrites.get(api) ?? 0) === 0
+      && current.pending === null && current.snapshot.error === null
+      && current.snapshot.data !== null && current.snapshot.data === snapshot.data && current.updatedAt > 0
+      && Date.now() - current.updatedAt < freshMs,
     /** Read again now, whatever is known: after a change made on this screen. */
     reload: () => load(true),
     /** Read again only if out of date, sharing a request already on its way. */
