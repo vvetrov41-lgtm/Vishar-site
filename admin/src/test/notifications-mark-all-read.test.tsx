@@ -71,7 +71,8 @@ beforeEach(() => {
 describe('Notifications: mark all as read', () => {
   it('authorizes the post-notice read, not a snapshot from before a tracked preparation write', async () => {
     let finish!: () => void;
-    const api = trackTodayWrites({ refreshNotice: () => new Promise<void>(resolve => { finish = resolve; }) });
+    const prepare = vi.fn(() => new Promise<void>(resolve => { finish = resolve; }));
+    const api = trackTodayWrites({ refreshNotice: prepare });
     const loader = vi.fn().mockResolvedValue('new unread state');
     const open = () => renderHook(() => useTodayResource(api, 'profile-a', 'notices', loader, 15_000, () => false, {
       beforeRead: () => api.refreshNotice(), revalidateOnOpen: true,
@@ -80,7 +81,14 @@ describe('Notifications: mark all as read', () => {
     await waitFor(() => expect(finish).toBeDefined());
     expect(loader).not.toHaveBeenCalled();
     expect(first.result.current.isCurrentForAction()).toBe(false);
-    await act(async () => finish());
+    // An explicit Retry while the notice write is held must join the same
+    // preparation/read promise rather than starting another notice write.
+    const retry = first.result.current.reload();
+    expect(first.result.current.reload()).toBe(retry);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(); await retry; });
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(loader).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(first.result.current.isCurrentForAction()).toBe(true));
     first.unmount();
     const warm = open();

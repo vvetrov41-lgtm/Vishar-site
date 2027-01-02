@@ -124,9 +124,12 @@ export function useTodayResource<T>(
   const notify = () => current.listeners.forEach((listener) => listener());
   const load = (force = false, revalidate = false): Promise<void> => {
     if (scope === null) return Promise.resolve();
+    // A retry during the opt-in preparation/read sequence joins the very
+    // same promise, even when forced. Replaying its preparation could write.
+    if (options?.beforeRead && current.pending) return current.pending;
     const written = current.epoch !== store.epoch;
     if (!force) {
-      if (current.pending && (!written || options?.beforeRead)) return current.pending;
+      if (current.pending && !written) return current.pending;
       if (!current.pending && current.failedAt && Date.now() - current.failedAt < FAILURE_PAUSE_MS) return Promise.resolve();
       if (!revalidate && !current.failedAt && !written && current.updatedAt && Date.now() - current.updatedAt < (current.snapshot.data !== null && incomplete(current.snapshot.data) ? FAILURE_PAUSE_MS : freshMs)) return Promise.resolve();
     }
