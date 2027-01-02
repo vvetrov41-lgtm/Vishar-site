@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAsync } from '../components/AsyncData';
 import { EmptyState, ErrorState, LoadingState, Section } from '../components/StateViews';
+import { confirmDialog } from '../lib/confirm-dialog';
 import { formatDateTime } from '../lib/format';
 import { useLanguage } from '../lib/i18n';
 import { canShowArtistIntegration } from '../lib/integration-visibility';
@@ -45,7 +46,7 @@ const COPY = {
     when: 'Publish at (time of this device)', spread: 'One per day from the first time', save: 'Save all', saved: 'Saved', approve: 'Approve and schedule as Trial Reels',
     approveHint: 'Trial Reels go to non-followers first. Nothing moves to the main feed by itself.',
     problems: { consent: 'publishing permission', unsaved: 'save the changes', upload: 'upload every file', audio: 'choose audio or silence for each video', manual_audio: 'a hand-added track cannot be scheduled', time: 'set each time from 10 minutes to 30 days ahead', gap: 'keep at least 3 hours between videos' },
-    notReady: 'Before approval:', reopen: 'Return to editing', cancel: 'Cancel', cancelAll: 'Cancel the rest', confirmCancel: 'Cancel these videos? Published ones stay.',
+    notReady: 'Before approval:', reopen: 'Return to editing', cancel: 'Cancel', cancelAll: 'Cancel the rest', keep: 'Keep', confirmCancel: 'Cancel these videos? Published ones stay.',
     linkFound: 'Link the Reel found in the profile', manual: 'Published by hand?', manualSteps: 'Download the video, publish it in Instagram, add the audio there, then enter its numeric media ID.', download: 'Download video', copyCaption: 'Copy caption',
     mediaId: 'Reel media ID', placement: 'Published as', trial: 'Trial Reel', regular: 'Ordinary Reel', link: 'Link and measure',
     results: 'Results', noResults: 'No captured readings yet.', hours: 'hours', preliminary: 'preliminary',
@@ -85,7 +86,7 @@ const COPY = {
     when: 'Когда публиковать (время этого устройства)', spread: 'По одному в день от первого времени', save: 'Сохранить всё', saved: 'Сохранено', approve: 'Одобрить и запланировать как Trial Reels',
     approveHint: 'Trial Reels сначала видят только неподписчики. Сам в основную ленту ни один ролик не перейдёт.',
     problems: { consent: 'нужно разрешение на публикацию', unsaved: 'сохрани изменения', upload: 'загрузи все файлы', audio: 'выбери аудио или «без звука» для каждого видео', manual_audio: 'трек, который добавляют вручную, нельзя запланировать', time: 'поставь время от 10 минут до 30 дней вперёд', gap: 'оставь между видео минимум 3 часа' },
-    notReady: 'До одобрения:', reopen: 'Вернуть к правке', cancel: 'Отменить', cancelAll: 'Отменить остальные', confirmCancel: 'Отменить эти видео? Опубликованные останутся.',
+    notReady: 'До одобрения:', reopen: 'Вернуть к правке', cancel: 'Отменить', cancelAll: 'Отменить остальные', keep: 'Оставить', confirmCancel: 'Отменить эти видео? Опубликованные останутся.',
     linkFound: 'Привязать Reel, найденный в профиле', manual: 'Публикуешь вручную?', manualSteps: 'Скачай видео, опубликуй его в Instagram, там же добавь аудио, затем введи числовой media ID.', download: 'Скачать видео', copyCaption: 'Скопировать описание',
     mediaId: 'Media ID ролика', placement: 'Как опубликован', trial: 'Trial Reel', regular: 'Обычный Reel', link: 'Привязать и замерять',
     results: 'Результаты', noResults: 'Готовых замеров пока нет.', hours: 'ч', preliminary: 'предварительно',
@@ -222,8 +223,10 @@ function BatchReview({ api, artist, batch, state, busy, act, copy }: {
     ...current, [item.id]: { ...(current[item.id] ?? editOf(item)), ...change },
   }));
   const first = view.find((item) => item.state === 'draft' && item.scheduled_at)?.scheduled_at;
-  const withdraw = (mode: 'reopen' | 'cancel', item?: ReelItem) => {
-    if (mode === 'cancel' && !window.confirm(copy.confirmCancel)) return;
+  const withdraw = async (mode: 'reopen' | 'cancel', item?: ReelItem) => {
+    if (mode === 'cancel' && !(await confirmDialog({
+      title: item ? copy.cancel : copy.cancelAll, message: copy.confirmCancel, confirmLabel: item ? copy.cancel : copy.cancelAll, cancelLabel: copy.keep,
+    }))) return;
     void act(() => api.reelsLab(artist.id, 'withdraw', { batch_id: batch.id, mode, ...(item ? { item_id: item.id } : {}) }));
   };
   return (
@@ -231,7 +234,7 @@ function BatchReview({ api, artist, batch, state, busy, act, copy }: {
       <div className="stack">
         {view.map((item) => (
           <ItemCard key={item.id} api={api} artist={artist} item={item} busy={busy} act={act} copy={copy}
-            canSearch={state.publishing.status === 'consented'} edit={(change) => edit(item, change)} withdraw={(mode) => withdraw(mode, item)} />
+            canSearch={state.publishing.status === 'consented'} edit={(change) => edit(item, change)} withdraw={(mode) => { void withdraw(mode, item); }} />
         ))}
       </div>
       {drafts.length ? (
@@ -247,7 +250,7 @@ function BatchReview({ api, artist, batch, state, busy, act, copy }: {
             })); }}>{copy.save}</button>
             <button type="button" className="primary" disabled={busy || problems.length > 0}
               onClick={() => { void act(() => api.reelsLab(artist.id, 'approve', { batch_id: batch.id, revision: batch.revision })); }}>{copy.approve}</button>
-            <button type="button" disabled={busy} onClick={() => withdraw('cancel')}>{copy.cancelAll}</button>
+            <button type="button" disabled={busy} onClick={() => { void withdraw('cancel'); }}>{copy.cancelAll}</button>
           </div>
           <p className="meta">{copy.approveHint}</p>
           {problems.length ? <p className="meta">{copy.notReady} {problems.map((name) => copy.problems[name]).join('; ')}.</p> : null}
