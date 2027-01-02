@@ -201,6 +201,31 @@ await seal(VLADIMIR);
 assert.deepEqual(await call(VLADIMIR, { mediaId: KRISTINA.reel }), { status: 404, body: { error: 'instagram_reel_not_found' } });
 assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
 
+// The refusal remains public 404; only a closed, non-provider enum is logged.
+const metadata = { id: VLADIMIR.reel, owner: { id: VLADIMIR.account }, media_type: 'VIDEO', timestamp: '2026-12-30T10:00:00+0000' };
+const diagnosticLogs = [];
+console.warn = (...args) => diagnosticLogs.push(args);
+try {
+  for (const [replacement, expected] of [
+    [{ id: 'private-id' }, 'media_id_missing_or_mismatch'],
+    [{ owner: undefined }, 'owner_missing'],
+    [{ owner: { id: 'private-owner' } }, 'owner_mismatch'],
+    [{ media_type: 'private-type' }, 'media_type_mismatch'],
+    [{ timestamp: 'private-timestamp' }, 'timestamp_invalid'],
+  ]) {
+    diagnosticLogs.length = 0;
+    reply = { media: [200, { ...metadata, ...replacement, caption: 'private-caption' }] };
+    assert.deepEqual(await call(VLADIMIR), { status: 404, body: { error: 'instagram_reel_not_found' } });
+    assert.deepEqual(graph.map(({ edge }) => edge), ['media']);
+    assert.deepEqual(diagnosticLogs, [[JSON.stringify({
+      event: 'instagram_reel_insights_failed', code: 'instagram_reel_not_found', metadata_refusal: expected,
+    })]]);
+  }
+} finally {
+  console.warn = () => {};
+  reply = {};
+}
+
 // Meta failures are named by numeric code only.
 for (const [status, code, expected, error] of [
   [400, 10, 409, 'instagram_insights_permission_missing'],
