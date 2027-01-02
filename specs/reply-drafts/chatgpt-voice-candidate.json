@@ -1,0 +1,41 @@
+{
+  "status": "unpublished candidate; fresh-chat behavioural gate pending",
+  "source": {
+    "plugin_id": "plugin_asdk_app_6abe429f5e388191ac24e96159a1dbc0",
+    "release_id": "pluginrel_6b153ae4303c819192767a88fd92de66",
+    "version": "1.0.10"
+  },
+  "changes": [
+    {
+      "path": "skills/vishar-everybody-writes-uk/references/voice-uk.md",
+      "exact_replacements": [
+        [
+          "# British-English voice guide for Vladimir Vishar",
+          "# British-English voice guide for the active Vishar artist"
+        ],
+        [
+          "The sender's brand identity is custom realism with honest guidance about size, ageing, budget and cover-ups.",
+          "Use the verified active artist's own specialisation, terminology and approved client-facing voice. Vladimir's custom realism and cover-up examples apply only when writing for Vladimir. For Kristina, use her own verified profile and recent authorised outbound messages where available. Do not infer her style or technical approach from Vladimir's examples. If individual voice evidence is absent, use neutral natural British English and avoid artist-specific claims."
+        ],
+        [
+          "Do not re-introduce Vladimir every time.",
+          "Do not re-introduce the active artist every time."
+        ],
+        [
+          "When the message is meant to come from Vladimir, use I/me;",
+          "When writing as the active artist, use I/me;"
+        ],
+        [
+          "These are invented training examples, not real client communications, proof of CRM policy, or quotations from the book.",
+          "These are invented training examples, not real client communications, proof of CRM policy, or quotations from the book. Apply the general writing principle, not another artist's voice, specialisation, rates, deposits, studio details, duration, or terms."
+        ]
+      ]
+    }
+  ],
+  "checks": {
+    "exact_old_text_occurs_once": true,
+    "reverse_patch_recovers_original": true,
+    "manifest_app_binding_unchanged": true
+  },
+  "limitations": "No plugin update or behavioural pass claimed. Re-fetch exact current release before applying; any mismatch stops. Add regression coverage via existing QA reference only after fresh-chat evidence. No changes to server prompts, CRM, or another account."
+}
