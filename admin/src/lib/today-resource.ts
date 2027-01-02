@@ -128,6 +128,9 @@ export function useTodayResource<T>(
     // same promise, even when forced. Replaying its preparation could write.
     if (options?.beforeRead && current.pending) return current.pending;
     const written = current.epoch !== store.epoch;
+    // Calendar focus and route-open can coincide. Join the same read unless
+    // a completed write has made it obsolete.
+    if (options?.revalidateOnOpen && current.pending && !written) return current.pending;
     if (!force) {
       if (current.pending && !written) return current.pending;
       if (!current.pending && current.failedAt && Date.now() - current.failedAt < FAILURE_PAUSE_MS) return Promise.resolve();
