@@ -1070,6 +1070,9 @@ insert into expected_function_acl values
   ('public.service_claim_reel_insights(integer)', false, false, true),
   ('public.service_record_reel_insights(uuid,text,jsonb)', false, false, true),
   ('public.service_list_reel_insights(uuid)', false, false, true),
+  ('public.service_register_manual_reel_observation(uuid,uuid,text,timestamp with time zone,text,text)', false, false, true),
+  ('public.service_list_manual_reel_observations(uuid,uuid)', false, false, true),
+  ('public.service_delete_manual_reel_observation(uuid,uuid,text)', false, false, true),
 
   -- Transfer proof classification is backend only; manual assignment requires finance permission.
   ('public.service_record_transfer_proof_classification(uuid,text,numeric,text,date,text,text)', false, false, true),

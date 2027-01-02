@@ -45,6 +45,9 @@ const BACKEND_RPCS = new Set([
   'service_claim_reel_insights',
   'service_record_reel_insights',
   'service_list_reel_insights',
+  'service_register_manual_reel_observation',
+  'service_list_manual_reel_observations',
+  'service_delete_manual_reel_observation',
 ]);
 
 // Retained as an explicit empty surface so tests can prove no browser-scoped RPC

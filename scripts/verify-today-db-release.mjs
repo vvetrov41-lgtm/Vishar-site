@@ -334,6 +334,22 @@ export function verifyTodayReleaseLineage(source, history = CAPTION_HISTORY) {
     .map(line => /^\s*([0-9]*)\s*\|\s*([0-9]*)\s*\|/.exec(line)).filter(Boolean);
   const local = rows.map(row => row[1]).filter(Boolean);
   const remote = rows.map(row => row[2]).filter(Boolean);
+  // Manual-owned Reel observations: exactly the next dormant 506 -> 507.
+  const manualReelVersion='20270102030000';
+  if(local.includes(manualReelVersion)&&!remote.includes(manualReelVersion)){
+    if(rows.length!==507||local.length!==507||remote.length!==506
+      || local.at(-1)!==manualReelVersion||remote.at(-1)!=='20270101234238'
+      || remote.at(-2)!=='20270101212135'
+      || local.some((v,i)=>i&&v<=local[i-1])
+      || rows.some((row,i)=>row[1]!==local[i]||row[2]!==(i<506?local[i]:''))
+      || sha256(remote.slice(0,-1).join(','))!=='83780abeb779913e5e1e2e886d7be1d31a9e6378e7e9a6bac8e64cef375f98df'
+      || sha256(remote.join(','))!=='008fc0fe0fbf5ca1a8a5e1f577a639b5d5a849b202206de2bf3c0acd35accc63'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270101234238_today_enquiry_reply_batch.sql',import.meta.url)))!=='d3ba3126e504065ee8bee0451d306d9ed2cb98c74809d9d259d756390df0d7da'
+      || sha256(readFileSync(new URL('../supabase/migrations/20270102030000_reel_manual_observations.sql',import.meta.url)))!=='c9ef008f3cfbd29c76f75e535e3e92802c7ffc7dfc2ae62a30c893141e6e5a2e')
+      throw new Error('Manual Reel release history or exact SQL mismatch');
+    verifyPinnedHistory(history);
+    return [manualReelVersion];
+  }
   // Today enquiry reply batch: exact 505 -> 506 only.
   const todayBatchVersion='20270101234238';
   if(local.includes(todayBatchVersion)&&!remote.includes(todayBatchVersion)){

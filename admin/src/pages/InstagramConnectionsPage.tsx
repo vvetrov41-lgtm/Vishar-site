@@ -17,7 +17,7 @@ import { useLanguage } from '../lib/i18n';
 import { canShowArtistIntegration } from '../lib/integration-visibility';
 import { useSession } from '../lib/session';
 import type { Artist } from '../lib/types';
-import { isReelMediaId, REEL_INSIGHT_METRICS, type ReelInsightsSnapshot } from '../lib/instagram-connections-api';
+import { isReelMediaId, REEL_INSIGHT_METRICS, type ReelInsightsSnapshot, type ManualReelReading } from '../lib/instagram-connections-api';
 import type {
   InstagramConnectionStatus,
   InstagramIntegrationMetadata,
@@ -45,6 +45,15 @@ const COPY = {
     reelLifetime: 'Lifetime statistics',
     reelUnknown: 'Not available',
     reelError: 'Reel statistics could not be read.',
+    registerManualReel: 'Track this Reel at 24, 72 and 168 hours',
+    manualReelRegistered: 'Scheduled readings registered. No publishing or changes to the Reel.',
+    manualReelError: 'Could not confirm the registration. No automatic retry was made.',
+    manualList: 'Read scheduled Reel observations',
+    manualListEmpty: 'No manually registered Reels.',
+    manualListError: 'Could not read scheduled Reel observations.',
+    manualPlacement: 'Manual publication · placement unknown',
+    manualAge: 'hours',
+    manualStatus: { pending: 'Pending', due: 'Due', missed: 'Missed', captured: 'Captured' },
     reelLabels: { views: 'Views', reach: 'Reach', shares: 'Shares', saved: 'Saves', reels_skip_rate: 'Skip rate' },
     disconnect: 'Disconnect',
     connected: 'Connected',
@@ -78,6 +87,15 @@ const COPY = {
     reelLifetime: 'Статистика за всё время',
     reelUnknown: 'Нет данных',
     reelError: 'Не удалось прочитать статистику Reel.',
+    registerManualReel: 'Отслеживать Reel через 24, 72 и 168 часов',
+    manualReelRegistered: 'Замеры зарегистрированы. Публикация Reel не менялась.',
+    manualReelError: 'Не удалось подтвердить регистрацию. Автоматического повтора не было.',
+    manualList: 'Показать запланированные замеры Reels',
+    manualListEmpty: 'Нет вручную зарегистрированных Reels.',
+    manualListError: 'Не удалось прочитать запланированные замеры Reels.',
+    manualPlacement: 'Ручная публикация · тип размещения неизвестен',
+    manualAge: 'ч',
+    manualStatus: { pending: 'Ожидается', due: 'Пора измерять', missed: 'Пропущен', captured: 'Измерен' },
     reelLabels: { views: 'Просмотры', reach: 'Охват', shares: 'Поделились', saved: 'Сохранения', reels_skip_rate: 'Доля пропусков' },
     disconnect: 'Отключить',
     connected: 'Подключено',
@@ -93,13 +111,16 @@ const COPY = {
 } as const;
 
 interface ConnectionsData {
+  accessKey: string;
+  profileId: string | undefined;
   artists: Artist[];
   integrations: InstagramIntegrationMetadata[];
   statuses: Record<string, InstagramConnectionStatus | null>;
 }
 
-export function ReelInsightsCheck({ read, language, disabled }: {
+export function ReelInsightsCheck({ read, register, language, disabled }: {
   read: (mediaId: string) => Promise<ReelInsightsSnapshot>;
+  register?: (mediaId: string) => Promise<{ added: boolean }>;
   language: keyof typeof COPY;
   disabled: boolean;
 }) {
@@ -108,6 +129,8 @@ export function ReelInsightsCheck({ read, language, disabled }: {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ReelInsightsSnapshot | null>(null);
   const [failed, setFailed] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const [registerFailed, setRegisterFailed] = useState(false);
   const inFlight = useRef(false);
 
   async function check() {
@@ -116,10 +139,28 @@ export function ReelInsightsCheck({ read, language, disabled }: {
     setBusy(true);
     setResult(null);
     setFailed(false);
+    setRegistered(false);
+    setRegisterFailed(false);
     try {
       setResult(await read(mediaId));
     } catch {
       setFailed(true);
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function schedule() {
+    if (!register || !result || registered || registerFailed || disabled || inFlight.current || !isReelMediaId(mediaId)) return;
+    inFlight.current = true;
+    setBusy(true);
+    try {
+      await register(mediaId);
+      setRegistered(true);
+    } catch {
+      // Unknown outcome is not blindly retried from the same UI state.
+      setRegisterFailed(true);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -132,7 +173,7 @@ export function ReelInsightsCheck({ read, language, disabled }: {
         {copy.reelMediaId}
         <input type="text" inputMode="numeric" maxLength={40} value={mediaId}
           disabled={busy || disabled}
-          onChange={(event) => { setMediaId(event.target.value); setResult(null); setFailed(false); }} />
+          onChange={(event) => { setMediaId(event.target.value); setResult(null); setFailed(false); setRegistered(false); setRegisterFailed(false); }} />
       </label>
       <button type="button" disabled={disabled || busy || !isReelMediaId(mediaId)}
         onClick={() => { void check(); }}>
@@ -148,14 +189,61 @@ export function ReelInsightsCheck({ read, language, disabled }: {
               <dd>{result.metrics[name] === null ? copy.reelUnknown : result.metrics[name]}</dd>
             </div>
           ))}</dl>
+          {register && !registered && !registerFailed ? (
+            <button type="button" disabled={busy || disabled}
+              onClick={() => { void schedule(); }}>{copy.registerManualReel}</button>
+          ) : null}
+          {registered ? <p>{copy.manualReelRegistered}</p> : null}
+          {registerFailed ? <p className="notice warn" role="alert">{copy.manualReelError}</p> : null}
         </div>
       ) : null}
     </div>
   );
 }
 
+function ManualReelReadings({ load, language, disabled }: {
+  load: () => Promise<ManualReelReading[]>;
+  language: keyof typeof COPY;
+  disabled: boolean;
+}) {
+  const copy = COPY[language];
+  const [rows, setRows] = useState<ManualReelReading[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  async function refresh() {
+    if (disabled || inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setFailed(false);
+    setRows(null);
+    try { setRows(await load()); }
+    catch { setFailed(true); }
+    finally { inFlight.current = false; setBusy(false); }
+  }
+  return (
+    <div>
+      <button type="button" disabled={disabled || busy} onClick={() => { void refresh(); }}>
+        {busy ? copy.checking : copy.manualList}
+      </button>
+      {failed ? <p className="notice warn" role="alert">{copy.manualListError}</p> : null}
+      {rows?.length === 0 ? <p>{copy.manualListEmpty}</p> : null}
+      {rows?.map(row => (
+        <div key={`${row.mediaId}:${row.ageHours}`}>
+          <p>{row.mediaId} · {formatDateTime(row.publishedAt, language)} · {copy.manualPlacement}</p>
+          <p>{row.ageHours} {copy.manualAge} · {copy.manualStatus[row.status]}</p>
+          {row.snapshot ? <dl>{REEL_INSIGHT_METRICS.map(name => (
+            <div key={name}><dt>{copy.reelLabels[name]}</dt>
+              <dd>{row.snapshot!.metrics[name] ?? copy.reelUnknown}</dd></div>
+          ))}</dl> : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function InstagramConnectionsPage() {
-  const { api, profile, memberships } = useSession();
+  const { api, profile, memberships, accessKey } = useSession();
   const { language } = useLanguage();
   const copy = COPY[language];
   const [busyArtistId, setBusyArtistId] = useState<string | null>(null);
@@ -185,8 +273,14 @@ export function InstagramConnectionsPage() {
         }
       }));
     }
-    return { artists, integrations, statuses };
-  }, [api, configured, memberships, profile]);
+    return { accessKey, profileId: profile?.id, artists, integrations, statuses };
+  }, [api, configured, memberships, profile, accessKey]);
+
+  // useAsync retains old data until its effect settles. Never present that
+  // data under a changed access scope, or after current membership is removed.
+  const currentData = data && data.accessKey === accessKey && data.profileId === profile?.id ? data : null;
+  const visibleArtists = currentData?.artists.filter(artist =>
+    artist.is_active && canShowArtistIntegration(profile, artist, memberships)) ?? [];
 
   async function run(artistId: string, action: () => Promise<unknown>) {
     setBusyArtistId(artistId);
@@ -218,17 +312,17 @@ export function InstagramConnectionsPage() {
       {loading ? <LoadingState label={copy.loading} /> : null}
       {error ? <ErrorState message={error} onRetry={reload} /> : null}
 
-      {!loading && !error && data && data.artists.length === 0 ? (
+      {!loading && !error && currentData && visibleArtists.length === 0 ? (
         <EmptyState title={copy.noArtists} hint={copy.noArtistsHint} />
       ) : null}
 
-      {!loading && !error && data && data.artists.length > 0 ? (
+      {!loading && !error && currentData && visibleArtists.length > 0 ? (
         <div className="list">
-          {data.artists.map((artist) => {
-            const integration = data.integrations.find(
+          {visibleArtists.map((artist) => {
+            const integration = currentData.integrations.find(
               (row) => row.artist_id === artist.id && row.is_enabled,
             );
-            const status = data.statuses[artist.id] ?? null;
+            const status = currentData.statuses[artist.id] ?? null;
             const connected = status ? status.connected : Boolean(integration);
             const needsReconnect = Boolean(status?.needs_reconnect);
             const busy = busyArtistId === artist.id;
@@ -296,11 +390,21 @@ export function InstagramConnectionsPage() {
                 {configured && api && connected && !needsReconnect && status?.artist_id === artist.id
                   && status.is_enabled === true && status.insights_granted === true ? (
                   <ReelInsightsCheck
-                    key={`${profile?.id}:${artist.id}:${integration?.updated_at}:${status.token_expires_at}`}
+                    key={JSON.stringify([accessKey, profile?.id, artist.id, integration?.updated_at, status.token_expires_at])}
                     language={language}
                     disabled={busyArtistId !== null}
                     read={(mediaId) => api.readInstagramReelInsights(artist.id, mediaId)}
+                    register={status.manual_observation_available === true
+                      ? (mediaId) => api.registerManualReelObservation(artist.id, mediaId) : undefined}
                   />
+                ) : null}
+                {configured && api && connected && !needsReconnect && status?.artist_id === artist.id
+                  && status.is_enabled === true && status.insights_granted === true
+                  && status.manual_observation_available === true ? (
+                  <ManualReelReadings
+                    key={JSON.stringify([accessKey, profile?.id, artist.id, integration?.updated_at, status.token_expires_at])}
+                    language={language} disabled={busyArtistId !== null}
+                    load={() => api.listManualReelObservations(artist.id)} />
                 ) : null}
               </div>
             );

@@ -338,5 +338,33 @@ await asyncTest('one Reel browser request preflights exact CRM origins and retai
   assert.equal((await before('https://app.vishartattoo.com','GET','authorization, x-extra')).status,403);
 });
 
+await asyncTest('manual Reel registration/list/delete preflight only exact browser path and methods', async () => {
+  const url = 'https://instagram.vishartattoo.com/v1/insights/reels/manual';
+  const env = { INSTAGRAM_INSIGHTS_ENABLED: 'true', INSTAGRAM_INSIGHTS_SCHEDULE_ENABLED: 'true' };
+  const before = (origin, method, headers = 'authorization, content-type', target = url) =>
+    instagramEntry.fetch(new Request(target, { method: 'OPTIONS', headers: {
+      origin, 'access-control-request-method': method, 'access-control-request-headers': headers,
+    }}), env, {});
+  for (const origin of ['https://crm.vishartattoo.com', 'https://app.vishartattoo.com']) {
+    for (const method of ['GET', 'POST', 'DELETE']) {
+      const response = await before(origin, method);
+      assert.equal(response.status, 204);
+      assert.equal(response.headers.get('access-control-allow-origin'), origin);
+      assert.equal(response.headers.get('access-control-allow-methods'), method + ', OPTIONS');
+      // OFF reaches the existing real worker response with CORS, not a preflight-only illusion.
+      const actual = await instagramEntry.fetch(new Request(url, { method, headers: { origin } }), {}, {});
+      assert.equal(actual.headers.get('access-control-allow-origin'), origin);
+    }
+    assert.equal((await before(origin, 'PUT')).status, 403);
+    assert.equal((await before(origin, 'POST', 'authorization, x-extra')).status, 403);
+    assert.notEqual((await before(origin, 'POST', 'authorization', url + '/other')).status, 204);
+  }
+  for (const origin of ['https://app.vishartattoo.com.evil.example', 'http://crm.vishartattoo.com', 'null']) {
+    const response = await before(origin, 'POST');
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get('access-control-allow-origin'), null);
+  }
+});
+
 console.log(`instagram production config: ${passes} passed, ${failures} failed`);
 if (failures > 0) process.exit(1);
