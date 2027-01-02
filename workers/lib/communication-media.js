@@ -178,11 +178,55 @@ function instagramHostClass(value) {
   } catch { return 'invalid_origin'; }
 }
 
+// Fixed forensic categories only. These classifications never authorize a
+// request and must not include the actual hostname, path, query, or fragments.
+function instagramOriginDetail(value) {
+  try {
+    const u = new URL(value);
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) {
+      return { origin: 'invalid_origin', path: 'unclassified' };
+    }
+    const h = u.hostname;
+    let origin = 'other';
+    if (h === 'lookaside.fbsbx.com') origin = 'meta_lookaside';
+    else if (h.endsWith('.fbcdn.net')) origin = 'meta_fbcdn';
+    else if (h.endsWith('.cdninstagram.com')) origin = 'meta_instagram_cdn';
+    else if (h === 'facebook.com') origin = 'facebook_bare';
+    else if (h === 'www.facebook.com') origin = 'facebook_www';
+    else if (h === 'm.facebook.com') origin = 'facebook_mobile';
+    else if (h === 'l.facebook.com' || h === 'lm.facebook.com') origin = 'facebook_link_shim';
+    else if (h === 'graph.facebook.com') origin = 'facebook_graph';
+    else if (h.endsWith('.facebook.com')) origin = 'facebook_other';
+    else if (h === 'instagram.com' || h.endsWith('.instagram.com')) origin = 'instagram_web';
+
+    let path = 'unclassified';
+    if (origin !== 'other') {
+      const p = u.pathname;
+      if (p === '/ig_messaging_cdn' || p === '/ig_messaging_cdn/') path = 'ig_messaging_cdn';
+      else if (p === '/login.php' || p === '/login' || p.startsWith('/login/')) path = 'login';
+      else if (p === '/checkpoint' || p.startsWith('/checkpoint/')) path = 'checkpoint';
+      else if (p === '/l.php' || p === '/flx/warn') path = 'link_shim';
+      else if (p === '/help' || p.startsWith('/help/')) path = 'help';
+      else if (p === '/') path = 'root';
+      else path = 'other';
+    }
+    return { origin, path };
+  } catch { return { origin: 'invalid_origin', path: 'unclassified' }; }
+}
+
 async function downloadInstagram(job, fetchImpl) {
   let url = job.media_url;
   let redirectStatus = null;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    if (!isInstagramMediaUrl(url)) failure('media_redirect_host_refused', { host_class: instagramHostClass(url), hop, ...(redirectStatus === null ? {} : { status: redirectStatus }) });
+    if (!isInstagramMediaUrl(url)) {
+      const source = instagramOriginDetail(job.media_url);
+      const rejected = instagramOriginDetail(url);
+      failure('media_redirect_host_refused', {
+        host_class: instagramHostClass(url), hop, ...(redirectStatus === null ? {} : { status: redirectStatus }),
+        source_origin_class: source.origin, source_path_class: source.path,
+        rejected_origin_class: rejected.origin, rejected_path_class: rejected.path,
+      });
+    }
     let response;
     try {
       response = await fetchImpl(url, { method: 'GET', redirect: 'manual' });
